@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v0.4.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`.
+- Kontrakt API je `docs/api/crm-openapi-v0.5.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
 ## Platforma
@@ -37,7 +37,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - **Obchod:** stav open, won, lost se odvozuje jen z příznaku fáze (ADR-45). Pravděpodobnost se bere z fáze a ukládá do historie při každém přechodu (ADR-40). Návrat do dřívější fáze je povolen (ADR-39). Znovuotevření jen s oprávněním `crm:deals:reopen`, bez časového limitu, s auditem (ADR-41).
 - Při uzavření se zapisuje skutečná částka a datum (ADR-46). Důvody diskvalifikace a prohry jsou číselníky (ADR-47).
 - Pozastavení obchodu je příznak on_hold s datem obnovení, forecast omitted (ADR-48).
-- **Procesy obchodu (modul D8):** předprodej, schválení slevy a právní kontrola běží vedle hlavní pipeline jako podprocesy a fáze pipeline je vynucují jako brány (ADR-49). Žádný BPMN engine.
+- **Procesy obchodu (modul D8):** předprodej, schválení slevy a právní kontrola běží vedle hlavní pipeline jako podprocesy a fáze pipeline je vynucují jako brány (ADR-49). Žádný BPMN engine. Pipeline a definice podprocesů spravuje admin přes API (ADR-54).
 - Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení zneplatní.
 - Obchod má položky s produkty z ERP. S položkami je částka jejich součtem (ADR-53).
 - E-podpis přes DocuSign Connect (HMAC, JSON SIM). Rozhoduje stav celé obálky. Smlouvy jsou přílohy v CRM, samostatný DMS není (ADR-51).
@@ -68,8 +68,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-53
-docs/api/crm-openapi-v0.4.yaml platný kontrakt (v0.2 a v0.3 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-54
+docs/api/crm-openapi-v0.5.yaml platný kontrakt (v0.2 až v0.4 jsou historické)
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`
