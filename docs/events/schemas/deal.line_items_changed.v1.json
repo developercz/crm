@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/deal.line_items_changed.v1.json",
+  "title": "deal.line_items_changed",
+  "description": "Nahrazeny položky obchodu (ADR-53). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). Producent obchody.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "deal.line_items_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "deal"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "deal_id",
+        "item_count",
+        "line_items_hash",
+        "amount",
+        "list_amount"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "deal_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "item_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line_items_hash": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "amount": {
+          "$ref": "common.v1.json#/$defs/Money"
+        },
+        "list_amount": {
+          "$ref": "common.v1.json#/$defs/Money"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "deal.line_items_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "deal",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "item_count": 1,
+        "line_items_hash": "x",
+        "amount": {
+          "amount": "125000.00",
+          "currency": "CZK"
+        },
+        "list_amount": {
+          "amount": "125000.00",
+          "currency": "CZK"
+        }
+      }
+    }
+  ]
+}

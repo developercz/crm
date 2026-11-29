@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/org.team_changed.v1.json",
+  "title": "org.team_changed",
+  "description": "Tým vytvořen, přejmenován nebo archivován (ADR-70). Producent organizace.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "org.team_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "team"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "team_id",
+        "change",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "team_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "created",
+            "updated"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "archived"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "org.team_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "team",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "team_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "change": "created",
+        "status": "active"
+      }
+    }
+  ]
+}

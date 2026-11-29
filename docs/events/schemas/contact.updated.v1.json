@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/contact.updated.v1.json",
+  "title": "contact.updated",
+  "description": "Kontakt upraven. Producent jádro.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "contact.updated"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "contact"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "contact_id",
+        "changed_fields"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "contact_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "changed_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Názvy změněných polí bez hodnot"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "contact.updated",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "contact",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "contact_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "changed_fields": [
+          "name"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/activity.created.v1.json",
+  "title": "activity.created",
+  "description": "Aktivita zapsána ručně nebo z konektoru. Producent aktivity.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "activity.created"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "activity"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "activity_id",
+        "kind",
+        "source_system",
+        "occurred_at",
+        "account_id",
+        "contact_id",
+        "deal_id",
+        "lead_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "activity_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "call",
+            "email",
+            "meeting",
+            "note",
+            "order_status"
+          ]
+        },
+        "source_system": {
+          "type": "string",
+          "enum": [
+            "crm",
+            "mail_m365",
+            "mail_gmail",
+            "telephony",
+            "eshop"
+          ]
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "account_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "contact_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "deal_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "lead_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "activity.created",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "activity",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "activity_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "kind": "call",
+        "source_system": "crm",
+        "occurred_at": "2026-12-01T09:30:00Z",
+        "account_id": null,
+        "contact_id": null,
+        "deal_id": null,
+        "lead_id": null
+      }
+    }
+  ]
+}

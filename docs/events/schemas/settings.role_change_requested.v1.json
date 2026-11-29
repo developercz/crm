@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/settings.role_change_requested.v1.json",
+  "title": "settings.role_change_requested",
+  "description": "Žádost o změnu citlivých oprávnění čeká na schválení (ADR-78). Agregátem je žádost. Producent nastavení.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "settings.role_change_requested"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "role_permission_change"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "change_id",
+        "role",
+        "added",
+        "removed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "change_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "admin",
+            "sales",
+            "manager",
+            "service",
+            "readonly",
+            "bi"
+          ]
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^crm:[a-z_]+:[a-z_]+$"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^crm:[a-z_]+:[a-z_]+$"
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "settings.role_change_requested",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "role_permission_change",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "change_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "role": "admin",
+        "added": [],
+        "removed": []
+      }
+    }
+  ]
+}

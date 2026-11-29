@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/common.v1.json",
+  "title": "Společné definice událostí",
+  "$defs": {
+    "Money": {
+      "type": "object",
+      "required": [
+        "amount",
+        "currency"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "string",
+          "pattern": "^-?\\d+\\.\\d{2}$"
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "CZK",
+            "EUR"
+          ]
+        }
+      }
+    }
+  }
+}
