@@ -74,7 +74,8 @@
           "enum": [
             "rule",
             "escalated",
-            "reassigned"
+            "reassigned",
+            "owner_changed"
           ]
         },
         "due_at": {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/process.assignee_changed.v1.json",
   "title": "process.assignee_changed",
-  "description": "Přeřazení řešitele fáze předprodeje nebo právní kontroly (ADR-76). Producent procesy D8.",
+  "description": "Přeřazení řešitele fáze předprodeje nebo právní kontroly, nebo přechod fáze do unassigned (ADR-76, ADR-97). Producent procesy D8.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -25,6 +25,7 @@
         "process_type",
         "from_assignee_id",
         "to_assignee_id",
+        "unassigned",
         "cause"
       ],
       "additionalProperties": false,
@@ -48,13 +49,21 @@
           "format": "uuid"
         },
         "to_assignee_id": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "format": "uuid"
+        },
+        "unassigned": {
+          "type": "boolean"
         },
         "cause": {
           "type": "string",
           "enum": [
-            "reassigned"
+            "reassigned",
+            "owner_changed",
+            "no_eligible_assignee"
           ]
         }
       }
@@ -80,7 +89,8 @@
         "process_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "process_type": "presales",
         "from_assignee_id": null,
-        "to_assignee_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "to_assignee_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "unassigned": false,
         "cause": "reassigned"
       }
     }

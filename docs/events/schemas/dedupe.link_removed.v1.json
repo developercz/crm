@@ -43,7 +43,8 @@
           "type": "string",
           "enum": [
             "manual",
-            "merged"
+            "merged",
+            "duplicate"
           ]
         }
       }

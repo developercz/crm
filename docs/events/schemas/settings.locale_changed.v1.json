@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/settings.locale_changed.v1.json",
+  "title": "settings.locale_changed",
+  "description": "Jazyková verze vytvořena, upravena nebo změněny její texty UI (ADR-96). Agregátem je jazyk. Producent nastavení.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "settings.locale_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "locale"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "locale_id",
+        "code",
+        "change",
+        "enabled",
+        "messages_version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "locale_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "created",
+            "updated",
+            "messages_updated"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "messages_version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "settings.locale_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "locale",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "locale_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "code": "en",
+        "change": "created",
+        "enabled": true,
+        "messages_version": 1
+      }
+    }
+  ]
+}
