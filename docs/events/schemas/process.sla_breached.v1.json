@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/process.sla_breached.v1.json",
+  "title": "process.sla_breached",
+  "description": "Uplynula lhůta fáze nebo úrovně schválení (ADR-65). Producent procesy D8.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "process.sla_breached"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "process"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "process_id",
+        "process_type",
+        "stage_id",
+        "level",
+        "due_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "process_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "process_type": {
+          "type": "string",
+          "enum": [
+            "presales",
+            "discount_approval",
+            "legal_review"
+          ]
+        },
+        "stage_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "level": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "process.sla_breached",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "process",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "process_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "process_type": "presales",
+        "stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "level": null,
+        "due_at": "2026-12-01T09:30:00Z"
+      }
+    }
+  ]
+}

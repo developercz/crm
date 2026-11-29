@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/account.merged.v1.json",
   "title": "account.merged",
-  "description": "Firma sloučena do přeživší firmy (ADR-68). Agregátem je přeživší firma.. Producent jádro.",
+  "description": "Firma sloučena do přeživší firmy (ADR-68). Agregátem je přeživší firma. Producent jádro.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/deal.line_items_changed.v1.json",
   "title": "deal.line_items_changed",
-  "description": "Nahrazeny položky obchodu (ADR-53). Producent obchody.",
+  "description": "Nahrazeny položky obchodu (ADR-53). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). Producent obchody.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

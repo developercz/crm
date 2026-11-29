@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/settings.role_permissions_changed.v1.json",
   "title": "settings.role_permissions_changed",
-  "description": "Změna oprávnění role (ADR-56, ADR-62). Producent nastavení.",
+  "description": "Změna oprávnění role použita, u citlivých oprávnění po schválení druhou osobou (ADR-56, ADR-62, ADR-78). Producent nastavení.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -23,7 +23,8 @@
       "required": [
         "role",
         "added",
-        "removed"
+        "removed",
+        "change_id"
       ],
       "additionalProperties": false,
       "properties": {
@@ -51,6 +52,13 @@
             "type": "string",
             "pattern": "^crm:[a-z_]+:[a-z_]+$"
           }
+        },
+        "change_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
         }
       }
     }
@@ -76,7 +84,8 @@
         "added": [
           "crm:mail:body"
         ],
-        "removed": []
+        "removed": [],
+        "change_id": null
       }
     }
   ]

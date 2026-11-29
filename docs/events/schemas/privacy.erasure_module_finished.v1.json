@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/privacy.erasure_module_finished.v1.json",
   "title": "privacy.erasure_module_finished",
-  "description": "Modul dokončil nebo nedokončil svou část výmazu (ADR-67). Agregátem je běh modulu.. Producent modul s osobními údaji.",
+  "description": "Modul dokončil nebo nedokončil svou část výmazu (ADR-67). Agregátem je běh modulu. Producent modul s osobními údaji.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

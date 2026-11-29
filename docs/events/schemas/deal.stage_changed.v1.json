@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/deal.stage_changed.v1.json",
   "title": "deal.stage_changed",
-  "description": "Změna fáze včetně uzavření, znovuotevření a systémového návratu (ADR-39, ADR-41, ADR-45, ADR-46, ADR-65). Producent obchody.",
+  "description": "Změna fáze včetně uzavření, znovuotevření a systémového návratu (ADR-39, ADR-41, ADR-45, ADR-46, ADR-65, ADR-84). Producent obchody.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -115,6 +115,7 @@
           "type": "string",
           "enum": [
             "user",
+            "hold_expired",
             "approval_invalidated"
           ]
         }

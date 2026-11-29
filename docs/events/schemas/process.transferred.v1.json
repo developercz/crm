@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/process.transferred.v1.json",
   "title": "process.transferred",
-  "description": "Podproces přenesen z leadu na obchod v transakci konverze (ADR-66). Producent procesy D8.",
+  "description": "Podproces přenesen z leadu na obchod v transakci konverze, aktivní i ukončený (ADR-66, ADR-73). Producent procesy D8.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -22,14 +22,24 @@
       "type": "object",
       "required": [
         "process_id",
+        "process_type",
         "from_lead_id",
-        "to_deal_id"
+        "to_deal_id",
+        "status"
       ],
       "additionalProperties": false,
       "properties": {
         "process_id": {
           "type": "string",
           "format": "uuid"
+        },
+        "process_type": {
+          "type": "string",
+          "enum": [
+            "presales",
+            "discount_approval",
+            "legal_review"
+          ]
         },
         "from_lead_id": {
           "type": "string",
@@ -38,6 +48,17 @@
         "to_deal_id": {
           "type": "string",
           "format": "uuid"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "completed",
+            "approved",
+            "rejected",
+            "cancelled",
+            "invalidated"
+          ]
         }
       }
     }
@@ -60,8 +81,10 @@
       },
       "data": {
         "process_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "process_type": "presales",
         "from_lead_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
-        "to_deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+        "to_deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "status": "active"
       }
     }
   ]

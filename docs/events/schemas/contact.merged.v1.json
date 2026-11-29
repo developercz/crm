@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/contact.merged.v1.json",
   "title": "contact.merged",
-  "description": "Kontakt sloučen do přeživšího kontaktu (ADR-68). Agregátem je přeživší kontakt.. Producent jádro.",
+  "description": "Kontakt sloučen do přeživšího kontaktu (ADR-68). Agregátem je přeživší kontakt. Producent jádro.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

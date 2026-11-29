@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/discount_approval.step_assigned.v1.json",
   "title": "discount_approval.step_assigned",
-  "description": "Úroveň schválení slevy přidělena schvalovateli (ADR-50, ADR-58). Producent procesy D8.",
+  "description": "Úroveň schválení slevy přidělena schvalovateli nebo frontě role, i eskalací a přeřazením (ADR-50, ADR-58, ADR-76). Producent procesy D8.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -25,6 +25,9 @@
         "deal_id",
         "level",
         "approver_id",
+        "approver_role",
+        "unassigned",
+        "cause",
         "due_at"
       ],
       "additionalProperties": false,
@@ -42,8 +45,37 @@
           "minimum": 1
         },
         "approver_id": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "format": "uuid"
+        },
+        "approver_role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "admin",
+            "sales",
+            "manager",
+            "service",
+            "readonly",
+            "bi",
+            null
+          ]
+        },
+        "unassigned": {
+          "type": "boolean"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "escalated",
+            "reassigned"
+          ]
         },
         "due_at": {
           "type": [
@@ -75,7 +107,10 @@
         "process_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "level": 1,
-        "approver_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "approver_id": null,
+        "approver_role": null,
+        "unassigned": false,
+        "cause": "rule",
         "due_at": null
       }
     }

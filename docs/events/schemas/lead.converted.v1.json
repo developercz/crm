@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/lead.converted.v1.json",
   "title": "lead.converted",
-  "description": "Lead konvertován. Přenos podprocesů proběhl v téže transakci (ADR-66).. Producent leady.",
+  "description": "Lead konvertován. Přenos podprocesů proběhl v téže transakci (ADR-66). Producent leady.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

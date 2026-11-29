@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/discount_approval.invalidated.v1.json",
+  "title": "discount_approval.invalidated",
+  "description": "Schválení slevy zneplatněno změnou obchodu v téže transakci (ADR-65, ADR-72). Producent procesy D8.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "discount_approval.invalidated"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "process"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "process_id",
+        "deal_id",
+        "cause"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "process_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "deal_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "amount_changed",
+            "line_items_changed",
+            "currency_changed"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "discount_approval.invalidated",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "process",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "process_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "cause": "amount_changed"
+      }
+    }
+  ]
+}

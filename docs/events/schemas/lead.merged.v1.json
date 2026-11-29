@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/lead.merged.v1.json",
   "title": "lead.merged",
-  "description": "Lead sloučen do přeživšího leadu (ADR-68). Agregátem je přeživší lead.. Producent leady.",
+  "description": "Lead sloučen do přeživšího leadu (ADR-68). Agregátem je přeživší lead. Producent leady.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

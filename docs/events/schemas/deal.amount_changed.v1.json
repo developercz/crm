@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/deal.amount_changed.v1.json",
   "title": "deal.amount_changed",
-  "description": "Změna částky nebo částky před slevou (ADR-53, ADR-64). Producent obchody.",
+  "description": "Změna částky nebo částky před slevou (ADR-53, ADR-64). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). Producent obchody.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -52,9 +52,8 @@
         "cause": {
           "type": "string",
           "enum": [
-            "manual",
-            "line_items",
-            "admin_correction"
+            "user",
+            "line_items"
           ]
         }
       }
@@ -87,7 +86,7 @@
           "currency": "CZK"
         },
         "list_amount": null,
-        "cause": "manual"
+        "cause": "user"
       }
     }
   ]
