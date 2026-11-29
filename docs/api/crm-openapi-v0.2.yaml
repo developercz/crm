@@ -1,0 +1,1069 @@
+openapi: 3.1.0
+info:
+  title: CRM API
+  version: 0.2.0
+  description: |
+    Kontrakt F1 (pilot). Verze 0.2 přidává:
+    - přechody stavů leadu a obchodu (ADR-31, ADR-39, ADR-41),
+    - historii obchodu s pravděpodobností platnou při každém přechodu (ADR-32, ADR-40),
+    - nastavení náhledu metadat e-mailů podřízených (ADR-42),
+    - archivaci místo mazání u firem a kontaktů (ADR-27 a návrh bodu 2 z minulé zprávy).
+    Návrh k odsouhlasení, ne finální verze.
+
+    Přechody obchodu: otevřený mezi fázemi kdykoli, včetně návratu zpět (ADR-39).
+    Přechod do vyhraného vyžaduje kladnou částku a datum uzavření. Přechod do prohraného vyžaduje důvod.
+    Znovuotevření vyhraného nebo prohraného je povoleno rolím s oprávněním `crm:deals:reopen` bez časového limitu (ADR-41).
+    Neplatný přechod vrací 409 s typem `invalid-transition`.
+  contact:
+    name: Architektura CRM
+servers:
+  - url: https://crm.example.cz/api
+security:
+  - oidc: []
+
+tags:
+  - name: accounts
+  - name: contacts
+  - name: leads
+  - name: pipelines
+  - name: deals
+  - name: activities
+  - name: tasks
+  - name: users
+  - name: dedupe
+  - name: attachments
+  - name: settings
+  - name: audit
+  - name: inbound
+
+components:
+  securitySchemes:
+    oidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Search:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 200 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, maxLength: 128 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Verze agregátu z hlavičky ETag, např. "7"
+      schema: { type: string }
+
+  headers:
+    ETag:
+      description: Verze agregátu
+      schema: { type: string }
+    RetryAfter:
+      schema: { type: integer }
+
+  responses:
+    Problem:
+      description: Chyba
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Nedostatečná oprávnění
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Konflikt, např. duplicitní zápis
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionFailed:
+      description: Verze neodpovídá If-Match
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidTransition:
+      description: Přechod stavu není povolen (typ invalid-transition)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: Překročen limit
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: string, pattern: '^-?\d+\.\d{2}$' }
+        currency: { type: string, enum: [CZK, EUR] }
+
+    Page:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: {} }
+        next_cursor: { type: string, nullable: true }
+
+    Account:
+      type: object
+      required: [id, name, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 200 }
+        ico: { type: string, pattern: '^\d{8}$', nullable: true, description: Spravuje ERP }
+        dic: { type: string, nullable: true, description: Spravuje ERP }
+        owner_id: { type: string, format: uuid }
+        status: { type: string, enum: [active, archived], readOnly: true }
+        custom: { type: object, additionalProperties: true }
+        version: { type: integer, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+        updated_at: { type: string, format: date-time, readOnly: true }
+
+    AccountCreate:
+      type: object
+      required: [name, owner_id]
+      properties:
+        name: { type: string, maxLength: 200 }
+        ico: { type: string, pattern: '^\d{8}$' }
+        owner_id: { type: string, format: uuid }
+        custom: { type: object, additionalProperties: true }
+
+    Contact:
+      type: object
+      required: [id, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        account_id: { type: string, format: uuid, nullable: true }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        email: { type: string, format: email, nullable: true }
+        phone: { type: string, pattern: '^\+\d{6,15}$', nullable: true, description: E.164 }
+        owner_id: { type: string, format: uuid }
+        master_source: { type: string, enum: [crm, eshop, telephony] }
+        status: { type: string, enum: [active, archived], readOnly: true }
+        custom: { type: object, additionalProperties: true }
+        version: { type: integer, readOnly: true }
+
+    ContactCreate:
+      type: object
+      required: [last_name, owner_id]
+      properties:
+        account_id: { type: string, format: uuid }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        email: { type: string, format: email }
+        phone: { type: string, pattern: '^\+\d{6,15}$' }
+        owner_id: { type: string, format: uuid }
+        custom: { type: object, additionalProperties: true }
+
+    Lead:
+      type: object
+      required: [id, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        first_name: { type: string }
+        last_name: { type: string }
+        company_name: { type: string }
+        email: { type: string, format: email, nullable: true }
+        phone: { type: string, nullable: true }
+        source: { type: string, enum: [web, eshop, manual, import, referral] }
+        status: { type: string, enum: [new, qualified, disqualified, converted], readOnly: true }
+        owner_id: { type: string, format: uuid, nullable: true }
+        disqualification_reason: { type: string, nullable: true }
+        first_response_due_at: { type: string, format: date-time, readOnly: true }
+        version: { type: integer, readOnly: true }
+
+    LeadCreate:
+      type: object
+      required: [last_name, source]
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        company_name: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string }
+        source: { type: string, enum: [web, eshop, manual, import, referral] }
+        owner_id: { type: string, format: uuid }
+
+    LeadStatusChange:
+      type: object
+      required: [status]
+      description: |
+        Povolené přechody: new → qualified, new → disqualified, qualified → disqualified,
+        qualified → converted (jen přes /convert), disqualified → new (znovuotevření vlastníkem).
+        Přechod do qualified vyžaduje vlastníka. Přechod do disqualified vyžaduje důvod.
+      properties:
+        status: { type: string, enum: [qualified, disqualified, new] }
+        reason: { type: string, maxLength: 500 }
+
+    LeadConvert:
+      type: object
+      properties:
+        account_id: { type: string, format: uuid, description: Existující firma, jinak nová }
+        contact_id: { type: string, format: uuid, description: Existující kontakt, jinak nový }
+        create_deal: { type: boolean, default: true }
+        deal_name: { type: string, maxLength: 200 }
+        deal_amount: { $ref: '#/components/schemas/Money' }
+        pipeline_id: { type: string, format: uuid }
+
+    Pipeline:
+      type: object
+      required: [id, name, stages]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string }
+        team_id: { type: string, format: uuid, nullable: true }
+        stages:
+          type: array
+          items:
+            type: object
+            required: [id, name, probability, forecast_category, order]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              probability: { type: number, minimum: 0, maximum: 1, description: Výchozí hodnota fáze, kopíruje se do obchodu při přechodu }
+              forecast_category: { type: string, enum: [pipeline, best_case, commit, closed] }
+              order: { type: integer }
+              is_won: { type: boolean }
+              is_lost: { type: boolean }
+              archived: { type: boolean }
+
+    Deal:
+      type: object
+      required: [id, name, status, stage_id, amount, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 200 }
+        account_id: { type: string, format: uuid }
+        primary_contact_id: { type: string, format: uuid, nullable: true }
+        pipeline_id: { type: string, format: uuid }
+        stage_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        probability: { type: number, readOnly: true, description: Hodnota platná pro aktuální fázi, zapsána do historie při přechodu }
+        forecast_category: { type: string, enum: [pipeline, best_case, commit, closed], readOnly: true }
+        expected_close_date: { type: string, format: date }
+        closed_at: { type: string, format: date-time, readOnly: true, nullable: true }
+        owner_id: { type: string, format: uuid }
+        status: { type: string, enum: [open, won, lost], readOnly: true }
+        loss_reason: { type: string, nullable: true }
+        reopened_count: { type: integer, readOnly: true }
+        version: { type: integer, readOnly: true }
+
+    DealCreate:
+      type: object
+      required: [name, account_id, pipeline_id, stage_id, amount, owner_id]
+      properties:
+        name: { type: string, maxLength: 200 }
+        account_id: { type: string, format: uuid }
+        primary_contact_id: { type: string, format: uuid }
+        pipeline_id: { type: string, format: uuid }
+        stage_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        expected_close_date: { type: string, format: date }
+        owner_id: { type: string, format: uuid }
+
+    DealStageChange:
+      type: object
+      required: [stage_id]
+      description: Změna fáze v rámci otevřeného obchodu. Návrat zpět je povolen (ADR-39).
+      properties:
+        stage_id: { type: string, format: uuid }
+        reason: { type: string, maxLength: 500 }
+
+    DealStatusChange:
+      type: object
+      required: [status]
+      description: |
+        Přechod do won vyžaduje kladnou částku a expected_close_date.
+        Přechod do lost vyžaduje loss_reason.
+        Přechod open z won nebo lost je znovuotevření, vyžaduje oprávnění crm:deals:reopen a reason (ADR-41).
+      properties:
+        status: { type: string, enum: [open, won, lost] }
+        loss_reason: { type: string, maxLength: 200 }
+        reason: { type: string, maxLength: 500 }
+
+    DealHistoryEntry:
+      type: object
+      required: [id, occurred_at, actor_id, change_type]
+      description: Každý přechod fáze nebo stavu se zapisuje s hodnotami platnými v daný okamžik (ADR-32, ADR-40)
+      properties:
+        id: { type: integer, readOnly: true }
+        occurred_at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid }
+        change_type: { type: string, enum: [created, stage_changed, status_changed, amount_changed, owner_changed, closed, reopened] }
+        from_stage_id: { type: string, format: uuid, nullable: true }
+        to_stage_id: { type: string, format: uuid, nullable: true }
+        from_status: { type: string, enum: [open, won, lost], nullable: true }
+        to_status: { type: string, enum: [open, won, lost], nullable: true }
+        amount: { $ref: '#/components/schemas/Money' }
+        probability: { type: number, minimum: 0, maximum: 1 }
+        forecast_category: { type: string, enum: [pipeline, best_case, commit, closed] }
+        reason: { type: string, nullable: true }
+
+    Activity:
+      type: object
+      required: [id, kind, occurred_at, source_system]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        kind: { type: string, enum: [call, email, meeting, note, order_status] }
+        occurred_at: { type: string, format: date-time }
+        subject: { type: string, maxLength: 300 }
+        body_snippet: { type: string, maxLength: 1000 }
+        account_id: { type: string, format: uuid, nullable: true }
+        contact_id: { type: string, format: uuid, nullable: true }
+        deal_id: { type: string, format: uuid, nullable: true }
+        lead_id: { type: string, format: uuid, nullable: true }
+        actor_id: { type: string, format: uuid, readOnly: true }
+        source_system: { type: string, enum: [crm, mail_m365, mail_gmail, telephony, eshop], readOnly: true }
+        duration_seconds: { type: integer, nullable: true }
+
+    ActivityCreate:
+      type: object
+      required: [kind, occurred_at]
+      properties:
+        kind: { type: string, enum: [call, meeting, note] }
+        occurred_at: { type: string, format: date-time }
+        subject: { type: string, maxLength: 300 }
+        body_snippet: { type: string, maxLength: 1000 }
+        account_id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+        deal_id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+
+    Task:
+      type: object
+      required: [id, title, due_at, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        title: { type: string, maxLength: 200 }
+        due_at: { type: string, format: date-time }
+        status: { type: string, enum: [open, done, cancelled] }
+        assignee_id: { type: string, format: uuid }
+        related:
+          type: object
+          properties:
+            deal_id: { type: string, format: uuid }
+            account_id: { type: string, format: uuid }
+            lead_id: { type: string, format: uuid }
+        version: { type: integer, readOnly: true }
+
+    User:
+      type: object
+      required: [id, display_name, roles]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        manager_id: { type: string, format: uuid, nullable: true }
+        team_id: { type: string, format: uuid, nullable: true }
+        roles: { type: array, items: { type: string, enum: [admin, sales, manager, service, readonly, bi] } }
+        permissions: { type: array, items: { type: string }, readOnly: true }
+
+    MailVisibilitySetting:
+      type: object
+      required: [scope_type, scope_id, manager_metadata_visible]
+      properties:
+        scope_type: { type: string, enum: [company, team] }
+        scope_id: { type: string, format: uuid, nullable: true, description: Null pro scope company }
+        manager_metadata_visible: { type: boolean, description: Výchozí false, dokud právník nepotvrdí (ADR-42) }
+        reason: { type: string, maxLength: 500 }
+        changed_by: { type: string, format: uuid, readOnly: true }
+        changed_at: { type: string, format: date-time, readOnly: true }
+        version: { type: integer, readOnly: true }
+
+    DedupeCandidate:
+      type: object
+      required: [id, entity_type, candidate_id, score, status]
+      properties:
+        id: { type: integer, readOnly: true }
+        entity_type: { type: string, enum: [account, contact, lead] }
+        incoming: { type: object, additionalProperties: true }
+        candidate_id: { type: string, format: uuid }
+        score: { type: number, minimum: 0, maximum: 1 }
+        status: { type: string, enum: [open, accepted, rejected] }
+
+    AttachmentInit:
+      type: object
+      required: [parent_type, parent_id, filename, mime, size_bytes, sha256]
+      properties:
+        parent_type: { type: string, enum: [account, contact, deal, lead, activity] }
+        parent_id: { type: string, format: uuid }
+        filename: { type: string, maxLength: 255 }
+        mime: { type: string }
+        size_bytes: { type: integer, minimum: 1, maximum: 104857600 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    AttachmentUpload:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        upload_url: { type: string, format: uri, description: Předpodepsaná URL, krátká platnost }
+        expires_at: { type: string, format: date-time }
+
+    InboundAck:
+      type: object
+      properties:
+        accepted: { type: boolean }
+        event_id: { type: string }
+
+paths:
+  /v1/accounts:
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200':
+          description: Seznam firem
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Account' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountCreate' }
+      responses:
+        '201':
+          description: Vytvořeno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/accounts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      responses:
+        '200':
+          description: Firma
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [accounts]
+      operationId: updateAccount
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountCreate' }
+      responses:
+        '200':
+          description: Upraveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/accounts/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [accounts]
+      operationId: archiveAccount
+      description: Archivace místo mazání. Výmaz osobních údajů jen přes GDPR proces (R9).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Archivováno }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200': { description: Seznam kontaktů }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactCreate' }
+      responses:
+        '201': { description: Vytvořeno }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/contacts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [contacts]
+      operationId: getContact
+      responses:
+        '200': { description: Kontakt }
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Upraveno }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/leads:
+    get:
+      tags: [leads]
+      operationId: listLeads
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200': { description: Seznam leadů }
+    post:
+      tags: [leads]
+      operationId: createLead
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadCreate' }
+      responses:
+        '201':
+          description: Vytvořeno. Tělo obsahuje kandidáty na duplicitu, pokud existují.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lead: { $ref: '#/components/schemas/Lead' }
+                  duplicate_candidates:
+                    type: array
+                    items: { $ref: '#/components/schemas/DedupeCandidate' }
+
+  /v1/leads/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [leads]
+      operationId: getLead
+      responses:
+        '200': { description: Lead }
+    patch:
+      tags: [leads]
+      operationId: updateLead
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Upraveno }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/leads/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [leads]
+      operationId: changeLeadStatus
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadStatusChange' }
+      responses:
+        '200': { description: Stav změněn, zapsáno do auditu }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/leads/{id}/convert:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [leads]
+      operationId: convertLead
+      description: Atomická konverze. Pokud některý krok selže, nic se nezapíše.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadConvert' }
+      responses:
+        '200': { description: Konvertováno, vrací vznik firmy, kontaktu a obchodu }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/pipelines:
+    get:
+      tags: [pipelines]
+      operationId: listPipelines
+      responses:
+        '200':
+          description: Pipeline s fázemi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pipeline' }
+
+  /v1/deals:
+    get:
+      tags: [deals]
+      operationId: listDeals
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: pipeline_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: owner_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, won, lost] }
+      responses:
+        '200': { description: Seznam obchodů }
+    post:
+      tags: [deals]
+      operationId: createDeal
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealCreate' }
+      responses:
+        '201': { description: Vytvořeno, první položka historie je created }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/deals/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [deals]
+      operationId: getDeal
+      responses:
+        '200': { description: Obchod }
+    patch:
+      tags: [deals]
+      operationId: updateDeal
+      description: Částku a datum uzavření lze měnit jen u otevřeného obchodu, nebo adminem s důvodem u uzavřeného.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Upraveno }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/deals/{id}/stage:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [deals]
+      operationId: changeDealStage
+      description: Změna fáze v otevřeném obchodu. Návrat zpět povolen. Pravděpodobnost se převezme z nové fáze a zapíše do historie.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealStageChange' }
+      responses:
+        '200': { description: Fáze změněna }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/deals/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [deals]
+      operationId: changeDealStatus
+      description: Uzavření (won, lost) a znovuotevření (open z uzavřeného) podle pravidel v popisu schématu DealStatusChange.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealStatusChange' }
+      responses:
+        '200': { description: Stav změněn }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/deals/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [deals]
+      operationId: listDealHistory
+      description: Historie změn obchodu, vstup pro forecast ve F2 (ADR-32)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Historie, řazeno podle času
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/DealHistoryEntry' } }
+
+  /v1/activities:
+    get:
+      tags: [activities]
+      operationId: listActivities
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: account_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: contact_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: deal_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Aktivity, od nejnovějších }
+    post:
+      tags: [activities]
+      operationId: createActivity
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivityCreate' }
+      responses:
+        '201': { description: Vytvořeno }
+
+  /v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: assignee_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, done, cancelled] }
+      responses:
+        '200': { description: Úkoly }
+    post:
+      tags: [tasks]
+      operationId: createTask
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201': { description: Vytvořeno }
+
+  /v1/tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [tasks]
+      operationId: updateTask
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Upraveno }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/users/me:
+    get:
+      tags: [users]
+      operationId: getCurrentUser
+      responses:
+        '200':
+          description: Přihlášený uživatel a jeho oprávnění
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      responses:
+        '200': { description: Uživatelé v dosahu oprávnění }
+
+  /v1/dedupe/candidates:
+    get:
+      tags: [dedupe]
+      operationId: listDedupeCandidates
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, accepted, rejected], default: open }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200': { description: Fronta shod ke schválení }
+
+  /v1/dedupe/candidates/{id}/decision:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [dedupe]
+      operationId: decideDedupeCandidate
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accept, reject] }
+      responses:
+        '200': { description: Rozhodnutí zapsáno }
+
+  /v1/attachments:
+    post:
+      tags: [attachments]
+      operationId: initAttachmentUpload
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AttachmentInit' }
+      responses:
+        '201':
+          description: Předpodepsaná URL pro nahrání
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttachmentUpload' }
+        '413': { $ref: '#/components/responses/Problem' }
+
+  /v1/settings/mail-visibility:
+    get:
+      tags: [settings]
+      operationId: listMailVisibilitySettings
+      description: Pouze role admin
+      responses:
+        '200':
+          description: Aktuální nastavení náhledu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/MailVisibilitySetting' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [settings]
+      operationId: setMailVisibility
+      description: |
+        Zapnutí nebo vypnutí náhledu metadat e-mailů podřízených (ADR-42).
+        Změna se projeví okamžitě, cache je nejvýše 60 sekund. Každá změna se zapíše do auditu.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MailVisibilitySetting' }
+      responses:
+        '200':
+          description: Nastaveno
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MailVisibilitySetting' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      description: Pouze role admin. Čtení citlivých záznamů se loguje.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: entity_type
+          in: query
+          schema: { type: string }
+        - name: entity_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Auditní události }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/inbound/eshop:
+    post:
+      tags: [inbound]
+      operationId: receiveEshopWebhook
+      description: Tenký webhook. Ověření podpisu v hlavičce, kontrola času, uložení do inboxu, odpověď 202. Dostupné jen z hosta inbound.
+      parameters:
+        - name: X-Event-Id
+          in: header
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: X-Timestamp
+          in: header
+          required: true
+          schema: { type: string, format: date-time }
+        - name: X-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eshopId, event, eventCreated]
+              properties:
+                eshopId: { type: integer }
+                event: { type: string }
+                eventCreated: { type: string, format: date-time }
+      responses:
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { description: Duplicitní X-Event-Id, zpracováno dříve }
+
+  /v1/inbound/telephony:
+    post:
+      tags: [inbound]
+      operationId: receiveTelephonyWebhook
+      description: Push z PBX (F3). Stejný podpisový kontrakt jako e-shop, adaptér podle výrobce.
+      parameters:
+        - name: X-Event-Id
+          in: header
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: X-Timestamp
+          in: header
+          required: true
+          schema: { type: string, format: date-time }
+        - name: X-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { description: Duplicitní událost }
