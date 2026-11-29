@@ -1,0 +1,2894 @@
+openapi: 3.1.0
+info:
+  title: CRM API
+  version: 0.7.0
+  description: |
+    Kontrakt F1 (pilot), schválený návrh.
+    Verze 0.2: přechody leadu a obchodu, historie obchodu, náhled metadat e-mailů, archivace místo mazání.
+    Verze 0.3: lead contacted (ADR-44), stav obchodu odvozený z fáze (ADR-45), forecast omitted a uzavírací údaje (ADR-46), číselníky důvodů (ADR-47).
+    Verze 0.4: pozastavení obchodu (ADR-48), procesy obchodu a brány (ADR-49), víceúrovňové schvalování slev (ADR-50),
+    DocuSign (ADR-51), položky obchodu a produkty z ERP (ADR-53).
+    Verze 0.5: nulovatelnost podle JSON Schema 2020-12 (type s 'null' místo nullable z OpenAPI 3.0),
+    closed_at jako datum, historie obchodu zapisuje pozastavení a změnu položek, schémata těl pro PATCH a POST /tasks,
+    schémata odpovědí a ETag u všech agregátů s If-Match, duplicitní webhook vrací 202 místo 409 (ADR-25),
+    plné tělo e-mailu na vyžádání (ADR-27), správa pipeline a definic procesů (ADR-54),
+    If-Match u nastavení náhledu e-mailů.
+    Verze 0.6: IČO zapisovatelné jen při vytvoření firmy a erp_id (ADR-55), odstraněn status_changed z historie obchodu (ADR-45),
+    historie podprocesu, katalog oprávnění a x-required-permissions u každé operace (ADR-56),
+    příchozí webhooky bez OIDC, ověřují se podpisem (ADR-25).
+    Verze 0.7: připojení schránek M365 a notifikace Microsoft Graph (ADR-57), organizační přiřazení s platností (ADR-58),
+    žádosti o výmaz osobních údajů s anonymizací (ADR-59), přílohy s verzemi, potvrzením a stažením (ADR-51),
+    archivace kontaktu, schéma auditní události, filtr aktivit podle leadu.
+
+    Oprávnění (ADR-56): token z Keycloaku nese jen role. Oprávnění odvozuje CRM z rolí podle x-permission-catalog.
+    Operace uvádí potřebná oprávnění v x-required-permissions. Prázdný seznam znamená jen přihlášeného uživatele.
+    Rozsah dat (vlastní, tým, vše) řeší ADR-28 odděleně. Chybějící oprávnění vrací 403, chybějící nebo neplatný token 401.
+
+    Přechody obchodu: otevřený mezi fázemi kdykoli, včetně návratu zpět (ADR-39).
+    Přechod do vyhraného vyžaduje kladnou částku a datum uzavření. Přechod do prohraného vyžaduje důvod.
+    Znovuotevření vyhraného nebo prohraného je povoleno rolím s oprávněním `crm:deals:reopen` bez časového limitu (ADR-41).
+    Neplatný přechod vrací 409 s typem `invalid-transition`.
+  contact:
+    name: Architektura CRM
+servers:
+  - url: https://crm.example.cz/api
+security:
+  - oidc: []
+
+x-permission-catalog:
+  description: |
+    Katalog oprávnění a výchozí přiřazení rolím (ADR-56). Přiřazení rolím mění admin, změny se auditují.
+    Role admin má všechna oprávnění kromě crm:mail:body, které se přiděluje jen podle ADR-27 a stanoviska právníka.
+  permissions:
+    crm:accounts:read: { description: 'Čtení firem', roles: [admin, manager, sales, service, readonly, bi] }
+    crm:accounts:write: { description: 'Vytvoření, úprava a archivace firem', roles: [admin, manager, sales, service] }
+    crm:contacts:read: { description: 'Čtení kontaktů', roles: [admin, manager, sales, service, readonly, bi] }
+    crm:contacts:write: { description: 'Vytvoření a úprava kontaktů', roles: [admin, manager, sales, service] }
+    crm:leads:read: { description: 'Čtení leadů', roles: [admin, manager, sales, readonly, bi] }
+    crm:leads:write: { description: 'Vytvoření, úprava, změna stavu a konverze leadů', roles: [admin, manager, sales] }
+    crm:deals:read: { description: 'Čtení obchodů, pipeline, historie, položek a pravidel slev', roles: [admin, manager, sales, service, readonly, bi] }
+    crm:deals:write: { description: 'Vytvoření, úprava, změna fáze, pozastavení a položky obchodů', roles: [admin, manager, sales] }
+    crm:deals:reopen: { description: 'Znovuotevření uzavřeného obchodu (ADR-41)', roles: [admin, manager] }
+    crm:deals:close_edit: { description: 'Úprava skutečné částky a data uzavření u uzavřeného obchodu', roles: [admin] }
+    crm:products:read: { description: 'Čtení produktů a prodejních cen z ERP', roles: [admin, manager, sales, service, readonly, bi] }
+    crm:products:cost: { description: 'Čtení nákupních cen a marže (ADR-53)', roles: [admin, manager] }
+    crm:processes:read: { description: 'Čtení definic a instancí podprocesů', roles: [admin, manager, sales, readonly, bi] }
+    crm:processes:write: { description: 'Spuštění, posun a rozhodnutí v podprocesech. Rozhodovat smí jen přidělený řešitel nebo schvalovatel.', roles: [admin, manager, sales] }
+    crm:signatures:send: { description: 'Odeslání smlouvy k podpisu přes DocuSign (ADR-51)', roles: [admin, manager, sales] }
+    crm:activities:read: { description: 'Čtení aktivit', roles: [admin, manager, sales, service, readonly, bi] }
+    crm:activities:write: { description: 'Zápis aktivit', roles: [admin, manager, sales, service] }
+    crm:mail:body: { description: 'Plné tělo e-mailu na vyžádání (ADR-27)', roles: [] }
+    crm:tasks:read: { description: 'Čtení úkolů', roles: [admin, manager, sales, service, readonly] }
+    crm:tasks:write: { description: 'Vytvoření a úprava úkolů', roles: [admin, manager, sales, service] }
+    crm:users:read: { description: 'Čtení uživatelů v dosahu oprávnění', roles: [admin, manager, sales, service, readonly, bi] }
+    crm:dedupe:decide: { description: 'Fronta a rozhodování duplicit', roles: [admin, manager] }
+    crm:attachments:write: { description: 'Nahrávání příloh', roles: [admin, manager, sales, service] }
+    crm:settings:admin: { description: 'Číselníky, pravidla slev, náhled e-mailů, pipeline a definice podprocesů', roles: [admin] }
+    crm:audit:read: { description: 'Čtení auditu', roles: [admin] }
+    crm:attachments:read: { description: 'Seznam, metadata a stažení příloh', roles: [admin, manager, sales, service, readonly] }
+    crm:privacy:request: { description: 'Podání žádosti o výmaz osobních údajů (ADR-59)', roles: [admin] }
+    crm:privacy:approve: { description: 'Schválení žádosti o výmaz. Schvalovatel musí být jiný uživatel než žadatel (ADR-59).', roles: [admin] }
+
+tags:
+  - name: accounts
+  - name: contacts
+  - name: leads
+  - name: pipelines
+  - name: deals
+  - name: processes
+  - name: products
+  - name: activities
+  - name: tasks
+  - name: users
+  - name: dedupe
+  - name: attachments
+  - name: settings
+  - name: audit
+  - name: inbound
+  - name: org
+  - name: privacy
+
+components:
+  securitySchemes:
+    oidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Search:
+      name: q
+      in: query
+      schema: { type: string, maxLength: 200 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, maxLength: 128 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Verze agregátu z hlavičky ETag, např. "7"
+      schema: { type: string }
+    IfMatchOptional:
+      name: If-Match
+      in: header
+      required: false
+      description: Povinné, pokud záznam už existuje. Chybí-li u existujícího záznamu, vrací se 428.
+      schema: { type: string }
+
+  headers:
+    ETag:
+      description: Verze agregátu
+      schema: { type: string }
+    RetryAfter:
+      schema: { type: integer }
+
+  responses:
+    Problem:
+      description: Chyba
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Nedostatečná oprávnění
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Konflikt, např. duplicitní zápis
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionFailed:
+      description: Verze neodpovídá If-Match
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionRequired:
+      description: Chybí If-Match u existujícího záznamu
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidTransition:
+      description: Přechod stavu není povolen (typ invalid-transition)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: Překročen limit
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: string, pattern: '^-?\d+\.\d{2}$' }
+        currency: { type: string, enum: [CZK, EUR] }
+
+    Page:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: {} }
+        next_cursor: { type: [string, 'null'] }
+
+    Account:
+      type: object
+      required: [id, name, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 200 }
+        ico: { type: [string, 'null'], pattern: '^\d{8}$', readOnly: true, description: 'Zadává se jen při vytvoření. Po spárování s ERP ho spravuje ERP (ADR-55).' }
+        dic: { type: [string, 'null'], readOnly: true, description: Spravuje jen ERP (ADR-55) }
+        erp_id: { type: [string, 'null'], readOnly: true, description: 'Identifikátor firmy v ERP. Null, dokud firma není spárovaná (ADR-55).' }
+        owner_id: { type: string, format: uuid }
+        status: { type: string, enum: [active, archived], readOnly: true }
+        custom: { type: object, additionalProperties: true }
+        version: { type: integer, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+        updated_at: { type: string, format: date-time, readOnly: true }
+
+    AccountCreate:
+      type: object
+      required: [name, owner_id]
+      properties:
+        name: { type: string, maxLength: 200 }
+        ico: { type: string, pattern: '^\d{8}$', description: 'Jen při vytvoření. Slouží k deduplikaci a ke spárování s ERP (ADR-55). Později ho nelze změnit přes CRM.' }
+        owner_id: { type: string, format: uuid }
+        custom: { type: object, additionalProperties: true }
+
+    AccountUpdate:
+      type: object
+      minProperties: 1
+      description: Částečná změna. Uvedená pole se přepíší, neuvedená zůstávají. IČO a DIČ spravuje ERP.
+      properties:
+        name: { type: string, maxLength: 200 }
+        owner_id: { type: string, format: uuid }
+        custom: { type: object, additionalProperties: true }
+
+    Contact:
+      type: object
+      required: [id, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        account_id: { type: [string, 'null'], format: uuid }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'], pattern: '^\+\d{6,15}$', description: E.164 }
+        owner_id: { type: string, format: uuid }
+        master_source: { type: string, enum: [crm, eshop, telephony] }
+        status: { type: string, enum: [active, archived], readOnly: true }
+        custom: { type: object, additionalProperties: true }
+        version: { type: integer, readOnly: true }
+
+    ContactCreate:
+      type: object
+      required: [last_name, owner_id]
+      properties:
+        account_id: { type: string, format: uuid }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        email: { type: string, format: email }
+        phone: { type: string, pattern: '^\+\d{6,15}$' }
+        owner_id: { type: string, format: uuid }
+        custom: { type: object, additionalProperties: true }
+
+    ContactUpdate:
+      type: object
+      minProperties: 1
+      description: Částečná změna. Hodnota null pole vymaže.
+      properties:
+        account_id: { type: [string, 'null'], format: uuid }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'], pattern: '^\+\d{6,15}$' }
+        owner_id: { type: string, format: uuid }
+        custom: { type: object, additionalProperties: true }
+
+    Lead:
+      type: object
+      required: [id, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        first_name: { type: string }
+        last_name: { type: string }
+        company_name: { type: string }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'] }
+        source: { type: string, enum: [web, eshop, manual, import, referral] }
+        status: { type: string, enum: [new, contacted, qualified, disqualified, converted], readOnly: true }
+        owner_id: { type: [string, 'null'], format: uuid }
+        disqualification_reason_code: { type: [string, 'null'], description: Kód z číselníku lead_disqualification (ADR-47) }
+        disqualification_note: { type: [string, 'null'], maxLength: 500 }
+        first_response_due_at: { type: string, format: date-time, readOnly: true }
+        version: { type: integer, readOnly: true }
+
+    LeadCreate:
+      type: object
+      required: [last_name, source]
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        company_name: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string }
+        source: { type: string, enum: [web, eshop, manual, import, referral] }
+        owner_id: { type: string, format: uuid }
+
+    LeadUpdate:
+      type: object
+      minProperties: 1
+      description: Částečná změna. Stav se mění jen přes /status a /convert. Konvertovaný lead nelze upravit (409).
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        company_name: { type: string }
+        email: { type: [string, 'null'], format: email }
+        phone: { type: [string, 'null'] }
+        owner_id: { type: [string, 'null'], format: uuid }
+
+    LeadStatusChange:
+      type: object
+      required: [status]
+      description: |
+        Povolené přechody: new → contacted, new → qualified, new → disqualified,
+        contacted → qualified, contacted → disqualified, qualified → disqualified,
+        qualified → converted (jen přes /convert), disqualified → new (znovuotevření vlastníkem).
+        Přechod do contacted se provede explicitně, nebo automaticky při prvním zaznamenaném kontaktu (ADR-44).
+        Přechod do qualified vyžaduje vlastníka. Přechod do disqualified vyžaduje reason_code z číselníku lead_disqualification (ADR-47).
+      properties:
+        status: { type: string, enum: [contacted, qualified, disqualified, new] }
+        reason_code: { type: string, description: Povinné pro disqualified }
+        reason: { type: string, maxLength: 500, description: Volitelná poznámka }
+
+    LeadConvert:
+      type: object
+      properties:
+        account_id: { type: string, format: uuid, description: 'Existující firma, jinak nová' }
+        contact_id: { type: string, format: uuid, description: 'Existující kontakt, jinak nový' }
+        create_deal: { type: boolean, default: true }
+        deal_name: { type: string, maxLength: 200 }
+        deal_amount: { $ref: '#/components/schemas/Money' }
+        pipeline_id: { type: string, format: uuid }
+
+    Pipeline:
+      type: object
+      required: [id, name, stages]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string }
+        team_id: { type: [string, 'null'], format: uuid }
+        stages:
+          type: array
+          items:
+            type: object
+            required: [id, name, probability, forecast_category, order]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              probability: { type: number, minimum: 0, maximum: 1, description: 'Výchozí hodnota fáze, kopíruje se do obchodu při přechodu' }
+              forecast_category: { type: string, enum: [pipeline, best_case, commit, omitted, closed] }
+              order: { type: integer }
+              is_won: { type: boolean }
+              is_lost: { type: boolean }
+              archived: { type: boolean }
+              gates:
+                type: array
+                description: Brány pro vstup do fáze (ADR-49). Přechod se odmítne s 409, pokud některá brána není splněna.
+                items: { $ref: '#/components/schemas/StageGate' }
+        version: { type: integer, readOnly: true }
+
+    PipelineWrite:
+      type: object
+      required: [name, stages]
+      description: |
+        Vytvoření nebo úplné nahrazení pipeline (ADR-54). Jen role admin. Změny se auditují.
+        Fáze bez id je nová. Fázi s obchody nelze odebrat, jen archivovat (archived true), jinak 409.
+        U fáze s obchody nelze měnit is_won ani is_lost, protože by se tím změnil odvozený stav existujících obchodů (ADR-45), jinak 409.
+        Změna probability nebo forecast_category se nepromítá zpětně do historie (ADR-40). Obchody převezmou novou hodnotu až při dalším přechodu.
+        Pipeline musí mít aspoň jednu otevřenou fázi, jednu fázi is_won a jednu fázi is_lost. Fáze nesmí mít is_won i is_lost zároveň.
+      properties:
+        name: { type: string, maxLength: 200 }
+        team_id: { type: [string, 'null'], format: uuid }
+        stages:
+          type: array
+          minItems: 3
+          items:
+            type: object
+            required: [name, probability, forecast_category, order]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, maxLength: 100 }
+              probability: { type: number, minimum: 0, maximum: 1 }
+              forecast_category: { type: string, enum: [pipeline, best_case, commit, omitted, closed] }
+              order: { type: integer }
+              is_won: { type: boolean, default: false }
+              is_lost: { type: boolean, default: false }
+              archived: { type: boolean, default: false }
+              gates:
+                type: array
+                items: { $ref: '#/components/schemas/StageGate' }
+
+    Deal:
+      type: object
+      required: [id, name, status, stage_id, amount, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, maxLength: 200 }
+        account_id: { type: string, format: uuid }
+        primary_contact_id: { type: [string, 'null'], format: uuid }
+        pipeline_id: { type: string, format: uuid }
+        stage_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        probability: { type: number, readOnly: true, description: 'Hodnota platná pro aktuální fázi, zapsána do historie při přechodu' }
+        forecast_category: { type: string, enum: [pipeline, best_case, commit, omitted, closed], readOnly: true }
+        expected_close_date: { type: string, format: date }
+        closed_at: { type: [string, 'null'], format: date, readOnly: true, description: 'Obchodní datum uzavření (ADR-46). Okamžik zápisu je v historii jako occurred_at.' }
+        owner_id: { type: string, format: uuid }
+        status: { type: string, enum: [open, won, lost], readOnly: true, description: 'Odvozeno z příznaku is_won nebo is_lost fáze, ne samostatně uložené pole (ADR-45)' }
+        actual_amount: { anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }], readOnly: true, description: Skutečná částka zapsaná při uzavření (ADR-46) }
+        loss_reason_code: { type: [string, 'null'], description: Kód z číselníku deal_loss (ADR-47) }
+        loss_note: { type: [string, 'null'], maxLength: 500 }
+        reopened_count: { type: integer, readOnly: true }
+        on_hold: { type: boolean, readOnly: true, description: Pozastaveno (ADR-48). Pozastavený obchod má forecast_category omitted. }
+        on_hold_until: { type: [string, 'null'], format: date, readOnly: true }
+        has_line_items: { type: boolean, readOnly: true, description: 'Pokud true, amount je součet položek a nelze ho zadat ručně (ADR-53)' }
+        discount_amount: { anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }], readOnly: true }
+        discount_percent: { type: [number, 'null'], readOnly: true }
+        margin_percent: { type: [number, 'null'], readOnly: true, description: 'Null, pokud nejsou k dispozici nákupní ceny z ERP nebo uživatel nemá crm:products:cost' }
+        version: { type: integer, readOnly: true }
+
+    DealCreate:
+      type: object
+      required: [name, account_id, pipeline_id, stage_id, amount, owner_id]
+      properties:
+        name: { type: string, maxLength: 200 }
+        account_id: { type: string, format: uuid }
+        primary_contact_id: { type: string, format: uuid }
+        pipeline_id: { type: string, format: uuid }
+        stage_id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        expected_close_date: { type: string, format: date }
+        owner_id: { type: string, format: uuid }
+
+    DealUpdate:
+      type: object
+      minProperties: 1
+      description: |
+        Částečná změna. Fáze, pipeline, uzavření a pozastavení se mění jen přes /stage a /hold.
+        amount lze zadat jen u obchodu bez položek (ADR-53), jinak 409. Změna amount zneplatní schválení slevy (ADR-50).
+        U uzavřeného obchodu může actual_amount a closed_at měnit jen držitel crm:deals:close_edit a reason je povinný (ADR-56).
+      properties:
+        name: { type: string, maxLength: 200 }
+        primary_contact_id: { type: [string, 'null'], format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        expected_close_date: { type: string, format: date }
+        owner_id: { type: string, format: uuid }
+        actual_amount: { $ref: '#/components/schemas/Money' }
+        closed_at: { type: string, format: date }
+        reason: { type: string, maxLength: 500 }
+
+    DealStageChange:
+      type: object
+      required: [stage_id]
+      description: |
+        Změna fáze. Návrat zpět je povolen (ADR-39). Stav won nebo lost se odvozuje z příznaku fáze (ADR-45).
+        Přechod do fáze s is_won vyžaduje actual_amount (kladná částka) a closed_at.
+        Přechod musí splnit brány cílové fáze (ADR-49), jinak 409 se seznamem chybějících procesů.
+        Pozastavený obchod nelze posunout, nejdřív se obnoví (ADR-48).
+        Přechod do fáze s is_lost vyžaduje loss_reason_code z číselníku deal_loss (ADR-47).
+        Přechod z uzavřené fáze do otevřené je znovuotevření. Vyžaduje oprávnění crm:deals:reopen a reason (ADR-41).
+      properties:
+        stage_id: { type: string, format: uuid }
+        actual_amount: { $ref: '#/components/schemas/Money' }
+        closed_at: { type: string, format: date }
+        loss_reason_code: { type: string }
+        loss_note: { type: string, maxLength: 500 }
+        reason: { type: string, maxLength: 500 }
+
+    DealHistoryEntry:
+      type: object
+      required: [id, occurred_at, actor_id, change_type]
+      description: Každý přechod fáze nebo stavu se zapisuje s hodnotami platnými v daný okamžik (ADR-32, ADR-40)
+      properties:
+        id: { type: integer, readOnly: true }
+        occurred_at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid }
+        change_type: { type: string, description: 'Změna stavu open, won, lost se zapisuje jako closed nebo reopened (ADR-45)', enum: [created, stage_changed, amount_changed, owner_changed, closed, reopened, hold_changed, line_items_changed] }
+        from_stage_id: { type: [string, 'null'], format: uuid }
+        to_stage_id: { type: [string, 'null'], format: uuid }
+        from_status: { type: [string, 'null'], enum: [open, won, lost, null] }
+        to_status: { type: [string, 'null'], enum: [open, won, lost, null] }
+        amount: { $ref: '#/components/schemas/Money' }
+        probability: { type: number, minimum: 0, maximum: 1 }
+        forecast_category: { type: string, enum: [pipeline, best_case, commit, omitted, closed] }
+        on_hold: { type: boolean, description: Stav pozastavení platný po změně (ADR-48) }
+        on_hold_until: { type: [string, 'null'], format: date }
+        reason: { type: [string, 'null'] }
+
+    StageGate:
+      type: object
+      required: [process_type, required_outcome]
+      properties:
+        process_type: { type: string, enum: [presales, discount_approval, legal_review] }
+        required_outcome: { type: string, enum: [completed, approved] }
+        only_if_required: { type: boolean, default: false, description: 'Pro discount_approval platí jen tehdy, když pravidla slev schválení vyžadují' }
+
+    DealHold:
+      type: object
+      required: [on_hold]
+      description: Pozastavení nebo obnovení obchodu (ADR-48). Pozastavení vyžaduje on_hold_until a reason.
+      properties:
+        on_hold: { type: boolean }
+        on_hold_until: { type: string, format: date }
+        reason: { type: string, maxLength: 500 }
+
+    Product:
+      type: object
+      required: [id, erp_code, name, unit_price]
+      description: Externí objekt z ERP (ADR-24, ADR-53). Jen pro čtení, cache 5 až 15 minut.
+      properties:
+        id: { type: string, readOnly: true }
+        erp_code: { type: string }
+        name: { type: string }
+        unit: { type: string }
+        unit_price: { $ref: '#/components/schemas/Money' }
+        cost_price: { anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }], description: 'Viditelné jen pro role s crm:products:cost' }
+        active: { type: boolean }
+        fetched_at: { type: string, format: date-time, readOnly: true }
+
+    DealLineItem:
+      type: object
+      required: [product_id, quantity, unit_price]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        product_id: { type: string }
+        name: { type: string, readOnly: true }
+        quantity: { type: number, exclusiveMinimum: 0 }
+        unit_price: { $ref: '#/components/schemas/Money' }
+        discount_percent: { type: number, minimum: 0, maximum: 100, default: 0 }
+        line_total: { $ref: '#/components/schemas/Money', readOnly: true }
+        cost_total: { anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }], readOnly: true, description: 'Null bez oprávnění crm:products:cost' }
+
+    DealLineItems:
+      type: object
+      required: [items]
+      description: Nahrazení všech položek najednou. Změna položek zruší probíhající nebo dokončené schválení slevy (ADR-50).
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/DealLineItem' }
+
+    ProcessDefinition:
+      type: object
+      required: [id, type, name, stages, attachable_to, version]
+      description: Definice podprocesu obchodu (ADR-49). Lineární fáze, bez větvení.
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        type: { type: string, enum: [presales, discount_approval, legal_review] }
+        name: { type: string }
+        attachable_to:
+          type: array
+          items: { type: string, enum: [lead, deal] }
+        stages:
+          type: array
+          items:
+            type: object
+            required: [id, name, order]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              order: { type: integer }
+              assignee_role: { type: [string, 'null'] }
+              sla_hours: { type: [integer, 'null'] }
+              terminal_outcome: { type: string, enum: [none, completed, approved, rejected, cancelled], default: none }
+        version: { type: integer, readOnly: true }
+
+    ProcessDefinitionWrite:
+      type: object
+      required: [name, stages, attachable_to]
+      description: |
+        Vytvoření nebo nová verze definice podprocesu (ADR-54). Jen role admin. Změny se auditují.
+        Každá změna zvýší version. Běžící instance dobíhají podle definition_version platné při jejich spuštění.
+        Typ definice se po vytvoření nemění. Fáze jsou lineární a poslední fáze musí mít terminal_outcome jiný než none.
+        Pro discount_approval se fáze neupravují, úrovně určují pravidla slev (ADR-50).
+      properties:
+        type: { type: string, enum: [presales, discount_approval, legal_review], description: Jen při vytvoření }
+        name: { type: string, maxLength: 200 }
+        attachable_to:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [lead, deal] }
+        stages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [name, order]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, maxLength: 100 }
+              order: { type: integer }
+              assignee_role: { type: [string, 'null'] }
+              sla_hours: { type: [integer, 'null'], minimum: 1 }
+              terminal_outcome: { type: string, enum: [none, completed, approved, rejected, cancelled], default: none }
+
+    ProcessInstance:
+      type: object
+      required: [id, definition_id, type, parent_type, parent_id, stage_id, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        definition_id: { type: string, format: uuid }
+        definition_version: { type: integer, readOnly: true }
+        type: { type: string, enum: [presales, discount_approval, legal_review] }
+        parent_type: { type: string, enum: [lead, deal], description: Při konverzi leadu se předprodej přenese na obchod s historií }
+        parent_id: { type: string, format: uuid }
+        stage_id: { type: string, format: uuid }
+        status: { type: string, enum: [active, completed, approved, rejected, cancelled, invalidated], readOnly: true }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        due_at: { type: [string, 'null'], format: date-time, readOnly: true }
+        started_at: { type: string, format: date-time, readOnly: true }
+        finished_at: { type: [string, 'null'], format: date-time, readOnly: true }
+        approval: { $ref: '#/components/schemas/DiscountApproval' }
+        signature: { $ref: '#/components/schemas/SignatureEnvelope' }
+        version: { type: integer, readOnly: true }
+
+    ProcessHistoryEntry:
+      type: object
+      required: [id, occurred_at, change_type]
+      description: Záznam průběhu podprocesu. Zapisuje se každý krok včetně automatických (SLA, DocuSign, zneplatnění).
+      properties:
+        id: { type: integer, readOnly: true }
+        occurred_at: { type: string, format: date-time }
+        actor_id: { type: [string, 'null'], format: uuid, description: Null pro systémovou změnu }
+        change_type:
+          type: string
+          enum: [started, stage_changed, assigned, decision, invalidated, sla_breached, signature_status_changed, transferred, completed, cancelled]
+        from_stage_id: { type: [string, 'null'], format: uuid }
+        to_stage_id: { type: [string, 'null'], format: uuid }
+        assignee_id: { type: [string, 'null'], format: uuid }
+        level: { type: [integer, 'null'], description: Úroveň schválení u decision (ADR-50) }
+        decision: { type: [string, 'null'], enum: [approved, rejected, escalated, null] }
+        envelope_status: { type: [string, 'null'], enum: [created, sent, delivered, completed, declined, voided, null] }
+        from_parent: { type: [object, 'null'], description: 'U transferred původní lead (ADR-49)', properties: { parent_type: { type: string, enum: [lead] }, parent_id: { type: string, format: uuid } } }
+        comment: { type: [string, 'null'], maxLength: 2000 }
+
+    ProcessStart:
+      type: object
+      required: [type, parent_type, parent_id]
+      properties:
+        type: { type: string, enum: [presales, discount_approval, legal_review] }
+        parent_type: { type: string, enum: [lead, deal] }
+        parent_id: { type: string, format: uuid }
+        assignee_id: { type: string, format: uuid }
+        attachment_id: { type: string, format: uuid, description: 'Pro legal_review povinné, verze smlouvy k posouzení' }
+
+    ProcessTransition:
+      type: object
+      required: [stage_id]
+      properties:
+        stage_id: { type: string, format: uuid }
+        comment: { type: string, maxLength: 2000 }
+
+    DiscountRule:
+      type: object
+      required: [id, level, approver, active]
+      description: |
+        Pravidlo víceúrovňového schvalování slev (ADR-50). Podmínky v jednom pravidle se kombinují podle combine.
+        Výsledná úroveň je nejvyšší úroveň, jejíž pravidlo je splněno. Schvaluje se postupně od úrovně 1 po výslednou.
+        Pravidla s max_margin_percent jsou aktivní jen se zapnutým flagem margin_rules (ADR-53).
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        level: { type: integer, minimum: 1, maximum: 5 }
+        combine: { type: string, enum: [any, all], default: any }
+        min_discount_percent: { type: [number, 'null'] }
+        min_discount_amount: { anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }] }
+        max_margin_percent: { type: [number, 'null'] }
+        approver:
+          type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [manager_level, role] }
+            manager_level: { type: integer, minimum: 1, description: 1 je přímý nadřízený vlastníka obchodu podle hierarchie platné k datu }
+            role: { type: string }
+        active: { type: boolean }
+        version: { type: integer, readOnly: true }
+
+    DiscountApproval:
+      type: object
+      readOnly: true
+      properties:
+        required_level: { type: integer }
+        snapshot:
+          type: object
+          description: Hodnoty v okamžiku žádosti. Jejich změna schválení zneplatní.
+          properties:
+            amount: { $ref: '#/components/schemas/Money' }
+            discount_percent: { type: number }
+            discount_amount: { $ref: '#/components/schemas/Money' }
+            margin_percent: { type: [number, 'null'] }
+            line_items_hash: { type: string }
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              level: { type: integer }
+              approver_id: { type: string, format: uuid }
+              decision: { type: string, enum: [pending, approved, rejected, escalated] }
+              decided_at: { type: [string, 'null'], format: date-time }
+              comment: { type: [string, 'null'] }
+
+    ApprovalDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+        comment: { type: string, maxLength: 2000, description: Povinné pro reject }
+
+    SignatureEnvelope:
+      type: object
+      readOnly: true
+      description: Stav obálky DocuSign (ADR-51). Rozhoduje jen stav celé obálky.
+      properties:
+        envelope_id: { type: string }
+        status: { type: string, enum: [created, sent, delivered, completed, declined, voided] }
+        source_attachment_id: { type: string, format: uuid }
+        signed_attachment_id: { type: [string, 'null'], format: uuid }
+        updated_at: { type: string, format: date-time }
+
+    SignatureRequest:
+      type: object
+      required: [attachment_id, signers]
+      properties:
+        attachment_id: { type: string, format: uuid }
+        email_subject: { type: string, maxLength: 100 }
+        signers:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [name, email, routing_order]
+            properties:
+              name: { type: string }
+              email: { type: string, format: email }
+              routing_order: { type: integer, minimum: 1 }
+
+    Activity:
+      type: object
+      required: [id, kind, occurred_at, source_system]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        kind: { type: string, enum: [call, email, meeting, note, order_status] }
+        occurred_at: { type: string, format: date-time }
+        subject: { type: string, maxLength: 300 }
+        body_snippet: { type: string, maxLength: 1000 }
+        account_id: { type: [string, 'null'], format: uuid }
+        contact_id: { type: [string, 'null'], format: uuid }
+        deal_id: { type: [string, 'null'], format: uuid }
+        lead_id: { type: [string, 'null'], format: uuid }
+        actor_id: { type: string, format: uuid, readOnly: true }
+        source_system: { type: string, enum: [crm, mail_m365, mail_gmail, telephony, eshop], readOnly: true }
+        duration_seconds: { type: [integer, 'null'] }
+
+    ActivityCreate:
+      type: object
+      required: [kind, occurred_at]
+      properties:
+        kind: { type: string, enum: [call, meeting, note] }
+        occurred_at: { type: string, format: date-time }
+        subject: { type: string, maxLength: 300 }
+        body_snippet: { type: string, maxLength: 1000 }
+        account_id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+        deal_id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+
+    Task:
+      type: object
+      required: [id, title, due_at, status, version]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        title: { type: string, maxLength: 200 }
+        due_at: { type: string, format: date-time }
+        status: { type: string, enum: [open, done, cancelled] }
+        assignee_id: { type: string, format: uuid }
+        related:
+          type: object
+          properties:
+            deal_id: { type: string, format: uuid }
+            account_id: { type: string, format: uuid }
+            lead_id: { type: string, format: uuid }
+        version: { type: integer, readOnly: true }
+
+    TaskCreate:
+      type: object
+      required: [title, due_at]
+      description: Bez assignee_id se úkol přidělí autorovi.
+      properties:
+        title: { type: string, maxLength: 200 }
+        due_at: { type: string, format: date-time }
+        assignee_id: { type: string, format: uuid }
+        related:
+          type: object
+          maxProperties: 1
+          properties:
+            deal_id: { type: string, format: uuid }
+            account_id: { type: string, format: uuid }
+            lead_id: { type: string, format: uuid }
+
+    TaskUpdate:
+      type: object
+      minProperties: 1
+      description: Částečná změna. Úkol ve stavu done nebo cancelled lze vrátit do open.
+      properties:
+        title: { type: string, maxLength: 200 }
+        due_at: { type: string, format: date-time }
+        assignee_id: { type: string, format: uuid }
+        status: { type: string, enum: [open, done, cancelled] }
+
+    EmailBody:
+      type: object
+      required: [activity_id, content_type, body, fetched_at]
+      description: Plné tělo e-mailu načtené na vyžádání ze zdrojové schránky (ADR-27). V CRM se neukládá.
+      properties:
+        activity_id: { type: string, format: uuid }
+        content_type: { type: string, enum: [text/plain, text/html] }
+        body: { type: string, description: 'HTML je sanitizované, bez vzdálených zdrojů a skriptů' }
+        fetched_at: { type: string, format: date-time }
+
+    User:
+      type: object
+      required: [id, display_name, roles]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        manager_id: { type: [string, 'null'], format: uuid, readOnly: true, description: Z organizačního přiřazení platného dnes (ADR-58) }
+        team_id: { type: [string, 'null'], format: uuid, readOnly: true, description: Z organizačního přiřazení platného dnes (ADR-58) }
+        roles: { type: array, items: { type: string, enum: [admin, sales, manager, service, readonly, bi] } }
+        permissions: { type: array, items: { type: string }, readOnly: true }
+
+    OrgAssignment:
+      type: object
+      required: [id, user_id, valid_from]
+      description: |
+        Organizační přiřazení uživatele s platností (ADR-58). Pro jednoho uživatele se intervaly nepřekrývají.
+        Hierarchie nesmí obsahovat cyklus k žádnému datu. valid_to null znamená platnost bez konce.
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        user_id: { type: string, format: uuid }
+        manager_id: { type: [string, 'null'], format: uuid }
+        team_id: { type: [string, 'null'], format: uuid }
+        valid_from: { type: string, format: date }
+        valid_to: { type: [string, 'null'], format: date, readOnly: true, description: Uzavře se automaticky založením dalšího přiřazení }
+        reason: { type: [string, 'null'], maxLength: 500 }
+        created_by: { type: string, format: uuid, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+
+    OrgAssignmentCreate:
+      type: object
+      required: [user_id, valid_from]
+      description: |
+        Nové přiřazení od valid_from. Předchozí přiřazení se uzavře ke dni před valid_from.
+        valid_from v minulosti vyžaduje reason. Zpětná změna nemění kroky schválení, které už byly přiděleny nebo rozhodnuty (ADR-50).
+      properties:
+        user_id: { type: string, format: uuid }
+        manager_id: { type: [string, 'null'], format: uuid }
+        team_id: { type: [string, 'null'], format: uuid }
+        valid_from: { type: string, format: date }
+        reason: { type: string, maxLength: 500 }
+
+    Mailbox:
+      type: object
+      required: [user_id, enabled, status]
+      description: |
+        Synchronizace schránky M365 uživatele (ADR-57). Přístup je aplikační a omezený na skupinu schránek v Exchange Online.
+        Zapnout lze jen schránku, která do této skupiny patří, jinak 422.
+      properties:
+        user_id: { type: string, format: uuid }
+        mailbox_address: { type: string, format: email, readOnly: true }
+        enabled: { type: boolean }
+        status: { type: string, enum: [disabled, pending, active, error], readOnly: true }
+        last_sync_at: { type: [string, 'null'], format: date-time, readOnly: true }
+        subscription_expires_at: { type: [string, 'null'], format: date-time, readOnly: true }
+        error_code: { type: [string, 'null'], readOnly: true, enum: [not_in_scope, consent_missing, subscription_failed, throttled, null] }
+        version: { type: integer, readOnly: true }
+
+    MailboxChange:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        reason: { type: string, maxLength: 500 }
+
+    GraphNotificationBatch:
+      type: object
+      required: [value]
+      description: Notifikace Microsoft Graph bez dat zdroje. Data se dočítají přes Graph API (ADR-25).
+      properties:
+        value:
+          type: array
+          items:
+            type: object
+            required: [subscriptionId, clientState]
+            properties:
+              subscriptionId: { type: string }
+              clientState: { type: string, description: 'Tajemství odběru, porovnává se v konstantním čase' }
+              changeType: { type: string }
+              resource: { type: string }
+              tenantId: { type: string }
+              subscriptionExpirationDateTime: { type: string, format: date-time }
+              lifecycleEvent: { type: string, enum: [reauthorizationRequired, subscriptionRemoved, missed] }
+              resourceData:
+                type: object
+                properties:
+                  id: { type: string }
+
+    ErasureRequest:
+      type: object
+      required: [id, subject_type, subject_id, status, requested_by, requested_at]
+      description: |
+        Žádost o výmaz osobních údajů (ADR-59). Výsledkem je anonymizace, záznam zůstává kvůli konzistenci obchodů a forecastu.
+        Anonymizují se osobní údaje subjektu, metadata a úryvky e-mailů s jeho adresou a jeho přílohy.
+        Výjimky ze zákonné povinnosti uchovávat určuje právník. Výmazy se po obnově ze zálohy znovu aplikují.
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        subject_type: { type: string, enum: [contact, lead] }
+        subject_id: { type: string, format: uuid }
+        status: { type: string, enum: [requested, approved, rejected, processing, completed, failed], readOnly: true }
+        reason: { type: string, maxLength: 1000 }
+        requested_by: { type: string, format: uuid, readOnly: true }
+        requested_at: { type: string, format: date-time, readOnly: true }
+        decided_by: { type: [string, 'null'], format: uuid, readOnly: true }
+        decided_at: { type: [string, 'null'], format: date-time, readOnly: true }
+        decision_comment: { type: [string, 'null'], readOnly: true }
+        completed_at: { type: [string, 'null'], format: date-time, readOnly: true }
+        result:
+          type: [object, 'null']
+          readOnly: true
+          description: Počty anonymizovaných záznamů podle typu, bez osobních údajů
+          additionalProperties: { type: integer }
+        version: { type: integer, readOnly: true }
+
+    ErasureRequestCreate:
+      type: object
+      required: [subject_type, subject_id, reason]
+      properties:
+        subject_type: { type: string, enum: [contact, lead] }
+        subject_id: { type: string, format: uuid }
+        reason: { type: string, maxLength: 1000 }
+
+    AuditEvent:
+      type: object
+      required: [id, occurred_at, actor_type, action, entity_type]
+      description: Auditní událost. Obsahuje jen názvy změněných polí, ne jejich hodnoty.
+      properties:
+        id: { type: integer, readOnly: true }
+        occurred_at: { type: string, format: date-time }
+        actor_type: { type: string, enum: [user, system, integration] }
+        actor_id: { type: [string, 'null'], format: uuid }
+        action: { type: string, description: 'Například deal.reopened, mail.body_read, settings.mail_visibility_changed' }
+        outcome: { type: string, enum: [success, denied, failed], default: success }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'] }
+        changed_fields: { type: array, items: { type: string } }
+        reason: { type: [string, 'null'] }
+        correlation_id: { type: [string, 'null'], description: Identifikátor požadavku nebo trace z OpenTelemetry }
+
+    ReasonCode:
+      type: object
+      required: [list, code, label, active, order]
+      description: |
+        Položka konfigurovatelného číselníku důvodů (ADR-47). Kód je neměnný a používá se v reportech.
+        Položku nelze smazat, jen deaktivovat, aby historie zůstala čitelná.
+        Výchozí lead_disqualification: lost, cannot_contact, no_longer_interested, cancelled.
+        Výchozí deal_loss: cancelled, out_sold, price, no_decision.
+      properties:
+        list: { type: string, enum: [lead_disqualification, deal_loss] }
+        code: { type: string, pattern: '^[a-z][a-z0-9_]{1,49}$' }
+        label: { type: string, maxLength: 100 }
+        active: { type: boolean }
+        order: { type: integer }
+        version: { type: integer, readOnly: true }
+
+    MailVisibilitySetting:
+      type: object
+      required: [scope_type, scope_id, manager_metadata_visible]
+      properties:
+        scope_type: { type: string, enum: [company, team] }
+        scope_id: { type: [string, 'null'], format: uuid, description: Null pro scope company }
+        manager_metadata_visible: { type: boolean, description: 'Výchozí false, dokud právník nepotvrdí (ADR-42)' }
+        reason: { type: string, maxLength: 500 }
+        changed_by: { type: string, format: uuid, readOnly: true }
+        changed_at: { type: string, format: date-time, readOnly: true }
+        version: { type: integer, readOnly: true }
+
+    DedupeCandidate:
+      type: object
+      required: [id, entity_type, candidate_id, score, status]
+      properties:
+        id: { type: integer, readOnly: true }
+        entity_type: { type: string, enum: [account, contact, lead] }
+        incoming: { type: object, additionalProperties: true }
+        candidate_id: { type: string, format: uuid }
+        score: { type: number, minimum: 0, maximum: 1 }
+        status: { type: string, enum: [open, accepted, rejected] }
+
+    AttachmentInit:
+      type: object
+      required: [parent_type, parent_id, filename, mime, size_bytes, sha256]
+      description: |
+        Začátek nahrání. Bez document_id vzniká nový dokument ve verzi 1. S document_id vzniká další verze existujícího dokumentu (ADR-51).
+        Nová verze musí mít stejného rodiče jako dokument.
+      properties:
+        parent_type: { type: string, enum: [account, contact, deal, lead, activity] }
+        parent_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        filename: { type: string, maxLength: 255 }
+        mime: { type: string }
+        size_bytes: { type: integer, minimum: 1, maximum: 104857600 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    AttachmentUpload:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        version: { type: integer }
+        upload_url: { type: string, format: uri, description: 'Předpodepsaná URL, krátká platnost' }
+        expires_at: { type: string, format: date-time }
+
+    Attachment:
+      type: object
+      required: [id, document_id, version, parent_type, parent_id, filename, mime, size_bytes, sha256, status, source]
+      description: |
+        Jedna verze dokumentu. Verze jsou neměnné. Smlouva k právní kontrole a k podpisu se odkazuje na konkrétní verzi (ADR-51).
+        Stav pending trvá do potvrzení nahrání. Nepotvrzená nahrání se po vypršení upload_url uklidí.
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        document_id: { type: string, format: uuid, readOnly: true }
+        version: { type: integer, minimum: 1, readOnly: true }
+        parent_type: { type: string, enum: [account, contact, deal, lead, activity] }
+        parent_id: { type: string, format: uuid }
+        filename: { type: string, maxLength: 255 }
+        mime: { type: string }
+        size_bytes: { type: integer }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [pending, available, rejected, archived], readOnly: true }
+        source: { type: string, enum: [upload, docusign], readOnly: true, description: 'docusign pro podepsanou verzi staženou po completed (ADR-51)' }
+        uploaded_by: { type: [string, 'null'], format: uuid, readOnly: true }
+        created_at: { type: string, format: date-time, readOnly: true }
+
+    AttachmentDownload:
+      type: object
+      required: [download_url, expires_at]
+      properties:
+        download_url: { type: string, format: uri, description: 'Předpodepsaná URL, krátká platnost. Stažení se zapíše do auditu.' }
+        expires_at: { type: string, format: date-time }
+
+    InboundAck:
+      type: object
+      required: [accepted, duplicate]
+      description: Duplicitní doručení vrací také 202, aby odesílatel neopakoval doručení (ADR-25).
+      properties:
+        accepted: { type: boolean }
+        duplicate: { type: boolean, description: 'True, pokud událost už v inboxu je a znovu se nezpracuje' }
+        event_id: { type: string }
+
+paths:
+  /v1/accounts:
+    get:
+      tags: [accounts]
+      operationId: listAccounts
+      x-required-permissions: [crm:accounts:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200':
+          description: Seznam firem
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Account' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      x-required-permissions: [crm:accounts:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountCreate' }
+      responses:
+        '201':
+          description: Vytvořeno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/accounts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [accounts]
+      operationId: getAccount
+      x-required-permissions: [crm:accounts:read]
+      responses:
+        '200':
+          description: Firma
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [accounts]
+      operationId: updateAccount
+      x-required-permissions: [crm:accounts:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountUpdate' }
+      responses:
+        '200':
+          description: Upraveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/accounts/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [accounts]
+      operationId: archiveAccount
+      x-required-permissions: [crm:accounts:write]
+      description: Archivace místo mazání. Výmaz osobních údajů jen přes žádost o výmaz (ADR-59).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Archivováno }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      x-required-permissions: [crm:contacts:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200':
+          description: Seznam kontaktů
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Contact' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      x-required-permissions: [crm:contacts:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactCreate' }
+      responses:
+        '201':
+          description: Vytvořeno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/contacts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [contacts]
+      operationId: getContact
+      x-required-permissions: [crm:contacts:read]
+      responses:
+        '200':
+          description: Kontakt
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      x-required-permissions: [crm:contacts:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactUpdate' }
+      responses:
+        '200':
+          description: Upraveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/contacts/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [contacts]
+      operationId: archiveContact
+      x-required-permissions: [crm:contacts:write]
+      description: Archivace místo mazání. Výmaz osobních údajů jen přes žádost o výmaz (ADR-59).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Archivováno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/leads:
+    get:
+      tags: [leads]
+      operationId: listLeads
+      x-required-permissions: [crm:leads:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Seznam leadů
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Lead' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [leads]
+      operationId: createLead
+      x-required-permissions: [crm:leads:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadCreate' }
+      responses:
+        '201':
+          description: Vytvořeno. Tělo obsahuje kandidáty na duplicitu, pokud existují.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lead: { $ref: '#/components/schemas/Lead' }
+                  duplicate_candidates:
+                    type: array
+                    items: { $ref: '#/components/schemas/DedupeCandidate' }
+
+  /v1/leads/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [leads]
+      operationId: getLead
+      x-required-permissions: [crm:leads:read]
+      responses:
+        '200':
+          description: Lead
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [leads]
+      operationId: updateLead
+      x-required-permissions: [crm:leads:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadUpdate' }
+      responses:
+        '200':
+          description: Upraveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/leads/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [leads]
+      operationId: changeLeadStatus
+      x-required-permissions: [crm:leads:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadStatusChange' }
+      responses:
+        '200':
+          description: 'Stav změněn, zapsáno do auditu'
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lead' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/leads/{id}/convert:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [leads]
+      operationId: convertLead
+      x-required-permissions: [crm:leads:write, crm:accounts:write, crm:contacts:write, crm:deals:write]
+      description: Atomická konverze. Pokud některý krok selže, nic se nezapíše.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadConvert' }
+      responses:
+        '200':
+          description: 'Konvertováno, vrací vznik firmy, kontaktu a obchodu'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lead, account_id, contact_id]
+                properties:
+                  lead: { $ref: '#/components/schemas/Lead' }
+                  account_id: { type: string, format: uuid }
+                  contact_id: { type: string, format: uuid }
+                  deal_id: { type: [string, 'null'], format: uuid, description: Null při create_deal false }
+                  transferred_process_ids:
+                    type: array
+                    description: Předprodej přenesený z leadu na obchod s historií (ADR-49)
+                    items: { type: string, format: uuid }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/pipelines:
+    get:
+      tags: [pipelines]
+      operationId: listPipelines
+      x-required-permissions: [crm:deals:read]
+      responses:
+        '200':
+          description: Pipeline s fázemi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pipeline' }
+    post:
+      tags: [pipelines]
+      operationId: createPipeline
+      x-required-permissions: [crm:settings:admin]
+      description: Jen role admin (ADR-54).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelineWrite' }
+      responses:
+        '201':
+          description: Vytvořeno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pipeline' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/pipelines/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [pipelines]
+      operationId: getPipeline
+      x-required-permissions: [crm:deals:read]
+      responses:
+        '200':
+          description: Pipeline
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pipeline' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [pipelines]
+      operationId: replacePipeline
+      x-required-permissions: [crm:settings:admin]
+      description: Úplné nahrazení pipeline a fází. Jen role admin. Pravidla podle PipelineWrite (ADR-54).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelineWrite' }
+      responses:
+        '200':
+          description: Uloženo
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Pipeline' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/deals:
+    get:
+      tags: [deals]
+      operationId: listDeals
+      x-required-permissions: [crm:deals:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: pipeline_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: owner_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, won, lost] }
+      responses:
+        '200':
+          description: Seznam obchodů
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Deal' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [deals]
+      operationId: createDeal
+      x-required-permissions: [crm:deals:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealCreate' }
+      responses:
+        '201':
+          description: 'Vytvořeno, první položka historie je created'
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deal' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/deals/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [deals]
+      operationId: getDeal
+      x-required-permissions: [crm:deals:read]
+      responses:
+        '200':
+          description: Obchod
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deal' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [deals]
+      operationId: updateDeal
+      x-required-permissions: [crm:deals:write]
+      description: Částku a datum uzavření lze měnit jen u otevřeného obchodu, u uzavřeného jen s crm:deals:close_edit a důvodem. Pravidla podle DealUpdate.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealUpdate' }
+      responses:
+        '200':
+          description: Upraveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deal' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/deals/{id}/stage:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [deals]
+      operationId: changeDealStage
+      x-required-permissions: [crm:deals:write]
+      description: Změna fáze, včetně uzavření (won, lost) a znovuotevření. Návrat zpět povolen. Pravděpodobnost se převezme z nové fáze a zapíše do historie. Podmínky podle DealStageChange (ADR-45, ADR-46).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealStageChange' }
+      responses:
+        '200':
+          description: Fáze změněna
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deal' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/deals/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [deals]
+      operationId: listDealHistory
+      x-required-permissions: [crm:deals:read]
+      description: Historie změn obchodu, vstup pro forecast ve F2 (ADR-32)
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Historie, řazeno podle času
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/DealHistoryEntry' } }
+
+  /v1/deals/{id}/hold:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [deals]
+      operationId: setDealHold
+      x-required-permissions: [crm:deals:write]
+      description: Pozastavení nebo obnovení obchodu (ADR-48). Zapisuje se do historie a auditu.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealHold' }
+      responses:
+        '200':
+          description: Změněno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Deal' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/deals/{id}/line-items:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [deals]
+      operationId: getDealLineItems
+      x-required-permissions: [crm:deals:read]
+      responses:
+        '200':
+          description: Položky obchodu. ETag je verze obchodu.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealLineItems' }
+    put:
+      tags: [deals]
+      operationId: replaceDealLineItems
+      x-required-permissions: [crm:deals:write]
+      description: Nahradí všechny položky. Přepočítá částku, slevu a marži. Zneplatní schválení slevy (ADR-50, ADR-53).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DealLineItems' }
+      responses:
+        '200':
+          description: Uloženo. ETag je nová verze obchodu.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DealLineItems' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/products:
+    get:
+      tags: [products]
+      operationId: listProducts
+      x-required-permissions: [crm:products:read]
+      description: Produkty z ERP přes adaptér s cache (ADR-24, ADR-53).
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        '200':
+          description: Seznam produktů
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Product' } }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /v1/process-definitions:
+    get:
+      tags: [processes]
+      operationId: listProcessDefinitions
+      x-required-permissions: [crm:processes:read]
+      responses:
+        '200':
+          description: Definice podprocesů
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ProcessDefinition' }
+    post:
+      tags: [processes]
+      operationId: createProcessDefinition
+      x-required-permissions: [crm:settings:admin]
+      description: Jen role admin (ADR-54).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProcessDefinitionWrite' }
+      responses:
+        '201':
+          description: Vytvořeno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessDefinition' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/process-definitions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [processes]
+      operationId: getProcessDefinition
+      x-required-permissions: [crm:processes:read]
+      responses:
+        '200':
+          description: Definice podprocesu v aktuální verzi
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessDefinition' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [processes]
+      operationId: replaceProcessDefinition
+      x-required-permissions: [crm:settings:admin]
+      description: Vytvoří novou verzi definice. Běžící instance zůstávají na své verzi. Jen role admin (ADR-54).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProcessDefinitionWrite' }
+      responses:
+        '200':
+          description: Uložena nová verze
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessDefinition' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/processes:
+    get:
+      tags: [processes]
+      operationId: listProcesses
+      x-required-permissions: [crm:processes:read]
+      description: Fronta pro řešitele (assignee=me) i přehled na leadu nebo obchodu.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: parent_type
+          in: query
+          schema: { type: string, enum: [lead, deal] }
+        - name: parent_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: assignee
+          in: query
+          schema: { type: string, description: UUID uživatele nebo me }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, completed, approved, rejected, cancelled, invalidated] }
+      responses:
+        '200':
+          description: Seznam instancí procesů
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ProcessInstance' } }
+    post:
+      tags: [processes]
+      operationId: startProcess
+      x-required-permissions: [crm:processes:write]
+      description: Spuštění podprocesu. Pro discount_approval se úroveň a schvalovatelé určí z pravidel slev a uloží se snapshot.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProcessStart' }
+      responses:
+        '201':
+          description: Spuštěno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessInstance' }
+        '409':
+          description: Proces stejného typu už na objektu běží
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/processes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [processes]
+      operationId: getProcess
+      x-required-permissions: [crm:processes:read]
+      responses:
+        '200':
+          description: Instance procesu
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessInstance' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /v1/processes/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [processes]
+      operationId: listProcessHistory
+      x-required-permissions: [crm:processes:read]
+      description: Průběh podprocesu, řazeno podle času. U předprodeje přeneseného z leadu obsahuje i historii z leadu.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Historie podprocesu
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ProcessHistoryEntry' } }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /v1/processes/{id}/transition:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [processes]
+      operationId: transitionProcess
+      x-required-permissions: [crm:processes:write]
+      description: Posun ve fázi procesu. Pro discount_approval se nepoužívá, tam rozhoduje /decision.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProcessTransition' }
+      responses:
+        '200':
+          description: Posunuto
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessInstance' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/processes/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [processes]
+      operationId: decideApproval
+      x-required-permissions: [crm:processes:write]
+      description: Rozhodnutí schvalovatele aktuální úrovně. Zamítnutí ukončí proces. Schválení posune na další úroveň nebo proces dokončí.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalDecision' }
+      responses:
+        '200':
+          description: Rozhodnuto
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessInstance' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/processes/{id}/signature:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [processes]
+      operationId: requestSignature
+      x-required-permissions: [crm:signatures:send]
+      description: Odeslání přílohy k podpisu přes DocuSign. Jen pro legal_review ve stavu schváleno právníkem (ADR-51).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignatureRequest' }
+      responses:
+        '202': { description: 'Obálka se vytváří, stav se projeví v SignatureEnvelope' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /v1/activities:
+    get:
+      tags: [activities]
+      operationId: listActivities
+      x-required-permissions: [crm:activities:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: account_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: contact_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: deal_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: lead_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 'Aktivity, od nejnovějších'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Activity' } }
+    post:
+      tags: [activities]
+      operationId: createActivity
+      x-required-permissions: [crm:activities:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivityCreate' }
+      responses:
+        '201':
+          description: Vytvořeno
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Activity' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/activities/{id}/body:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [activities]
+      operationId: getEmailBody
+      x-required-permissions: [crm:mail:body]
+      description: |
+        Plné tělo e-mailu na vyžádání (ADR-27). Načte se ze zdrojové schránky přes konektor a v CRM se neukládá.
+        Dostupné jen pro aktivity kind email a jen v explicitně zapnutých případech podle ADR-27 a ADR-28.
+        Každý přístup se zapíše do auditu včetně odmítnutých pokusů. Odpověď nese Cache-Control no-store.
+        Rozsah oprávnění závisí na stanovisku právníka.
+      responses:
+        '200':
+          description: Tělo e-mailu
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBody' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410':
+          description: Zpráva už ve zdrojové schránce není
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      x-required-permissions: [crm:tasks:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: assignee_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, done, cancelled] }
+      responses:
+        '200':
+          description: Úkoly
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Task' } }
+    post:
+      tags: [tasks]
+      operationId: createTask
+      x-required-permissions: [crm:tasks:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskCreate' }
+      responses:
+        '201':
+          description: Vytvořeno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [tasks]
+      operationId: getTask
+      x-required-permissions: [crm:tasks:read]
+      responses:
+        '200':
+          description: Úkol
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [tasks]
+      operationId: updateTask
+      x-required-permissions: [crm:tasks:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskUpdate' }
+      responses:
+        '200':
+          description: Upraveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Task' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/users/me:
+    get:
+      tags: [users]
+      operationId: getCurrentUser
+      x-required-permissions: []
+      responses:
+        '200':
+          description: Přihlášený uživatel a jeho oprávnění
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+
+  /v1/users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      x-required-permissions: [crm:users:read]
+      responses:
+        '200':
+          description: Uživatelé v dosahu oprávnění
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/User' } }
+
+  /v1/org/assignments:
+    get:
+      tags: [org]
+      operationId: listOrgAssignments
+      x-required-permissions: [crm:users:read]
+      description: Organizační přiřazení (ADR-58). S parametrem at vrací přiřazení platná k danému dni.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: user_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: manager_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: team_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: at
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Přiřazení
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/OrgAssignment' } }
+    post:
+      tags: [org]
+      operationId: createOrgAssignment
+      x-required-permissions: [crm:settings:admin]
+      description: Nové přiřazení od data. Změna se audituje. Cyklus v hierarchii nebo překryv intervalů vrací 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrgAssignmentCreate' }
+      responses:
+        '201':
+          description: Vytvořeno
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrgAssignment' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/dedupe/candidates:
+    get:
+      tags: [dedupe]
+      operationId: listDedupeCandidates
+      x-required-permissions: [crm:dedupe:decide]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, accepted, rejected], default: open }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Fronta shod ke schválení
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/DedupeCandidate' } }
+
+  /v1/dedupe/candidates/{id}/decision:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [dedupe]
+      operationId: decideDedupeCandidate
+      x-required-permissions: [crm:dedupe:decide]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [accept, reject] }
+      responses:
+        '200':
+          description: Rozhodnutí zapsáno
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DedupeCandidate' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/attachments:
+    post:
+      tags: [attachments]
+      operationId: initAttachmentUpload
+      x-required-permissions: [crm:attachments:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AttachmentInit' }
+      responses:
+        '201':
+          description: Předpodepsaná URL pro nahrání
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttachmentUpload' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [attachments]
+      operationId: listAttachments
+      x-required-permissions: [crm:attachments:read]
+      description: Přílohy objektu. Bez all_versions vrací jen nejnovější dostupnou verzi každého dokumentu.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: parent_type
+          in: query
+          schema: { type: string, enum: [account, contact, deal, lead, activity] }
+        - name: parent_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: document_id
+          in: query
+          description: Všechny verze jednoho dokumentu
+          schema: { type: string, format: uuid }
+        - name: all_versions
+          in: query
+          schema: { type: boolean, default: false }
+        - name: include_archived
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Přílohy
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+        '422': { description: 'Chybí parent_type s parent_id nebo document_id', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /v1/attachments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [attachments]
+      operationId: getAttachment
+      x-required-permissions: [crm:attachments:read]
+      responses:
+        '200':
+          description: Metadata verze přílohy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /v1/attachments/{id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [attachments]
+      operationId: completeAttachmentUpload
+      x-required-permissions: [crm:attachments:write]
+      description: |
+        Potvrzení nahrání. Server ověří velikost a sha256 uloženého souboru proti AttachmentInit.
+        Při shodě je verze available, při neshodě rejected a soubor se smaže.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Verze je dostupná
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '422': { description: 'Velikost nebo sha256 nesouhlasí, verze je rejected', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /v1/attachments/{id}/download:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [attachments]
+      operationId: getAttachmentDownload
+      x-required-permissions: [crm:attachments:read]
+      description: Vydá předpodepsanou URL ke stažení. POST, protože každé vydání se zapisuje do auditu. Jen pro stav available nebo archived.
+      responses:
+        '200':
+          description: URL ke stažení
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttachmentDownload' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+
+  /v1/attachments/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [attachments]
+      operationId: archiveAttachment
+      x-required-permissions: [crm:attachments:write]
+      description: Archivace verze. Verzi odkazovanou běžící právní kontrolou nebo obálkou DocuSign nelze archivovat (409).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Archivováno
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+
+  /v1/settings/reason-codes:
+    get:
+      tags: [settings]
+      operationId: listReasonCodes
+      x-required-permissions: []
+      parameters:
+        - name: list
+          in: query
+          schema: { type: string, enum: [lead_disqualification, deal_loss] }
+        - name: include_inactive
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Položky číselníku
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReasonCode' }
+    put:
+      tags: [settings]
+      operationId: upsertReasonCode
+      x-required-permissions: [crm:settings:admin]
+      description: Vytvoření nebo úprava položky. Jen role admin. Změny se auditují (ADR-47).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonCode' }
+      responses:
+        '200': { description: Uloženo }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /v1/settings/discount-rules:
+    get:
+      tags: [settings]
+      operationId: listDiscountRules
+      x-required-permissions: [crm:deals:read]
+      responses:
+        '200':
+          description: Pravidla slev
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DiscountRule' }
+    put:
+      tags: [settings]
+      operationId: upsertDiscountRule
+      x-required-permissions: [crm:settings:admin]
+      description: Jen role admin. Změny se auditují. Probíhající schválení dobíhají podle pravidel platných při jejich spuštění.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiscountRule' }
+      responses:
+        '200': { description: Uloženo }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/settings/mail-visibility:
+    get:
+      tags: [settings]
+      operationId: listMailVisibilitySettings
+      x-required-permissions: [crm:settings:admin]
+      description: Pouze role admin
+      responses:
+        '200':
+          description: Aktuální nastavení náhledu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/MailVisibilitySetting' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [settings]
+      operationId: setMailVisibility
+      x-required-permissions: [crm:settings:admin]
+      description: |
+        Zapnutí nebo vypnutí náhledu metadat e-mailů podřízených (ADR-42).
+        Změna se projeví okamžitě, cache je nejvýše 60 sekund. Každá změna se zapíše do auditu.
+        První nastavení pro daný scope se posílá bez If-Match. Změna existujícího nastavení If-Match vyžaduje.
+      parameters:
+        - $ref: '#/components/parameters/IfMatchOptional'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MailVisibilitySetting' }
+      responses:
+        '200':
+          description: Nastaveno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MailVisibilitySetting' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+
+  /v1/settings/mailboxes:
+    get:
+      tags: [settings]
+      operationId: listMailboxes
+      x-required-permissions: [crm:settings:admin]
+      description: Stav synchronizace schránek M365 (ADR-57).
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          schema: { type: string, enum: [disabled, pending, active, error] }
+      responses:
+        '200':
+          description: Schránky
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Mailbox' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/settings/mailboxes/{user_id}:
+    parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [settings]
+      operationId: setMailbox
+      x-required-permissions: [crm:settings:admin]
+      description: |
+        Zapnutí nebo vypnutí synchronizace schránky (ADR-57). Zapnutí založí odběr Microsoft Graph a stav je pending do jeho potvrzení.
+        Vypnutí odběr zruší. Už uložená metadata zůstávají a řídí se ADR-27 a ADR-59. Změna se audituje.
+      parameters:
+        - $ref: '#/components/parameters/IfMatchOptional'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MailboxChange' }
+      responses:
+        '200':
+          description: Uloženo
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Mailbox' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { description: 'Schránka není ve skupině povolené pro aplikaci', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+
+  /v1/privacy/erasure-requests:
+    get:
+      tags: [privacy]
+      operationId: listErasureRequests
+      x-required-permissions: [crm:privacy:request]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          schema: { type: string, enum: [requested, approved, rejected, processing, completed, failed] }
+      responses:
+        '200':
+          description: Žádosti o výmaz
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ErasureRequest' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [privacy]
+      operationId: createErasureRequest
+      x-required-permissions: [crm:privacy:request]
+      description: Podání žádosti o výmaz (ADR-59). Na subjekt smí běžet jen jedna neukončená žádost.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ErasureRequestCreate' }
+      responses:
+        '201':
+          description: Podáno
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErasureRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/privacy/erasure-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [privacy]
+      operationId: getErasureRequest
+      x-required-permissions: [crm:privacy:request]
+      responses:
+        '200':
+          description: Žádost o výmaz
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErasureRequest' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /v1/privacy/erasure-requests/{id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [privacy]
+      operationId: decideErasureRequest
+      x-required-permissions: [crm:privacy:approve]
+      description: |
+        Schválení nebo zamítnutí. Schvalovatel musí být jiný uživatel než žadatel, jinak 403.
+        Schválení spustí asynchronní anonymizaci, stav přejde přes processing do completed nebo failed. Anonymizace je nevratná.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalDecision' }
+      responses:
+        '200':
+          description: Rozhodnuto
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErasureRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/InvalidTransition' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      x-required-permissions: [crm:audit:read]
+      description: Pouze role admin. Čtení citlivých záznamů se loguje.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: entity_type
+          in: query
+          schema: { type: string }
+        - name: entity_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Auditní události, od nejnovějších
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/inbound/docusign:
+    post:
+      tags: [inbound]
+      operationId: receiveDocusignConnect
+      security: []
+      description: |
+        DocuSign Connect ve formátu JSON SIM (ADR-51). Ověření HMAC z hlavičky X-DocuSign-Signature-1 nad tělem požadavku,
+        uložení do inboxu, odpověď 202. Duplicitní doručení se pozná podle otisku těla a vrací také 202 s duplicate true.
+        Pořadí událostí není zaručeno, rozhoduje stav obálky načtený přes API.
+        Po stavu completed se podepsaný dokument stáhne a uloží jako nová příloha. Dostupné jen z hosta inbound.
+      parameters:
+        - name: X-DocuSign-Signature-1
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, data]
+              properties:
+                event: { type: string }
+                generatedDateTime: { type: string, format: date-time }
+                data:
+                  type: object
+                  properties:
+                    accountId: { type: string }
+                    envelopeId: { type: string }
+      responses:
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /v1/inbound/m365/notifications:
+    post:
+      tags: [inbound]
+      operationId: receiveGraphNotifications
+      security: []
+      description: |
+        Notifikace změn Microsoft Graph pro schránky (ADR-57). Dostupné jen z hosta inbound.
+        Ověření při založení odběru: požadavek s query validationToken a bez těla. Odpověď 200, text/plain, dekódovaný token, do 10 sekund.
+        Běžná notifikace: ověřit clientState každé položky, uložit do inboxu, odpovědět 202 bez čekání na zpracování.
+        Položky s neznámým odběrem nebo neplatným clientState se zahodí a zapíšou do auditu. Zprávy se dočítají přes Graph API (ADR-25).
+      parameters:
+        - name: validationToken
+          in: query
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GraphNotificationBatch' }
+      responses:
+        '200':
+          description: Odpověď na ověření odběru
+          content:
+            text/plain:
+              schema: { type: string }
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+
+  /v1/inbound/m365/lifecycle:
+    post:
+      tags: [inbound]
+      operationId: receiveGraphLifecycle
+      security: []
+      description: |
+        Notifikace životního cyklu odběru Microsoft Graph (ADR-57). Ověření validationToken a clientState stejně jako u notifikací.
+        reauthorizationRequired vede k obnově odběru, subscriptionRemoved k založení nového, missed k dočtení změn přes delta dotaz.
+      parameters:
+        - name: validationToken
+          in: query
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GraphNotificationBatch' }
+      responses:
+        '200':
+          description: Odpověď na ověření odběru
+          content:
+            text/plain:
+              schema: { type: string }
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+
+  /v1/inbound/eshop:
+    post:
+      tags: [inbound]
+      operationId: receiveEshopWebhook
+      security: []
+      description: Tenký webhook. Ověření podpisu v hlavičce, kontrola času, uložení do inboxu, odpověď 202. Duplicitní X-Event-Id vrací také 202 s duplicate true. Dostupné jen z hosta inbound.
+      parameters:
+        - name: X-Event-Id
+          in: header
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: X-Timestamp
+          in: header
+          required: true
+          schema: { type: string, format: date-time }
+        - name: X-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eshopId, event, eventCreated]
+              properties:
+                eshopId: { type: integer }
+                event: { type: string }
+                eventCreated: { type: string, format: date-time }
+      responses:
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /v1/inbound/telephony:
+    post:
+      tags: [inbound]
+      operationId: receiveTelephonyWebhook
+      security: []
+      description: Push z PBX (F3). Stejný podpisový kontrakt jako e-shop, adaptér podle výrobce.
+      parameters:
+        - name: X-Event-Id
+          in: header
+          required: true
+          schema: { type: string, maxLength: 128 }
+        - name: X-Timestamp
+          in: header
+          required: true
+          schema: { type: string, format: date-time }
+        - name: X-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202':
+          description: Přijato do inboxu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundAck' }
+        '401': { $ref: '#/components/responses/Problem' }

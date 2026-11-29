@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v0.6.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v0.7.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
 ## Platforma
@@ -45,9 +45,11 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## E-mail a soukromí
 
-- Microsoft 365 v F1, Google Workspace v F2. Ukládají se jen metadata a úryvek. Plné tělo jen na vyžádání s logováním přístupu (ADR-27).
+- Microsoft 365 v F1, Google Workspace v F2. Ukládají se jen metadata a úryvek. Plné tělo jen na vyžádání s logováním přístupu (ADR-27). M365 přes aplikační oprávnění Graph omezená na skupinu schránek, odběry s clientState a notifikacemi životního cyklu (ADR-57).
 - Náhled metadat e-mailů podřízených je přepínatelný na úrovni firmy nebo týmu, výchozí stav vypnuto, změna se projeví do 60 sekund (ADR-42).
 - **Pilot blokuje stanovisko interního právníka** k náhledu metadat e-mailů podřízených.
+- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59).
+- Hierarchie a týmy jsou v CRM s platností od a do (ADR-58).
 
 ## Plán (ADR-52)
 
@@ -64,12 +66,14 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Registrace addonu Shoptet v partnerské sekci (ADR-43, týden 1).
 - Ověření Google OAuth pro omezené scope Gmailu (podat v F1).
 - Výrobce PBX zatím neurčen.
+- Admin consent v Entra ID a omezení aplikace na skupinu schránek v Exchange Online (ADR-57).
+- Stanovisko právníka k výjimkám z výmazu osobních údajů (ADR-59).
 
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-56
-docs/api/crm-openapi-v0.6.yaml platný kontrakt (v0.2 až v0.5 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-59
+docs/api/crm-openapi-v0.7.yaml platný kontrakt (v0.2 až v0.6 jsou historické)
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`
