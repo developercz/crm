@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.0.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.1.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -25,6 +25,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Architektura
 
 - **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
+- Oprávnění se vyhodnocují fail-closed. Prázdný seznam oprávnění jen u operací z x-authenticated-only, neznámé rozšíření nebo trasa mimo kontrakt zastaví start. Hlídá to architektonický test (ADR-94).
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický a hlídají ho architektonické testy (ADR-37).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta, replay.
@@ -54,11 +55,12 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Sloučení duplicit řídí ADR-68 a ADR-82, vazby záznamů bez sloučení ADR-79.
 - Hierarchie a týmy jsou v CRM s platností od a do (ADR-58, ADR-70).
 
-## Uživatelské rozhraní (ADR-71, ADR-85)
+## Uživatelské rozhraní (ADR-71, ADR-85, ADR-96)
 
 - Ovládání má být co nejpodobnější Salesforce, aby si uživatelé zvykli snadno. Přebírají se zavedené vzory chování: stránka záznamu se souvisejícími seznamy, seznamy s uloženými filtry, pruh fází obchodu, kanban pipeline, globální hledání, rychlé akce, klávesové zkratky a pořadí kroků v běžných úlohách.
 - Kvůli autorským právům a ochranným známkám nesmí být rozhraní stejné. Vlastní vizuální styl, barvy, typografie, ikony, ilustrace a texty. Nepřebírat kód, CSS, ikony, fonty, obrázky ani grafiku Salesforce včetně Lightning Design System. Nepoužívat jejich názvy a značky (Salesforce, Lightning, Chatter, Einstein, Trailhead) v UI ani v dokumentaci pro uživatele.
 - Názvy prvků jsou vlastní české. Podobnost se posuzuje u celku obrazovky, ne jen u jednotlivých prvků. Celek nesmí působit jako kopie.
+- Jazykové verze se přidávají za běhu bez nasazení (ADR-96). Výchozí jazyk firmy je politika default_locale (cs-CZ), uživatel si volí vlastní. Texty UI jsou balíčky ICU se stabilními klíči, nikdy text natvrdo v kódu. Konfigurované názvy mají překlady v polích _translations. Pravidla podobnosti a značek platí ve všech jazycích. Dokumentace projektu zůstává česky.
 
 ## Plán (ADR-52)
 
@@ -78,14 +80,15 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Admin consent v Entra ID a omezení aplikace na skupinu schránek v Exchange Online (ADR-57).
 - Stanovisko právníka k výjimkám z výmazu osobních údajů (ADR-59).
 - Kontrola podobnosti UI se Salesforce právníkem před pilotem (ADR-71).
+- Ochrana hlavní větve a povinná revize druhou osobou v repozitáři Terraformu pro realm Keycloaku, protože přes něj se přiřazují role (ADR-90).
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-93 a historický ADR-11
-docs/api/crm-openapi-v1.0.yaml platný kontrakt (v0.2 až v0.9 jsou historické)
-docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-96 a historický ADR-11
+docs/api/crm-openapi-v1.1.yaml platný kontrakt (v0.2 až v1.0 jsou historické)
+docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 ```
 
