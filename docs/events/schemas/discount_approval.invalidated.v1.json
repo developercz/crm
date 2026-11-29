@@ -39,8 +39,10 @@
           "type": "string",
           "enum": [
             "amount_changed",
+            "list_amount_changed",
             "line_items_changed",
-            "currency_changed"
+            "currency_changed",
+            "gate_check"
           ]
         }
       }

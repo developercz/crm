@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/privacy.erasure_phase_started.v1.json",
   "title": "privacy.erasure_phase_started",
-  "description": "Začátek fáze výmazu (ADR-67). Producent soukromí.",
+  "description": "Začátek fáze výmazu. records jsou všechny zahrnuté záznamy včetně sloučených, zdrojového leadu a vybraných propojených (ADR-67, ADR-89). Producent soukromí.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -24,6 +24,7 @@
         "erasure_request_id",
         "subject_type",
         "subject_id",
+        "records",
         "phase"
       ],
       "additionalProperties": false,
@@ -42,6 +43,31 @@
         "subject_id": {
           "type": "string",
           "format": "uuid"
+        },
+        "records": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "record_type",
+              "record_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "record_type": {
+                "type": "string",
+                "enum": [
+                  "contact",
+                  "lead"
+                ]
+              },
+              "record_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
         },
         "phase": {
           "type": "integer",
@@ -70,6 +96,12 @@
         "erasure_request_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "subject_type": "contact",
         "subject_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "records": [
+          {
+            "record_type": "contact",
+            "record_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+          }
+        ],
         "phase": 1
       }
     }

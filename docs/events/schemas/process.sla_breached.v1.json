@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/process.sla_breached.v1.json",
   "title": "process.sla_breached",
-  "description": "Uplynula lhůta fáze nebo úrovně schválení (ADR-65). Producent procesy D8.",
+  "description": "Uplynula lhůta fáze nebo úrovně schválení u kteréhokoli podprocesu (ADR-65, ADR-93). Producent procesy D8.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

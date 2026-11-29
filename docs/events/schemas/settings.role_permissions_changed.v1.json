@@ -6,6 +6,126 @@
   "allOf": [
     {
       "$ref": "envelope.v1.json"
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "admin"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000010"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "sales"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000011"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "manager"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000012"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "service"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000013"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "readonly"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000014"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "bi"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000015"
+          }
+        }
+      }
     }
   ],
   "properties": {
@@ -71,7 +191,7 @@
       "occurred_at": "2026-12-01T09:30:00Z",
       "producer": "x",
       "aggregate_type": "role_permissions",
-      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_id": "6f1c2a00-0000-4000-8000-000000000011",
       "aggregate_version": 1,
       "correlation_id": "req-1",
       "causation_id": null,
@@ -80,11 +200,11 @@
         "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
       },
       "data": {
-        "role": "admin",
-        "added": [
-          "crm:mail:body"
+        "role": "sales",
+        "added": [],
+        "removed": [
+          "crm:signatures:send"
         ],
-        "removed": [],
         "change_id": null
       }
     }
