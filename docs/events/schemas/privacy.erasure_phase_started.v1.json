@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://crm.example.cz/schemas/events/lead.anonymized.v1.json",
-  "title": "lead.anonymized",
-  "description": "Lead anonymizován (ADR-59). Producent leady.",
+  "$id": "https://crm.example.cz/schemas/events/privacy.erasure_phase_started.v1.json",
+  "title": "privacy.erasure_phase_started",
+  "description": "Začátek fáze výmazu (ADR-67). Producent soukromí.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -10,29 +10,42 @@
   ],
   "properties": {
     "type": {
-      "const": "lead.anonymized"
+      "const": "privacy.erasure_phase_started"
     },
     "version": {
       "const": 1
     },
     "aggregate_type": {
-      "const": "lead"
+      "const": "erasure_request"
     },
     "data": {
       "type": "object",
       "required": [
-        "lead_id",
-        "erasure_request_id"
+        "erasure_request_id",
+        "subject_type",
+        "subject_id",
+        "phase"
       ],
       "additionalProperties": false,
       "properties": {
-        "lead_id": {
-          "type": "string",
-          "format": "uuid"
-        },
         "erasure_request_id": {
           "type": "string",
           "format": "uuid"
+        },
+        "subject_type": {
+          "type": "string",
+          "enum": [
+            "contact",
+            "lead"
+          ]
+        },
+        "subject_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "phase": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }
@@ -40,11 +53,11 @@
   "examples": [
     {
       "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
-      "type": "lead.anonymized",
+      "type": "privacy.erasure_phase_started",
       "version": 1,
       "occurred_at": "2026-12-01T09:30:00Z",
       "producer": "x",
-      "aggregate_type": "lead",
+      "aggregate_type": "erasure_request",
       "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
       "aggregate_version": 1,
       "correlation_id": "req-1",
@@ -54,8 +67,10 @@
         "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
       },
       "data": {
-        "lead_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
-        "erasure_request_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+        "erasure_request_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "subject_type": "contact",
+        "subject_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "phase": 1
       }
     }
   ]

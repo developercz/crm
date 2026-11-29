@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/signature.envelope_status_changed.v1.json",
   "title": "signature.envelope_status_changed",
-  "description": "Změna stavu obálky (ADR-51). Producent konektor DocuSign.",
+  "description": "Změna stavu obálky (ADR-51, ADR-63). Agregátem je obálka v CRM.. Producent konektor DocuSign.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -16,11 +16,12 @@
       "const": 1
     },
     "aggregate_type": {
-      "const": "process"
+      "const": "signature_envelope"
     },
     "data": {
       "type": "object",
       "required": [
+        "signature_id",
         "process_id",
         "envelope_id",
         "status",
@@ -29,6 +30,10 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "signature_id": {
+          "type": "string",
+          "format": "uuid"
+        },
         "process_id": {
           "type": "string",
           "format": "uuid"
@@ -69,7 +74,7 @@
       "version": 1,
       "occurred_at": "2026-12-01T09:30:00Z",
       "producer": "x",
-      "aggregate_type": "process",
+      "aggregate_type": "signature_envelope",
       "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
       "aggregate_version": 1,
       "correlation_id": "req-1",
@@ -79,6 +84,7 @@
         "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
       },
       "data": {
+        "signature_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "process_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "envelope_id": "x",
         "status": "created",

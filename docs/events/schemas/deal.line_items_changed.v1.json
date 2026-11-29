@@ -24,7 +24,8 @@
         "deal_id",
         "item_count",
         "line_items_hash",
-        "amount"
+        "amount",
+        "list_amount"
       ],
       "additionalProperties": false,
       "properties": {
@@ -41,6 +42,9 @@
           "maxLength": 200
         },
         "amount": {
+          "$ref": "common.v1.json#/$defs/Money"
+        },
+        "list_amount": {
           "$ref": "common.v1.json#/$defs/Money"
         }
       }
@@ -67,6 +71,10 @@
         "item_count": 1,
         "line_items_hash": "x",
         "amount": {
+          "amount": "125000.00",
+          "currency": "CZK"
+        },
+        "list_amount": {
           "amount": "125000.00",
           "currency": "CZK"
         }

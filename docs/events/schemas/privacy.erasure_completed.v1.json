@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/privacy.erasure_completed.v1.json",
   "title": "privacy.erasure_completed",
-  "description": "Výmaz dokončen ve všech modulech (ADR-59). Producent soukromí.",
+  "description": "Výmaz dokončen ve všech modulech (ADR-59, ADR-67). Producent soukromí.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

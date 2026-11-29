@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/privacy.erasure_module_finished.v1.json",
+  "title": "privacy.erasure_module_finished",
+  "description": "Modul dokončil nebo nedokončil svou část výmazu (ADR-67). Agregátem je běh modulu.. Producent modul s osobními údaji.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "privacy.erasure_module_finished"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "erasure_module_run"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "erasure_request_id",
+        "module_id",
+        "phase",
+        "outcome",
+        "error_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "erasure_request_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "module_id": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "phase": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed"
+          ]
+        },
+        "error_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "privacy.erasure_module_finished",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "erasure_module_run",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "run_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "erasure_request_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "module_id": "x",
+        "phase": 1,
+        "outcome": "completed",
+        "error_code": null
+      }
+    }
+  ]
+}

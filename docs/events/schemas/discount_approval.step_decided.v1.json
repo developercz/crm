@@ -38,14 +38,13 @@
         },
         "level": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1
         },
         "decision": {
           "type": "string",
           "enum": [
             "approved",
-            "rejected",
-            "escalated"
+            "rejected"
           ]
         }
       }

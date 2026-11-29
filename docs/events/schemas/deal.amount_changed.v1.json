@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/deal.amount_changed.v1.json",
   "title": "deal.amount_changed",
-  "description": "Změna částky (ADR-53). Producent obchody.",
+  "description": "Změna částky nebo částky před slevou (ADR-53, ADR-64). Producent obchody.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -24,6 +24,7 @@
         "deal_id",
         "from_amount",
         "to_amount",
+        "list_amount",
         "cause"
       ],
       "additionalProperties": false,
@@ -37,6 +38,16 @@
         },
         "to_amount": {
           "$ref": "common.v1.json#/$defs/Money"
+        },
+        "list_amount": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "cause": {
           "type": "string",
@@ -75,6 +86,7 @@
           "amount": "125000.00",
           "currency": "CZK"
         },
+        "list_amount": null,
         "cause": "manual"
       }
     }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/deal.stage_changed.v1.json",
   "title": "deal.stage_changed",
-  "description": "Změna fáze včetně uzavření a znovuotevření (ADR-39, ADR-41, ADR-45, ADR-46). Producent obchody.",
+  "description": "Změna fáze včetně uzavření, znovuotevření a systémového návratu (ADR-39, ADR-41, ADR-45, ADR-46, ADR-65). Producent obchody.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -32,7 +32,8 @@
         "amount",
         "actual_amount",
         "closed_at",
-        "loss_reason_code"
+        "loss_reason_code",
+        "cause"
       ],
       "additionalProperties": false,
       "properties": {
@@ -109,6 +110,13 @@
             "null"
           ],
           "maxLength": 200
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "user",
+            "approval_invalidated"
+          ]
         }
       }
     }
@@ -135,16 +143,20 @@
         "from_stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "to_stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "from_status": "open",
-        "to_status": "open",
+        "to_status": "won",
         "probability": 0.4,
         "forecast_category": "pipeline",
         "amount": {
           "amount": "125000.00",
           "currency": "CZK"
         },
-        "actual_amount": null,
-        "closed_at": null,
-        "loss_reason_code": null
+        "actual_amount": {
+          "amount": "120000.00",
+          "currency": "CZK"
+        },
+        "closed_at": "2026-12-01",
+        "loss_reason_code": null,
+        "cause": "user"
       }
     }
   ]

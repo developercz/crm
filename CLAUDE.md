@@ -9,7 +9,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v0.7.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v0.8.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně, běžící podprocesy dobíhají podle `policy_snapshot` (ADR-62).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
 ## Platforma
@@ -23,7 +24,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Architektura
 
-- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61).
+- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Výmaz běží ve fázích podle registru modulů (ADR-67).
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický a hlídají ho architektonické testy (ADR-37).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta, replay.
@@ -33,12 +34,12 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Doménová pravidla
 
-- **Lead:** new, contacted, qualified, disqualified, converted. Konverze je konečná. Diskvalifikovaný lze znovu otevřít (ADR-31, ADR-44).
-- **Obchod:** stav open, won, lost se odvozuje jen z příznaku fáze (ADR-45). Pravděpodobnost se bere z fáze a ukládá do historie při každém přechodu (ADR-40). Návrat do dřívější fáze je povolen (ADR-39). Znovuotevření jen s oprávněním `crm:deals:reopen`, bez časového limitu, s auditem (ADR-41).
+- **Lead:** new, contacted, qualified, disqualified, converted. Konverze je konečná. Diskvalifikovaný lze znovu otevřít s oprávněním `crm:leads:reopen` (ADR-31, ADR-44, ADR-69). Aktivní podprocesy se při konverzi přenášejí synchronně (ADR-66).
+- **Obchod:** stav open, won, lost se odvozuje jen z příznaku fáze (ADR-45). Pravděpodobnost se bere z fáze a ukládá do historie při každém přechodu (ADR-40). Návrat do dřívější fáze je povolen (ADR-39). Znovuotevření jen s oprávněním `crm:deals:reopen`, bez časového limitu, s auditem a vypínačem v politice deal_reopen_enabled (ADR-41). Přechod mezi won a lost je znovuotevření a nové uzavření (ADR-69).
 - Při uzavření se zapisuje skutečná částka a datum (ADR-46). Důvody diskvalifikace a prohry jsou číselníky (ADR-47).
-- Pozastavení obchodu je příznak on_hold s datem obnovení, forecast omitted (ADR-48).
+- Pozastavení obchodu je příznak on_hold s datem obnovení, forecast omitted (ADR-48). Uzavřený obchod nelze pozastavit, konec lhůty řídí politika deal_hold_expiry_action (ADR-69).
 - **Procesy obchodu (modul D8):** předprodej, schválení slevy a právní kontrola běží vedle hlavní pipeline jako podprocesy a fáze pipeline je vynucují jako brány (ADR-49). Žádný BPMN engine. Pipeline a definice podprocesů spravuje admin přes API (ADR-54).
-- Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení zneplatní.
+- Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení zneplatní a brána snapshot ověřuje synchronně (ADR-65). Pravidla podle marže zapíná feature flag margin_rules, až poběží nákupní ceny z ERP. Sleva se měří proti ceníkové ceně z ERP, obchod bez položek má list_amount (ADR-64).
 - Obchod má položky s produkty z ERP. S položkami je částka jejich součtem (ADR-53).
 - E-podpis přes DocuSign Connect (HMAC, JSON SIM). Rozhoduje stav celé obálky. Smlouvy jsou přílohy v CRM, samostatný DMS není (ADR-51).
 - Forecast kategorie: pipeline, best_case, commit, omitted, closed. Historie obchodu je vstup pro snímky forecastu (ADR-32).
@@ -48,8 +49,14 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Microsoft 365 v F1, Google Workspace v F2. Ukládají se jen metadata a úryvek. Plné tělo jen na vyžádání s logováním přístupu (ADR-27). M365 přes aplikační oprávnění Graph omezená na skupinu schránek, odběry s clientState a notifikacemi životního cyklu (ADR-57).
 - Náhled metadat e-mailů podřízených je přepínatelný na úrovni firmy nebo týmu, výchozí stav vypnuto, změna se projeví do 60 sekund (ADR-42).
 - **Pilot blokuje stanovisko interního právníka** k náhledu metadat e-mailů podřízených.
-- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59).
-- Hierarchie a týmy jsou v CRM s platností od a do (ADR-58).
+- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67).
+- Hierarchie a týmy jsou v CRM s platností od a do (ADR-58, ADR-70).
+
+## Uživatelské rozhraní (ADR-71)
+
+- Ovládání má být co nejpodobnější Salesforce, aby si uživatelé zvykli snadno. Přebírají se zavedené vzory chování: stránka záznamu se souvisejícími seznamy, seznamy s uloženými filtry, pruh fází obchodu, kanban pipeline, globální hledání, rychlé akce, klávesové zkratky a pořadí kroků v běžných úlohách.
+- Kvůli autorským právům a ochranným známkám nesmí být rozhraní stejné. Vlastní vizuální styl, barvy, typografie, ikony, ilustrace a texty. Nepřebírat kód, CSS, ikony, fonty, obrázky ani grafiku Salesforce včetně Lightning Design System. Nepoužívat jejich názvy a značky (Salesforce, Lightning, Chatter, Einstein, Trailhead) v UI ani v dokumentaci pro uživatele.
+- Názvy prvků jsou vlastní české. Podobnost se posuzuje u celku obrazovky, ne jen u jednotlivých prvků. Celek nesmí působit jako kopie.
 
 ## Plán (ADR-52)
 
@@ -68,13 +75,14 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Výrobce PBX zatím neurčen.
 - Admin consent v Entra ID a omezení aplikace na skupinu schránek v Exchange Online (ADR-57).
 - Stanovisko právníka k výjimkám z výmazu osobních údajů (ADR-59).
+- Kontrola podobnosti UI se Salesforce právníkem před pilotem (ADR-71).
 
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-61
-docs/api/crm-openapi-v0.7.yaml platný kontrakt (v0.2 až v0.6 jsou historické)
-docs/events/README.md          katalog událostí a pravidla (ADR-61)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-71 a historický ADR-11
+docs/api/crm-openapi-v0.8.yaml platný kontrakt (v0.2 až v0.7 jsou historické)
+docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 ```
 

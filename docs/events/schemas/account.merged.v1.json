@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/account.merged.v1.json",
+  "title": "account.merged",
+  "description": "Firma sloučena do přeživší firmy (ADR-68). Agregátem je přeživší firma.. Producent jádro.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "account.merged"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "account"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "survivor_id",
+        "merged_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "survivor_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "merged_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "account.merged",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "account",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "survivor_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "merged_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      }
+    }
+  ]
+}

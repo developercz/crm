@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/deal.hold_changed.v1.json",
   "title": "deal.hold_changed",
-  "description": "Pozastavení nebo obnovení (ADR-48). Producent obchody.",
+  "description": "Pozastavení nebo obnovení, ručně nebo po konci lhůty (ADR-48, ADR-69). Producent obchody.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -23,7 +23,8 @@
       "required": [
         "deal_id",
         "on_hold",
-        "on_hold_until"
+        "on_hold_until",
+        "cause"
       ],
       "additionalProperties": false,
       "properties": {
@@ -40,6 +41,13 @@
             "null"
           ],
           "format": "date"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "expired"
+          ]
         }
       }
     }
@@ -63,7 +71,8 @@
       "data": {
         "deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "on_hold": true,
-        "on_hold_until": null
+        "on_hold_until": null,
+        "cause": "manual"
       }
     }
   ]
