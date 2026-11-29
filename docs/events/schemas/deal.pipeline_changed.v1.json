@@ -90,7 +90,7 @@
         "from_pipeline_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "to_pipeline_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
         "from_stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
-        "to_stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "to_stage_id": "9b2d3f4a-1c5e-4f6a-8b7c-0d1e2f3a4b5c",
         "probability": 0.4,
         "forecast_category": "pipeline"
       }

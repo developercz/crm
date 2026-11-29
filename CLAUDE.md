@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.1.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.2.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -41,7 +41,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Pozastavení obchodu je příznak on_hold s datem obnovení, forecast omitted (ADR-48). Uzavřený obchod nelze pozastavit, konec lhůty řídí politika deal_hold_expiry_action (ADR-69). Pozastavení lze prodloužit (ADR-84).
 - **Procesy obchodu (modul D8):** předprodej, schválení slevy a právní kontrola běží vedle hlavní pipeline jako podprocesy a fáze pipeline je vynucují jako brány (ADR-49). Brána platí pro svou fázi i všechny pozdější včetně výhry a obchod vzniká jen v otevřené fázi bez bran (ADR-72). Pipeline se mění jen přes /pipeline do fáze bez bran a prohra brány nemá (ADR-87). Žádný BPMN engine. Pipeline a definice podprocesů spravuje admin přes API (ADR-54).
 - Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení synchronně zneplatní a brána snapshot ověřuje synchronně (ADR-65, ADR-72). Obchod, který schválení nevyžaduje, bránu splní. Pravidla podle marže zapíná feature flag margin_rules, až poběží nákupní ceny z ERP. Sleva se měří proti ceníkové ceně z ERP, obchod bez položek má list_amount (ADR-64). Chybějící nákupní cena podmínku marže splní (ADR-81). Prahy částek jsou po měnách, bez přepočtu kurzem (ADR-77).
-- Schvalovatel se určuje při přidělení úrovně, nesmí být vlastník obchodu ani žadatel a nedostupného řeší eskalace v hierarchii podle politiky approver_unavailable_action. Přeřazení s citlivým oprávněním `crm:processes:manage` jen v hierarchii vlastníka a každá úroveň má jiného schvalovatele (ADR-76, ADR-86). Přidělený řešitel vidí podproces a rodiče i mimo svůj rozsah dat (ADR-92).
+- Schvalovatel se určuje při přidělení úrovně, nesmí být vlastník obchodu ani žadatel a nedostupného řeší eskalace v hierarchii podle politiky approver_unavailable_action. Přeřazení s citlivým oprávněním `crm:processes:manage` jen v hierarchii vlastníka a každá úroveň má jiného schvalovatele (ADR-76, ADR-86). Vlastník rodiče nikdy není řešitelem předprodeje ani právní kontroly (ADR-97). Přidělený řešitel vidí mimo svůj rozsah dat jen detail podprocesu, rodiče a posuzovanou přílohu, s auditem (ADR-92, ADR-99).
 - Obchod má položky s produkty z ERP. S položkami je částka jejich součtem (ADR-53).
 - E-podpis přes DocuSign Connect (HMAC, JSON SIM). Rozhoduje stav celé obálky. Smlouvy jsou přílohy v CRM, samostatný DMS není (ADR-51). Nová verze smlouvy vrátí právní kontrolu do první ruční fáze a odvolá obálku (ADR-80, ADR-88).
 - Forecast kategorie: pipeline, best_case, commit, omitted, closed. Historie obchodu je vstup pro snímky forecastu (ADR-32).
@@ -51,7 +51,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Microsoft 365 v F1, Google Workspace v F2. Ukládají se jen metadata a úryvek. Plné tělo jen na vyžádání s logováním přístupu (ADR-27). M365 přes aplikační oprávnění Graph omezená na skupinu schránek, odběry s clientState a notifikacemi životního cyklu (ADR-57).
 - Náhled metadat e-mailů podřízených je přepínatelný na úrovni firmy nebo týmu, výchozí stav vypnuto, změna se projeví do 60 sekund (ADR-42).
 - **Pilot blokuje stanovisko interního právníka** k náhledu metadat e-mailů podřízených.
-- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67). Subjekt je během žádosti zamčený, sloučený záznam se přesměruje na přeživší a fáze má lhůtu (ADR-83). Výmaz zahrne i lead nebo kontakt z konverze a vybrané propojené záznamy a žádost lze stáhnout (ADR-89).
+- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67). Subjekt je během žádosti zamčený, sloučený záznam se přesměruje na přeživší a fáze má lhůtu (ADR-83). Výmaz zahrne i lead nebo kontakt z konverze a vybrané propojené záznamy a žádost lze stáhnout (ADR-89). Odložená příchozí data se po výmazu zahodí a záznam smí být jen v jedné žádosti (ADR-98).
 - Sloučení duplicit řídí ADR-68 a ADR-82, vazby záznamů bez sloučení ADR-79.
 - Hierarchie a týmy jsou v CRM s platností od a do (ADR-58, ADR-70).
 
@@ -86,8 +86,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-96 a historický ADR-11
-docs/api/crm-openapi-v1.1.yaml platný kontrakt (v0.2 až v1.0 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-102 a historický ADR-11
+docs/api/crm-openapi-v1.2.yaml platný kontrakt (v0.2 až v1.1 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 ```

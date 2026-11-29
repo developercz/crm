@@ -42,7 +42,8 @@
             "list_amount_changed",
             "line_items_changed",
             "currency_changed",
-            "gate_check"
+            "gate_check",
+            "owner_changed"
           ]
         }
       }
