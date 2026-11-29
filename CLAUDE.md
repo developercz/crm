@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v0.5.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v0.6.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
 ## Platforma
@@ -17,7 +17,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Node.js 26 v Docker image. Vícestupňový build, běh pod uživatelem bez rootu, souborový systém jen pro čtení, image připnutý přes digest. Před implementací ověřit dostupnost tagu a stav LTS.
 - Kubernetes bez Helmu. Kustomize nebo čisté YAML (ADR-11 otevřené). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD), CronJob pro měsíční partition.
 - Postgres 16+ (CloudNativePG nebo spravovaný). Redis pro kvóty.
-- Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření.
+- Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56).
 - Observabilita: metriky pro Prometheus, JSON logy bez osobních údajů, OpenTelemetry. SLO 99,5 %.
 - Zálohy: WAL archiv, PITR 30 dní, test obnovy čtvrtletně.
 
@@ -28,7 +28,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta, replay.
 - Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25).
-- ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24).
+- ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
 - Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk.
 
 ## Doménová pravidla
@@ -68,8 +68,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-54
-docs/api/crm-openapi-v0.5.yaml platný kontrakt (v0.2 až v0.4 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-56
+docs/api/crm-openapi-v0.6.yaml platný kontrakt (v0.2 až v0.5 jsou historické)
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`
