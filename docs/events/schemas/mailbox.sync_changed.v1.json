@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/mailbox.sync_changed.v1.json",
+  "title": "mailbox.sync_changed",
+  "description": "Změna synchronizace schránky (ADR-57). Producent konektor M365.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "mailbox.sync_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "mailbox"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "user_id",
+        "enabled",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "disabled",
+            "pending",
+            "active",
+            "error"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "mailbox.sync_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "mailbox",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "user_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "enabled": true,
+        "status": "disabled"
+      }
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/org.assignment_changed.v1.json",
+  "title": "org.assignment_changed",
+  "description": "Nové organizační přiřazení (ADR-58). Producent organizace.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "org.assignment_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "org_assignment"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "assignment_id",
+        "user_id",
+        "manager_id",
+        "team_id",
+        "valid_from"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "assignment_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "manager_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "team_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "valid_from": {
+          "type": "string",
+          "format": "date"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "org.assignment_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "org_assignment",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "assignment_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "user_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "manager_id": null,
+        "team_id": null,
+        "valid_from": "2026-12-01"
+      }
+    }
+  ]
+}

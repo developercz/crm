@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/lead.status_changed.v1.json",
+  "title": "lead.status_changed",
+  "description": "Změna stavu leadu (ADR-31, ADR-44). Producent leady.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "lead.status_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "lead"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "lead_id",
+        "from_status",
+        "to_status",
+        "reason_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "lead_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "from_status": {
+          "type": "string",
+          "enum": [
+            "new",
+            "contacted",
+            "qualified",
+            "disqualified"
+          ]
+        },
+        "to_status": {
+          "type": "string",
+          "enum": [
+            "new",
+            "contacted",
+            "qualified",
+            "disqualified"
+          ]
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "lead.status_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "lead",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "lead_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "from_status": "new",
+        "to_status": "new",
+        "reason_code": null
+      }
+    }
+  ]
+}

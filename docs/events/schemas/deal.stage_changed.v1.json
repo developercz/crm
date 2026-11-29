@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/deal.stage_changed.v1.json",
+  "title": "deal.stage_changed",
+  "description": "Změna fáze včetně uzavření a znovuotevření (ADR-39, ADR-41, ADR-45, ADR-46). Producent obchody.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "deal.stage_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "deal"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "deal_id",
+        "pipeline_id",
+        "from_stage_id",
+        "to_stage_id",
+        "from_status",
+        "to_status",
+        "probability",
+        "forecast_category",
+        "amount",
+        "actual_amount",
+        "closed_at",
+        "loss_reason_code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "deal_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "pipeline_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "from_stage_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "to_stage_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "from_status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "won",
+            "lost"
+          ]
+        },
+        "to_status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "won",
+            "lost"
+          ]
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "forecast_category": {
+          "type": "string",
+          "enum": [
+            "pipeline",
+            "best_case",
+            "commit",
+            "omitted",
+            "closed"
+          ]
+        },
+        "amount": {
+          "$ref": "common.v1.json#/$defs/Money"
+        },
+        "actual_amount": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "loss_reason_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "deal.stage_changed",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "deal",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "pipeline_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "from_stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "to_stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "from_status": "open",
+        "to_status": "open",
+        "probability": 0.4,
+        "forecast_category": "pipeline",
+        "amount": {
+          "amount": "125000.00",
+          "currency": "CZK"
+        },
+        "actual_amount": null,
+        "closed_at": null,
+        "loss_reason_code": null
+      }
+    }
+  ]
+}

@@ -15,7 +15,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Platforma
 
 - Node.js 26 v Docker image. Vícestupňový build, běh pod uživatelem bez rootu, souborový systém jen pro čtení, image připnutý přes digest. Před implementací ověřit dostupnost tagu a stav LTS.
-- Kubernetes bez Helmu. Kustomize nebo čisté YAML (ADR-11 otevřené). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD), CronJob pro měsíční partition.
+- Kubernetes bez Helmu. Kustomize s base a overlay pro každé prostředí, digest v overlay, CI renderuje a validuje každé overlay (ADR-60). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD), CronJob pro měsíční partition.
 - Postgres 16+ (CloudNativePG nebo spravovaný). Redis pro kvóty.
 - Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56).
 - Observabilita: metriky pro Prometheus, JSON logy bez osobních údajů, OpenTelemetry. SLO 99,5 %.
@@ -23,7 +23,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Architektura
 
-- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34), verzované události (ADR-36).
+- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61).
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický a hlídají ho architektonické testy (ADR-37).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta, replay.
@@ -72,8 +72,10 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-59
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-61
 docs/api/crm-openapi-v0.7.yaml platný kontrakt (v0.2 až v0.6 jsou historické)
+docs/events/README.md          katalog událostí a pravidla (ADR-61)
+docs/events/schemas/           schémata událostí JSON Schema 2020-12
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`

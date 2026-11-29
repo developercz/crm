@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/deal.created.v1.json",
+  "title": "deal.created",
+  "description": "Obchod vytvořen. Producent obchody.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "deal.created"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "deal"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "deal_id",
+        "account_id",
+        "pipeline_id",
+        "stage_id",
+        "owner_id",
+        "amount",
+        "probability",
+        "forecast_category"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "deal_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "account_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "pipeline_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "stage_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "owner_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amount": {
+          "$ref": "common.v1.json#/$defs/Money"
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "forecast_category": {
+          "type": "string",
+          "enum": [
+            "pipeline",
+            "best_case",
+            "commit",
+            "omitted",
+            "closed"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "deal.created",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "deal",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "deal_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "account_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "pipeline_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "stage_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "owner_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "amount": {
+          "amount": "125000.00",
+          "currency": "CZK"
+        },
+        "probability": 0.4,
+        "forecast_category": "pipeline"
+      }
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/attachment.available.v1.json",
+  "title": "attachment.available",
+  "description": "Verze přílohy je dostupná. Producent přílohy.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "attachment.available"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "attachment"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "attachment_id",
+        "document_id",
+        "version",
+        "parent_type",
+        "parent_id",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "attachment_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "document_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent_type": {
+          "type": "string",
+          "enum": [
+            "account",
+            "contact",
+            "deal",
+            "lead",
+            "activity"
+          ]
+        },
+        "parent_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "upload",
+            "docusign"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "attachment.available",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "x",
+      "aggregate_type": "attachment",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "attachment_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "document_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "version": 1,
+        "parent_type": "account",
+        "parent_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "source": "upload"
+      }
+    }
+  ]
+}
