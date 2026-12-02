@@ -1,0 +1,153 @@
+import { randomUUID } from 'node:crypto'
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
+import type { Contract, Operation } from './platform/contract.js'
+import type { Db } from './platform/db.js'
+import type { Authenticator } from './platform/auth.js'
+import type { PermissionService } from './platform/permissions.js'
+import type { EventWriter } from './platform/events.js'
+import type { HandlerResult, ModuleDefinition, RequestContext } from './platform/modules.js'
+import { checkRegistry } from './platform/modules.js'
+import { ProblemError, problems } from './platform/problem.js'
+import { parseIfMatch } from './platform/http.js'
+import { requestHash, reserve, store } from './platform/idempotency.js'
+import type { Metrics } from './platform/metrics.js'
+
+export type AppDeps = {
+  contract: Contract
+  db: Db
+  authenticate: Authenticator
+  permissions: PermissionService
+  events: EventWriter
+  modules: ModuleDefinition[]
+  metrics?: Metrics
+  logLevel?: string
+}
+
+const header = (req: FastifyRequest, name: string): string | undefined => {
+  const v = req.headers[name.toLowerCase()]
+  return Array.isArray(v) ? v[0] : v
+}
+
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const registryErrors = checkRegistry(deps.modules)
+  if (registryErrors.length) throw new Error(`Registr modulů je neplatný:\n${registryErrors.join('\n')}`)
+
+  const app = Fastify({
+    logger: {
+      level: deps.logLevel ?? 'info',
+      // Logy bez osobních údajů: jen šablona trasy, ne URL s parametry a hledanými výrazy.
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method, route: req.routeOptions?.url }),
+        res: (res) => ({ statusCode: res.statusCode }),
+      },
+    },
+    genReqId: (req) => {
+      const given = req.headers['x-request-id']
+      return typeof given === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(given) ? given : randomUUID()
+    },
+    exposeHeadRoutes: false,
+    bodyLimit: 1024 * 1024,
+  })
+
+  // Každá trasa musí být operací kontraktu, jinak start skončí (ADR-94).
+  const allowed = new Set([...deps.contract.operations.values()].map((o) => `${o.method.toUpperCase()} ${o.routePath}`))
+  app.addHook('onRoute', (route) => {
+    for (const m of [route.method].flat()) {
+      if (!allowed.has(`${m} ${route.url}`)) throw new Error(`Trasa ${m} ${route.url} není v kontraktu`)
+    }
+  })
+
+  app.setErrorHandler((err, req, reply) => {
+    let problem: ProblemError
+    if (err instanceof ProblemError) problem = err
+    else if ((err as { code?: string }).code === 'FST_ERR_CTP_BODY_TOO_LARGE') problem = new ProblemError(413, 'too-large', 'Tělo je příliš velké')
+    else if ((err as { statusCode?: number }).statusCode && (err as { statusCode: number }).statusCode < 500) {
+      problem = problems.validation([{ field: '(tělo)', message: 'neplatný formát požadavku' }])
+    } else {
+      req.log.error({ err }, 'neočekávaná chyba')
+      problem = new ProblemError(500, 'internal', 'Interní chyba')
+    }
+    reply.status(problem.status).type('application/problem+json').send(problem.toBody(req.id))
+  })
+  app.setNotFoundHandler((req, reply) => {
+    reply.status(404).type('application/problem+json').send(problems.notFound().toBody(req.id))
+  })
+
+  const handlers = new Map<string, { module: ModuleDefinition; fn: (ctx: RequestContext) => Promise<HandlerResult> }>()
+  for (const m of deps.modules) {
+    for (const [id, fn] of Object.entries(m.operations)) {
+      if (!deps.contract.operations.has(id)) throw new Error(`Modul ${m.id} implementuje operaci ${id}, která není v kontraktu`)
+      if (handlers.has(id)) throw new Error(`Operaci ${id} implementují dva moduly`)
+      handlers.set(id, { module: m, fn })
+    }
+  }
+
+  for (const [id, { module, fn }] of handlers) {
+    const op = deps.contract.operations.get(id)!
+    app.route({
+      method: op.method.toUpperCase() as 'GET',
+      url: op.routePath,
+      handler: async (req, reply) => {
+        const started = performance.now()
+        const result = await handle(deps, module, op, fn, req)
+        deps.metrics?.observe(op.operationId, result.status, performance.now() - started)
+        for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
+        reply.status(result.status)
+        return result.body === undefined ? reply.send() : reply.type('application/json').send(result.body)
+      },
+    })
+  }
+  return app
+}
+
+async function handle(
+  deps: AppDeps,
+  module: ModuleDefinition,
+  op: Operation,
+  fn: (ctx: RequestContext) => Promise<HandlerResult>,
+  req: FastifyRequest,
+): Promise<HandlerResult> {
+  const user = await deps.authenticate(header(req, 'authorization'))
+  const principal = await deps.permissions.principal(user)
+  deps.permissions.authorize(op, principal)
+
+  const params = { ...(req.params as Record<string, unknown>) }
+  const query = { ...(req.query as Record<string, unknown>) }
+  const errors = [
+    ...deps.contract.validateParams(op.operationId, 'path', params),
+    ...deps.contract.validateParams(op.operationId, 'query', query),
+  ]
+  for (const p of op.parameters.filter((p) => p.in === 'header' && p.required)) {
+    if (!header(req, p.name)) errors.push({ field: p.name, message: 'povinná hlavička' })
+  }
+  if (op.bodySchema) {
+    if (req.body === undefined) errors.push({ field: '(tělo)', message: 'povinné tělo' })
+    else errors.push(...deps.contract.validateBody(op.operationId, req.body))
+  }
+  if (errors.length) throw problems.validation(errors)
+
+  const base = {
+    op,
+    principal,
+    params,
+    query,
+    body: req.body,
+    ifMatch: parseIfMatch(header(req, 'if-match')),
+    correlationId: String(req.id),
+    events: deps.events,
+  }
+  if (op.method === 'get') return fn({ ...base, db: deps.db })
+
+  const key = header(req, 'idempotency-key')
+  return deps.db.transaction().execute(async (tx) => {
+    const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
+    if (k) {
+      const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
+      const replay = await reserve(tx, { ...k, hash })
+      if (replay) return { ...replay, headers: { ...replay.headers, 'Idempotent-Replayed': 'true' } }
+    }
+    const result = await fn({ ...base, db: tx })
+    if (k) await store(tx, k, { status: result.status, body: result.body ?? null, headers: result.headers ?? {} })
+    return result
+  })
+}

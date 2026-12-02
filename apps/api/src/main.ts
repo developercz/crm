@@ -1,0 +1,46 @@
+import { loadConfig } from './platform/config.js'
+import { loadContract } from './platform/contract.js'
+import { createDb } from './platform/db.js'
+import { createAuthenticator } from './platform/auth.js'
+import { PermissionService } from './platform/permissions.js'
+import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
+import { Metrics, buildManagement } from './platform/metrics.js'
+import { buildApp } from './app.js'
+import { modules } from './modules/index.js'
+
+const config = loadConfig()
+const contract = loadContract(config.contractPath)
+const { db } = createDb(config.databaseUrl)
+const metrics = new Metrics()
+const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
+const app = await buildApp({
+  contract,
+  db,
+  authenticate: createAuthenticator({ issuer: config.oidcIssuer, audience: config.oidcAudience, jwksUrl: config.oidcJwksUrl }),
+  permissions: new PermissionService(db, contract, config.permissionCacheSeconds),
+  events,
+  modules,
+  metrics,
+  logLevel: config.logLevel,
+})
+const management = await buildManagement(db, metrics)
+const relay = new OutboxRelay(db, modules.flatMap((m) => m.eventHandlers ?? []))
+
+relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))
+await app.listen({ host: '0.0.0.0', port: config.port })
+await management.listen({ host: '0.0.0.0', port: config.managementPort })
+app.log.info({ contract: contract.version }, 'CRM API běží')
+
+// Řízené ukončení při rolling deploy: nové požadavky odmítnout, rozpracované dokončit.
+let stopping = false
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, async () => {
+    if (stopping) return
+    stopping = true
+    await app.close()
+    await relay.stop()
+    await management.close()
+    await db.destroy()
+    process.exit(0)
+  })
+}

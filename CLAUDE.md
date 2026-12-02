@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.2.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.3.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -83,13 +83,26 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Ochrana hlavní větve a povinná revize druhou osobou v repozitáři Terraformu pro realm Keycloaku, protože přes něj se přiřazují role (ADR-90).
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
+## Vývoj (ADR-103)
+
+- Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje přes `npm install -g pnpm@12.23.0`.
+- API v `apps/api`: Fastify, Kysely, Ajv. Trasy, validace a oprávnění se berou z kontraktu, trasa mimo kontrakt zastaví start (ADR-94).
+- Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test.
+- Sondy a metriky běží na portu 9000 mimo API.
+- Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16, lokálně `docker compose up -d postgres`.
+- Kód v TypeScriptu bez středníků na konci řádků.
+- Výchozí rozsah dat rolí (ADR-104) čeká na schválení vlastníkem.
+
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-102 a historický ADR-11
-docs/api/crm-openapi-v1.2.yaml platný kontrakt (v0.2 až v1.1 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-104 a historický ADR-11
+docs/api/crm-openapi-v1.3.yaml platný kontrakt (v0.2 až v1.2 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
+apps/api/                      API (Fastify), migrace a testy
+deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security
+.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`

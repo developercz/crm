@@ -1,0 +1,83 @@
+import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import pg from 'pg'
+import { SignJWT, exportJWK, generateKeyPair, createLocalJWKSet } from 'jose'
+import { loadContract } from '../src/platform/contract.js'
+import { createDb, type Db } from '../src/platform/db.js'
+import { createAuthenticator, type Role } from '../src/platform/auth.js'
+import { PermissionService } from '../src/platform/permissions.js'
+import { EventSchemas, EventWriter } from '../src/platform/events.js'
+import { migrate, readMigrations } from '../src/platform/migrate.js'
+import { migrationOrder } from '../src/platform/modules.js'
+import { modules } from '../src/modules/index.js'
+import { buildApp } from '../src/app.js'
+
+export const ROOT = resolve(import.meta.dirname, '../../..')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.3.yaml')
+export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
+export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
+
+const ISSUER = 'https://auth.test/realms/crm'
+const AUDIENCE = 'crm-api'
+
+export const contract = loadContract(CONTRACT_PATH)
+
+// Každý běh dostane vlastní databázi, aby testy nesdílely stav.
+export async function createTestDatabase(adminUrl: string) {
+  const name = `crm_test_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+  const admin = new pg.Client({ connectionString: adminUrl })
+  await admin.connect()
+  await admin.query(`CREATE DATABASE ${name}`)
+  await admin.end()
+  const url = new URL(adminUrl)
+  url.pathname = `/${name}`
+  return {
+    url: url.toString(),
+    async dispose() {
+      const c = new pg.Client({ connectionString: adminUrl })
+      await c.connect()
+      await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
+      await c.end()
+    },
+  }
+}
+
+export async function createTestApp(adminUrl: string) {
+  const database = await createTestDatabase(adminUrl)
+  await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
+  const { db } = createDb(database.url)
+  const { publicKey, privateKey } = await generateKeyPair('RS256')
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
+  const permissions = new PermissionService(db, contract, 0)
+  const app = await buildApp({
+    contract,
+    db,
+    authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
+    permissions,
+    events: new EventWriter('crm', new EventSchemas(EVENTS_DIR)),
+    modules,
+    logLevel: 'silent',
+  })
+  const token = (sub: string, roles: Role[]) =>
+    new SignJWT({ realm_access: { roles } })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setSubject(sub)
+      .setIssuer(ISSUER)
+      .setAudience(AUDIENCE)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(privateKey)
+  return {
+    app,
+    db,
+    token,
+    async close() {
+      await app.close()
+      await db.destroy()
+      await database.dispose()
+    },
+  }
+}
+
+export type TestApp = Awaited<ReturnType<typeof createTestApp>>
+export type { Db }

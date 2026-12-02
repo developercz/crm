@@ -1,0 +1,73 @@
+import type { Principal } from './permissions.js'
+import type { Db, Tx } from './db.js'
+import type { EventWriter, Handler as EventHandler } from './events.js'
+import type { Operation } from './contract.js'
+
+// Kategorie modulů (ADR-38).
+export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
+
+export type RequestContext = {
+  op: Operation
+  principal: Principal
+  params: Record<string, any>
+  query: Record<string, any>
+  body: any
+  ifMatch: number | null
+  correlationId: string
+  db: Db | Tx
+  events: EventWriter
+}
+
+export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string> }
+export type OperationHandler = (ctx: RequestContext) => Promise<HandlerResult>
+
+// Modul v registru (ADR-33). Graf závislostí musí být acyklický (ADR-37).
+// Modul s osobními údaji musí mít fázi výmazu (ADR-67).
+export type ModuleDefinition = {
+  id: string
+  category: ModuleCategory
+  dependsOn: string[]
+  migrations: string | null
+  personalData: boolean
+  erasurePhase: number | null
+  operations: Record<string, OperationHandler>
+  eventHandlers?: EventHandler[]
+}
+
+export function checkRegistry(modules: ModuleDefinition[]): string[] {
+  const errors: string[] = []
+  const ids = new Map(modules.map((m) => [m.id, m]))
+  for (const m of modules) {
+    for (const d of m.dependsOn) if (!ids.has(d)) errors.push(`${m.id}: neznámá závislost ${d}`)
+    if (m.personalData && m.erasurePhase === null) errors.push(`${m.id}: drží osobní údaje bez fáze výmazu`)
+  }
+  const state = new Map<string, 'visiting' | 'done'>()
+  const visit = (id: string, path: string[]) => {
+    if (state.get(id) === 'done') return
+    if (state.get(id) === 'visiting') {
+      errors.push(`cyklus závislostí: ${[...path, id].join(' -> ')}`)
+      return
+    }
+    state.set(id, 'visiting')
+    for (const d of ids.get(id)?.dependsOn ?? []) visit(d, [...path, id])
+    state.set(id, 'done')
+  }
+  for (const m of modules) visit(m.id, [])
+  return errors
+}
+
+// Pořadí migrací podle závislostí, závislost vždy dřív.
+export function migrationOrder(modules: ModuleDefinition[]): string[] {
+  const ids = new Map(modules.map((m) => [m.id, m]))
+  const out: string[] = []
+  const seen = new Set<string>()
+  const visit = (id: string) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    for (const d of ids.get(id)?.dependsOn ?? []) visit(d)
+    const dir = ids.get(id)?.migrations
+    if (dir && !out.includes(dir)) out.push(dir)
+  }
+  for (const m of modules) visit(m.id)
+  return out
+}
