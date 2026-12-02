@@ -10,8 +10,8 @@
     "migrate": "node dist/migrate-cli.js"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1183.0",
-    "@aws-sdk/s3-request-presigner": "3.1183.0",
+    "@aws-sdk/client-s3": "3.1182.0",
+    "@aws-sdk/s3-request-presigner": "3.1182.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "fastify": "5.12.8",
