@@ -38,7 +38,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.3.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.4.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     validateEvents: env.VALIDATE_EVENTS === 'true',
     logLevel: env.LOG_LEVEL ?? 'info',

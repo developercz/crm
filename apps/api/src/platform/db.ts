@@ -92,6 +92,38 @@ export type Database = {
     created_at: Timestamp
     updated_at: Timestamp
   }
+  'settings.reason_codes': {
+    list: string
+    code: string
+    label: string
+    label_translations: Json
+    active: boolean
+    order: number
+    version: number
+  }
+  'leads.leads': {
+    id: string
+    first_name: string | null
+    last_name: string
+    company_name: string | null
+    email: string | null
+    phone: string | null
+    source: string
+    status: string
+    owner_id: string | null
+    disqualification_reason_code: string | null
+    disqualification_note: string | null
+    first_response_due_at: Timestamp
+    merged_into_id: string | null
+    anonymized_at: Timestamp | null
+    erasure_pending: boolean
+    converted_account_id: string | null
+    converted_contact_id: string | null
+    converted_deal_id: string | null
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'org.assignments': {
     id: string
     user_id: string

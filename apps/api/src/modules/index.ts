@@ -1,6 +1,8 @@
 import type { ModuleDefinition } from '../platform/modules.js'
 import { coreModule } from './core/index.js'
 import { orgModule } from './org/index.js'
+import { settingsModule } from './settings/index.js'
+import { leadsModule } from './leads/index.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
 export const platformModule: ModuleDefinition = {
@@ -13,4 +15,4 @@ export const platformModule: ModuleDefinition = {
   operations: {},
 }
 
-export const modules: ModuleDefinition[] = [platformModule, orgModule, coreModule]
+export const modules: ModuleDefinition[] = [platformModule, settingsModule, orgModule, coreModule, leadsModule]
