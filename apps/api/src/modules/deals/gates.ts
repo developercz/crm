@@ -1,4 +1,4 @@
-import type { Db, Tx } from '../../platform/db.js'
+import type { RequestContext } from '../../platform/modules.js'
 
 export type Gate = { process_type: 'presales' | 'discount_approval' | 'legal_review'; required_outcome: 'completed' | 'approved' }
 export type StageInfo = { id: string; order: number; is_won: boolean; is_lost: boolean; archived: boolean; gates: Gate[] }
@@ -32,7 +32,32 @@ export function gatesForCreation(stages: StageInfo[], stage: StageInfo): Gate[] 
 }
 
 // Vyhodnocení splnění bran. Modul podprocesů D8 dodá vlastní vyhodnocení.
-export type GateEvaluator = (db: Db | Tx, deal: { id: string }, gates: Gate[]) => Promise<Gate[]>
+export type GateEvaluator = (ctx: RequestContext, deal: { id: string }, gates: Gate[]) => Promise<Gate[]>
+
+export type InvalidationCause = 'amount_changed' | 'list_amount_changed' | 'line_items_changed' | 'currency_changed' | 'owner_changed'
+
+// Schvalování slev z modulu D8 (ADR-65, ADR-72, ADR-86).
+export type DealApprovals = {
+  hasActive(ctx: RequestContext, dealId: string): Promise<boolean>
+  // Synchronně zneplatní aktivní i dokončené schválení obchodu. Vrací true, pokud nějaké zneplatnilo.
+  invalidate(ctx: RequestContext, dealId: string, cause: InvalidationCause): Promise<boolean>
+  // Přepočet schvalovatelů a řešitelů po změně vlastníka (ADR-86, ADR-97). Vrací true, pokud zneplatnil schválení.
+  ownerChanged(ctx: RequestContext, dealId: string, newOwnerId: string): Promise<boolean>
+}
+
+export type DealHooks = { gates: GateEvaluator; approvals: DealApprovals }
+
+export const noApprovals: DealApprovals = {
+  async hasActive() {
+    return false
+  },
+  async invalidate() {
+    return false
+  },
+  async ownerChanged() {
+    return false
+  },
+}
 
 // Bez modulu podprocesů nemůže existovat předprodej ani právní kontrola, takže tyto brány splněné nejsou.
 // Schválení slevy splněné je, protože bez pravidel slev ho žádný obchod nevyžaduje (ADR-72).

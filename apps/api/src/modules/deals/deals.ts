@@ -10,7 +10,7 @@ import { discountPercent, fromCents, toCents, type Money } from '../../platform/
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountState, contactState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { applicableGates, gatesForCreation, type Gate, type GateEvaluator } from './gates.js'
+import { applicableGates, gatesForCreation, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
 import { loadStages, toStageInfo } from './pipelines.js'
 
 type DealRow = Selectable<Database['deals.deals']>
@@ -245,7 +245,7 @@ export async function insertDeal(
     return { deal, stage }
 }
 
-export function dealOperations(gates: GateEvaluator): Record<string, OperationHandler> {
+export function dealOperations(hooks: DealHooks): Record<string, OperationHandler> {
   return {
     async listDeals(ctx) {
       const limit: number = ctx.query.limit
@@ -312,6 +312,10 @@ export function dealOperations(gates: GateEvaluator): Record<string, OperationHa
         set('primary_contact_id', b.primary_contact_id)
       }
       if (b.owner_id !== undefined) set('owner_id', b.owner_id)
+      // Změna vlastníka obchodu s aktivním schválením vyžaduje crm:processes:manage (ADR-86).
+      if ('owner_id' in changes && !ctx.principal.has('crm:processes:manage') && (await hooks.approvals.hasActive(ctx, deal.id))) {
+        throw problems.forbidden(['crm:processes:manage'])
+      }
 
       // Částky jen u otevřeného obchodu bez položek (ADR-53, ADR-64).
       const amountTouched = b.amount !== undefined || b.list_amount !== undefined
@@ -401,7 +405,13 @@ export function dealOperations(gates: GateEvaluator): Record<string, OperationHa
         .executeTakeFirstOrThrow()
       for (const step of pending) await step()
       await audit(ctx, 'deal.updated', deal.id, changed, b.reason ?? null)
-      return { status: 200, body: toDeal(updated, stage), headers: { ETag: etag(version) } }
+      // Zneplatnění schválení slevy synchronně v téže transakci (ADR-65, ADR-72).
+      let invalidated = false
+      if ('owner_id' in changes) invalidated = (await hooks.approvals.ownerChanged(ctx, deal.id, after.owner_id)) || invalidated
+      const cause: InvalidationCause | null = 'currency' in changes ? 'currency_changed' : 'amount' in changes ? 'amount_changed' : 'list_amount' in changes ? 'list_amount_changed' : null
+      if (cause) invalidated = (await hooks.approvals.invalidate(ctx, deal.id, cause)) || invalidated
+      const final = invalidated ? await revertAfterInvalidation(ctx, updated) : updated
+      return { status: 200, body: toDeal(final, stage.id === final.stage_id ? stage : (await loadStages(tx, final.pipeline_id)).find((s) => s.id === final.stage_id)!), headers: { ETag: etag(final.version) } }
     },
 
     async changeDealStage(ctx) {
@@ -439,7 +449,7 @@ export function dealOperations(gates: GateEvaluator): Record<string, OperationHa
       }
 
       const required = applicableGates(stages.map(toStageInfo), toStageInfo(from), toStageInfo(to))
-      const unmet = required.length ? await gates(tx, deal, required) : []
+      const unmet = required.length ? await hooks.gates(ctx, deal, required) : []
       if (unmet.length) throw gatesProblem(unmet)
 
       const closing = toStatus !== 'open'
@@ -585,4 +595,52 @@ export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: stri
   const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 's.is_won', 's.is_lost']).where('d.id', '=', id).executeTakeFirst()
   if (!d) return null
   return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost }
+}
+
+// Dopad zneplatnění schválení podle politiky approval_invalidation_effect (ADR-65, ADR-72, ADR-84).
+// revert_to_gate_stage vrátí otevřený obchod systémovou změnou do nejvyšší fáze před první fází s branou schválení slevy,
+// i když je pozastavený. block_next_gate nechá obchod ve fázi.
+export async function revertAfterInvalidation(ctx: RequestContext, deal: DealRow): Promise<DealRow> {
+  if ((await ctx.policies.get<string>('approval_invalidation_effect')) !== 'revert_to_gate_stage') return deal
+  const tx = ctx.db as Tx
+  const stages = (await loadStages(tx, deal.pipeline_id)).filter((s) => !s.archived)
+  const current = stages.find((s) => s.id === deal.stage_id)!
+  if (statusOf(current) !== 'open') return deal
+  const gateStage = stages
+    .filter((s) => statusOf(s) === 'open' && ((s.gates ?? []) as Gate[]).some((g) => g.process_type === 'discount_approval'))
+    .sort((a, b) => a.order - b.order)[0]
+  if (!gateStage || current.order < gateStage.order) return deal
+  const target = stages.filter((s) => statusOf(s) === 'open' && s.order < gateStage.order).sort((a, b) => b.order - a.order)[0]
+  if (!target) return deal
+  const version = deal.version + 1
+  const moved = await tx
+    .updateTable('deals.deals')
+    .set({ stage_id: target.id, probability: target.probability, forecast_category: deal.on_hold ? 'omitted' : target.forecast_category, version, updated_at: new Date() })
+    .where('id', '=', deal.id)
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await history(tx, ctx, moved, { change_type: 'stage_changed', cause: 'approval_invalidated', actor_id: null, from_stage_id: current.id, to_stage_id: target.id, from_status: 'open', to_status: 'open' })
+  await ctx.events.write(tx, {
+    type: 'deal.stage_changed',
+    aggregateType: 'deal',
+    aggregateId: deal.id,
+    aggregateVersion: version,
+    actor: { type: 'system', id: null },
+    correlationId: ctx.correlationId,
+    data: { ...stageEventData(moved, current, target, 'open', 'open', false), cause: 'approval_invalidated' },
+  })
+  return moved
+}
+
+export type DealForApproval = { id: string; ownerId: string; currency: string; amount: string; listAmount: string | null; open: boolean; stageId: string; pipelineId: string }
+
+export async function dealForApproval(db: Db | Tx, id: string): Promise<DealForApproval | null> {
+  const d = await db
+    .selectFrom('deals.deals as d')
+    .innerJoin('deals.stages as s', 's.id', 'd.stage_id')
+    .select(['d.id', 'd.owner_id', 'd.currency', 'd.amount', 'd.list_amount', 'd.stage_id', 'd.pipeline_id', 's.is_won', 's.is_lost'])
+    .where('d.id', '=', id)
+    .executeTakeFirst()
+  if (!d) return null
+  return { id: d.id, ownerId: d.owner_id, currency: d.currency, amount: d.amount, listAmount: d.list_amount, open: !d.is_won && !d.is_lost, stageId: d.stage_id, pipelineId: d.pipeline_id }
 }

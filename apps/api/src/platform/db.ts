@@ -250,6 +250,40 @@ export type Database = {
     started_at: Timestamp
     finished_at: Timestamp | null
     version: number
+    approval_snapshot: Json | null
+    approval_rules: Json | null
+    required_level: number | null
+  }
+  'processes.discount_rules': {
+    id: string
+    level: number
+    combine: string
+    min_discount_percent: Num | null
+    min_discount_amounts: Json | null
+    max_margin_percent: Num | null
+    approver: Json
+    sla_hours: number | null
+    active: boolean
+    version: number
+    updated_at: Timestamp
+  }
+  'processes.approval_steps': {
+    process_id: string
+    level: number
+    approver_kind: string
+    manager_level: number | null
+    approver_role: string | null
+    approver_id: string | null
+    assignment_cause: string | null
+    unassigned: boolean
+    triggered_by: string[]
+    sla_hours: number | null
+    assigned_at: Timestamp | null
+    due_at: Timestamp | null
+    decision: string
+    decided_by: string | null
+    decided_at: Timestamp | null
+    comment: string | null
   }
   'processes.history': {
     id: Generated<string>

@@ -10,6 +10,7 @@ import { usersWithRole } from '../../platform/users.js'
 import { leadInfo } from '../leads/index.js'
 import { dealInfo } from '../deals/index.js'
 import { currentDefinition, definitionVersion, type DefinitionVersion, type ProcessType, type StageDef } from './definitions.js'
+import { approvalView, reassignApprover, startApproval } from './discounts.js'
 
 export type Instance = Selectable<Database['processes.instances']>
 type HistoryRow = Selectable<Database['processes.history']>
@@ -64,7 +65,7 @@ export async function parentInfo(db: Db | Tx, type: string, id: string): Promise
 }
 
 // Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
-async function parentVisible(ctx: RequestContext, parent: Parent): Promise<boolean> {
+export async function parentVisible(ctx: RequestContext, parent: Parent): Promise<boolean> {
   if (parent.ownerId === null) return true
   const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
   return owners === null || owners.includes(parent.ownerId)
@@ -77,7 +78,7 @@ function isActor(ctx: RequestContext, i: Instance, ownerId: string | null): bool
   return !!i.assignee_role && ctx.principal.roles.includes(i.assignee_role as never) && ctx.principal.id !== ownerId && ctx.principal.has('crm:processes:write')
 }
 
-async function eligible(ctx: RequestContext, userId: string, ownerId: string | null): Promise<boolean> {
+export async function eligible(ctx: RequestContext, userId: string, ownerId: string | null): Promise<boolean> {
   if (userId === ownerId) return false
   const u = await ctx.knownUser(userId)
   return !!u?.active && u.permissions.has('crm:processes:write')
@@ -101,9 +102,9 @@ async function assignmentFor(ctx: RequestContext, stage: StageDef, ownerId: stri
   return { assignee_id: null, assignee_role: null, unassigned: true }
 }
 
-const dueFor = (stage: StageDef) => (stage.sla_hours ? new Date(Date.now() + stage.sla_hours * 3_600_000) : null)
+export const dueFor = (stage: StageDef) => (stage.sla_hours ? new Date(Date.now() + stage.sla_hours * 3_600_000) : null)
 
-async function history(ctx: RequestContext, processId: string, e: Partial<Database['processes.history']> & { change_type: string }) {
+export async function history(ctx: RequestContext, processId: string, e: Partial<Database['processes.history']> & { change_type: string }) {
   await (ctx.db as Tx)
     .insertInto('processes.history')
     .values({
@@ -124,7 +125,7 @@ async function history(ctx: RequestContext, processId: string, e: Partial<Databa
     .execute()
 }
 
-async function event(ctx: RequestContext, i: Instance, type: string, data: Record<string, unknown>) {
+export async function event(ctx: RequestContext, i: Instance, type: string, data: Record<string, unknown>) {
   await ctx.events.write(ctx.db as Tx, {
     type,
     aggregateType: 'process',
@@ -136,11 +137,11 @@ async function event(ctx: RequestContext, i: Instance, type: string, data: Recor
   })
 }
 
-async function audit(ctx: RequestContext, action: string, id: string, reason: string | null = null) {
+export async function audit(ctx: RequestContext, action: string, id: string, reason: string | null = null) {
   await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process', entityId: id, changedFields: [], reason, correlationId: ctx.correlationId })
 }
 
-async function save(ctx: RequestContext, i: Instance, changes: Partial<Instance>): Promise<Instance> {
+export async function save(ctx: RequestContext, i: Instance, changes: Partial<Instance>): Promise<Instance> {
   return (ctx.db as Tx)
     .updateTable('processes.instances')
     .set({ ...(changes as object), version: i.version + 1 })
@@ -149,12 +150,12 @@ async function save(ctx: RequestContext, i: Instance, changes: Partial<Instance>
     .executeTakeFirstOrThrow()
 }
 
-const finished = (ctx: RequestContext, i: Instance, outcome: string) =>
+export const finished = (ctx: RequestContext, i: Instance, outcome: string) =>
   event(ctx, i, 'process.finished', { process_id: i.id, process_type: i.type, parent_type: i.parent_type, parent_id: i.parent_id, outcome })
 
 // Čtení vyžaduje rodiče v rozsahu dat, nebo výjimku ADR-99. Akce nad podprocesem (posun, zamítnutí, zrušení)
 // smí přidělený řešitel i mimo svůj rozsah dat, protože oprávnění plyne z přidělení (ADR-76).
-async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean, actorMayAct = false): Promise<{ inst: Instance; parent: Parent; def: DefinitionVersion }> {
+export async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean, actorMayAct = false): Promise<{ inst: Instance; parent: Parent; def: DefinitionVersion }> {
   let q = ctx.db.selectFrom('processes.instances').selectAll().where('id', '=', id)
   if (forUpdate) q = q.forUpdate()
   const inst = await q.executeTakeFirst()
@@ -212,7 +213,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
     const tx = ctx.db as Tx
     const b = ctx.body
     const type = b.type as ProcessType
-    if (type === 'discount_approval') throw problems.validation([{ field: 'type', message: 'schválení slevy spouští modul pravidel slev' }])
+    if (type === 'discount_approval') return startApproval(ctx, b)
     if (type === 'legal_review') throw problems.validation([{ field: 'attachment_id', message: 'právní kontrola vyžaduje přílohy a konektor DocuSign, které zatím nejsou nasazené' }])
     const parent = await parentInfo(tx, b.parent_type, b.parent_id)
     if (!parent || !(await parentVisible(ctx, parent))) throw problems.validation([{ field: 'parent_id', message: 'záznam neexistuje' }])
@@ -277,7 +278,8 @@ export const instanceOperations: Record<string, OperationHandler> = {
 
   async getProcess(ctx) {
     const { inst } = await loadVisible(ctx, ctx.params.id, false)
-    return { status: 200, body: toInstance(inst), headers: { ETag: etag(inst.version) } }
+    const body = inst.type === 'discount_approval' ? { ...toInstance(inst), approval: await approvalView(ctx, inst) } : toInstance(inst)
+    return { status: 200, body, headers: { ETag: etag(inst.version) } }
   },
 
   async listProcessHistory(ctx) {
@@ -347,8 +349,8 @@ export const instanceOperations: Record<string, OperationHandler> = {
     const { inst, parent } = await loadVisible(ctx, ctx.params.id, true)
     requireVersion(ctx.ifMatch, inst.version)
     if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
-    if (inst.type === 'discount_approval') throw problems.validation([{ field: 'assignee_id', message: 'přeřazení schvalovatele řeší modul pravidel slev' }])
     const b = ctx.body
+    if (inst.type === 'discount_approval') return reassignApprover(ctx, inst, b.assignee_id, b.reason)
     if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
       throw problems.validation([{ field: 'assignee_id', message: 'řešitel není znám, nemá crm:processes:write, nebo je vlastníkem záznamu (ADR-86, ADR-97)' }])
     }

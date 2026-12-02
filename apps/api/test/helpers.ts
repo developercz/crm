@@ -44,7 +44,7 @@ export async function createTestDatabase(adminUrl: string) {
   }
 }
 
-export async function createTestApp(adminUrl: string) {
+export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
   const database = await createTestDatabase(adminUrl)
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
   const { db } = createDb(database.url)
@@ -58,7 +58,7 @@ export async function createTestApp(adminUrl: string) {
     authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
     permissions,
     events,
-    policies: contractPolicies(contract),
+    policies: withOverrides(contractPolicies(contract), opts.policies ?? {}),
     users: new UserRegistry(db, contract, events),
     modules,
     logLevel: 'silent',
@@ -86,3 +86,8 @@ export async function createTestApp(adminUrl: string) {
 
 export type TestApp = Awaited<ReturnType<typeof createTestApp>>
 export type { Db }
+
+// Přepsání politik v testu, dokud neexistuje modul nastavení politik.
+function withOverrides(base: ReturnType<typeof contractPolicies>, overrides: Record<string, unknown>) {
+  return { ...base, get: async <T,>(key: string) => (key in overrides ? overrides[key] : await base.get(key)) as T }
+}

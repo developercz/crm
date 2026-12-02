@@ -4,15 +4,19 @@ import type { GateEvaluator } from '../deals/gates.js'
 import type { LeadProcesses } from '../leads/processes.js'
 import { definitionOperations } from './definitions.js'
 import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
+import { approvalOperations, dealApprovals, discountGate, ruleOperations } from './discounts.js'
 
 // Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
 // s požadovaným výsledkem, včetně podprocesu přeneseného z leadu (ADR-73). Schválení slevy je splněné,
-// dokud nejsou pravidla slev, protože bez pravidel ho žádný obchod nevyžaduje.
-export const processGates: GateEvaluator = async (db, deal, gates) => {
+// když ho obchod podle pravidel slev nevyžaduje, nebo má platné schválení se shodným snapshotem (ADR-65).
+export const processGates: GateEvaluator = async (ctx, deal, gates) => {
   const unmet = []
   for (const g of gates) {
-    if (g.process_type === 'discount_approval') continue
-    const hit = await db
+    if (g.process_type === 'discount_approval') {
+      if (!(await discountGate(ctx, deal.id))) unmet.push(g)
+      continue
+    }
+    const hit = await ctx.db
       .selectFrom('processes.instances')
       .select('id')
       .where('parent_type', '=', 'deal')
@@ -91,8 +95,8 @@ export const processesModule: ModuleDefinition = {
   // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
   personalData: true,
   erasurePhase: 3,
-  operations: { ...definitionOperations, ...instanceOperations },
+  operations: { ...definitionOperations, ...instanceOperations, ...ruleOperations, ...approvalOperations },
   scopeExceptions,
 }
 
-export { toInstance }
+export { toInstance, dealApprovals }

@@ -322,3 +322,22 @@ export async function currentTeam(db: Db | Tx, userId: string, today: string): P
     .executeTakeFirst()
   return row?.team_id ?? null
 }
+
+// Nadřízení uživatele od přímého nahoru podle přiřazení platných k danému dni (ADR-58, ADR-76).
+export async function managerChain(db: Db | Tx, userId: string, date: string, depth = 20): Promise<string[]> {
+  const chain: string[] = []
+  let current = userId
+  for (let i = 0; i < depth; i++) {
+    const row = await db
+      .selectFrom('org.assignments')
+      .select('manager_id')
+      .where('user_id', '=', current)
+      .where('valid_from', '<=', date)
+      .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', date)]))
+      .executeTakeFirst()
+    if (!row?.manager_id || chain.includes(row.manager_id)) break
+    chain.push(row.manager_id)
+    current = row.manager_id
+  }
+  return chain
+}

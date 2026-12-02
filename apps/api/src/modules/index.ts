@@ -4,7 +4,7 @@ import { orgModule } from './org/index.js'
 import { settingsModule } from './settings/index.js'
 import { createLeadsModule } from './leads/index.js'
 import { createDealsModule } from './deals/index.js'
-import { leadProcesses, processGates, processesModule } from './processes/index.js'
+import { dealApprovals, leadProcesses, processGates, processesModule } from './processes/index.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
 export const platformModule: ModuleDefinition = {
@@ -17,4 +17,4 @@ export const platformModule: ModuleDefinition = {
   operations: {},
 }
 
-export const modules: ModuleDefinition[] = [platformModule, settingsModule, orgModule, coreModule, createDealsModule(processGates), createLeadsModule(leadProcesses), processesModule]
+export const modules: ModuleDefinition[] = [platformModule, settingsModule, orgModule, coreModule, createDealsModule({ gates: processGates, approvals: dealApprovals }), createLeadsModule(leadProcesses), processesModule]
