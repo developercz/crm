@@ -59,6 +59,18 @@
             "null"
           ],
           "maxLength": 200
+        },
+        "counts": {
+          "type": "object",
+          "description": "Počty anonymizovaných záznamů podle typu, bez osobních údajů (ADR-107)",
+          "maxProperties": 20,
+          "propertyNames": {
+            "pattern": "^[a-z_]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     }
@@ -82,10 +94,13 @@
       "data": {
         "run_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "erasure_request_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
-        "module_id": "x",
+        "module_id": "activities",
         "phase": 1,
         "outcome": "completed",
-        "error_code": null
+        "error_code": null,
+        "counts": {
+          "activities": 2
+        }
       }
     }
   ]

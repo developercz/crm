@@ -2,6 +2,7 @@ import type { ModuleDefinition } from '../../platform/modules.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
+import { eraseContacts } from './erasure.js'
 
 // Fáze výmazu: moduly, které subjekt dohledávají podle údajů, mají nižší číslo,
 // modul vlastnící subjekt je poslední (ADR-67). Jádro vlastní kontakty.
@@ -14,6 +15,7 @@ export const coreModule: ModuleDefinition = {
   migrations: 'core',
   personalData: true,
   erasurePhase: CORE_ERASURE_PHASE,
+  erase: eraseContacts,
   operations: { ...accountOperations, ...contactOperations },
 }
 
@@ -38,6 +40,7 @@ export async function contactState(db: Db | Tx, id: string): Promise<RecordState
 export { insertAccount } from './accounts.js'
 export { insertContact } from './contacts.js'
 export { mergeAccounts, mergeContacts } from './merge.js'
+export { contactNode, contactsMergedInto, setContactsErasurePending, ANONYMIZED, type ContactNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------
 

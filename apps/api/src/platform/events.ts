@@ -5,6 +5,7 @@ import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
 import { sql } from 'kysely'
 import type { Db, Tx } from './db.js'
+import type { PolicyReader } from './policies.js'
 
 export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
 
@@ -98,7 +99,7 @@ export class EventWriter {
 }
 
 // Odběratel události. Zpracování je idempotentní díky záznamu v inboxu (ADR-36).
-export type HandlerTools = { db: Db; events: EventWriter }
+export type HandlerTools = { db: Db; events: EventWriter; policies: PolicyReader }
 export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
 
 // Rozesílání z outboxu s leasem přes SKIP LOCKED. Každý odběratel má záznam v inboxu,
@@ -111,6 +112,7 @@ export class OutboxRelay {
     private readonly db: Db,
     private readonly handlers: Handler[],
     private readonly events: EventWriter,
+    private readonly policies: PolicyReader,
     private readonly opts = { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 5 },
   ) {}
 
@@ -173,7 +175,7 @@ export class OutboxRelay {
         .executeTakeFirst()
       if (state?.status === 'processed' || state?.status === 'dead') continue
       try {
-        await h.handle(event, { db: this.db, events: this.events })
+        await h.handle(event, { db: this.db, events: this.events, policies: this.policies })
         await this.recordInbox(h.name, eventId, 'processed', null)
       } catch (e) {
         const attempts = (state?.attempts ?? 0) + 1

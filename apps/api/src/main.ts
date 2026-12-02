@@ -4,6 +4,7 @@ import { createDb } from './platform/db.js'
 import { createAuthenticator } from './platform/auth.js'
 import { PermissionService } from './platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
+import { eventHandlersOf } from './platform/erasure.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
 import { storedPolicies } from './platform/policies.js'
@@ -32,8 +33,8 @@ const app = await buildApp({
   metrics,
   logLevel: config.logLevel,
 })
-const management = await buildManagement(db, metrics)
-const relay = new OutboxRelay(db, modules.flatMap((m) => m.eventHandlers ?? []), events)
+const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))
+const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies)
 
 const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
 

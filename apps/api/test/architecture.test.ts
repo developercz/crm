@@ -25,11 +25,13 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
   })
 
   it('modul s osobními údaji musí mít fázi výmazu (ADR-67)', () => {
-    expect(checkRegistry([mod('x', [], { personalData: true })])).toEqual(['x: drží osobní údaje bez fáze výmazu'])
+    expect(checkRegistry([mod('x', [], { personalData: true })])).toEqual(['x: drží osobní údaje bez fáze výmazu', 'x: drží osobní údaje bez obsluhy výmazu'])
+    expect(checkRegistry([mod('y', [], { personalData: true, erasurePhase: 1 })])).toEqual(['y: drží osobní údaje bez obsluhy výmazu'])
+    expect(checkRegistry([mod('z', [], { erasurePhase: null, erase: async () => ({}) })])).toEqual(['z: obsluha výmazu bez fáze'])
   })
 
   it('migrace závislosti běží dřív', () => {
-    expect(migrationOrder(modules)).toEqual(['platform', 'settings', 'org', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments'])
+    expect(migrationOrder(modules)).toEqual(['platform', 'settings', 'org', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'privacy'])
   })
 
   it('každá implementovaná operace je v kontraktu', () => {

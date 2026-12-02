@@ -97,7 +97,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-106 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-107 a historický ADR-11
 docs/api/crm-openapi-v1.5.yaml platný kontrakt (v0.2 až v1.4 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12

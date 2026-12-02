@@ -401,6 +401,46 @@ export type Database = {
     upload_expires_at: Timestamp | null
     revision: number
     created_at: Timestamp
+    anonymized_at: Timestamp | null
+  }
+  'privacy.erasure_requests': {
+    id: string
+    subject_type: 'contact' | 'lead'
+    subject_id: string
+    requested_subject_id: string
+    status: string
+    included_records: Json
+    reason_code: string
+    ticket_ref: string | null
+    due_at: Timestamp | null
+    overdue_notified_at: Timestamp | null
+    requested_by: string
+    requested_at: Timestamp
+    decided_by: string | null
+    decided_at: Timestamp | null
+    decision_comment: string | null
+    completed_at: Timestamp | null
+    withdrawn_by: string | null
+    withdrawn_at: Timestamp | null
+    withdrawal: Json | null
+    current_phase: number | null
+    version: number
+  }
+  'privacy.locked_records': {
+    record_type: 'contact' | 'lead'
+    record_id: string
+    request_id: string
+  }
+  'privacy.module_runs': {
+    request_id: string
+    module_id: string
+    phase: number
+    status: string
+    counts: Json
+    error_code: string | null
+    deadline_at: Timestamp | null
+    finished_at: Timestamp | null
+    run_id: string | null
   }
   'org.assignments': {
     id: string

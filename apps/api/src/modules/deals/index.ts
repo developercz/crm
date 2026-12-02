@@ -1,6 +1,7 @@
 import type { ModuleDefinition } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
+import { clearAuditReasons } from '../../platform/audit.js'
 import { noApprovals, withoutProcesses, type DealHooks } from './gates.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Tx } from '../../platform/db.js'
@@ -66,6 +67,22 @@ export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, 
     // Obchod nese poznámky a důvody, které mohou obsahovat osobní údaje. Volný text anonymizuje ve své fázi (ADR-89, ADR-98).
     personalData: true,
     erasurePhase: 3,
+    // Volný text obchodů, jejichž primary_contact_id je zahrnutý kontakt, a obchodů z konverze zahrnutého leadu (ADR-89, ADR-98).
+    async erase(tx, scope) {
+      const fromContacts = scope.contactIds.length ? (await tx.selectFrom('deals.deals').select('id').where('primary_contact_id', 'in', scope.contactIds).execute()).map((r) => r.id) : []
+      const fromLeads = hooks.convertedDeals ? await hooks.convertedDeals(tx, scope.leadIds) : []
+      const ids = [...new Set([...fromContacts, ...fromLeads])]
+      if (!ids.length) return { deals: 0, deal_history: 0 }
+      const deals = await tx
+        .updateTable('deals.deals')
+        .set((eb) => ({ loss_note: null, hold_reason: null, version: eb('version', '+', 1), updated_at: new Date() }))
+        .where('id', 'in', ids)
+        .where((eb) => eb.or([eb('loss_note', 'is not', null), eb('hold_reason', 'is not', null)]))
+        .executeTakeFirst()
+      const history = await tx.updateTable('deals.history').set({ reason: null }).where('deal_id', 'in', ids).where('reason', 'is not', null).executeTakeFirst()
+      await clearAuditReasons(tx, 'deal', ids)
+      return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows) }
+    },
     operations: { ...pipelineOperations, ...dealOperations(hooks) },
     jobs: [holdExpiryJob],
     // Obchody sloučené firmy přejdou na přeživší s historií merged_account a událostí deal.account_changed (ADR-82).

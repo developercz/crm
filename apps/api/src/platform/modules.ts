@@ -39,6 +39,23 @@ export type MergeParticipant = (ctx: RequestContext, entity: MergeEntity, merged
 
 export type ScopeExceptionProvider = (db: Db | Tx, principal: Principal, entityType: string, id: string) => Promise<boolean>
 
+// Rozsah výmazu předaný modulu ve fázi (ADR-67, ADR-89). records jsou všechny zahrnuté záznamy.
+export type ErasureRecord = { record_type: 'contact' | 'lead'; record_id: string }
+export type ErasureScope = {
+  requestId: string
+  subjectType: 'contact' | 'lead'
+  subjectId: string
+  records: ErasureRecord[]
+  contactIds: string[]
+  leadIds: string[]
+}
+// Anonymizace modulu ve své fázi. Musí být idempotentní, opakování po selhání ji spustí znovu (ADR-67).
+// Vrací počty anonymizovaných záznamů podle typu, bez osobních údajů.
+export type ErasureHandler = (tx: Tx, scope: ErasureScope) => Promise<Record<string, number>>
+
+// Ukazatel pro Prometheus, například počet žádostí po lhůtě (ADR-95).
+export type Gauge = { name: string; help: string; read(db: Db): Promise<number> }
+
 export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string> }
 export type OperationHandler = (ctx: RequestContext) => Promise<HandlerResult>
 
@@ -56,6 +73,8 @@ export type ModuleDefinition = {
   scopeExceptions?: ScopeExceptionProvider
   mergeParticipant?: MergeParticipant
   jobs?: Job[]
+  erase?: ErasureHandler
+  gauges?: Gauge[]
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {
@@ -64,6 +83,8 @@ export function checkRegistry(modules: ModuleDefinition[]): string[] {
   for (const m of modules) {
     for (const d of m.dependsOn) if (!ids.has(d)) errors.push(`${m.id}: neznámá závislost ${d}`)
     if (m.personalData && m.erasurePhase === null) errors.push(`${m.id}: drží osobní údaje bez fáze výmazu`)
+    if (m.personalData && !m.erase) errors.push(`${m.id}: drží osobní údaje bez obsluhy výmazu`)
+    if (m.erase && m.erasurePhase === null) errors.push(`${m.id}: obsluha výmazu bez fáze`)
   }
   const state = new Map<string, 'visiting' | 'done'>()
   const visit = (id: string, path: string[]) => {

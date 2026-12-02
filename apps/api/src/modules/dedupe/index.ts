@@ -123,6 +123,18 @@ const detect: Handler = {
   },
 }
 
+// Záznamy spojené s daným aktivní vazbou (ADR-79). Modul soukromí podle nich ověří include_linked_ids (ADR-89).
+export async function activeLinkedIds(db: Db | Tx, entity: 'contact' | 'lead', id: string): Promise<string[]> {
+  const rows = await db
+    .selectFrom('dedupe.record_links')
+    .select(['record_a', 'record_b'])
+    .where('entity_type', '=', entity)
+    .where('status', '=', 'active')
+    .where((eb) => eb.or([eb('record_a', '=', id), eb('record_b', '=', id)]))
+    .execute()
+  return rows.map((r) => (r.record_a === id ? r.record_b : r.record_a))
+}
+
 // Kandidáti duplicit nového leadu v rozsahu dat uživatele, bez příchozích údajů (ADR-83).
 export async function leadDuplicates(ctx: RequestContext, leadId: string): Promise<string[]> {
   const out: string[] = []
@@ -137,6 +149,27 @@ export const dedupeModule: ModuleDefinition = {
   migrations: 'dedupe',
   personalData: true,
   erasurePhase: 1,
+  // Příchozí údaje kandidátů k zahrnutým záznamům se smažou a otevření kandidáti uzavřou, anonymizovaný záznam sloučit nelze (ADR-83).
+  async erase(tx, scope) {
+    let candidates = 0
+    for (const [entity, ids] of [['contact', scope.contactIds], ['lead', scope.leadIds]] as const) {
+      if (!ids.length) continue
+      const r = await tx
+        .updateTable('dedupe.candidates')
+        .set((eb) => ({
+          incoming: '{}',
+          status: eb.case().when('status', '=', 'open').then('rejected').else(eb.ref('status')).end(),
+          decided_at: eb.case().when('status', '=', 'open').then(new Date()).else(eb.ref('decided_at')).end(),
+          version: eb('version', '+', 1),
+        }))
+        .where('entity_type', '=', entity)
+        .where((eb) => eb.or([eb('record_id', 'in', ids), eb('candidate_id', 'in', ids)]))
+        .where((eb) => eb.or([eb('incoming', '!=', '{}'), eb('status', '=', 'open')]))
+        .executeTakeFirst()
+      candidates += Number(r.numUpdatedRows)
+    }
+    return { candidates }
+  },
   eventHandlers: [detect],
 
   // Vazby sloučeného záznamu přejdou na přeživší, vazba na sebe sama a duplicitní vazba zaniknou (ADR-79, ADR-102).

@@ -8,10 +8,10 @@ import { visibleOwners } from '../../platform/permissions.js'
 import { ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { accountState, contactState } from '../core/index.js'
+import { ANONYMIZED, accountState, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
 import { leadInfo } from '../leads/index.js'
-import { activityInfo } from '../activities/index.js'
+import { activityIdsFor, activityInfo } from '../activities/index.js'
 import { attachmentInUse } from '../processes/index.js'
 
 type Row = Selectable<Database['attachments.attachments']>
@@ -123,6 +123,25 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
     // Přílohy subjektu se anonymizují ve fázi před vlastníkem subjektu (ADR-59, ADR-67).
     personalData: true,
     erasurePhase: 2,
+    // Přílohy zahrnutého kontaktu, leadu a jejich aktivit: soubor se smaže z úložiště, metadata zůstanou bez názvu (ADR-59, ADR-107).
+    // Smazání neexistujícího objektu je v S3 bez chyby, takže opakování je bezpečné.
+    async erase(tx, scope) {
+      const activityIds = await activityIdsFor(tx, scope.contactIds, scope.leadIds)
+      const parents = [['contact', scope.contactIds], ['lead', scope.leadIds], ['activity', activityIds]] as const
+      const rows = await tx
+        .selectFrom('attachments.attachments')
+        .selectAll()
+        .where('anonymized_at', 'is', null)
+        .where((eb) => eb.or(parents.filter(([, ids]) => ids.length).map(([type, ids]) => eb.and([eb('parent_type', '=', type), eb('parent_id', 'in', ids)]))))
+        .forUpdate()
+        .execute()
+      for (const a of rows) {
+        await storage.delete(a.storage_key)
+        await tx.updateTable('attachments.attachments').set({ filename: ANONYMIZED, status: a.status === 'rejected' ? 'rejected' : 'archived', anonymized_at: new Date(), revision: a.revision + 1 }).where('id', '=', a.id).execute()
+        await writeAudit(tx, { actorType: 'system', actorId: null, action: 'attachment.anonymized', entityType: 'attachment', entityId: a.id, changedFields: ['filename', 'file'], correlationId: scope.requestId })
+      }
+      return { attachments: rows.length }
+    },
     jobs: [cleanupJob],
     async mergeParticipant(ctx, entity, mergedId, survivorId) {
       await (ctx.db as Tx).updateTable('attachments.attachments').set({ parent_id: survivorId }).where('parent_type', '=', entity).where('parent_id', '=', mergedId).execute()
@@ -215,6 +234,7 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
       // Každé vydání URL ke stažení se audituje (ADR-51, ADR-106).
       async getAttachmentDownload(ctx) {
         const a = await load(ctx, ctx.params.id, false)
+        if (a.anonymized_at) throw problems.conflict('Příloha je anonymizovaná výmazem osobních údajů (ADR-59)')
         if (a.status !== 'available' && a.status !== 'archived') throw problems.invalidTransition('Verze není dostupná ke stažení')
         const url = await storage.presignGet(a.storage_key, { filename: a.filename, expiresSeconds: DOWNLOAD_SECONDS })
         await audit(ctx, 'attachment.downloaded', a.id)

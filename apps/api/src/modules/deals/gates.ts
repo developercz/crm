@@ -1,4 +1,5 @@
 import type { RequestContext } from '../../platform/modules.js'
+import type { Db, Tx } from '../../platform/db.js'
 
 export type Gate = { process_type: 'presales' | 'discount_approval' | 'legal_review'; required_outcome: 'completed' | 'approved' }
 export type StageInfo = { id: string; order: number; is_won: boolean; is_lost: boolean; archived: boolean; gates: Gate[] }
@@ -45,7 +46,8 @@ export type DealApprovals = {
   ownerChanged(ctx: RequestContext, dealId: string, newOwnerId: string): Promise<boolean>
 }
 
-export type DealHooks = { gates: GateEvaluator; approvals: DealApprovals }
+// convertedDeals dodá modul leadů: obchody z konverze zahrnutých leadů pro výmaz (ADR-89, ADR-98).
+export type DealHooks = { gates: GateEvaluator; approvals: DealApprovals; convertedDeals?: (db: Db | Tx, leadIds: string[]) => Promise<string[]> }
 
 export const noApprovals: DealApprovals = {
   async hasActive() {

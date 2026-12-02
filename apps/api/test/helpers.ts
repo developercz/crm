@@ -7,6 +7,7 @@ import { createDb, type Db } from '../src/platform/db.js'
 import { createAuthenticator, type Role } from '../src/platform/auth.js'
 import { PermissionService } from '../src/platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from '../src/platform/events.js'
+import { eventHandlersOf } from '../src/platform/erasure.js'
 import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
 import { createModules, noStorage } from '../src/modules/index.js'
@@ -88,9 +89,10 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     token,
     scheduler,
     events,
+    policies,
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
-      const relay = new OutboxRelay(db, modules.flatMap((m) => m.eventHandlers ?? []), events)
+      const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies)
       while ((await relay.tick()) > 0) {}
     },
     async close() {

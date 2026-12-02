@@ -29,3 +29,11 @@ export async function writeAudit(tx: Tx | Db, e: AuditEntry) {
     })
     .execute()
 }
+
+// Výmaz osobních údajů: důvod v auditu je volný text, u záznamů subjektu se smaže (ADR-89).
+// Kdo, kdy a co změnil zůstává, hodnoty audit nikdy nenese.
+export async function clearAuditReasons(tx: Tx, entityType: string, ids: string[]): Promise<number> {
+  if (!ids.length) return 0
+  const r = await tx.updateTable('platform.audit_events').set({ reason: null }).where('entity_type', '=', entityType).where('entity_id', 'in', ids).where('reason', 'is not', null).executeTakeFirst()
+  return Number(r.numUpdatedRows)
+}

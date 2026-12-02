@@ -13,6 +13,7 @@ import { accountState, contactState, insertAccount, insertContact } from '../cor
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { currentTeam } from '../org/index.js'
 import { noProcesses, type LeadProcesses } from './processes.js'
+import { eraseLeads } from './erasure.js'
 
 type Row = Selectable<Database['leads.leads']>
 type Status = 'new' | 'contacted' | 'qualified' | 'disqualified' | 'converted'
@@ -83,6 +84,8 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   if (!r) return null
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
 }
+
+export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------
 
@@ -166,6 +169,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
     erasurePhase: 4,
+    erase: eraseLeads,
     eventHandlers: [firstContact],
     // Odkazy z konverze na sloučenou firmu nebo kontakt se přepojí na přeživší (ADR-82).
     async mergeParticipant(ctx, entity, mergedId, survivorId) {

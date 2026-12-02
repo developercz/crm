@@ -62,6 +62,18 @@ export const activitiesModule: ModuleDefinition = {
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
   erasurePhase: 2,
+  // Předmět a úryvek aktivit zahrnutého kontaktu nebo leadu (ADR-27, ADR-59). Záznam aktivity zůstává kvůli průběhu obchodu.
+  async erase(tx, scope) {
+    const ids = await activityIdsFor(tx, scope.contactIds, scope.leadIds)
+    if (!ids.length) return { activities: 0 }
+    const r = await tx
+      .updateTable('activities.activities')
+      .set({ subject: null, body_snippet: null })
+      .where('id', 'in', ids)
+      .where((eb) => eb.or([eb('subject', 'is not', null), eb('body_snippet', 'is not', null)]))
+      .executeTakeFirst()
+    return { activities: Number(r.numUpdatedRows) }
+  },
   async mergeParticipant(ctx, entity, mergedId, survivorId) {
     const column = `${entity}_id` as 'account_id' | 'contact_id' | 'lead_id'
     await (ctx.db as Tx).updateTable('activities.activities').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
@@ -160,4 +172,15 @@ export const activitiesModule: ModuleDefinition = {
 export async function activityInfo(db: Db | Tx, id: string): Promise<{ actorId: string } | null> {
   const a = await db.selectFrom('activities.activities').select('actor_id').where('id', '=', id).executeTakeFirst()
   return a ? { actorId: a.actor_id } : null
+}
+
+// Aktivity navázané na zahrnuté kontakty a leady. Přílohy podle nich anonymizují přílohy aktivit (ADR-59).
+export async function activityIdsFor(db: Db | Tx, contactIds: string[], leadIds: string[]): Promise<string[]> {
+  if (!contactIds.length && !leadIds.length) return []
+  const rows = await db
+    .selectFrom('activities.activities')
+    .select('id')
+    .where((eb) => eb.or([...(contactIds.length ? [eb('contact_id', 'in', contactIds)] : []), ...(leadIds.length ? [eb('lead_id', 'in', leadIds)] : [])]))
+    .execute()
+  return rows.map((r) => r.id)
 }
