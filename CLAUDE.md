@@ -91,7 +91,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Sondy a metriky běží na portu 9000 mimo API.
 - Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16, lokálně `docker compose up -d postgres`.
 - Kód v TypeScriptu bez středníků na konci řádků.
-- Výchozí rozsah dat rolí (ADR-104) a lhůta první reakce na lead (ADR-105) čekají na schválení vlastníkem.
+- Výchozí rozsah dat rolí je v ADR-104, lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 
 ## Struktura
 

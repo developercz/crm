@@ -173,6 +173,78 @@ function stageEventData(d: DealRow, from: StageRow | null, to: StageRow | null, 
 
 const sameMoney = (a: Money, cents: bigint, currency: string) => a.currency === currency && toCents(a.amount) === cents
 
+// Založení obchodu, volá ho i konverze leadu (ADR-66, ADR-72).
+export async function insertDeal(
+  ctx: RequestContext,
+  b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string },
+): Promise<{ deal: DealRow; stage: StageRow }> {
+  const tx = ctx.db as Tx
+  const stages = await loadStages(tx, b.pipeline_id)
+  const stage = stages.find((s) => s.id === b.stage_id)
+  if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: 'pipeline neexistuje' }])
+  if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do pipeline nebo je archivovaná' }])
+  // Obchod vzniká jen v otevřené fázi, na kterou se nevztahuje žádná brána (ADR-72).
+  if (gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length) {
+    throw problems.invalidTransition('Obchod lze založit jen v otevřené fázi bez bran (ADR-72)')
+  }
+  const account = await accountState(tx, b.account_id)
+  if (!account.active) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje nebo není aktivní' }])
+  if (b.primary_contact_id) {
+    const c = await contactState(tx, b.primary_contact_id)
+    if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
+    if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
+  }
+  if (b.list_amount) {
+    if ((await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
+      throw problems.validation([{ field: 'list_amount', message: 'politika deal_level_discount nepovoluje slevu na úrovni obchodu (ADR-64)' }])
+    }
+    if (b.list_amount.currency !== b.amount.currency) throw problems.validation([{ field: 'list_amount', message: 'měna musí odpovídat částce' }])
+  }
+  const id = randomUUID()
+  const deal = await tx
+    .insertInto('deals.deals')
+    .values({
+      id,
+      name: b.name,
+      account_id: b.account_id,
+      primary_contact_id: b.primary_contact_id ?? null,
+      pipeline_id: b.pipeline_id,
+      stage_id: stage.id,
+      currency: b.amount.currency,
+      amount: b.amount.amount,
+      list_amount: b.list_amount?.amount ?? null,
+      probability: stage.probability,
+      forecast_category: stage.forecast_category,
+      expected_close_date: b.expected_close_date ?? null,
+      closed_at: null,
+      owner_id: b.owner_id,
+      actual_amount: null,
+      loss_reason_code: null,
+      loss_note: null,
+      reopened_count: 0,
+      on_hold: false,
+      on_hold_until: null,
+      hold_reason: null,
+      has_line_items: false,
+      version: 1,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await history(tx, ctx, deal, { change_type: 'created', to_stage_id: stage.id, to_status: 'open' })
+  await event(ctx, 'deal.created', 1, id, {
+    deal_id: id,
+    account_id: deal.account_id,
+    pipeline_id: deal.pipeline_id,
+    stage_id: deal.stage_id,
+    owner_id: deal.owner_id,
+    amount: m(deal.amount, deal.currency),
+    probability: Number(deal.probability),
+    forecast_category: deal.forecast_category,
+  })
+  await audit(ctx, 'deal.created', id, Object.keys(b))
+    return { deal, stage }
+}
+
 export function dealOperations(gates: GateEvaluator): Record<string, OperationHandler> {
   return {
     async listDeals(ctx) {
@@ -205,71 +277,7 @@ export function dealOperations(gates: GateEvaluator): Record<string, OperationHa
     },
 
     async createDeal(ctx) {
-      const tx = ctx.db as Tx
-      const b = ctx.body
-      const stages = await loadStages(tx, b.pipeline_id)
-      const stage = stages.find((s) => s.id === b.stage_id)
-      if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: 'pipeline neexistuje' }])
-      if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do pipeline nebo je archivovaná' }])
-      // Obchod vzniká jen v otevřené fázi, na kterou se nevztahuje žádná brána (ADR-72).
-      if (gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length) {
-        throw problems.invalidTransition('Obchod lze založit jen v otevřené fázi bez bran (ADR-72)')
-      }
-      const account = await accountState(tx, b.account_id)
-      if (!account.active) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje nebo není aktivní' }])
-      if (b.primary_contact_id) {
-        const c = await contactState(tx, b.primary_contact_id)
-        if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
-        if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
-      }
-      if (b.list_amount) {
-        if ((await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
-          throw problems.validation([{ field: 'list_amount', message: 'politika deal_level_discount nepovoluje slevu na úrovni obchodu (ADR-64)' }])
-        }
-        if (b.list_amount.currency !== b.amount.currency) throw problems.validation([{ field: 'list_amount', message: 'měna musí odpovídat částce' }])
-      }
-      const id = randomUUID()
-      const deal = await tx
-        .insertInto('deals.deals')
-        .values({
-          id,
-          name: b.name,
-          account_id: b.account_id,
-          primary_contact_id: b.primary_contact_id ?? null,
-          pipeline_id: b.pipeline_id,
-          stage_id: stage.id,
-          currency: b.amount.currency,
-          amount: b.amount.amount,
-          list_amount: b.list_amount?.amount ?? null,
-          probability: stage.probability,
-          forecast_category: stage.forecast_category,
-          expected_close_date: b.expected_close_date ?? null,
-          closed_at: null,
-          owner_id: b.owner_id,
-          actual_amount: null,
-          loss_reason_code: null,
-          loss_note: null,
-          reopened_count: 0,
-          on_hold: false,
-          on_hold_until: null,
-          hold_reason: null,
-          has_line_items: false,
-          version: 1,
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow()
-      await history(tx, ctx, deal, { change_type: 'created', to_stage_id: stage.id, to_status: 'open' })
-      await event(ctx, 'deal.created', 1, id, {
-        deal_id: id,
-        account_id: deal.account_id,
-        pipeline_id: deal.pipeline_id,
-        stage_id: deal.stage_id,
-        owner_id: deal.owner_id,
-        amount: m(deal.amount, deal.currency),
-        probability: Number(deal.probability),
-        forecast_category: deal.forecast_category,
-      })
-      await audit(ctx, 'deal.created', id, Object.keys(b))
+      const { deal, stage } = await insertDeal(ctx, ctx.body)
       return { status: 201, body: toDeal(deal, stage), headers: { ETag: etag(1) } }
     },
 

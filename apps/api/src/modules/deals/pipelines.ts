@@ -186,3 +186,16 @@ export const pipelineOperations: Record<string, OperationHandler> = {
     return { status: 200, body: toPipeline(updated, await loadStages(tx, p.id)), headers: { ETag: etag(version) } }
   },
 }
+
+// Pipeline týmu pro konverzi bez pipeline_id. Jednoznačná jen tehdy, když ji tým má právě jednu (LeadConvert).
+export async function teamPipeline(db: Db | Tx, teamId: string | null): Promise<string | null> {
+  if (!teamId) return null
+  const rows = await db.selectFrom('deals.pipelines').select('id').where('team_id', '=', teamId).execute()
+  return rows.length === 1 ? rows[0]!.id : null
+}
+
+// První nearchivovaná otevřená fáze, ve které vzniká obchod z konverze (ADR-72, ADR-87).
+export async function firstOpenStage(db: Db | Tx, pipelineId: string): Promise<string | null> {
+  const stages = await loadStages(db, pipelineId)
+  return stages.filter((s) => !s.archived && !s.is_won && !s.is_lost).sort((a, b) => a.order - b.order)[0]?.id ?? null
+}

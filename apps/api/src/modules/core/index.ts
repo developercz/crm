@@ -18,18 +18,22 @@ export const coreModule: ModuleDefinition = {
 }
 
 // Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.
-export type RecordState = { exists: boolean; active: boolean; locked: boolean }
+export type RecordState = { exists: boolean; active: boolean; locked: boolean; ownerId: string | null }
 
 export async function accountState(db: Db | Tx, id: string): Promise<RecordState> {
-  const r = await db.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', id).executeTakeFirst()
-  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false }
+  const r = await db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', id).executeTakeFirst()
+  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, ownerId: r?.owner_id ?? null }
 }
 
 export async function contactState(db: Db | Tx, id: string): Promise<RecordState> {
-  const r = await db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at']).where('id', '=', id).executeTakeFirst()
+  const r = await db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at', 'owner_id']).where('id', '=', id).executeTakeFirst()
   return {
+    ownerId: r?.owner_id ?? null,
     exists: !!r,
     active: !!r && r.status === 'active' && !r.merged_into_id && !r.anonymized_at,
     locked: !!r?.erasure_pending,
   }
 }
+
+export { insertAccount } from './accounts.js'
+export { insertContact } from './contacts.js'

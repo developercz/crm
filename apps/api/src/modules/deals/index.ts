@@ -16,3 +16,6 @@ export function createDealsModule(gates: GateEvaluator = withoutProcesses): Modu
     operations: { ...pipelineOperations, ...dealOperations(gates) },
   }
 }
+
+export { insertDeal } from './deals.js'
+export { teamPipeline, firstOpenStage } from './pipelines.js'

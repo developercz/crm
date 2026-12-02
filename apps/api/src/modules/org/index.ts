@@ -311,3 +311,14 @@ export async function isActiveTeam(db: Db | Tx, teamId: string): Promise<boolean
   const team = await db.selectFrom('org.teams').select('status').where('id', '=', teamId).executeTakeFirst()
   return team?.status === 'active'
 }
+
+export async function currentTeam(db: Db | Tx, userId: string, today: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('org.assignments')
+    .select('team_id')
+    .where('user_id', '=', userId)
+    .where('valid_from', '<=', today)
+    .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', today)]))
+    .executeTakeFirst()
+  return row?.team_id ?? null
+}

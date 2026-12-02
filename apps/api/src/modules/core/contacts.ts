@@ -57,6 +57,47 @@ async function requireAccount(ctx: RequestContext, accountId: string | null | un
 
 const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
 
+// Založení kontaktu, volá ho i konverze leadu (ADR-66).
+export async function insertContact(
+  ctx: RequestContext,
+  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: object },
+): Promise<Row> {
+  const tx = ctx.db as Tx
+  await requireAccount(ctx, b.account_id)
+  const id = randomUUID()
+  const row = await tx
+    .insertInto('core.contacts')
+    .values({
+      id,
+      account_id: b.account_id ?? null,
+      first_name: b.first_name ?? null,
+      last_name: b.last_name,
+      email: b.email ?? null,
+      phone: b.phone ?? null,
+      owner_id: b.owner_id,
+      master_source: 'crm',
+      status: 'active',
+      merged_into_id: null,
+      anonymized_at: null,
+      erasure_pending: false,
+      custom: JSON.stringify(b.custom ?? {}),
+      version: 1,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await recordChange(ctx, {
+    event: {
+      type: 'contact.created',
+      aggregateType: 'contact',
+      aggregateId: id,
+      aggregateVersion: 1,
+      data: { contact_id: id, account_id: row.account_id, owner_id: row.owner_id, master_source: 'crm' },
+    },
+    audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: Object.keys(b) },
+  })
+    return row
+}
+
 export const contactOperations: Record<string, OperationHandler> = {
   async listContacts(ctx) {
     const limit: number = ctx.query.limit
@@ -91,40 +132,7 @@ export const contactOperations: Record<string, OperationHandler> = {
   },
 
   async createContact(ctx) {
-    const tx = ctx.db as Tx
-    const b = ctx.body
-    await requireAccount(ctx, b.account_id)
-    const id = randomUUID()
-    const row = await tx
-      .insertInto('core.contacts')
-      .values({
-        id,
-        account_id: b.account_id ?? null,
-        first_name: b.first_name ?? null,
-        last_name: b.last_name,
-        email: b.email ?? null,
-        phone: b.phone ?? null,
-        owner_id: b.owner_id,
-        master_source: 'crm',
-        status: 'active',
-        merged_into_id: null,
-        anonymized_at: null,
-        erasure_pending: false,
-        custom: JSON.stringify(b.custom ?? {}),
-        version: 1,
-      })
-      .returningAll()
-      .executeTakeFirstOrThrow()
-    await recordChange(ctx, {
-      event: {
-        type: 'contact.created',
-        aggregateType: 'contact',
-        aggregateId: id,
-        aggregateVersion: 1,
-        data: { contact_id: id, account_id: row.account_id, owner_id: row.owner_id, master_source: 'crm' },
-      },
-      audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: Object.keys(b) },
-    })
+    const row = await insertContact(ctx, ctx.body)
     return { status: 201, body: toContact(row), headers: { ETag: etag(1) } }
   },
 

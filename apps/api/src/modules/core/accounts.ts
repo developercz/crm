@@ -44,6 +44,51 @@ function assertWritable(row: Row) {
   if (row.status === 'archived') throw problems.conflict('Firma je archivovaná')
 }
 
+// Založení firmy, volá ho i konverze leadu (ADR-66).
+export async function insertAccount(ctx: RequestContext, b: { name: string; ico?: string; owner_id: string; custom?: object }): Promise<Row> {
+  const tx = ctx.db as Tx
+  const id = randomUUID()
+  const row = (await tx
+    .insertInto('core.accounts')
+    .values({
+      id,
+      name: b.name,
+      ico: b.ico ?? null,
+      dic: null,
+      erp_id: null,
+      owner_id: b.owner_id,
+      status: 'active',
+      merged_into_id: null,
+      custom: JSON.stringify(b.custom ?? {}),
+      version: 1,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow()
+    .catch((e) => {
+      if (e?.code === '23505') throw problems.conflict('Aktivní firma se stejným IČO už existuje (ADR-55)')
+      throw e
+    })) as Row
+  await ctx.events.write(tx, {
+    type: 'account.created',
+    aggregateType: 'account',
+    aggregateId: id,
+    aggregateVersion: 1,
+    actor: actor(ctx),
+    correlationId: ctx.correlationId,
+    data: { account_id: id, owner_id: row.owner_id },
+  })
+  await writeAudit(tx, {
+    actorType: 'user',
+    actorId: ctx.principal.id,
+    action: 'account.created',
+    entityType: 'account',
+    entityId: id,
+    changedFields: Object.keys(b),
+    correlationId: ctx.correlationId,
+  })
+    return row
+}
+
 export const accountOperations: Record<string, OperationHandler> = {
   async listAccounts(ctx) {
     const limit: number = ctx.query.limit
@@ -78,47 +123,7 @@ export const accountOperations: Record<string, OperationHandler> = {
   },
 
   async createAccount(ctx) {
-    const tx = ctx.db as Tx
-    const id = randomUUID()
-    const b = ctx.body
-    const row = (await tx
-      .insertInto('core.accounts')
-      .values({
-        id,
-        name: b.name,
-        ico: b.ico ?? null,
-        dic: null,
-        erp_id: null,
-        owner_id: b.owner_id,
-        status: 'active',
-        merged_into_id: null,
-        custom: JSON.stringify(b.custom ?? {}),
-        version: 1,
-      })
-      .returningAll()
-      .executeTakeFirstOrThrow()
-      .catch((e) => {
-        if (e?.code === '23505') throw problems.conflict('Aktivní firma se stejným IČO už existuje (ADR-55)')
-        throw e
-      })) as Row
-    await ctx.events.write(tx, {
-      type: 'account.created',
-      aggregateType: 'account',
-      aggregateId: id,
-      aggregateVersion: 1,
-      actor: actor(ctx),
-      correlationId: ctx.correlationId,
-      data: { account_id: id, owner_id: row.owner_id },
-    })
-    await writeAudit(tx, {
-      actorType: 'user',
-      actorId: ctx.principal.id,
-      action: 'account.created',
-      entityType: 'account',
-      entityId: id,
-      changedFields: Object.keys(b),
-      correlationId: ctx.correlationId,
-    })
+    const row = await insertAccount(ctx, ctx.body)
     return { status: 201, body: toAccount(row), headers: { ETag: etag(1) } }
   },
 
