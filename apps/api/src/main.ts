@@ -7,6 +7,7 @@ import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
 import { contractPolicies } from './platform/policies.js'
+import { UserRegistry } from './platform/users.js'
 import { modules } from './modules/index.js'
 
 const config = loadConfig()
@@ -14,13 +15,15 @@ const contract = loadContract(config.contractPath)
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
+const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const app = await buildApp({
   contract,
   db,
   authenticate: createAuthenticator({ issuer: config.oidcIssuer, audience: config.oidcAudience, jwksUrl: config.oidcJwksUrl }),
-  permissions: new PermissionService(db, contract, config.permissionCacheSeconds),
+  permissions,
   events,
   policies: contractPolicies(contract),
+  users: new UserRegistry(db, contract, events),
   modules,
   metrics,
   logLevel: config.logLevel,

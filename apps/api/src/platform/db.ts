@@ -55,6 +55,17 @@ export type Database = {
     reason: string | null
     correlation_id: string | null
   }
+  'platform.users': {
+    id: string
+    display_name: string
+    email: string | null
+    roles: string[]
+    sensitive_permissions: string[]
+    active: boolean
+    version: number
+    first_seen_at: Timestamp
+    last_seen_at: Timestamp
+  }
   'platform.role_permissions': {
     role: string
     permissions: string[]
@@ -200,6 +211,62 @@ export type Database = {
     to_pipeline_id: string | null
     transient: boolean
     reason: string | null
+  }
+  'processes.definitions': {
+    id: string
+    type: string
+    name: string
+    name_translations: Json
+    attachable_to: string[]
+    stages: Json
+    version: number
+    updated_at: Timestamp
+  }
+  'processes.definition_versions': {
+    definition_id: string
+    version: number
+    name: string
+    attachable_to: string[]
+    stages: Json
+    created_at: Timestamp
+  }
+  'processes.instances': {
+    id: string
+    definition_id: string
+    definition_version: number
+    type: string
+    parent_type: string
+    parent_id: string
+    transferred_from_lead_id: string | null
+    subject_attachment_id: string | null
+    policy_snapshot: Json
+    stage_id: string
+    status: string
+    assignee_id: string | null
+    assignee_role: string | null
+    unassigned: boolean
+    requested_by: string
+    due_at: Timestamp | null
+    started_at: Timestamp
+    finished_at: Timestamp | null
+    version: number
+  }
+  'processes.history': {
+    id: Generated<string>
+    process_id: string
+    occurred_at: Timestamp
+    actor_id: string | null
+    change_type: string
+    from_stage_id: string | null
+    to_stage_id: string | null
+    assignee_id: string | null
+    assignment_cause: string | null
+    attachment_id: string | null
+    level: number | null
+    decision: string | null
+    envelope_status: string | null
+    from_parent: Json | null
+    comment: string | null
   }
   'org.assignments': {
     id: string

@@ -1,0 +1,369 @@
+import { randomUUID } from 'node:crypto'
+import type { Selectable } from 'kysely'
+import type { OperationHandler, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { usersWithRole } from '../../platform/users.js'
+import { leadInfo } from '../leads/index.js'
+import { dealInfo } from '../deals/index.js'
+import { currentDefinition, definitionVersion, type DefinitionVersion, type ProcessType, type StageDef } from './definitions.js'
+
+export type Instance = Selectable<Database['processes.instances']>
+type HistoryRow = Selectable<Database['processes.history']>
+type Parent = { ownerId: string | null; locked: boolean; closed: boolean }
+
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
+
+export function toInstance(i: Instance) {
+  return {
+    id: i.id,
+    definition_id: i.definition_id,
+    definition_version: i.definition_version,
+    type: i.type,
+    parent_type: i.parent_type,
+    parent_id: i.parent_id,
+    subject_attachment_id: i.subject_attachment_id,
+    policy_snapshot: i.policy_snapshot ?? {},
+    stage_id: i.stage_id,
+    status: i.status,
+    assignee_id: i.assignee_id,
+    assignee_role: i.assignee_role,
+    unassigned: i.unassigned,
+    requested_by: i.requested_by,
+    due_at: iso(i.due_at),
+    started_at: iso(i.started_at),
+    finished_at: iso(i.finished_at),
+    version: i.version,
+  }
+}
+
+function toHistory(h: HistoryRow) {
+  return {
+    id: Number(h.id),
+    occurred_at: iso(h.occurred_at),
+    actor_id: h.actor_id,
+    change_type: h.change_type,
+    from_stage_id: h.from_stage_id,
+    to_stage_id: h.to_stage_id,
+    assignee_id: h.assignee_id,
+    assignment_cause: h.assignment_cause,
+    attachment_id: h.attachment_id,
+    level: h.level,
+    decision: h.decision,
+    envelope_status: h.envelope_status,
+    from_parent: h.from_parent ?? null,
+    comment: h.comment,
+  }
+}
+
+export async function parentInfo(db: Db | Tx, type: string, id: string): Promise<Parent | null> {
+  return type === 'lead' ? leadInfo(db, id) : dealInfo(db, id)
+}
+
+// Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
+async function parentVisible(ctx: RequestContext, parent: Parent): Promise<boolean> {
+  if (parent.ownerId === null) return true
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  return owners === null || owners.includes(parent.ownerId)
+}
+
+// Přidělený řešitel nebo člen fronty role, který není vlastníkem rodiče (ADR-76, ADR-97).
+function isActor(ctx: RequestContext, i: Instance, ownerId: string | null): boolean {
+  if (i.status !== 'active' || i.unassigned) return false
+  if (i.assignee_id) return i.assignee_id === ctx.principal.id
+  return !!i.assignee_role && ctx.principal.roles.includes(i.assignee_role as never) && ctx.principal.id !== ownerId && ctx.principal.has('crm:processes:write')
+}
+
+async function eligible(ctx: RequestContext, userId: string, ownerId: string | null): Promise<boolean> {
+  if (userId === ownerId) return false
+  const u = await ctx.knownUser(userId)
+  return !!u?.active && u.permissions.has('crm:processes:write')
+}
+
+type Assignment = { assignee_id: string | null; assignee_role: string | null; unassigned: boolean }
+
+// Řešitel fáze: pevný uživatel z definice, fronta role, nebo dosavadní řešitel. Vlastník rodiče jím nikdy není (ADR-97).
+async function assignmentFor(ctx: RequestContext, stage: StageDef, ownerId: string | null, carry: string | null): Promise<Assignment> {
+  if (stage.assignee_user_id) {
+    return (await eligible(ctx, stage.assignee_user_id, ownerId))
+      ? { assignee_id: stage.assignee_user_id, assignee_role: null, unassigned: false }
+      : { assignee_id: null, assignee_role: null, unassigned: true }
+  }
+  if (stage.assignee_role) {
+    const holders = (await usersWithRole(ctx.db as Db, stage.assignee_role)).filter((id) => id !== ownerId)
+    const anyEligible = holders.length > 0 && (await ctx.roleHas(stage.assignee_role, 'crm:processes:write'))
+    return { assignee_id: null, assignee_role: stage.assignee_role, unassigned: !anyEligible }
+  }
+  if (carry && (await eligible(ctx, carry, ownerId))) return { assignee_id: carry, assignee_role: null, unassigned: false }
+  return { assignee_id: null, assignee_role: null, unassigned: true }
+}
+
+const dueFor = (stage: StageDef) => (stage.sla_hours ? new Date(Date.now() + stage.sla_hours * 3_600_000) : null)
+
+async function history(ctx: RequestContext, processId: string, e: Partial<Database['processes.history']> & { change_type: string }) {
+  await (ctx.db as Tx)
+    .insertInto('processes.history')
+    .values({
+      process_id: processId,
+      actor_id: ctx.principal.id,
+      from_stage_id: null,
+      to_stage_id: null,
+      assignee_id: null,
+      assignment_cause: null,
+      attachment_id: null,
+      level: null,
+      decision: null,
+      envelope_status: null,
+      from_parent: null,
+      comment: null,
+      ...e,
+    } as never)
+    .execute()
+}
+
+async function event(ctx: RequestContext, i: Instance, type: string, data: Record<string, unknown>) {
+  await ctx.events.write(ctx.db as Tx, {
+    type,
+    aggregateType: 'process',
+    aggregateId: i.id,
+    aggregateVersion: i.version,
+    actor: { type: 'user', id: ctx.principal.id },
+    correlationId: ctx.correlationId,
+    data,
+  })
+}
+
+async function audit(ctx: RequestContext, action: string, id: string, reason: string | null = null) {
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process', entityId: id, changedFields: [], reason, correlationId: ctx.correlationId })
+}
+
+async function save(ctx: RequestContext, i: Instance, changes: Partial<Instance>): Promise<Instance> {
+  return (ctx.db as Tx)
+    .updateTable('processes.instances')
+    .set({ ...(changes as object), version: i.version + 1 })
+    .where('id', '=', i.id)
+    .returningAll()
+    .executeTakeFirstOrThrow()
+}
+
+const finished = (ctx: RequestContext, i: Instance, outcome: string) =>
+  event(ctx, i, 'process.finished', { process_id: i.id, process_type: i.type, parent_type: i.parent_type, parent_id: i.parent_id, outcome })
+
+// Čtení vyžaduje rodiče v rozsahu dat, nebo výjimku ADR-99. Akce nad podprocesem (posun, zamítnutí, zrušení)
+// smí přidělený řešitel i mimo svůj rozsah dat, protože oprávnění plyne z přidělení (ADR-76).
+async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean, actorMayAct = false): Promise<{ inst: Instance; parent: Parent; def: DefinitionVersion }> {
+  let q = ctx.db.selectFrom('processes.instances').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const inst = await q.executeTakeFirst()
+  if (!inst) throw problems.notFound()
+  const parent = await parentInfo(ctx.db, inst.parent_type, inst.parent_id)
+  if (!parent) throw problems.notFound()
+  const allowed = (await parentVisible(ctx, parent)) || (actorMayAct && isActor(ctx, inst, parent.ownerId)) || (await ctx.scopeAllowed('process', inst.id))
+  if (!allowed) throw problems.notFound()
+  return { inst, parent, def: await definitionVersion(ctx.db, inst.definition_id, inst.definition_version, inst.type as ProcessType) }
+}
+
+// Zrušení aktivního podprocesu s důvodem. Používá ho /cancel, konverze bez obchodu i sloučení (ADR-63, ADR-66, ADR-82).
+export async function cancelInstance(ctx: RequestContext, inst: Instance, reason: string): Promise<Instance> {
+  const updated = await save(ctx, inst, { status: 'cancelled', finished_at: new Date(), due_at: null })
+  await history(ctx, inst.id, { change_type: 'cancelled', comment: reason })
+  await finished(ctx, updated, 'cancelled')
+  return updated
+}
+
+export const instanceOperations: Record<string, OperationHandler> = {
+  async listProcesses(ctx) {
+    const limit: number = ctx.query.limit
+    const cursor = decodeCursor(ctx.query.cursor)
+    let q = ctx.db.selectFrom('processes.instances').selectAll()
+    if (ctx.query.parent_type) q = q.where('parent_type', '=', ctx.query.parent_type)
+    if (ctx.query.parent_id) q = q.where('parent_id', '=', ctx.query.parent_id)
+    if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+    if (ctx.query.assignee) {
+      // Fronta řešitele: přidělené mně a fronty mých rolí (ADR-76).
+      const me = ctx.query.assignee === 'me' ? ctx.principal.id : String(ctx.query.assignee)
+      q = q.where((eb) =>
+        ctx.query.assignee === 'me' && ctx.principal.roles.length
+          ? eb.or([eb('assignee_id', '=', me), eb.and([eb('assignee_id', 'is', null), eb('assignee_role', 'in', ctx.principal.roles)])])
+          : eb('assignee_id', '=', me),
+      )
+    }
+    if (cursor) {
+      const t = new Date(cursor.t)
+      q = q.where((eb) => eb.or([eb('started_at', '<', t), eb.and([eb('started_at', '=', t), eb('id', '<', cursor.id)])]))
+    }
+    const rows = await q.orderBy('started_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+    const page = rows.slice(0, limit)
+    // Seznam nemá výjimku rozsahu dat (ADR-99), vrací jen podprocesy s rodičem v rozsahu.
+    const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+    const items = []
+    for (const i of page) {
+      const p = await parentInfo(ctx.db, i.parent_type, i.parent_id)
+      if (p && (owners === null || p.ownerId === null || owners.includes(p.ownerId))) items.push(toInstance(i))
+    }
+    const last = page.at(-1)
+    return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.started_at).toISOString(), id: last.id }) : null } }
+  },
+
+  async startProcess(ctx) {
+    const tx = ctx.db as Tx
+    const b = ctx.body
+    const type = b.type as ProcessType
+    if (type === 'discount_approval') throw problems.validation([{ field: 'type', message: 'schválení slevy spouští modul pravidel slev' }])
+    if (type === 'legal_review') throw problems.validation([{ field: 'attachment_id', message: 'právní kontrola vyžaduje přílohy a konektor DocuSign, které zatím nejsou nasazené' }])
+    const parent = await parentInfo(tx, b.parent_type, b.parent_id)
+    if (!parent || !(await parentVisible(ctx, parent))) throw problems.validation([{ field: 'parent_id', message: 'záznam neexistuje' }])
+    if (parent.locked) throw problems.conflict('Záznam je zamčený žádostí o výmaz (ADR-98)')
+    if (parent.closed) throw problems.conflict('Záznam je uzavřený, konvertovaný nebo sloučený')
+    const def = await currentDefinition(tx, type)
+    if (!def) throw problems.validation([{ field: 'type', message: 'definice podprocesu neexistuje' }])
+    if (!def.attachableTo.includes(b.parent_type)) throw problems.validation([{ field: 'parent_type', message: `${type} nelze připojit k ${b.parent_type}` }])
+    const first = def.stages[0]!
+    let assignment: Assignment
+    if (b.assignee_id) {
+      if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
+        throw problems.validation([{ field: 'assignee_id', message: 'řešitel není znám, nemá crm:processes:write, nebo je vlastníkem záznamu (ADR-76, ADR-97)' }])
+      }
+      assignment = { assignee_id: b.assignee_id, assignee_role: null, unassigned: false }
+    } else {
+      assignment = await assignmentFor(ctx, first, parent.ownerId, ctx.principal.id)
+    }
+    // Politiky zachycené při spuštění, podle kterých podproces dobíhá (ADR-62, ADR-74).
+    const snapshot: Record<string, unknown> = {}
+    for (const key of ctx.snapshotPolicies(type)) snapshot[key] = await ctx.policies.get(key)
+    const id = randomUUID()
+    const inst = await tx
+      .insertInto('processes.instances')
+      .values({
+        id,
+        definition_id: def.definitionId,
+        definition_version: def.version,
+        type,
+        parent_type: b.parent_type,
+        parent_id: b.parent_id,
+        transferred_from_lead_id: null,
+        subject_attachment_id: null,
+        policy_snapshot: JSON.stringify(snapshot),
+        stage_id: first.id,
+        status: 'active',
+        ...assignment,
+        requested_by: ctx.principal.id,
+        due_at: dueFor(first),
+        finished_at: null,
+        version: 1,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow()
+      .catch((e) => {
+        if (e?.code === '23505') throw problems.conflict('Podproces stejného typu už na záznamu běží')
+        throw e
+      })
+    await history(ctx, id, { change_type: 'started', to_stage_id: first.id })
+    await history(ctx, id, { change_type: 'assigned', assignee_id: inst.assignee_id, assignment_cause: 'rule' })
+    await event(ctx, inst, 'process.started', {
+      process_id: id,
+      process_type: type,
+      parent_type: inst.parent_type,
+      parent_id: inst.parent_id,
+      definition_id: def.definitionId,
+      definition_version: def.version,
+    })
+    await audit(ctx, 'process.started', id)
+    return { status: 201, body: toInstance(inst), headers: { ETag: etag(1) } }
+  },
+
+  async getProcess(ctx) {
+    const { inst } = await loadVisible(ctx, ctx.params.id, false)
+    return { status: 200, body: toInstance(inst), headers: { ETag: etag(inst.version) } }
+  },
+
+  async listProcessHistory(ctx) {
+    const { inst } = await loadVisible(ctx, ctx.params.id, false)
+    const limit: number = ctx.query.limit
+    const cursor = decodeCursor(ctx.query.cursor)
+    let q = ctx.db.selectFrom('processes.history').selectAll().where('process_id', '=', inst.id)
+    if (cursor) q = q.where('id', '>', cursor.id)
+    const rows = await q.orderBy('id', 'asc').limit(limit + 1).execute()
+    const page = rows.slice(0, limit)
+    const last = page.at(-1)
+    return { status: 200, body: { items: page.map(toHistory), next_cursor: rows.length > limit && last ? encodeCursor({ t: '', id: String(last.id) }) : null } }
+  },
+
+  async transitionProcess(ctx) {
+    const { inst, parent, def } = await loadVisible(ctx, ctx.params.id, true, true)
+    requireVersion(ctx.ifMatch, inst.version)
+    if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
+    if (inst.type === 'discount_approval') throw problems.invalidTransition('Schválení slevy se rozhoduje přes /decision')
+    if (!isActor(ctx, inst, parent.ownerId)) throw problems.forbidden(['přidělený řešitel'])
+    const stages = def.stages
+    const idx = stages.findIndex((s) => s.id === inst.stage_id)
+    const current = stages[idx]!
+    const b = ctx.body
+    if (b.outcome === 'rejected') {
+      if (!current.can_reject) throw problems.invalidTransition('V této fázi nelze proces zamítnout (ADR-63)')
+      const updated = await save(ctx, inst, { status: 'rejected', finished_at: new Date(), due_at: null })
+      await history(ctx, inst.id, { change_type: 'rejected', from_stage_id: current.id, comment: b.comment })
+      await finished(ctx, updated, 'rejected')
+      await audit(ctx, 'process.rejected', inst.id)
+      return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+    }
+    if (current.completion === 'signature') throw problems.invalidTransition('Fázi podpisu posune jen dokončená obálka DocuSign (ADR-63)')
+    const next = stages[idx + 1]
+    if (!next || next.id !== b.stage_id) throw problems.invalidTransition('Podproces se posouvá jen na následující fázi')
+    const terminal = next.terminal_outcome !== 'none'
+    const assignment = terminal ? { assignee_id: inst.assignee_id, assignee_role: inst.assignee_role, unassigned: false } : await assignmentFor(ctx, next, parent.ownerId, inst.assignee_id)
+    const updated = await save(ctx, inst, {
+      stage_id: next.id,
+      ...assignment,
+      due_at: terminal ? null : dueFor(next),
+      ...(terminal ? { status: next.terminal_outcome, finished_at: new Date() } : {}),
+    })
+    await history(ctx, inst.id, { change_type: 'stage_changed', from_stage_id: current.id, to_stage_id: next.id, assignee_id: updated.assignee_id })
+    await event(ctx, updated, 'process.stage_changed', { process_id: inst.id, process_type: inst.type, from_stage_id: current.id, to_stage_id: next.id, assignee_id: updated.assignee_id })
+    if (terminal) {
+      await history(ctx, inst.id, { change_type: 'completed', to_stage_id: next.id })
+      await finished(ctx, updated, next.terminal_outcome)
+    }
+    await audit(ctx, 'process.transitioned', inst.id)
+    return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+  },
+
+  async cancelProcess(ctx) {
+    const { inst, parent } = await loadVisible(ctx, ctx.params.id, true, true)
+    requireVersion(ctx.ifMatch, inst.version)
+    if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
+    // Řešitel nebo vlastník rodiče, jinak crm:processes:manage (ADR-76).
+    const own = inst.assignee_id === ctx.principal.id || parent.ownerId === ctx.principal.id
+    if (!own && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
+    const updated = await cancelInstance(ctx, inst, ctx.body.reason)
+    await audit(ctx, 'process.cancelled', inst.id, ctx.body.reason)
+    return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+  },
+
+  async reassignProcess(ctx) {
+    const { inst, parent } = await loadVisible(ctx, ctx.params.id, true)
+    requireVersion(ctx.ifMatch, inst.version)
+    if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
+    if (inst.type === 'discount_approval') throw problems.validation([{ field: 'assignee_id', message: 'přeřazení schvalovatele řeší modul pravidel slev' }])
+    const b = ctx.body
+    if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
+      throw problems.validation([{ field: 'assignee_id', message: 'řešitel není znám, nemá crm:processes:write, nebo je vlastníkem záznamu (ADR-86, ADR-97)' }])
+    }
+    const from = inst.assignee_id
+    const updated = await save(ctx, inst, { assignee_id: b.assignee_id, assignee_role: null, unassigned: false })
+    await history(ctx, inst.id, { change_type: 'assigned', assignee_id: b.assignee_id, assignment_cause: 'reassigned', comment: b.reason })
+    await event(ctx, updated, 'process.assignee_changed', {
+      process_id: inst.id,
+      process_type: inst.type,
+      from_assignee_id: from,
+      to_assignee_id: b.assignee_id,
+      unassigned: false,
+      cause: 'reassigned',
+    })
+    await audit(ctx, 'process.reassigned', inst.id, b.reason)
+    return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+  },
+}

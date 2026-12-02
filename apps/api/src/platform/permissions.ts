@@ -51,6 +51,11 @@ export class PermissionService {
     return byRole
   }
 
+  // Má role oprávnění podle aktuálního přiřazení? Používá se u front rolí a pravidel (ADR-76).
+  async roleHas(role: string, permission: string): Promise<boolean> {
+    return (await this.byRole()).get(role)?.has(permission) ?? false
+  }
+
   invalidate() {
     this.cache = null
   }

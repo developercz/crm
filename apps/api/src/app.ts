@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import type { Contract, Operation } from './platform/contract.js'
-import type { Db } from './platform/db.js'
+import type { Db, Tx } from './platform/db.js'
 import type { Authenticator } from './platform/auth.js'
 import type { PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
@@ -12,6 +12,8 @@ import { parseIfMatch } from './platform/http.js'
 import { requestHash, reserve, store } from './platform/idempotency.js'
 import type { Metrics } from './platform/metrics.js'
 import type { PolicyReader } from './platform/policies.js'
+import { knownUser, type UserRegistry } from './platform/users.js'
+import { writeAudit } from './platform/audit.js'
 
 export type AppDeps = {
   contract: Contract
@@ -20,6 +22,7 @@ export type AppDeps = {
   permissions: PermissionService
   events: EventWriter
   policies: PolicyReader
+  users?: UserRegistry
   modules: ModuleDefinition[]
   metrics?: Metrics
   logLevel?: string
@@ -111,6 +114,7 @@ async function handle(
 ): Promise<HandlerResult> {
   const user = await deps.authenticate(header(req, 'authorization'))
   const principal = await deps.permissions.principal(user)
+  await deps.users?.touch(principal)
   deps.permissions.authorize(op, principal)
 
   const params = { ...(req.params as Record<string, unknown>) }
@@ -138,8 +142,29 @@ async function handle(
     correlationId: String(req.id),
     events: deps.events,
     policies: deps.policies,
+    knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
+    roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
+    snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
   }
-  if (op.method === 'get') return fn({ ...base, db: deps.db })
+  const scopeAllowed = (db: Db | Tx) => async (entityType: string, id: string) => {
+    if (!op.scopeException) return false
+    for (const m of deps.modules) {
+      if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
+        await writeAudit(db, {
+          actorType: 'user',
+          actorId: principal.id,
+          action: 'scope_exception.access',
+          entityType,
+          entityId: id,
+          changedFields: [],
+          correlationId: base.correlationId,
+        })
+        return true
+      }
+    }
+    return false
+  }
+  if (op.method === 'get') return fn({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })
 
   const key = header(req, 'idempotency-key')
   return deps.db.transaction().execute(async (tx) => {
@@ -149,7 +174,7 @@ async function handle(
       const replay = await reserve(tx, { ...k, hash })
       if (replay) return { ...replay, headers: { ...replay.headers, 'Idempotent-Replayed': 'true' } }
     }
-    const result = await fn({ ...base, db: tx })
+    const result = await fn({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) })
     if (k) await store(tx, k, { status: result.status, body: result.body ?? null, headers: result.headers ?? {} })
     return result
   })

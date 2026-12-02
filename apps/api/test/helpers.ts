@@ -12,6 +12,7 @@ import { migrationOrder } from '../src/platform/modules.js'
 import { modules } from '../src/modules/index.js'
 import { buildApp } from '../src/app.js'
 import { contractPolicies } from '../src/platform/policies.js'
+import { UserRegistry } from '../src/platform/users.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.4.yaml')
@@ -50,13 +51,15 @@ export async function createTestApp(adminUrl: string) {
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const permissions = new PermissionService(db, contract, 0)
+  const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const app = await buildApp({
     contract,
     db,
     authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
     permissions,
-    events: new EventWriter('crm', new EventSchemas(EVENTS_DIR)),
+    events,
     policies: contractPolicies(contract),
+    users: new UserRegistry(db, contract, events),
     modules,
     logLevel: 'silent',
   })

@@ -1,0 +1,98 @@
+import type { ModuleDefinition, RequestContext, ScopeExceptionProvider } from '../../platform/modules.js'
+import type { Db, Tx } from '../../platform/db.js'
+import type { GateEvaluator } from '../deals/gates.js'
+import type { LeadProcesses } from '../leads/processes.js'
+import { definitionOperations } from './definitions.js'
+import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
+
+// Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
+// s požadovaným výsledkem, včetně podprocesu přeneseného z leadu (ADR-73). Schválení slevy je splněné,
+// dokud nejsou pravidla slev, protože bez pravidel ho žádný obchod nevyžaduje.
+export const processGates: GateEvaluator = async (db, deal, gates) => {
+  const unmet = []
+  for (const g of gates) {
+    if (g.process_type === 'discount_approval') continue
+    const hit = await db
+      .selectFrom('processes.instances')
+      .select('id')
+      .where('parent_type', '=', 'deal')
+      .where('parent_id', '=', deal.id)
+      .where('type', '=', g.process_type)
+      .where('status', '=', g.required_outcome)
+      .executeTakeFirst()
+    if (!hit) unmet.push(g)
+  }
+  return unmet
+}
+
+async function event(ctx: RequestContext, i: Instance, data: Record<string, unknown>) {
+  await ctx.events.write(ctx.db as Tx, {
+    type: 'process.transferred',
+    aggregateType: 'process',
+    aggregateId: i.id,
+    aggregateVersion: i.version,
+    actor: { type: 'user', id: ctx.principal.id },
+    correlationId: ctx.correlationId,
+    data,
+  })
+}
+
+// Podprocesy leadu při konverzi v téže transakci (ADR-66, ADR-73).
+export const leadProcesses: LeadProcesses = {
+  async active(ctx, leadId) {
+    const rows = await ctx.db.selectFrom('processes.instances').select('id').where('parent_type', '=', 'lead').where('parent_id', '=', leadId).where('status', '=', 'active').execute()
+    return rows.map((r) => r.id)
+  },
+  async transfer(ctx, leadId, dealId) {
+    const tx = ctx.db as Tx
+    const all = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', leadId).forUpdate().execute()
+    for (const i of all) {
+      const moved = await tx
+        .updateTable('processes.instances')
+        .set({ parent_type: 'deal', parent_id: dealId, transferred_from_lead_id: leadId, version: i.version + 1 })
+        .where('id', '=', i.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await tx
+        .insertInto('processes.history')
+        .values({ process_id: i.id, actor_id: ctx.principal.id, change_type: 'transferred', from_parent: JSON.stringify({ parent_type: 'lead', parent_id: leadId }) } as never)
+        .execute()
+      await event(ctx, moved, { process_id: i.id, process_type: i.type, from_lead_id: leadId, to_deal_id: dealId, status: moved.status })
+    }
+    return all.map((i) => i.id)
+  },
+  async cancelActive(ctx, leadId, reason) {
+    const tx = ctx.db as Tx
+    const active = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', leadId).where('status', '=', 'active').forUpdate().execute()
+    for (const i of active) await cancelInstance(ctx, i, reason)
+    return active.map((i) => i.id)
+  },
+}
+
+// Výjimka rozsahu dat pro přiděleného řešitele a frontu role po dobu přidělení (ADR-92, ADR-99).
+const scopeExceptions: ScopeExceptionProvider = async (db: Db | Tx, principal, entityType, id) => {
+  let q = db.selectFrom('processes.instances').select('id').where('status', '=', 'active').where('unassigned', '=', false)
+  if (entityType === 'process') q = q.where('id', '=', id)
+  else if (entityType === 'deal' || entityType === 'lead') q = q.where('parent_type', '=', entityType).where('parent_id', '=', id)
+  else return false
+  q = q.where((eb) =>
+    principal.roles.length && principal.has('crm:processes:write')
+      ? eb.or([eb('assignee_id', '=', principal.id), eb.and([eb('assignee_id', 'is', null), eb('assignee_role', 'in', principal.roles)])])
+      : eb('assignee_id', '=', principal.id),
+  )
+  return !!(await q.executeTakeFirst())
+}
+
+export const processesModule: ModuleDefinition = {
+  id: 'processes',
+  category: 'domain',
+  dependsOn: ['platform', 'settings', 'leads', 'deals'],
+  migrations: 'processes',
+  // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
+  personalData: true,
+  erasurePhase: 3,
+  operations: { ...definitionOperations, ...instanceOperations },
+  scopeExceptions,
+}
+
+export { toInstance }

@@ -28,6 +28,7 @@ export type Contract = {
   permissions: Map<string, { roles: string[]; sensitive: boolean }>
   authenticatedOnly: Set<string>
   policyDefault(key: string): unknown
+  snapshotPolicies(processType: string): string[]
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -184,6 +185,12 @@ export function loadContract(path: string): Contract {
     operations,
     permissions,
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
+    // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
+    snapshotPolicies(processType) {
+      return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})
+        .filter(([, p]) => p['x-policy-evaluation']?.mode === 'snapshot' && p['x-policy-evaluation'].process_types?.includes(processType))
+        .map(([k]) => k)
+    },
     policyDefault(key) {
       const p = doc.components.schemas.PolicySet?.properties?.[key]
       if (!p || !('x-default' in p)) throw new Error(`Politika ${key} není v kontraktu`)

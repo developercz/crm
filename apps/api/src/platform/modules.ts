@@ -3,6 +3,7 @@ import type { Db, Tx } from './db.js'
 import type { EventWriter, Handler as EventHandler } from './events.js'
 import type { Operation } from './contract.js'
 import type { PolicyReader } from './policies.js'
+import type { KnownUser } from './users.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -18,7 +19,16 @@ export type RequestContext = {
   db: Db | Tx
   events: EventWriter
   policies: PolicyReader
+  // Oprávnění jiného uživatele podle rolí z posledního přihlášení (ADR-90).
+  knownUser(id: string): Promise<KnownUser | null>
+  roleHas(role: string, permission: string): Promise<boolean>
+  // Politiky zachycené v policy_snapshot podprocesu daného typu podle kontraktu (ADR-74).
+  snapshotPolicies(processType: string): string[]
+  // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
+  scopeAllowed(entityType: string, id: string): Promise<boolean>
 }
+
+export type ScopeExceptionProvider = (db: Db | Tx, principal: Principal, entityType: string, id: string) => Promise<boolean>
 
 export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string> }
 export type OperationHandler = (ctx: RequestContext) => Promise<HandlerResult>
@@ -34,6 +44,7 @@ export type ModuleDefinition = {
   erasurePhase: number | null
   operations: Record<string, OperationHandler>
   eventHandlers?: EventHandler[]
+  scopeExceptions?: ScopeExceptionProvider
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {

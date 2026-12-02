@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
-import type { Database, Tx } from '../../platform/db.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
@@ -62,7 +62,8 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
   let q = ctx.db.selectFrom('leads.leads').selectAll().where('id', '=', id)
   if (forUpdate) q = q.forUpdate()
   const row = await q.executeTakeFirst()
-  if (!row || !(await inScope(ctx, row.owner_id))) throw problems.notFound()
+  if (!row) throw problems.notFound()
+  if (!(await inScope(ctx, row.owner_id)) && !(await ctx.scopeAllowed('lead', row.id))) throw problems.notFound()
   return row
 }
 
@@ -71,6 +72,14 @@ function assertWritable(row: Row) {
   if (row.anonymized_at) throw problems.conflict('Lead je anonymizovaný (ADR-59)')
   if (row.merged_into_id) throw problems.conflict('Lead je sloučený do jiného leadu (ADR-68)')
   if (row.status === 'converted') throw problems.invalidTransition('Konvertovaný lead nelze měnit (ADR-31)')
+}
+
+// Veřejné API leadů pro modul podprocesů (ADR-35).
+export type ParentInfo = { ownerId: string | null; locked: boolean; closed: boolean }
+export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | null> {
+  const r = await db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status']).where('id', '=', id).executeTakeFirst()
+  if (!r) return null
+  return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
 }
 
 export function createLeadsModule(processes: LeadProcesses = noProcesses): ModuleDefinition {
