@@ -325,6 +325,21 @@ export type Database = {
     created_at: Timestamp
     updated_at: Timestamp
   }
+  'access.role_permission_changes': {
+    id: string
+    role: string
+    added: string[]
+    removed: string[]
+    reason: string
+    status: string
+    requested_by: string
+    requested_at: Timestamp
+    expires_at: Timestamp
+    decided_by: string | null
+    decided_at: Timestamp | null
+    decision_comment: string | null
+    version: number
+  }
   'org.assignments': {
     id: string
     user_id: string

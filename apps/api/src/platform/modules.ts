@@ -26,6 +26,7 @@ export type RequestContext = {
   // Politiky zachycené v policy_snapshot podprocesu daného typu podle kontraktu (ADR-74).
   snapshotPolicies(processType: string): string[]
   policyCatalog: { keys: string[]; defaultOf(key: string): unknown }
+  permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
 }

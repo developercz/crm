@@ -146,6 +146,7 @@ async function handle(
     roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
     snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
     policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key) },
+    permissionCatalog: deps.contract.permissions,
   }
   const scopeAllowed = (db: Db | Tx) => async (entityType: string, id: string) => {
     if (!op.scopeException) return false

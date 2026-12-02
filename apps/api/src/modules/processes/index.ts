@@ -136,3 +136,11 @@ export const processesModule: ModuleDefinition = {
 }
 
 export { toInstance, dealApprovals }
+
+// Používá roli aktivní pravidlo slev nebo definice podprocesu jako schvalovatele či řešitele? (ADR-76)
+export async function roleInUse(db: Db | Tx, role: string): Promise<boolean> {
+  const rules = await db.selectFrom('processes.discount_rules').select('approver').where('active', '=', true).execute()
+  if (rules.some((r) => (r.approver as { role?: string }).role === role)) return true
+  const defs = await db.selectFrom('processes.definitions').select('stages').execute()
+  return defs.some((d) => (d.stages as { assignee_role?: string | null }[]).some((s) => s.assignee_role === role))
+}
