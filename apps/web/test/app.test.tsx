@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { App } from '../src/app/App'
+import { fakeApi } from './fakeApi'
+import { axeViolations } from './axe'
+
+const renderApp = (fake: ReturnType<typeof fakeApi>, path = '/accounts') => render(<App api={fake.api} logout={() => {}} initialPath={path} />)
+
+describe('rozvržení a pohled Firmy', () => {
+  it('lišta, navigace podle oprávnění a texty z katalogu bez porušení přístupnosti', async () => {
+    const fake = fakeApi()
+    const { container } = renderApp(fake)
+    expect(await screen.findByRole('heading', { name: 'Firmy', level: 1 })).toBeTruthy()
+    const nav = screen.getByRole('navigation', { name: 'Navigace' })
+    expect(within(nav).getByRole('link', { name: 'Firmy' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: 'Profil uživatele' }).textContent).toBe('Jana Nováková')
+    await screen.findByRole('rowheader', { name: 'Firma 00' })
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('bez oprávnění ke čtení firem navigace položku nemá a tlačítko Nová firma chybí bez zápisu', async () => {
+    renderApp(fakeApi({ permissions: ['crm:users:read'] }))
+    await screen.findByRole('navigation', { name: 'Navigace' })
+    expect(screen.queryByRole('link', { name: 'Firmy' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Nová firma' })).toBeNull()
+  })
+
+  it('kurzorové stránkování a hledání v URL', async () => {
+    const fake = fakeApi()
+    renderApp(fake)
+    await screen.findByRole('rowheader', { name: 'Firma 49' })
+    expect(screen.queryByRole('rowheader', { name: 'Firma 50' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Načíst další' }))
+    expect(await screen.findByRole('rowheader', { name: 'Firma 59' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Načíst další' })).toBeNull()
+
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Hledat podle názvu nebo IČO' }), 'nic{Enter}')
+    expect(await screen.findByText('Hledání nic nenašlo.')).toBeTruthy()
+    expect(fake.calls.at(-1)).toMatchObject({ path: '/v1/accounts', query: { q: 'nic' } })
+  })
+})
+
+describe('založení firmy', () => {
+  it('chyba 422 z API se ukáže u pole a opakování pošle nový Idempotency-Key', async () => {
+    const fake = fakeApi()
+    renderApp(fake)
+    await userEvent.click(await screen.findByRole('button', { name: 'Nová firma' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nová firma' })
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Název/ }), 'Gama s.r.o.')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'IČO' }), '1234')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
+    expect(await within(dialog).findByText('IČO má 8 číslic')).toBeTruthy()
+    expect(fake.calls.some((c) => c.method === 'POST')).toBe(false)
+
+    fake.failNext.set('POST /v1/accounts', fake.problem(422, 'validation', 'Neplatný požadavek', [{ field: 'ico', message: 'Aktivní firma se stejným IČO už existuje' }]))
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'IČO' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'IČO' }), '12345678')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
+    expect(await within(dialog).findByText('Aktivní firma se stejným IČO už existuje')).toBeTruthy()
+
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'IČO' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
+    expect(await screen.findByRole('heading', { name: 'Gama s.r.o.', level: 1 })).toBeTruthy()
+    const posts = fake.calls.filter((c) => c.method === 'POST')
+    expect(posts).toHaveLength(2)
+    expect(posts[1]!.body).toEqual({ name: 'Gama s.r.o.', owner_id: fake.ME })
+    expect((posts[0]!.opts as { idempotencyKey: string }).idempotencyKey).not.toBe((posts[1]!.opts as { idempotencyKey: string }).idempotencyKey)
+  })
+})
+
+describe('stránka firmy', () => {
+  it('souhrn, související kontakty a obchody s formátem částky a data', async () => {
+    const fake = fakeApi()
+    const { container } = renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    expect(await screen.findByRole('heading', { name: 'Firma 00', level: 1 })).toBeTruthy()
+    expect(screen.getByText('IČO 12345678')).toBeTruthy()
+    await userEvent.click(screen.getByRole('tab', { name: 'Související' }))
+    expect(await screen.findByRole('rowheader', { name: 'Eva Malá' })).toBeTruthy()
+    expect(await screen.findByRole('rowheader', { name: 'Licence' })).toBeTruthy()
+    expect(screen.getByText(/125\s000,00\sKč/)).toBeTruthy()
+    expect(screen.getByText('15. 12. 2026')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('neexistující záznam vypadá stejně jako záznam mimo rozsah dat', async () => {
+    renderApp(fakeApi(), '/accounts/10000000-0000-4000-8000-000000000999')
+    expect(await screen.findByText('Záznam neexistuje nebo k němu nemáte přístup.')).toBeTruthy()
+  })
+
+  it('souběžná změna: 412 nabídne načtení nebo přepsání a přepsání použije novou verzi', async () => {
+    const fake = fakeApi()
+    const account = fake.accounts[1]!
+    renderApp(fake, `/accounts/${account.id}`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit' }))
+    // Jiný uživatel mezitím změnil firmu.
+    ;(account as { version: number }).version = 2
+    const name = screen.getByRole('textbox', { name: /Název/ })
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Nový název')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Záznam mezitím změnil někdo jiný')
+    await userEvent.click(within(alert).getByRole('button', { name: 'Přepsat mými hodnotami' }))
+    expect(await screen.findByRole('heading', { name: 'Nový název', level: 1 })).toBeTruthy()
+    const patches = fake.calls.filter((c) => c.method === 'PATCH')
+    expect(patches.map((p) => (p.opts as { ifMatch: number }).ifMatch)).toEqual([1, 2])
+    expect(patches[1]!.body).toEqual({ name: 'Nový název' })
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})

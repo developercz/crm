@@ -204,5 +204,10 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
     expect((await req('GET', `/v1/deals/${foreign.id}`, manager)).statusCode).toBe(404)
     const list = (await req('GET', '/v1/deals?status=open', sales)).json()
     expect(list.items.every((d: { owner_id: string; status: string }) => d.owner_id === SALES && d.status === 'open')).toBe(true)
+    // Související obchody firmy jen v rozsahu dat (ADR-111).
+    const ofAccount = (await req('GET', `/v1/deals?account_id=${accountId}`, sales)).json().items
+    expect(ofAccount.length).toBeGreaterThan(0)
+    expect(ofAccount.every((d: { account_id: string; owner_id: string }) => d.account_id === accountId && d.owner_id === SALES)).toBe(true)
+    expect((await req('GET', `/v1/deals?account_id=${randomUUID()}`, sales)).json().items).toEqual([])
   })
 })

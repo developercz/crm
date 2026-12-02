@@ -1,0 +1,82 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { RouterProvider, createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from 'react-router'
+import { ApiProvider, useApi } from '../api/ApiContext'
+import { ApiError, type Api } from '../api/client'
+import type { MessageBundle, User } from '../api/types'
+import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
+import { SessionProvider, type Session } from './Session'
+import { Shell } from './Shell'
+import { AccountsView } from '../features/accounts/AccountsView'
+import { AccountPage } from '../features/accounts/AccountPage'
+import { NotFound } from '../components/NotFound'
+
+export const routes: RouteObject[] = [
+  {
+    element: <Shell />,
+    children: [
+      { index: true, element: <Navigate to="/accounts" replace /> },
+      { path: 'accounts', element: <AccountsView /> },
+      { path: 'accounts/:id', element: <AccountPage /> },
+      { path: '*', element: <NotFound /> },
+    ],
+  },
+]
+
+// Načte uživatele, jeho jazyk, texty a časové pásmo firmy. Do té doby ukazuje jen neutrální stav bez textu.
+function Bootstrap({ logout, children }: { logout(): void; children: (s: { session: Session; i18n: I18n }) => ReactNode }) {
+  const api = useApi()
+  const [state, setState] = useState<{ session: Session; i18n: I18n } | { error: unknown } | null>(null)
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      const user = await api.get<User>('/v1/users/me')
+      const locale = user.effective_locale ?? 'cs-CZ'
+      const [bundle, policies] = await Promise.all([
+        api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`),
+        api.get<{ values: Record<string, unknown> }>('/v1/settings/policies'),
+      ])
+      const permissions = new Set(user.permissions ?? [])
+      const session: Session = { user, can: (p) => permissions.has(p), logout }
+      const i18n = createI18n(locale, String(policies.values.company_timezone ?? 'Europe/Prague'), bundle.messages)
+      document.documentElement.lang = locale
+      if (alive) setState({ session, i18n })
+    })().catch((error: unknown) => alive && setState({ error }))
+    return () => {
+      alive = false
+    }
+  }, [api, logout])
+  if (!state) return <div className="boot" aria-busy="true" />
+  if ('error' in state) {
+    // Bez textů z API nelze zobrazit přeložené hlášení. API ale vrací přeložený titulek chyby.
+    const title = state.error instanceof ApiError ? state.error.problem.title : String(state.error)
+    return (
+      <div role="alert" className="boot">
+        {title}
+      </div>
+    )
+  }
+  return <>{children(state)}</>
+}
+
+export type AppProps = { api: Api; logout(): void; initialPath?: string }
+
+export function App({ api, logout, initialPath }: AppProps) {
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: (n, e) => !(e instanceof ApiError) && n < 2, staleTime: 30_000 } } }))
+  const [router] = useState(() => (initialPath ? createMemoryRouter(routes, { initialEntries: [initialPath] }) : createBrowserRouter(routes)))
+  return (
+    <ApiProvider api={api}>
+      <QueryClientProvider client={queryClient}>
+        <Bootstrap logout={logout}>
+          {({ session, i18n }) => (
+            <I18nProvider value={i18n}>
+              <SessionProvider value={session}>
+                <RouterProvider router={router} />
+              </SessionProvider>
+            </I18nProvider>
+          )}
+        </Bootstrap>
+      </QueryClientProvider>
+    </ApiProvider>
+  )
+}

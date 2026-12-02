@@ -254,6 +254,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       if (owners) q = q.where('d.owner_id', 'in', owners)
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
       if (ctx.query.owner_id) q = q.where('d.owner_id', '=', ctx.query.owner_id)
+      if (ctx.query.account_id) q = q.where('d.account_id', '=', ctx.query.account_id)
       if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
       if (ctx.query.status === 'lost') q = q.where('s.is_lost', '=', true)
       if (ctx.query.status === 'open') q = q.where('s.is_won', '=', false).where('s.is_lost', '=', false)

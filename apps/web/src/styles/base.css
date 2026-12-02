@@ -1,0 +1,50 @@
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-family);
+  font-size: var(--font-size-md);
+  line-height: var(--line-height);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Fokus je vidět vždy (UX 1, WCAG 2.4.7). */
+:focus-visible,
+[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+h1 {
+  font-size: var(--font-size-xl);
+  margin: 0;
+}
+h2 {
+  font-size: var(--font-size-lg);
+  margin: 0;
+}
+
+a {
+  color: var(--color-brand-strong);
+}
+
+.boot {
+  padding: var(--space-6);
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

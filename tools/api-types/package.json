@@ -1,0 +1,14 @@
+{
+  "name": "@crm/api-types",
+  "private": true,
+  "type": "module",
+  "description": "Generátor typů TypeScriptu z kontraktu OpenAPI. Má vlastní TypeScript 5, protože openapi-typescript používá API překladače, které nativní TypeScript 7 nemá (ADR-111).",
+  "bin": {
+    "crm-api-types": "./generate.mjs"
+  },
+  "scripts": {},
+  "dependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,33 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ApiError, createApi } from '../src/api/client'
+
+describe('klient API', () => {
+  it('posílá token, Idempotency-Key a If-Match a chybu vrací jako ApiError s chybami polí', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ type: 'https://crm.example.cz/problems/validation', title: 'Neplatný požadavek', status: 422, errors: [{ field: 'name', message: 'povinné pole' }] }), { status: 422, headers: { 'Content-Type': 'application/problem+json' } })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    const unauthorized = vi.fn()
+    const api = createApi({ fetch: fetch as unknown as typeof globalThis.fetch, token: async () => 'tok', unauthorized })
+    await api.get('/v1/accounts', { q: 'alfa', cursor: null, limit: 50 })
+    expect(fetch.mock.calls[0]![0]).toBe('/v1/accounts?q=alfa&limit=50')
+    expect((fetch.mock.calls[0]![1]!.headers as Record<string, string>).Authorization).toBe('Bearer tok')
+    await api.post('/v1/accounts', { name: 'A' }, { idempotencyKey: 'k1' })
+    expect((fetch.mock.calls[1]![1]!.headers as Record<string, string>)['Idempotency-Key']).toBe('k1')
+    const err = await api.patch('/v1/accounts/1', { name: '' }, { ifMatch: 3 }).catch((e: unknown) => e)
+    expect((fetch.mock.calls[2]![1]!.headers as Record<string, string>)['If-Match']).toBe('"3"')
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).slug).toBe('validation')
+    expect((err as ApiError).fieldErrors()).toEqual({ name: 'povinné pole' })
+    expect(unauthorized).not.toHaveBeenCalled()
+  })
+
+  it('401 vyvolá nové přihlášení', async () => {
+    const unauthorized = vi.fn()
+    const api = createApi({ fetch: (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch, token: async () => null, unauthorized })
+    await expect(api.get('/v1/users/me')).rejects.toBeInstanceOf(ApiError)
+    expect(unauthorized).toHaveBeenCalledOnce()
+  })
+})

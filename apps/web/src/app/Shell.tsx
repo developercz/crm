@@ -1,0 +1,53 @@
+import { NavLink, Outlet, useHref, useNavigate } from 'react-router'
+import { Button, Menu, MenuItem, MenuTrigger, Popover, RouterProvider as AriaRouter } from 'react-aria-components'
+import { useT } from '../i18n/I18n'
+import { useSession } from './Session'
+import styles from './Shell.module.css'
+
+// Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
+const AREAS = [{ path: '/accounts', key: 'nav.accounts', permission: 'crm:accounts:read' }]
+
+export function Shell() {
+  const t = useT()
+  const { user, can, logout } = useSession()
+  const navigate = useNavigate()
+  // Odkazy v komponentách React Aria (řádky tabulek) navigují přes router bez načtení stránky.
+  return (
+    <AriaRouter navigate={(to) => void navigate(to)} useHref={useHref}>
+    <div className={styles.shell}>
+      <a className={styles.skip} href="#content">
+        {t('common.skip_to_content')}
+      </a>
+      <header className={styles.bar}>
+        <span className={styles.logo}>{t('app.title')}</span>
+        <MenuTrigger>
+          <Button className={styles.profile} aria-label={t('shell.profile_menu')}>
+            {user.display_name}
+          </Button>
+          <Popover className={styles.popover}>
+            <Menu className={styles.menu} onAction={(key) => key === 'logout' && logout()}>
+              <MenuItem id="logout" className={styles.menuItem}>
+                {t('shell.logout')}
+              </MenuItem>
+            </Menu>
+          </Popover>
+        </MenuTrigger>
+      </header>
+      <nav className={styles.nav} aria-label={t('shell.navigation')}>
+        <ul>
+          {AREAS.filter((a) => can(a.permission)).map((a) => (
+            <li key={a.path}>
+              <NavLink to={a.path} className={({ isActive }) => (isActive ? `${styles.navLink} ${styles.active}` : styles.navLink)}>
+                {t(a.key)}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <main id="content" className={styles.content} tabIndex={-1}>
+        <Outlet />
+      </main>
+    </div>
+    </AriaRouter>
+  )
+}

@@ -105,6 +105,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
     let q = ctx.db.selectFrom('core.contacts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
+    if (ctx.query.account_id) q = q.where('account_id', '=', ctx.query.account_id)
     if (ctx.query.q) {
       const term = String(ctx.query.q).trim()
       q = q.where((eb) =>

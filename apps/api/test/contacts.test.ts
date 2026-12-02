@@ -41,6 +41,14 @@ describe.skipIf(!DATABASE_URL)('kontakty (integrace s Postgresem)', () => {
     expect((await post('/v1/contacts', { last_name: 'X', phone: '601123', owner_id: SALES })).statusCode).toBe(422)
   })
 
+  it('filtruje kontakty firmy pro související seznam (ADR-111)', async () => {
+    const other = (await post('/v1/accounts', { name: 'Beta', owner_id: SALES })).json().id
+    await post('/v1/contacts', { account_id: other, last_name: 'Jinde', owner_id: SALES })
+    const items = (await t.app.inject({ method: 'GET', url: `/v1/contacts?account_id=${accountId}`, headers: { authorization: sales } })).json().items
+    expect(items.length).toBeGreaterThan(0)
+    expect(items.every((c: { account_id: string }) => c.account_id === accountId)).toBe(true)
+  })
+
   it('hledá podle příjmení, e-mailu a telefonu jen v rozsahu dat', async () => {
     await post('/v1/contacts', { last_name: 'Hledaný', email: 'Hledany@Beta.cz', phone: '+420777000111', owner_id: SALES })
     const find = async (q: string, who = sales) =>
