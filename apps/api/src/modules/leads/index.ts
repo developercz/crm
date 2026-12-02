@@ -3,7 +3,7 @@ import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -71,10 +71,10 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
 }
 
 function assertWritable(row: Row) {
-  if (row.erasure_pending) throw problems.conflict('Na lead běží žádost o výmaz (ADR-83)')
-  if (row.anonymized_at) throw problems.conflict('Lead je anonymizovaný (ADR-59)')
-  if (row.merged_into_id) throw problems.conflict('Lead je sloučený do jiného leadu (ADR-68)')
-  if (row.status === 'converted') throw problems.invalidTransition('Konvertovaný lead nelze měnit (ADR-31)')
+  if (row.erasure_pending) throw problems.conflict(msg('api.leads.na_lead_bezi_zadost'))
+  if (row.anonymized_at) throw problems.conflict(msg('api.leads.lead_je_anonymizovany'))
+  if (row.merged_into_id) throw problems.conflict(msg('api.leads.lead_je_slouceny_do'))
+  if (row.status === 'converted') throw problems.invalidTransition(msg('api.leads.konvertovany_lead_nelze_menit'))
 }
 
 // Veřejné API leadů pro modul podprocesů (ADR-35).
@@ -119,8 +119,8 @@ export async function mergeLeads(ctx: RequestContext, survivorId: string, merged
   const m = rows.find((r) => r?.id === mergedId)
   if (!s || !m) throw problems.notFound()
   for (const r of [s, m]) {
-    if (r.erasure_pending) throw problems.conflict('Lead je zamčený žádostí o výmaz (ADR-83)')
-    if (r.status === 'converted' || r.anonymized_at || r.merged_into_id) throw problems.conflict('Lead je konvertovaný, anonymizovaný nebo už sloučený (ADR-68)')
+    if (r.erasure_pending) throw problems.conflict(msg('api.leads.lead_je_zamceny_zadosti'))
+    if (r.status === 'converted' || r.anonymized_at || r.merged_into_id) throw problems.conflict(msg('api.leads.lead_je_konvertovany_anonymizovany'))
   }
   await tx.updateTable('leads.leads').set({ merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const fills: Record<string, unknown> = {}
@@ -253,7 +253,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         assertWritable(row)
         const b = ctx.body
         if (b.owner_id === null && row.status === 'qualified') {
-          throw problems.invalidTransition('Kvalifikovaný lead musí mít vlastníka')
+          throw problems.invalidTransition(msg('api.leads.kvalifikovany_lead_musi_mit'))
         }
         const changes: Record<string, unknown> = {}
         for (const k of ['first_name', 'last_name', 'company_name', 'email', 'phone', 'owner_id'] as const) {
@@ -282,17 +282,17 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         assertWritable(row)
         const from = row.status as Status
         const to = ctx.body.status as Status
-        if (!TRANSITIONS[from].includes(to)) throw problems.invalidTransition(`Přechod ${from} → ${to} není povolen (ADR-31)`)
+        if (!TRANSITIONS[from].includes(to)) throw problems.invalidTransition(msg('api.leads.prechod_neni_povolen', { from, to }))
         if (from === 'disqualified' && to === 'new' && !ctx.principal.has('crm:leads:reopen')) {
           throw problems.forbidden(['crm:leads:reopen'])
         }
-        if (to === 'qualified' && !row.owner_id) throw problems.invalidTransition('Kvalifikace vyžaduje vlastníka leadu')
+        if (to === 'qualified' && !row.owner_id) throw problems.invalidTransition(msg('api.leads.kvalifikace_vyzaduje_vlastnika_leadu'))
         let reasonCode: string | null = null
         if (to === 'disqualified') {
           reasonCode = ctx.body.reason_code ?? null
-          if (!reasonCode) throw problems.validation([{ field: 'reason_code', message: 'povinné pro disqualified' }])
+          if (!reasonCode) throw problems.validation([{ field: 'reason_code', message: msg('api.leads.povinne_pro_disqualified') }])
           if (!(await isActiveReasonCode(tx, 'lead_disqualification', reasonCode))) {
-            throw problems.validation([{ field: 'reason_code', message: 'neznámý nebo neaktivní kód z číselníku lead_disqualification (ADR-47)' }])
+            throw problems.validation([{ field: 'reason_code', message: msg('api.leads.neznamy_nebo_neaktivni_kod') }])
           }
         }
         const version = row.version + 1
@@ -326,7 +326,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         const lead = await loadVisible(ctx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, lead.version)
         assertWritable(lead)
-        if (lead.status !== 'qualified') throw problems.invalidTransition('Konvertovat lze jen kvalifikovaný lead (ADR-31)')
+        if (lead.status !== 'qualified') throw problems.invalidTransition(msg('api.leads.konvertovat_lze_jen_kvalifikovany'))
         const b = ctx.body
         const createDeal: boolean = b.create_deal ?? true
         const missing = [
@@ -342,23 +342,23 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         let accountId: string = b.account_id
         if (accountId) {
           const a = await accountState(tx, accountId)
-          if (!a.active || !visible(a.ownerId)) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje nebo není aktivní' }])
+          if (!a.active || !visible(a.ownerId)) throw problems.validation([{ field: 'account_id', message: msg('api.leads.firma_neexistuje_nebo_neni') }])
         }
         if (b.contact_id) {
           const c = await contactState(tx, b.contact_id)
-          if (!c.active || !visible(c.ownerId)) throw problems.validation([{ field: 'contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
-          if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
+          if (!c.active || !visible(c.ownerId)) throw problems.validation([{ field: 'contact_id', message: msg('api.leads.kontakt_neexistuje_nebo_neni') }])
+          if (c.locked) throw problems.conflict(msg('api.leads.kontakt_je_zamceny_zadosti'))
         }
-        if (!accountId && !lead.company_name) throw problems.validation([{ field: 'account_id', message: 'lead nemá název firmy, zadejte existující firmu' }])
+        if (!accountId && !lead.company_name) throw problems.validation([{ field: 'account_id', message: msg('api.leads.lead_nema_nazev_firmy') }])
 
         let pipelineId: string | null = null
         let stageId: string | null = null
         if (createDeal) {
-          if (!b.deal_amount) throw problems.validation([{ field: 'deal_amount', message: 'povinné při create_deal' }])
+          if (!b.deal_amount) throw problems.validation([{ field: 'deal_amount', message: msg('api.leads.povinne_pri_create_deal') }])
           pipelineId = b.pipeline_id ?? (await teamPipeline(tx, await currentTeam(tx, lead.owner_id!, today)))
-          if (!pipelineId) throw problems.validation([{ field: 'pipeline_id', message: 'zadejte pipeline, tým vlastníka nemá právě jednu' }])
+          if (!pipelineId) throw problems.validation([{ field: 'pipeline_id', message: msg('api.leads.zadejte_pipeline_tym_vlastnika') }])
           stageId = await firstOpenStage(tx, pipelineId)
-          if (!stageId) throw problems.validation([{ field: 'pipeline_id', message: 'pipeline nemá otevřenou fázi' }])
+          if (!stageId) throw problems.validation([{ field: 'pipeline_id', message: msg('api.leads.pipeline_nema_otevrenou_fazi') }])
         }
 
         // Aktivní podprocesy při konverzi bez obchodu řídí politika conversion_processes_without_deal (ADR-66).
@@ -367,7 +367,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
           const active = await processes.active(ctx, lead.id)
           if (active.length) {
             if ((await ctx.policies.get<string>('conversion_processes_without_deal')) === 'block') {
-              throw problems.invalidTransition('Lead má aktivní podprocesy a politika conversion_processes_without_deal je block (ADR-66)')
+              throw problems.invalidTransition(msg('api.leads.lead_ma_aktivni_podprocesy'))
             }
             cancelled = await processes.cancelActive(ctx, lead.id, 'lead_converted_without_deal')
           }

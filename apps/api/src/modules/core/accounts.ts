@@ -3,7 +3,7 @@ import { sql } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 
@@ -40,8 +40,8 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
 }
 
 function assertWritable(row: Row) {
-  if (row.merged_into_id) throw problems.conflict('Firma je sloučená do jiné firmy (ADR-68)')
-  if (row.status === 'archived') throw problems.conflict('Firma je archivovaná')
+  if (row.merged_into_id) throw problems.conflict(msg('api.core.firma_je_sloucena_do'))
+  if (row.status === 'archived') throw problems.conflict(msg('api.core.firma_je_archivovana'))
 }
 
 // Založení firmy, volá ho i konverze leadu (ADR-66).
@@ -65,7 +65,7 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
     .returningAll()
     .executeTakeFirstOrThrow()
     .catch((e) => {
-      if (e?.code === '23505') throw problems.conflict('Aktivní firma se stejným IČO už existuje (ADR-55)')
+      if (e?.code === '23505') throw problems.conflict(msg('api.core.aktivni_firma_se_stejnym'))
       throw e
     })) as Row
   await ctx.events.write(tx, {
@@ -176,7 +176,7 @@ export const accountOperations: Record<string, OperationHandler> = {
     const tx = ctx.db as Tx
     const row = await loadVisible(ctx, ctx.params.id, true)
     requireVersion(ctx.ifMatch, row.version)
-    if (row.status === 'archived') throw problems.invalidTransition('Firma už je archivovaná')
+    if (row.status === 'archived') throw problems.invalidTransition(msg('api.core.firma_uz_je_archivovana'))
     const version = row.version + 1
     const updated = (await tx
       .updateTable('core.accounts')

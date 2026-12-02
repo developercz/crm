@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { ProblemError, problems, type FieldError } from '../../platform/problem.js'
+import { msg, ProblemError, problems, type FieldError } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { usersWithRole } from '../../platform/users.js'
@@ -43,19 +43,19 @@ async function validateRule(ctx: RequestContext, b: Record<string, any>, existin
   const errors: FieldError[] = []
   const margin = 'max_margin_percent' in b ? b.max_margin_percent : existingMargin
   if (b.min_discount_percent == null && b.min_discount_amounts == null && margin == null) {
-    errors.push({ field: '(tělo)', message: 'pravidlo musí mít aspoň jednu podmínku' })
+    errors.push({ field: '(tělo)', message: msg('api.processes.pravidlo_musi_mit_aspon') })
   }
   if (b.min_discount_amounts != null) {
     const currencies = (b.min_discount_amounts as Money[]).map((m) => m.currency)
     if (new Set(currencies).size !== currencies.length || CURRENCIES.some((c) => !currencies.includes(c))) {
-      errors.push({ field: 'min_discount_amounts', message: 'práh musí být právě jeden pro každou měnu CZK a EUR (ADR-77)' })
+      errors.push({ field: 'min_discount_amounts', message: msg('api.processes.prah_musi_byt_prave') })
     }
   }
   const a = b.approver as Approver
-  if (a.kind === 'manager_level' && !a.manager_level) errors.push({ field: 'approver.manager_level', message: 'povinné pro manager_level' })
+  if (a.kind === 'manager_level' && !a.manager_level) errors.push({ field: 'approver.manager_level', message: msg('api.processes.povinne_pro_manager_level') })
   if (a.kind === 'role') {
-    if (!a.role) errors.push({ field: 'approver.role', message: 'povinné pro role' })
-    else if (!(await ctx.roleHas(a.role, 'crm:processes:write'))) errors.push({ field: 'approver.role', message: 'role nemá crm:processes:write (ADR-76)' })
+    if (!a.role) errors.push({ field: 'approver.role', message: msg('api.processes.povinne_pro_role') })
+    else if (!(await ctx.roleHas(a.role, 'crm:processes:write'))) errors.push({ field: 'approver.role', message: msg('api.processes.role_nema_crm_processes') })
   }
   return errors
 }
@@ -277,17 +277,17 @@ function canDecide(ctx: RequestContext, inst: Instance, step: StepRow, all: Step
 
 export async function startApproval(ctx: RequestContext, b: { parent_type: string; parent_id: string }) {
   const tx = ctx.db as Tx
-  if (b.parent_type !== 'deal') throw problems.validation([{ field: 'parent_type', message: 'schválení slevy jen na obchodu (ADR-72)' }])
+  if (b.parent_type !== 'deal') throw problems.validation([{ field: 'parent_type', message: msg('api.processes.schvaleni_slevy_jen_na') }])
   const deal = await dealForApproval(tx, b.parent_id)
   if (!deal || !(await parentVisible(ctx, { ownerId: deal.ownerId, locked: false, closed: !deal.open }))) {
-    throw problems.validation([{ field: 'parent_id', message: 'obchod neexistuje' }])
+    throw problems.validation([{ field: 'parent_id', message: msg('api.processes.obchod_neexistuje') }])
   }
-  if (!deal.open) throw problems.conflict('Obchod je uzavřený')
+  if (!deal.open) throw problems.conflict(msg('api.processes.obchod_je_uzavreny'))
   const rules = await activeRules(tx)
   const ev = evaluate(rules, deal)
   // Každé vyhodnocení pravidel se audituje, i když schválení není potřeba (ADR-93).
   await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'discount_rules.evaluated', entityType: 'deal', entityId: deal.id, changedFields: [], reason: `required_level=${ev.requiredLevel}`, correlationId: ctx.correlationId })
-  if (ev.requiredLevel === 0) throw new ProblemError(422, 'approval-not-required', 'Obchod schválení slevy nevyžaduje', 'Brána discount_approval je splněná (ADR-72)')
+  if (ev.requiredLevel === 0) throw new ProblemError(422, 'approval-not-required', msg('api.processes.brana_discount_approval_je'))
   const def = (await currentDefinition(tx, 'discount_approval'))!
   const snapshot: Record<string, unknown> = {}
   for (const key of ctx.snapshotPolicies('discount_approval')) snapshot[key] = await ctx.policies.get(key)
@@ -298,7 +298,7 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
     for (let level = 1; level <= ev.requiredLevel; level++) {
       const lv = ev.levels.get(level)
       const r = lv ? await resolveApprover(ctx, lv.approver, deal.ownerId, ctx.principal.id, taken, false) : null
-      if (!r || r.unassigned) throw problems.validation([{ field: 'parent_id', message: `úroveň ${level} nemá dostupného schvalovatele, politika reject_start (ADR-76)` }])
+      if (!r || r.unassigned) throw problems.validation([{ field: 'parent_id', message: msg('api.processes.uroven_nema_dostupneho_schvalovatele', { level }) }])
       if (r.approver_id) taken.push(r.approver_id)
     }
   }
@@ -332,7 +332,7 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
     .returningAll()
     .executeTakeFirstOrThrow()
     .catch((e) => {
-      if (e?.code === '23505') throw problems.conflict('Schválení slevy už na obchodu běží')
+      if (e?.code === '23505') throw problems.conflict(msg('api.processes.schvaleni_slevy_uz_na'))
       throw e
     })
   for (let level = 1; level <= ev.requiredLevel; level++) {
@@ -380,18 +380,18 @@ export const approvalOperations: Record<string, OperationHandler> = {
   async decideApproval(ctx) {
     const { inst } = await loadVisible(ctx, ctx.params.id, true, true)
     requireVersion(ctx.ifMatch, inst.version)
-    if (inst.type !== 'discount_approval') throw problems.invalidTransition('Rozhodnutí je jen pro schválení slevy')
-    if (inst.status !== 'active') throw problems.invalidTransition('Schválení je ukončené')
+    if (inst.type !== 'discount_approval') throw problems.invalidTransition(msg('api.processes.rozhodnuti_je_jen_pro'))
+    if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.schvaleni_je_ukoncene'))
     const deal = (await dealForApproval(ctx.db, inst.parent_id))!
     const all = await steps(ctx.db, inst.id)
     const step = all.find((s) => s.decision === 'pending')!
-    if (!canDecide(ctx, inst, step, all, deal.ownerId)) throw problems.forbidden(['schvalovatel aktuální úrovně'])
+    if (!canDecide(ctx, inst, step, all, deal.ownerId)) throw problems.notAllowed(msg('api.processes.only_current_approver'))
     const b = ctx.body
-    if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: 'povinné pro reject' }])
+    if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: msg('api.processes.povinne_pro_reject') }])
     // Obchod se od žádosti nesmí změnit, jinak se schválení zneplatní (ADR-50, ADR-65).
     if (!sameSnapshot(inst.approval_snapshot as Snapshot, snapshotOf(deal))) {
       await invalidateInstance(ctx, inst, 'gate_check')
-      throw problems.invalidTransition('Obchod se od žádosti změnil, schválení je zneplatněné (ADR-65)')
+      throw problems.invalidTransition(msg('api.processes.obchod_se_od_zadosti'))
     }
     const decision = b.decision === 'approve' ? 'approved' : 'rejected'
     await (ctx.db as Tx)
@@ -446,7 +446,7 @@ export async function reassignApprover(ctx: RequestContext, inst: Instance, assi
     const role = rules[String(step.level)]?.approver.role
     allowed = (!!role && u?.roles.includes(role as never)) || (await managerChain(ctx.db, deal.ownerId, await ctx.policies.today())).includes(assigneeId)
   }
-  if (!allowed) throw problems.validation([{ field: 'assignee_id', message: 'schvalovatel nesplňuje pravidla přeřazení (ADR-86, ADR-97)' }])
+  if (!allowed) throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.schvalovatel_nesplnuje_pravidla_prerazeni') }])
   const updated = await assignStep(ctx, inst, step, { approver_id: assigneeId, approver_role: null, unassigned: false, cause: 'rule' }, 'reassigned')
   await audit(ctx, 'discount_approval.reassigned', inst.id, reason)
   return { status: 200, body: { ...toInstance(updated), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }

@@ -4,7 +4,7 @@ import type { ModuleDefinition, RequestContext } from '../../platform/modules.js
 import type { Database, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { accountState } from '../core/index.js'
@@ -44,12 +44,12 @@ async function load(ctx: RequestContext, id: string, forUpdate: boolean) {
 // Navázaný záznam musí existovat a nesmí být zamčený výmazem (ADR-89, ADR-98).
 async function checkRelated(ctx: RequestContext, related: { deal_id?: string; account_id?: string; lead_id?: string } | undefined) {
   if (!related) return
-  if (related.deal_id && !(await dealInfo(ctx.db, related.deal_id))) throw problems.validation([{ field: 'related.deal_id', message: 'obchod neexistuje' }])
-  if (related.account_id && !(await accountState(ctx.db, related.account_id)).exists) throw problems.validation([{ field: 'related.account_id', message: 'firma neexistuje' }])
+  if (related.deal_id && !(await dealInfo(ctx.db, related.deal_id))) throw problems.validation([{ field: 'related.deal_id', message: msg('api.tasks.obchod_neexistuje') }])
+  if (related.account_id && !(await accountState(ctx.db, related.account_id)).exists) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
   if (related.lead_id) {
     const lead = await leadInfo(ctx.db, related.lead_id)
-    if (!lead) throw problems.validation([{ field: 'related.lead_id', message: 'lead neexistuje' }])
-    if (lead.locked) throw problems.conflict('Lead je zamčený žádostí o výmaz (ADR-98)')
+    if (!lead) throw problems.validation([{ field: 'related.lead_id', message: msg('api.tasks.lead_neexistuje') }])
+    if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
   }
 }
 

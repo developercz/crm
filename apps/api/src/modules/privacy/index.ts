@@ -5,7 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventInput, Handler } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { PolicyReader } from '../../platform/policies.js'
-import { ProblemError, problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { contactNode, contactsMergedInto, setContactsErasurePending } from '../core/index.js'
@@ -290,7 +290,7 @@ async function audit(ctx: RequestContext, action: string, id: string, changedFie
   await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'erasure_request', entityId: id, changedFields, correlationId: ctx.correlationId })
 }
 
-const ticketRequired = (field: string) => problems.validation([{ field, message: 'důvod other vyžaduje ticket_ref' }])
+const ticketRequired = (field: string) => problems.validation([{ field, message: msg('api.privacy.duvod_other_vyzaduje_ticket') }])
 
 // Modul soukromí (ADR-59, ADR-67). Plán fází se bere z registru modulů a zachytí se při schválení.
 export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
@@ -341,12 +341,12 @@ export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
         const requested = await node(tx, b.subject_type, b.subject_id)
         if (!requested) throw problems.notFound()
         const subject = await survivor(tx, requested)
-        if (subject.anonymized) throw problems.conflict('Záznam je už anonymizovaný (ADR-59)')
+        if (subject.anonymized) throw problems.conflict(msg('api.privacy.zaznam_je_uz_anonymizovany'))
         const linked = b.include_linked_ids ?? []
         if (linked.length) {
           const allowed = new Set(await activeLinkedIds(tx, subject.type, subject.id))
           const wrong = linked.filter((id) => !allowed.has(id))
-          if (wrong.length) throw problems.validation(wrong.map(() => ({ field: 'include_linked_ids', message: 'záznam není se subjektem spojený aktivní vazbou (ADR-89)' })))
+          if (wrong.length) throw problems.validation(wrong.map(() => ({ field: 'include_linked_ids', message: msg('api.privacy.zaznam_neni_se_subjektem') })))
         }
         const included = await closure(tx, [{ record_type: subject.type, record_id: subject.id, inclusion: 'subject' }, ...linked.map((id) => ({ record_type: subject.type, record_id: id, inclusion: 'linked' as const }))])
         const id = randomUUID()
@@ -375,7 +375,7 @@ export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
           .onConflict((oc) => oc.columns(['record_type', 'record_id']).doNothing())
           .returning('record_id')
           .execute()
-        if (locked.length !== included.length) throw problems.conflict('Záznam z rozsahu výmazu je v jiné neukončené žádosti (ADR-98)')
+        if (locked.length !== included.length) throw problems.conflict(msg('api.privacy.zaznam_z_rozsahu_vymazu'))
         await setPending(tx, included, true)
         await emit(tx, userTools(ctx), row, 'privacy.erasure_lock_acquired', { records: records(row) })
         await audit(ctx, 'privacy.erasure_requested', id, Object.keys(b))
@@ -386,11 +386,11 @@ export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
         const tx = ctx.db as Tx
         const r = await load(tx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, r.version)
-        if (r.status !== 'requested') throw problems.invalidTransition('O žádosti už bylo rozhodnuto nebo byla stažena')
+        if (r.status !== 'requested') throw problems.invalidTransition(msg('api.privacy.o_zadosti_uz_bylo'))
         // Schválení druhou osobou (ADR-59).
-        if (r.requested_by === ctx.principal.id) throw new ProblemError(403, 'forbidden', 'Nedostatečná oprávnění', 'O vlastní žádosti o výmaz rozhoduje jiný uživatel (ADR-59)')
+        if (r.requested_by === ctx.principal.id) throw problems.notAllowed(msg('api.privacy.o_vlastni_zadosti_o'))
         const b = ctx.body as { decision: 'approve' | 'reject'; comment?: string }
-        if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: 'zamítnutí vyžaduje komentář' }])
+        if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: msg('api.privacy.zamitnuti_vyzaduje_komentar') }])
         const decided = { decided_by: ctx.principal.id, decided_at: new Date(), decision_comment: b.comment ?? null }
         const t = userTools(ctx)
         if (b.decision === 'reject') {
@@ -416,8 +416,8 @@ export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
         const tx = ctx.db as Tx
         const r = await load(tx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, r.version)
-        if (r.requested_by !== ctx.principal.id) throw new ProblemError(403, 'forbidden', 'Nedostatečná oprávnění', 'Žádost může stáhnout jen její žadatel (ADR-89)')
-        if (r.status !== 'requested') throw problems.invalidTransition('Stáhnout lze jen žádost ve stavu requested')
+        if (r.requested_by !== ctx.principal.id) throw problems.notAllowed(msg('api.privacy.zadost_muze_stahnout_jen'))
+        if (r.status !== 'requested') throw problems.invalidTransition(msg('api.privacy.stahnout_lze_jen_zadost'))
         const b = ctx.body as { reason_code: string; ticket_ref?: string }
         if (b.reason_code === 'other' && !b.ticket_ref) throw ticketRequired('ticket_ref')
         const next = await update(tx, r, { status: 'withdrawn', withdrawn_by: ctx.principal.id, withdrawn_at: new Date(), withdrawal: JSON.stringify({ reason_code: b.reason_code, ...(b.ticket_ref ? { ticket_ref: b.ticket_ref } : {}) }) as never })
@@ -431,7 +431,7 @@ export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
         const tx = ctx.db as Tx
         const r = await load(tx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, r.version)
-        if (r.status !== 'failed') throw problems.invalidTransition('Opakovat lze jen žádost ve stavu failed')
+        if (r.status !== 'failed') throw problems.invalidTransition(msg('api.privacy.opakovat_lze_jen_zadost'))
         const next = await startPhase(tx, userTools(ctx), ctx.policies, r, await nextPhase(tx, r.id))
         await audit(ctx, 'privacy.erasure_retried', r.id, ['status'])
         return respond(tx, next, 202)

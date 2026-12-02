@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import type { FieldError } from '../../platform/problem.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems, type FieldError } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { checkTranslations } from '../settings/index.js'
@@ -63,25 +62,25 @@ const FINAL: Record<ProcessType, Outcome> = { presales: 'completed', legal_revie
 async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_to: string[]; stages: Partial<StageDef>[] }): Promise<FieldError[]> {
   const errors: FieldError[] = []
   const stages = [...b.stages].sort((x, y) => x.order! - y.order!)
-  if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: 'pořadí fází musí být jedinečné' })
+  if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: msg('api.processes.poradi_fazi_musi_byt') })
   const last = stages.at(-1)
-  if (!last || (last.terminal_outcome ?? 'none') === 'none') errors.push({ field: 'stages', message: 'poslední fáze musí mít terminal_outcome' })
-  else if (last.terminal_outcome !== FINAL[type]) errors.push({ field: 'stages', message: `poslední fáze ${type} musí mít terminal_outcome ${FINAL[type]} (ADR-72)` })
+  if (!last || (last.terminal_outcome ?? 'none') === 'none') errors.push({ field: 'stages', message: msg('api.processes.posledni_faze_musi_mit') })
+  else if (last.terminal_outcome !== FINAL[type]) errors.push({ field: 'stages', message: msg('api.processes.posledni_faze_musi_mit_terminal', { type, expected: FINAL[type] }) })
   stages.slice(0, -1).forEach((s) => {
-    if ((s.terminal_outcome ?? 'none') !== 'none') errors.push({ field: 'stages', message: `fáze ${s.name} před poslední nesmí být koncová` })
+    if ((s.terminal_outcome ?? 'none') !== 'none') errors.push({ field: 'stages', message: msg('api.processes.faze_pred_posledni_nesmi', { name: s.name }) })
   })
   const signatures = stages.filter((s) => s.completion === 'signature')
-  if (signatures.length && type !== 'legal_review') errors.push({ field: 'stages', message: 'fázi signature smí mít jen legal_review (ADR-63)' })
-  if (signatures.length > 1) errors.push({ field: 'stages', message: 'nejvýš jedna fáze signature (ADR-63)' })
-  if (stages[0]?.completion === 'signature') errors.push({ field: 'stages', message: 'fáze signature nesmí být první (ADR-63, ADR-74)' })
-  if (type === 'discount_approval' && b.attachable_to.some((a) => a !== 'deal')) errors.push({ field: 'attachable_to', message: 'discount_approval jen na obchod (ADR-72)' })
+  if (signatures.length && type !== 'legal_review') errors.push({ field: 'stages', message: msg('api.processes.fazi_signature_smi_mit') })
+  if (signatures.length > 1) errors.push({ field: 'stages', message: msg('api.processes.nejvys_jedna_faze_signature') })
+  if (stages[0]?.completion === 'signature') errors.push({ field: 'stages', message: msg('api.processes.faze_signature_nesmi_byt') })
+  if (type === 'discount_approval' && b.attachable_to.some((a) => a !== 'deal')) errors.push({ field: 'attachable_to', message: msg('api.processes.discount_approval_jen_na') })
   for (const [i, s] of b.stages.entries()) {
     if (s.assignee_role && !(await ctx.roleHas(s.assignee_role, 'crm:processes:write'))) {
-      errors.push({ field: `stages.${i}.assignee_role`, message: 'role nemá crm:processes:write (ADR-76)' })
+      errors.push({ field: `stages.${i}.assignee_role`, message: msg('api.processes.role_nema_crm_processes') })
     }
     if (s.assignee_user_id) {
       const u = await ctx.knownUser(s.assignee_user_id)
-      if (!u?.active || !u.permissions.has('crm:processes:write')) errors.push({ field: `stages.${i}.assignee_user_id`, message: 'uživatel není znám nebo nemá crm:processes:write (ADR-76)' })
+      if (!u?.active || !u.permissions.has('crm:processes:write')) errors.push({ field: `stages.${i}.assignee_user_id`, message: msg('api.processes.uzivatel_neni_znam_nebo') })
     }
   }
   return errors
@@ -116,7 +115,7 @@ export const definitionOperations: Record<string, OperationHandler> = {
   async createProcessDefinition(ctx) {
     const tx = ctx.db as Tx
     const b = ctx.body
-    if (!b.type) throw problems.validation([{ field: 'type', message: 'povinné při vytvoření' }])
+    if (!b.type) throw problems.validation([{ field: 'type', message: msg('api.processes.povinne_pri_vytvoreni') }])
     const errors = await validate(ctx, b.type, b)
     if (errors.length) throw problems.validation(errors)
     await checkTranslations(ctx, 'name_translations', b.name_translations)
@@ -128,7 +127,7 @@ export const definitionOperations: Record<string, OperationHandler> = {
       .returningAll()
       .executeTakeFirstOrThrow()
       .catch((e) => {
-        if (e?.code === '23505') throw problems.conflict('Definice tohoto typu už existuje, upravte ji přes PUT')
+        if (e?.code === '23505') throw problems.conflict(msg('api.processes.definice_tohoto_typu_uz'))
         throw e
       })
     await tx.insertInto('processes.definition_versions').values({ definition_id: id, version: 1, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
@@ -148,7 +147,7 @@ export const definitionOperations: Record<string, OperationHandler> = {
     if (!row) throw problems.notFound()
     requireVersion(ctx.ifMatch, row.version)
     const b = ctx.body
-    if (b.type && b.type !== row.type) throw problems.conflict('Typ definice se po vytvoření nemění')
+    if (b.type && b.type !== row.type) throw problems.conflict(msg('api.processes.typ_definice_se_po'))
     const type = row.type as ProcessType
     const errors = await validate(ctx, type, b)
     if (errors.length) throw problems.validation(errors)

@@ -3,7 +3,7 @@ import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { usersWithRole } from '../../platform/users.js'
@@ -215,19 +215,19 @@ export const instanceOperations: Record<string, OperationHandler> = {
     const b = ctx.body
     const type = b.type as ProcessType
     if (type === 'discount_approval') return startApproval(ctx, b)
-    if (type === 'legal_review') throw problems.validation([{ field: 'attachment_id', message: 'právní kontrola vyžaduje přílohy a konektor DocuSign, které zatím nejsou nasazené' }])
+    if (type === 'legal_review') throw problems.validation([{ field: 'attachment_id', message: msg('api.processes.pravni_kontrola_vyzaduje_prilohy') }])
     const parent = await parentInfo(tx, b.parent_type, b.parent_id)
-    if (!parent || !(await parentVisible(ctx, parent))) throw problems.validation([{ field: 'parent_id', message: 'záznam neexistuje' }])
-    if (parent.locked) throw problems.conflict('Záznam je zamčený žádostí o výmaz (ADR-98)')
-    if (parent.closed) throw problems.conflict('Záznam je uzavřený, konvertovaný nebo sloučený')
+    if (!parent || !(await parentVisible(ctx, parent))) throw problems.validation([{ field: 'parent_id', message: msg('api.processes.zaznam_neexistuje') }])
+    if (parent.locked) throw problems.conflict(msg('api.processes.zaznam_je_zamceny_zadosti'))
+    if (parent.closed) throw problems.conflict(msg('api.processes.zaznam_je_uzavreny_konvertovany'))
     const def = await currentDefinition(tx, type)
-    if (!def) throw problems.validation([{ field: 'type', message: 'definice podprocesu neexistuje' }])
-    if (!def.attachableTo.includes(b.parent_type)) throw problems.validation([{ field: 'parent_type', message: `${type} nelze připojit k ${b.parent_type}` }])
+    if (!def) throw problems.validation([{ field: 'type', message: msg('api.processes.definice_podprocesu_neexistuje') }])
+    if (!def.attachableTo.includes(b.parent_type)) throw problems.validation([{ field: 'parent_type', message: msg('api.processes.nelze_pripojit_k', { type, parent_type: b.parent_type }) }])
     const first = def.stages[0]!
     let assignment: Assignment
     if (b.assignee_id) {
       if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
-        throw problems.validation([{ field: 'assignee_id', message: 'řešitel není znám, nemá crm:processes:write, nebo je vlastníkem záznamu (ADR-76, ADR-97)' }])
+        throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.resitel_neni_znam_nema') }])
       }
       assignment = { assignee_id: b.assignee_id, assignee_role: null, unassigned: false }
     } else {
@@ -260,7 +260,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
       .returningAll()
       .executeTakeFirstOrThrow()
       .catch((e) => {
-        if (e?.code === '23505') throw problems.conflict('Podproces stejného typu už na záznamu běží')
+        if (e?.code === '23505') throw problems.conflict(msg('api.processes.podproces_stejneho_typu_uz'))
         throw e
       })
     await history(ctx, id, { change_type: 'started', to_stage_id: first.id })
@@ -298,24 +298,24 @@ export const instanceOperations: Record<string, OperationHandler> = {
   async transitionProcess(ctx) {
     const { inst, parent, def } = await loadVisible(ctx, ctx.params.id, true, true)
     requireVersion(ctx.ifMatch, inst.version)
-    if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
-    if (inst.type === 'discount_approval') throw problems.invalidTransition('Schválení slevy se rozhoduje přes /decision')
-    if (!isActor(ctx, inst, parent.ownerId)) throw problems.forbidden(['přidělený řešitel'])
+    if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
+    if (inst.type === 'discount_approval') throw problems.invalidTransition(msg('api.processes.schvaleni_slevy_se_rozhoduje'))
+    if (!isActor(ctx, inst, parent.ownerId)) throw problems.notAllowed(msg('api.processes.only_assignee'))
     const stages = def.stages
     const idx = stages.findIndex((s) => s.id === inst.stage_id)
     const current = stages[idx]!
     const b = ctx.body
     if (b.outcome === 'rejected') {
-      if (!current.can_reject) throw problems.invalidTransition('V této fázi nelze proces zamítnout (ADR-63)')
+      if (!current.can_reject) throw problems.invalidTransition(msg('api.processes.v_teto_fazi_nelze'))
       const updated = await save(ctx, inst, { status: 'rejected', finished_at: new Date(), due_at: null })
       await history(ctx, inst.id, { change_type: 'rejected', from_stage_id: current.id, comment: b.comment })
       await finished(ctx, updated, 'rejected')
       await audit(ctx, 'process.rejected', inst.id)
       return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
     }
-    if (current.completion === 'signature') throw problems.invalidTransition('Fázi podpisu posune jen dokončená obálka DocuSign (ADR-63)')
+    if (current.completion === 'signature') throw problems.invalidTransition(msg('api.processes.fazi_podpisu_posune_jen'))
     const next = stages[idx + 1]
-    if (!next || next.id !== b.stage_id) throw problems.invalidTransition('Podproces se posouvá jen na následující fázi')
+    if (!next || next.id !== b.stage_id) throw problems.invalidTransition(msg('api.processes.podproces_se_posouva_jen'))
     const terminal = next.terminal_outcome !== 'none'
     const assignment = terminal ? { assignee_id: inst.assignee_id, assignee_role: inst.assignee_role, unassigned: false } : await assignmentFor(ctx, next, parent.ownerId, inst.assignee_id)
     const updated = await save(ctx, inst, {
@@ -337,7 +337,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
   async cancelProcess(ctx) {
     const { inst, parent } = await loadVisible(ctx, ctx.params.id, true, true)
     requireVersion(ctx.ifMatch, inst.version)
-    if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
+    if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
     // Řešitel nebo vlastník rodiče, jinak crm:processes:manage (ADR-76).
     const own = inst.assignee_id === ctx.principal.id || parent.ownerId === ctx.principal.id
     if (!own && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
@@ -349,11 +349,11 @@ export const instanceOperations: Record<string, OperationHandler> = {
   async reassignProcess(ctx) {
     const { inst, parent } = await loadVisible(ctx, ctx.params.id, true)
     requireVersion(ctx.ifMatch, inst.version)
-    if (inst.status !== 'active') throw problems.invalidTransition('Podproces je ukončený')
+    if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
     const b = ctx.body
     if (inst.type === 'discount_approval') return reassignApprover(ctx, inst, b.assignee_id, b.reason)
     if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
-      throw problems.validation([{ field: 'assignee_id', message: 'řešitel není znám, nemá crm:processes:write, nebo je vlastníkem záznamu (ADR-86, ADR-97)' }])
+      throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.resitel_neni_znam_nema_crm') }])
     }
     const from = inst.assignee_id
     const updated = await save(ctx, inst, { assignee_id: b.assignee_id, assignee_role: null, unassigned: false })

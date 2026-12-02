@@ -1,6 +1,6 @@
 import type { RequestContext } from '../../platform/modules.js'
 import type { Tx } from '../../platform/db.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 
 // Prázdná pole přeživšího se doplní ze sloučeného záznamu (ADR-68).
 const fill = <T extends Record<string, unknown>>(survivor: T, merged: T, keys: (keyof T)[]): object => {
@@ -22,10 +22,10 @@ async function lockPair<T extends { id: string }>(load: (id: string) => Promise<
 export async function mergeAccounts(ctx: RequestContext, survivorId: string, mergedId: string) {
   const tx = ctx.db as Tx
   const [s, m] = await lockPair((id) => tx.selectFrom('core.accounts').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(), survivorId, mergedId)
-  for (const r of [s, m]) if (r.status !== 'active' || r.merged_into_id) throw problems.conflict('Firma je archivovaná nebo už sloučená (ADR-68)')
-  if (s.erp_id && m.erp_id && s.erp_id !== m.erp_id) throw problems.conflict('Firmy mají různé erp_id (ADR-82)')
-  if (s.ico && m.ico && s.ico !== m.ico) throw problems.conflict('Firmy mají různé IČO (ADR-82)')
-  if (m.erp_id && !s.erp_id) throw problems.validation([{ field: 'survivor', message: 'přežít musí firma spárovaná s ERP (ADR-82)' }])
+  for (const r of [s, m]) if (r.status !== 'active' || r.merged_into_id) throw problems.conflict(msg('api.core.firma_je_archivovana_nebo'))
+  if (s.erp_id && m.erp_id && s.erp_id !== m.erp_id) throw problems.conflict(msg('api.core.firmy_maji_ruzne_erp'))
+  if (s.ico && m.ico && s.ico !== m.ico) throw problems.conflict(msg('api.core.firmy_maji_ruzne_ico'))
+  if (m.erp_id && !s.erp_id) throw problems.validation([{ field: 'survivor', message: msg('api.core.prezit_musi_firma_sparovana') }])
   await tx.updateTable('core.accounts').set({ status: 'archived', merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const version = s.version + 1
   await tx.updateTable('core.accounts').set({ ...fill(s, m, ['ico', 'dic']), version, updated_at: new Date() }).where('id', '=', s.id).execute()
@@ -38,8 +38,8 @@ export async function mergeContacts(ctx: RequestContext, survivorId: string, mer
   const tx = ctx.db as Tx
   const [s, m] = await lockPair((id) => tx.selectFrom('core.contacts').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(), survivorId, mergedId)
   for (const r of [s, m]) {
-    if (r.erasure_pending) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-83)')
-    if (r.anonymized_at || r.merged_into_id || r.status !== 'active') throw problems.conflict('Kontakt je anonymizovaný, archivovaný nebo už sloučený (ADR-68)')
+    if (r.erasure_pending) throw problems.conflict(msg('api.core.kontakt_je_zamceny_zadosti'))
+    if (r.anonymized_at || r.merged_into_id || r.status !== 'active') throw problems.conflict(msg('api.core.kontakt_je_anonymizovany_archivovany'))
   }
   await tx.updateTable('core.contacts').set({ status: 'archived', merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const version = s.version + 1

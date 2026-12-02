@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
 import { Ajv2020, type ValidateFunction, type ErrorObject } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
-import type { FieldError } from './problem.js'
+import { msg, type FieldError, type Msg } from './problem.js'
 
 export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
@@ -55,11 +55,22 @@ function toRoutePath(path: string): string {
   return path.replace(/\{([^}]+)\}/g, ':$1')
 }
 
+// Chyby validace schématu jako klíče api.schema.<keyword> s parametry z Ajv, aby šly přeložit (ADR-110).
+const SCHEMA_KEYWORDS = new Set(['required', 'type', 'enum', 'const', 'format', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'uniqueItems', 'additionalProperties', 'minProperties', 'maxProperties', 'multipleOf', 'anyOf', 'oneOf'])
+
+function schemaMessage(e: ErrorObject): Msg {
+  if (!SCHEMA_KEYWORDS.has(e.keyword)) return msg('api.schema.invalid')
+  const params: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(e.params as Record<string, unknown>)) params[k] = Array.isArray(v) ? v.map(String).join(', ') : v
+  if (e.keyword === 'const') params.allowedValue = String(params.allowedValue)
+  return msg(`api.schema.${e.keyword.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`, params)
+}
+
 function formatErrors(errors: ErrorObject[] | null | undefined, prefix = ''): FieldError[] {
   return (errors ?? []).map((e) => {
     const missing = e.keyword === 'required' ? `/${(e.params as { missingProperty: string }).missingProperty}` : ''
     const field = (prefix + e.instancePath + missing).replace(/^\//, '').replace(/\//g, '.') || prefix || '(tělo)'
-    return { field, message: e.message ?? 'neplatná hodnota' }
+    return { field, message: schemaMessage(e) }
   })
 }
 

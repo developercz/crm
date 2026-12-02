@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser'
+import { msg, type Msg } from './problem.js'
 
 // Texty UI dodané nasazením (ADR-96, ADR-108). Zdrojový jazyk určuje sadu klíčů a proměnné.
 export type ShippedMessages = { source: string; bundles: Map<string, Record<string, string>> }
@@ -24,7 +25,7 @@ export function loadShippedMessages(dir: string, source: string): ShippedMessage
     for (const [key, text] of Object.entries(bundle)) {
       if (!KEY.test(key)) errors.push(`${code}: klíč ${key} nemá platný tvar`)
       else if (!(key in base)) errors.push(`${code}: klíč ${key} není ve zdrojovém jazyce`)
-      else errors.push(...checkMessage(base[key]!, text).map((e) => `${code}: ${key} ${e}`))
+      else errors.push(...checkMessage(base[key]!, text).map((e) => `${code}: ${key} ${e.key} ${JSON.stringify(e.params ?? {})}`))
     }
   }
   if (errors.length) throw new Error(`Neplatné balíčky textů:\n${errors.join('\n')}`)
@@ -56,16 +57,16 @@ function variables(elements: MessageFormatElement[], out = new Set<string>()): S
 }
 
 // Překlad musí mít platnou syntaxi ICU a stejné proměnné jako zdrojový text (ADR-96).
-export function checkMessage(sourceText: string, text: string): string[] {
+export function checkMessage(sourceText: string, text: string): Msg[] {
   let translated: MessageFormatElement[]
   try {
     translated = parse(text)
   } catch (e) {
-    return [`neplatná syntaxe ICU (${(e as Error).message})`]
+    return [msg('api.i18n.icu_syntax', { error: (e as Error).message })]
   }
   const expected = variables(parse(sourceText))
   const actual = variables(translated)
   const missing = [...expected].filter((v) => !actual.has(v))
   const extra = [...actual].filter((v) => !expected.has(v))
-  return [...(missing.length ? [`chybí proměnné ${missing.join(', ')}`] : []), ...(extra.length ? [`neznámé proměnné ${extra.join(', ')}`] : [])]
+  return [...(missing.length ? [msg('api.i18n.missing_variables', { variables: missing.join(', ') })] : []), ...(extra.length ? [msg('api.i18n.unknown_variables', { variables: extra.join(', ') })] : [])]
 }

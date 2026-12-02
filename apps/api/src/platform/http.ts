@@ -1,4 +1,4 @@
-import { problems } from './problem.js'
+import { msg, problems } from './problem.js'
 
 export function etag(version: number): string {
   return `"${version}"`
@@ -8,12 +8,12 @@ export function etag(version: number): string {
 export function parseIfMatch(value: string | undefined): number | null {
   if (value === undefined) return null
   const m = /^(?:W\/)?"?(\d+)"?$/.exec(value.trim())
-  if (!m) throw problems.validation([{ field: 'If-Match', message: 'musí být verze z hlavičky ETag' }])
+  if (!m) throw problems.validation([{ field: 'If-Match', message: msg('api.platform.musi_byt_verze_z') }])
   return Number(m[1])
 }
 
 export function requireVersion(ifMatch: number | null, current: number) {
-  if (ifMatch === null) throw problems.validation([{ field: 'If-Match', message: 'povinná hlavička' }])
+  if (ifMatch === null) throw problems.validation([{ field: 'If-Match', message: msg('api.platform.povinna_hlavicka') }])
   if (ifMatch !== current) throw problems.preconditionFailed()
 }
 
@@ -31,5 +31,5 @@ export function decodeCursor(raw: string | undefined): CursorValue | null {
   } catch {
     // neplatný kurzor se hlásí níže
   }
-  throw problems.validation([{ field: 'cursor', message: 'neplatný kurzor' }])
+  throw problems.validation([{ field: 'cursor', message: msg('api.platform.neplatny_kurzor') }])
 }

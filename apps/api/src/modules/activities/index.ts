@@ -3,7 +3,7 @@ import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { ProblemError, problems } from '../../platform/problem.js'
+import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { accountState, contactState } from '../core/index.js'
@@ -118,15 +118,15 @@ export const activitiesModule: ModuleDefinition = {
     async createActivity(ctx) {
       const b = ctx.body as Links & { kind: string; occurred_at: string; subject?: string; body_snippet?: string }
       const present = LINKS.filter((k) => b[k])
-      if (!present.length) throw problems.validation([{ field: 'account_id', message: 'aktivita musí patřit aspoň k jednomu záznamu' }])
+      if (!present.length) throw problems.validation([{ field: 'account_id', message: msg('api.activities.aktivita_musi_patrit_aspon') }])
       const owners = await ownersOf(ctx)
       for (const k of present) {
         const state = await linkState(ctx, k, b[k]!)
         if (!state.exists || (owners !== null && state.ownerId !== null && !owners.includes(state.ownerId))) {
-          throw problems.validation([{ field: k, message: 'záznam neexistuje' }])
+          throw problems.validation([{ field: k, message: msg('api.activities.zaznam_neexistuje') }])
         }
         // Na zamčený záznam nevznikají nová data (ADR-89, ADR-98).
-        if (state.locked) throw new ProblemError(409, 'conflict', 'Konflikt', 'Navázaný záznam je zamčený žádostí o výmaz (ADR-89)')
+        if (state.locked) throw new ProblemError(409, 'conflict', msg('api.activities.navazany_zaznam_je_zamceny'))
       }
       const id = randomUUID()
       const row = await (ctx.db as Tx)
@@ -175,7 +175,7 @@ export const activitiesModule: ModuleDefinition = {
         throw problems.notFound()
       }
       await audit('failed')
-      throw new ProblemError(503, 'connector-unavailable', 'Konektor schránky není dostupný', 'Konektor M365 není nasazený (ADR-57)')
+      throw new ProblemError(503, 'connector-unavailable', msg('api.activities.konektor_m365_neni_nasazeny'))
     },
   },
 }

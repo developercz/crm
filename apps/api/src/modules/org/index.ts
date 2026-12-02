@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
 import { enabledLocales, userLocale } from '../i18n/index.js'
@@ -56,12 +56,12 @@ async function createsCycle(db: Db | Tx, userId: string, managerId: string | nul
 async function requireActiveTeam(db: Db | Tx, teamId: string | null | undefined) {
   if (!teamId) return
   const team = await db.selectFrom('org.teams').select('status').where('id', '=', teamId).executeTakeFirst()
-  if (!team) throw problems.validation([{ field: 'team_id', message: 'tým neexistuje' }])
-  if (team.status !== 'active') throw problems.validation([{ field: 'team_id', message: 'tým je archivovaný' }])
+  if (!team) throw problems.validation([{ field: 'team_id', message: msg('api.org.tym_neexistuje') }])
+  if (team.status !== 'active') throw problems.validation([{ field: 'team_id', message: msg('api.org.tym_je_archivovany') }])
 }
 
 const overlap = (e: unknown) => {
-  if ((e as { code?: string })?.code === '23P01') throw problems.conflict('Platnost se překrývá s jiným přiřazením uživatele (ADR-58)')
+  if ((e as { code?: string })?.code === '23P01') throw problems.conflict(msg('api.org.platnost_se_prekryva_s'))
   throw e
 }
 
@@ -199,17 +199,17 @@ export const orgModule: ModuleDefinition = {
       const b = ctx.body
       const today = await ctx.policies.today()
       if (b.valid_from < today && !b.reason) {
-        throw problems.validation([{ field: 'reason', message: 'zpětná změna vyžaduje důvod (ADR-58)' }])
+        throw problems.validation([{ field: 'reason', message: msg('api.org.zpetna_zmena_vyzaduje_duvod') }])
       }
       await requireActiveTeam(tx, b.team_id)
       // Zámek přiřazení uživatele, aby souběžné změny nevytvořily překryv ani cyklus.
       await sql`SELECT pg_advisory_xact_lock(hashtext('org.assignments'))`.execute(tx)
       const existing = await tx.selectFrom('org.assignments').selectAll().where('user_id', '=', b.user_id).forUpdate().execute()
       if (existing.some((a) => a.valid_from >= b.valid_from)) {
-        throw problems.conflict('Uživatel má přiřazení začínající ve stejný nebo pozdější den (ADR-58)')
+        throw problems.conflict(msg('api.org.uzivatel_ma_prirazeni_zacinajici'))
       }
       if (await createsCycle(tx, b.user_id, b.manager_id ?? null, b.valid_from, null, null)) {
-        throw problems.conflict('Přiřazení by vytvořilo cyklus v hierarchii (ADR-58)')
+        throw problems.conflict(msg('api.org.prirazeni_by_vytvorilo_cyklus'))
       }
       // Předchozí přiřazení se uzavře ke dni před začátkem nového.
       for (const prev of existing.filter((a) => a.valid_to === null || a.valid_to >= b.valid_from)) {
@@ -265,11 +265,11 @@ export const orgModule: ModuleDefinition = {
         valid_to: b.valid_to !== undefined ? b.valid_to : row.valid_to,
       }
       if (next.valid_to !== null && next.valid_to < next.valid_from) {
-        throw problems.validation([{ field: 'valid_to', message: 'konec platnosti je před začátkem' }])
+        throw problems.validation([{ field: 'valid_to', message: msg('api.org.konec_platnosti_je_pred') }])
       }
       if (b.team_id !== undefined) await requireActiveTeam(tx, b.team_id)
       if (await createsCycle(tx, row.user_id, next.manager_id, next.valid_from, next.valid_to, row.id)) {
-        throw problems.conflict('Změna by vytvořila cyklus v hierarchii (ADR-58)')
+        throw problems.conflict(msg('api.org.zmena_by_vytvorila_cyklus'))
       }
       const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== row[k])
       if (!changed.length) return { status: 200, body: toAssignment(row), headers: { ETag: etag(row.version) } }
@@ -296,7 +296,7 @@ export const orgModule: ModuleDefinition = {
 
     async createTeam(ctx) {
       const tx = ctx.db as Tx
-      if (ctx.body.status === 'archived') throw problems.validation([{ field: 'status', message: 'nový tým nemůže být archivovaný' }])
+      if (ctx.body.status === 'archived') throw problems.validation([{ field: 'status', message: msg('api.org.novy_tym_nemuze_byt') }])
       const row = await tx
         .insertInto('org.teams')
         .values({ id: randomUUID(), name: ctx.body.name, status: 'active', version: 1 })
@@ -319,7 +319,7 @@ export const orgModule: ModuleDefinition = {
       const row = await loadTeam(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, row.version)
       const status: string = ctx.body.status ?? 'active'
-      if (row.status === 'archived' && status === 'active') throw problems.invalidTransition('Archivovaný tým nelze znovu aktivovat (ADR-70)')
+      if (row.status === 'archived' && status === 'active') throw problems.invalidTransition(msg('api.org.archivovany_tym_nelze_znovu'))
       if (status === 'archived' && row.status === 'active') {
         const today = await ctx.policies.today()
         const members = await tx
@@ -328,7 +328,7 @@ export const orgModule: ModuleDefinition = {
           .where('team_id', '=', row.id)
           .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', today)]))
           .executeTakeFirst()
-        if (members) throw problems.conflict('Tým má platná nebo budoucí přiřazení (ADR-70)')
+        if (members) throw problems.conflict(msg('api.org.tym_ma_platna_nebo'))
       }
       const changed = [...(ctx.body.name !== row.name ? ['name'] : []), ...(status !== row.status ? ['status'] : [])]
       if (!changed.length) return { status: 200, body: toTeam(row), headers: { ETag: etag(row.version) } }

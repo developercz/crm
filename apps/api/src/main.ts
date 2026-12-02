@@ -11,12 +11,14 @@ import { storedPolicies } from './platform/policies.js'
 import { Scheduler, housekeepingJob } from './platform/scheduler.js'
 import { UserRegistry } from './platform/users.js'
 import { createModules } from './modules/index.js'
+import { createLocalization } from './modules/i18n/index.js'
 import { s3Storage } from './platform/storage.js'
 import { loadShippedMessages } from './platform/messages.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
-const modules = createModules({ storage: s3Storage(config.s3), messages: loadShippedMessages(config.messagesDir, config.sourceLocale) })
+const messages = loadShippedMessages(config.messagesDir, config.sourceLocale)
+const modules = createModules({ storage: s3Storage(config.s3), messages })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
@@ -32,6 +34,7 @@ const app = await buildApp({
   users: new UserRegistry(db, contract, events),
   modules,
   metrics,
+  localization: createLocalization(db, messages, policies),
   logLevel: config.logLevel,
 })
 const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))

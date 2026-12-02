@@ -4,7 +4,7 @@ import type { MergeEntity, ModuleDefinition, RequestContext } from '../../platfo
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { accountMatches, accountSnapshot, accountState, contactMatches, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
@@ -95,7 +95,7 @@ async function createLink(ctx: RequestContext, entity: MergeEntity, a: string, b
     .returningAll()
     .executeTakeFirstOrThrow()
     .catch((e) => {
-      if (e?.code === '23505') throw problems.conflict('Stejná aktivní vazba už existuje (ADR-79)')
+      if (e?.code === '23505') throw problems.conflict(msg('api.dedupe.stejna_aktivni_vazba_uz'))
       throw e
     })
   await linkEvent(ctx, link, 'dedupe.records_linked', { record_ids: [ra, rb], source })
@@ -230,18 +230,18 @@ export const dedupeModule: ModuleDefinition = {
       const entity = c.entity_type as MergeEntity
       if (!(await inScope(ctx, entity, [c.candidate_id, c.record_id]))) throw problems.notFound()
       requireVersion(ctx.ifMatch, c.version)
-      if (c.status !== 'open') throw problems.conflict('Shoda je už rozhodnutá')
+      if (c.status !== 'open') throw problems.conflict(msg('api.dedupe.shoda_je_uz_rozhodnuta'))
       const b = ctx.body
       let resolution: Record<string, unknown> | null = null
       if (b.decision === 'accept') {
         if (!ctx.principal.has(WRITE[entity])) throw problems.forbidden([WRITE[entity]])
-        if (!c.record_id) throw problems.validation([{ field: 'decision', message: 'shoda bez nového záznamu se zatím přijmout nedá' }])
+        if (!c.record_id) throw problems.validation([{ field: 'decision', message: msg('api.dedupe.shoda_bez_noveho_zaznamu') }])
         const action = await ctx.policies.get<string>('dedupe_accept_action')
         if (action === 'link') {
           const link = await createLink(ctx, entity, c.candidate_id, c.record_id, 'dedupe', c.id)
           resolution = { action: 'linked', survivor_id: c.candidate_id, merged_id: null, link_id: link.id }
         } else {
-          if (b.survivor === 'record' && !c.record_id) throw problems.validation([{ field: 'survivor', message: 'record jen s record_id' }])
+          if (b.survivor === 'record' && !c.record_id) throw problems.validation([{ field: 'survivor', message: msg('api.dedupe.record_jen_s_record') }])
           const survivor = b.survivor === 'record' ? c.record_id : c.candidate_id
           const merged = survivor === c.record_id ? c.candidate_id : c.record_id
           if (entity === 'account') await mergeAccounts(ctx, survivor, merged)
@@ -291,7 +291,7 @@ export const dedupeModule: ModuleDefinition = {
       const l = await tx.selectFrom('dedupe.record_links').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
       if (!l || !(await inScope(ctx, l.entity_type as MergeEntity, [l.record_a, l.record_b]))) throw problems.notFound()
       requireVersion(ctx.ifMatch, l.version)
-      if (l.status !== 'active') throw problems.invalidTransition('Vazba je už zrušená')
+      if (l.status !== 'active') throw problems.invalidTransition(msg('api.dedupe.vazba_je_uz_zrusena'))
       const removed = await tx.updateTable('dedupe.record_links').set({ status: 'removed', removal_cause: 'manual', removed_at: new Date(), version: l.version + 1 }).where('id', '=', l.id).returningAll().executeTakeFirstOrThrow()
       await linkEvent(ctx, removed, 'dedupe.link_removed', { cause: 'manual' })
       await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'dedupe.link_removed', entityType: 'record_link', entityId: l.id, changedFields: [], reason: ctx.body.reason, correlationId: ctx.correlationId })

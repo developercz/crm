@@ -4,7 +4,7 @@ import type { ModuleDefinition, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import { ROLES } from '../../platform/auth.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { roleInUse } from '../processes/index.js'
@@ -145,15 +145,15 @@ export const accessModule: ModuleDefinition = {
       const catalog = ctx.permissionCatalog
       const b = ctx.body
       const unknown = (b.permissions as string[]).filter((p) => !catalog.has(p))
-      if (unknown.length) throw problems.validation(unknown.map((p) => ({ field: 'permissions', message: `neznámé oprávnění ${p}` })))
+      if (unknown.length) throw problems.validation(unknown.map((p) => ({ field: 'permissions', message: msg('api.access.nezname_opravneni', { p }) })))
       const wanted = new Set<string>(b.permissions)
-      if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: 'roli admin nelze odebrat crm:settings:admin (ADR-62)' }])
+      if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: msg('api.access.roli_admin_nelze_odebrat_crm') }])
       const state = await roleState(tx, catalog, role, true)
       requireVersion(ctx.ifMatch, state.version)
       const added = sortedDiff(wanted, state.perms)
       const removed = sortedDiff(state.perms, wanted)
       if (removed.includes('crm:processes:write') && (await roleInUse(tx, role))) {
-        throw problems.conflict('Roli používá pravidlo slev nebo definice podprocesu, crm:processes:write nelze odebrat (ADR-76)')
+        throw problems.conflict(msg('api.access.roli_pouziva_pravidlo_slev'))
       }
       const sensitive = (p: string) => catalog.get(p)?.sensitive === true
       const plainNext = new Set([...state.perms].filter((p) => !(removed.includes(p) && !sensitive(p))))
@@ -174,7 +174,7 @@ export const accessModule: ModuleDefinition = {
         .returningAll()
         .executeTakeFirstOrThrow()
         .catch((e) => {
-          if (e?.code === '23505') throw problems.conflict('Na roli už čeká žádost o změnu citlivých oprávnění (ADR-78)')
+          if (e?.code === '23505') throw problems.conflict(msg('api.access.na_roli_uz_ceka'))
           throw e
         })
       await ctx.events.write(tx, {
@@ -216,16 +216,16 @@ export const accessModule: ModuleDefinition = {
       const tx = ctx.db as Tx
       const c = await loadChange(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, c.version)
-      if (c.status !== 'pending') throw problems.invalidTransition('Žádost je ukončená')
-      if (c.requested_by === ctx.principal.id) throw problems.forbidden(['jiný schvalovatel než žadatel (ADR-78)'])
+      if (c.status !== 'pending') throw problems.invalidTransition(msg('api.access.zadost_je_ukoncena'))
+      if (c.requested_by === ctx.principal.id) throw problems.notAllowed(msg('api.access.approver_must_differ'))
       const b = ctx.body
-      if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: 'povinné pro reject' }])
+      if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: msg('api.access.povinne_pro_reject') }])
       const status = b.decision === 'approve' ? 'approved' : 'rejected'
       if (status === 'approved') {
         const state = await roleState(tx, ctx.permissionCatalog, c.role, true)
         const next = new Set([...state.perms].filter((p) => !c.removed.includes(p)))
         for (const p of c.added) next.add(p)
-        if (c.role === 'admin' && !next.has('crm:settings:admin')) throw problems.conflict('Roli admin nelze odebrat crm:settings:admin (ADR-62)')
+        if (c.role === 'admin' && !next.has('crm:settings:admin')) throw problems.conflict(msg('api.access.roli_admin_nelze_odebrat'))
         await applyRole(ctx, c.role, next, state.perms, state.version, c.id, c.reason)
       }
       const updated = await tx
@@ -243,8 +243,8 @@ export const accessModule: ModuleDefinition = {
       const tx = ctx.db as Tx
       const c = await loadChange(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, c.version)
-      if (c.requested_by !== ctx.principal.id) throw problems.forbidden(['žadatel'])
-      if (c.status !== 'pending') throw problems.invalidTransition('Žádost je ukončená')
+      if (c.requested_by !== ctx.principal.id) throw problems.notAllowed(msg('api.access.only_requester'))
+      if (c.status !== 'pending') throw problems.invalidTransition(msg('api.access.zadost_je_ukoncena'))
       const updated = await tx
         .updateTable('access.role_permission_changes')
         .set({ status: 'withdrawn', decision_comment: ctx.body.reason, version: c.version + 1 })

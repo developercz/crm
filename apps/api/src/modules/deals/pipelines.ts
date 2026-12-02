@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import type { FieldError } from '../../platform/problem.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems, type FieldError } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { checkTranslations } from '../settings/index.js'
@@ -69,26 +68,26 @@ function validateStages(stages: StageInput[]): FieldError[] {
   const errors: FieldError[] = []
   const live = stages.filter((s) => !s.archived)
   const open = live.filter((s) => !s.is_won && !s.is_lost).sort((a, b) => a.order - b.order)
-  if (!open.length) errors.push({ field: 'stages', message: 'pipeline musí mít otevřenou fázi' })
-  if (!live.some((s) => s.is_won)) errors.push({ field: 'stages', message: 'pipeline musí mít fázi is_won' })
-  if (!live.some((s) => s.is_lost)) errors.push({ field: 'stages', message: 'pipeline musí mít fázi is_lost' })
-  if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: 'pořadí fází musí být jedinečné' })
+  if (!open.length) errors.push({ field: 'stages', message: msg('api.deals.pipeline_musi_mit_otevrenou') })
+  if (!live.some((s) => s.is_won)) errors.push({ field: 'stages', message: msg('api.deals.pipeline_musi_mit_fazi') })
+  if (!live.some((s) => s.is_lost)) errors.push({ field: 'stages', message: msg('api.deals.pipeline_musi_mit_fazi_is') })
+  if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: msg('api.deals.poradi_fazi_musi_byt') })
   stages.forEach((s, i) => {
-    if (s.is_won && s.is_lost) errors.push({ field: `stages.${i}`, message: 'fáze nemůže být výhra i prohra' })
-    if (s.is_lost && s.gates?.length) errors.push({ field: `stages.${i}.gates`, message: 'fáze prohry nesmí mít brány (ADR-87)' })
+    if (s.is_won && s.is_lost) errors.push({ field: `stages.${i}`, message: msg('api.deals.faze_nemuze_byt_vyhra') })
+    if (s.is_lost && s.gates?.length) errors.push({ field: `stages.${i}.gates`, message: msg('api.deals.faze_prohry_nesmi_mit') })
     s.gates?.forEach((g, j) => {
       if (OUTCOME[g.process_type] !== g.required_outcome) {
-        errors.push({ field: `stages.${i}.gates.${j}`, message: `${g.process_type} vyžaduje required_outcome ${OUTCOME[g.process_type]}` })
+        errors.push({ field: `stages.${i}.gates.${j}`, message: msg('api.deals.vyzaduje_required_outcome', { process_type: g.process_type, expected: OUTCOME[g.process_type] }) })
       }
     })
   })
-  if (open[0]?.gates?.length) errors.push({ field: 'stages', message: 'první otevřená fáze nesmí mít brány (ADR-72, ADR-87)' })
+  if (open[0]?.gates?.length) errors.push({ field: 'stages', message: msg('api.deals.prvni_otevrena_faze_nesmi') })
   return errors
 }
 
 async function validatePipeline(ctx: RequestContext, b: { team_id?: string | null; name_translations?: Record<string, string>; stages: StageInput[] }) {
   const errors = validateStages(b.stages)
-  if (b.team_id && !(await isActiveTeam(ctx.db, b.team_id))) errors.push({ field: 'team_id', message: 'tým neexistuje nebo je archivovaný' })
+  if (b.team_id && !(await isActiveTeam(ctx.db, b.team_id))) errors.push({ field: 'team_id', message: msg('api.deals.tym_neexistuje_nebo_je') })
   if (errors.length) throw problems.validation(errors)
   await checkTranslations(ctx, 'name_translations', b.name_translations)
   for (const [i, s] of b.stages.entries()) await checkTranslations(ctx, `stages.${i}.name_translations`, s.name_translations)
@@ -158,16 +157,16 @@ export const pipelineOperations: Record<string, OperationHandler> = {
     for (const [i, s] of input.entries()) {
       if (!s.id) continue
       const old = current.get(s.id)
-      if (!old) throw problems.validation([{ field: `stages.${i}.id`, message: 'fáze nepatří do této pipeline' }])
+      if (!old) throw problems.validation([{ field: `stages.${i}.id`, message: msg('api.deals.faze_nepatri_do_teto') }])
       // Odvozený stav existujících obchodů se nesmí změnit (ADR-45, ADR-54).
       if (used.has(s.id) && (old.is_won !== (s.is_won ?? false) || old.is_lost !== (s.is_lost ?? false))) {
-        throw problems.conflict(`Fáze ${old.name} má obchody, is_won ani is_lost nelze změnit (ADR-54)`)
+        throw problems.conflict(msg('api.deals.faze_ma_obchody_is', { name: old.name }))
       }
     }
     const kept = new Set(input.filter((s) => s.id).map((s) => s.id!))
     for (const [id, old] of current) {
       if (kept.has(id)) continue
-      if (used.has(id)) throw problems.conflict(`Fáze ${old.name} má obchody, lze ji jen archivovat (ADR-54)`)
+      if (used.has(id)) throw problems.conflict(msg('api.deals.faze_ma_obchody_lze', { name: old.name }))
       await tx.deleteFrom('deals.stages').where('id', '=', id).execute()
     }
     for (const s of input) {

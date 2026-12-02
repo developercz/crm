@@ -1,7 +1,7 @@
 import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { enabledLocales, registeredLocales } from '../i18n/index.js'
 import { isActiveTeam } from '../org/index.js'
@@ -33,7 +33,7 @@ export async function checkTranslations(ctx: RequestContext, field: string, valu
   if (!value) return
   const known = await registeredLocales(ctx.db)
   const unknown = Object.keys(value).filter((k) => !known.includes(k))
-  if (unknown.length) throw problems.validation(unknown.map((k) => ({ field: `${field}.${k}`, message: 'jazyk není registrovaný' })))
+  if (unknown.length) throw problems.validation(unknown.map((k) => ({ field: `${field}.${k}`, message: msg('api.settings.jazyk_neni_registrovany') })))
 }
 
 // Pevný identifikátor agregátu náhledu e-mailů pro scope company (katalog událostí).
@@ -115,10 +115,10 @@ export const settingsModule: ModuleDefinition = {
       const incoming = ctx.body.values as Record<string, unknown>
       const errors = []
       if ('company_timezone' in incoming && !isTimeZone(String(incoming.company_timezone))) {
-        errors.push({ field: 'values.company_timezone', message: 'pásmo není v databázi IANA' })
+        errors.push({ field: 'values.company_timezone', message: msg('api.settings.pasmo_neni_v_databazi') })
       }
       if ('default_locale' in incoming && !(await enabledLocales(ctx.db)).includes(String(incoming.default_locale))) {
-        errors.push({ field: 'values.default_locale', message: 'jazyk není zapnutý (ADR-96)' })
+        errors.push({ field: 'values.default_locale', message: msg('api.settings.jazyk_neni_zapnuty') })
       }
       if (errors.length) throw problems.validation(errors)
       const current = row.values as Record<string, unknown>
@@ -155,8 +155,8 @@ export const settingsModule: ModuleDefinition = {
     async setMailVisibility(ctx) {
       const tx = ctx.db as Tx
       const b = ctx.body as { scope_type: 'company' | 'team'; scope_id: string | null; manager_metadata_visible: boolean; reason?: string }
-      if (b.scope_type === 'company' && b.scope_id !== null) throw problems.validation([{ field: 'scope_id', message: 'scope company nemá scope_id' }])
-      if (b.scope_type === 'team' && (b.scope_id === null || !(await isActiveTeam(tx, b.scope_id)))) throw problems.validation([{ field: 'scope_id', message: 'tým neexistuje nebo není aktivní' }])
+      if (b.scope_type === 'company' && b.scope_id !== null) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.scope_company_nema_scope') }])
+      if (b.scope_type === 'team' && (b.scope_id === null || !(await isActiveTeam(tx, b.scope_id)))) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.tym_neexistuje_nebo_neni') }])
       const key = b.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : b.scope_id!
       const current = await tx.selectFrom('settings.mail_visibility').selectAll().where('scope_type', '=', b.scope_type).where('scope_key', '=', key).forUpdate().executeTakeFirst()
       if (current) {
@@ -212,7 +212,7 @@ export const settingsModule: ModuleDefinition = {
         .executeTakeFirstOrThrow()
         .catch((e) => {
           // Kód je neměnný a nelze ho znovu použít ani po deaktivaci (ADR-47).
-          if (e?.code === '23505') throw problems.conflict('Kód v číselníku už existuje (ADR-47)')
+          if (e?.code === '23505') throw problems.conflict(msg('api.settings.kod_v_ciselniku_uz'))
           throw e
         })
       await writeAudit(tx, {

@@ -11,6 +11,7 @@ import { eventHandlersOf } from '../src/platform/erasure.js'
 import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
 import { createModules, noStorage } from '../src/modules/index.js'
+import { createLocalization } from '../src/modules/i18n/index.js'
 import { s3Storage } from '../src/platform/storage.js'
 import { loadShippedMessages } from '../src/platform/messages.js'
 import { buildApp } from '../src/app.js'
@@ -53,7 +54,8 @@ export const testStorage = process.env.TEST_S3_ENDPOINT
   ? s3Storage({ endpoint: process.env.TEST_S3_ENDPOINT, region: 'eu-central-1', bucket: 'crm', forcePathStyle: true, accessKeyId: 'test', secretAccessKey: 'test' })
   : noStorage
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/messages')
-export const modules = createModules({ storage: testStorage, messages: loadShippedMessages(MESSAGES_DIR, 'cs-CZ') })
+export const MESSAGES = loadShippedMessages(MESSAGES_DIR, 'cs-CZ')
+export const modules = createModules({ storage: testStorage, messages: MESSAGES })
 
 export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -74,6 +76,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     policies,
     users: new UserRegistry(db, contract, events),
     modules,
+    localization: createLocalization(db, MESSAGES, policies, 0),
     logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
   })
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>

@@ -1,43 +1,61 @@
-export type FieldError = { field: string; message: string }
+// Text chyby jako klíč katalogu textů a parametry ICU (ADR-96, ADR-110). Přeloží se až při odeslání odpovědi.
+export type Msg = { key: string; params?: Record<string, string | number> }
+export const msg = (key: string, params?: Record<string, unknown>): Msg => ({
+  key,
+  ...(params ? { params: Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'number' ? v : String(v)])) } : {}),
+})
+
+export type FieldError = { field: string; message: Msg }
+export type Translate = (m: Msg) => string
 
 const BASE = 'https://crm.example.cz/problems/'
 
 // Chyba ve formátu application/problem+json podle schématu Problem v kontraktu.
+// Titulek je text klíče api.problem.<slug>, type a pole se nepřekládají.
 export class ProblemError extends Error {
   constructor(
     readonly status: number,
     readonly slug: string,
-    readonly title: string,
-    readonly detail?: string,
+    readonly detail?: Msg,
     readonly errors?: FieldError[],
   ) {
-    super(title)
+    super(slug)
   }
 
-  toBody(instance?: string) {
+  get title(): Msg {
+    return msg(`api.problem.${this.slug.replaceAll('-', '_')}`)
+  }
+
+  toBody(t: Translate, instance?: string) {
     return {
       type: BASE + this.slug,
-      title: this.title,
+      title: t(this.title),
       status: this.status,
-      ...(this.detail ? { detail: this.detail } : {}),
+      ...(this.detail ? { detail: t(this.detail) } : {}),
       ...(instance ? { instance } : {}),
-      ...(this.errors?.length ? { errors: this.errors } : {}),
+      ...(this.errors?.length ? { errors: this.errors.map((e) => ({ field: e.field, message: t(e.message) })) } : {}),
     }
   }
 }
 
 export const problems = {
-  unauthorized: () => new ProblemError(401, 'unauthorized', 'Chybějící nebo neplatný token'),
-  forbidden: (missing: string[]) =>
-    new ProblemError(403, 'forbidden', 'Nedostatečná oprávnění', `Chybí oprávnění: ${missing.join(', ')}`),
-  notFound: () => new ProblemError(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup'),
-  conflict: (detail: string) => new ProblemError(409, 'conflict', 'Konflikt', detail),
-  invalidTransition: (detail: string) => new ProblemError(409, 'invalid-transition', 'Přechod stavu není povolen', detail),
-  preconditionFailed: () => new ProblemError(412, 'precondition-failed', 'Verze neodpovídá If-Match'),
-  preconditionRequired: () => new ProblemError(428, 'precondition-required', 'Změna existujícího záznamu vyžaduje If-Match'),
-  validation: (errors: FieldError[]) => new ProblemError(422, 'validation', 'Neplatný požadavek', undefined, errors),
-  idempotencyMismatch: () =>
-    new ProblemError(422, 'idempotency-key-reused', 'Idempotency-Key byl použit s jiným požadavkem'),
-  idempotencyInProgress: () =>
-    new ProblemError(409, 'idempotency-in-progress', 'Požadavek se stejným Idempotency-Key se právě zpracovává'),
+  unauthorized: () => new ProblemError(401, 'unauthorized'),
+  forbidden: (missing: string[]) => new ProblemError(403, 'forbidden', msg('api.platform.missing_permissions', { permissions: missing.join(', ') })),
+  // Oprávnění uživatel má, ale akce mu nepřísluší, například schválení vlastní žádosti.
+  notAllowed: (detail: Msg) => new ProblemError(403, 'forbidden', detail),
+  notFound: () => new ProblemError(404, 'not-found'),
+  conflict: (detail: Msg) => new ProblemError(409, 'conflict', detail),
+  invalidTransition: (detail: Msg) => new ProblemError(409, 'invalid-transition', detail),
+  preconditionFailed: () => new ProblemError(412, 'precondition-failed'),
+  preconditionRequired: () => new ProblemError(428, 'precondition-required'),
+  validation: (errors: FieldError[]) => new ProblemError(422, 'validation', undefined, errors),
+  idempotencyMismatch: () => new ProblemError(422, 'idempotency-key-reused'),
+  idempotencyInProgress: () => new ProblemError(409, 'idempotency-in-progress'),
+}
+
+// Jazyk odpovědi a překlad textů (ADR-96). Přihlášený dostane effective_locale, bez přihlášení se použije
+// Accept-Language, pokud míří na zapnutý jazyk, jinak výchozí jazyk firmy.
+export type Localization = {
+  locale(userId: string | null, acceptLanguage?: string): Promise<string>
+  translator(locale: string): Promise<Translate>
 }

@@ -73,3 +73,24 @@ describe('tvar kontraktu', () => {
     expect(contract.validateBody('updateMyPreferences', { locale: null })).toEqual([])
   })
 })
+
+describe('texty chyb API (ADR-96, ADR-110)', () => {
+  it('každý klíč msg() v kódu má text ve zdrojovém jazyce', async () => {
+    const { readdirSync, statSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { MESSAGES } = await import('./helpers.js')
+    const source = MESSAGES.bundles.get('cs-CZ')!
+    const files: string[] = []
+    const walk = (d: string) => {
+      for (const f of readdirSync(d)) {
+        const p = join(d, f)
+        if (statSync(p).isDirectory()) walk(p)
+        else if (p.endsWith('.ts')) files.push(p)
+      }
+    }
+    walk(join(import.meta.dirname, '../src'))
+    const missing: string[] = []
+    for (const f of files) for (const m of readFileSync(f, 'utf8').matchAll(/msg\(\s*'([^']+)'/g)) if (!(m[1]! in source)) missing.push(`${f}: ${m[1]}`)
+    expect(missing).toEqual([])
+  })
+})

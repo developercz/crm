@@ -11,10 +11,10 @@ describe('ICU zprávy (ADR-96)', () => {
   it('kontrola syntaxe a proměnných', () => {
     const src = '{count, plural, one {# záznam} other {# záznamů}} pro {name}'
     expect(checkMessage(src, '{count, plural, one {# record} other {# records}} for {name}')).toEqual([])
-    expect(checkMessage(src, '{count} records')).toEqual(['chybí proměnné name'])
-    expect(checkMessage('Ahoj {name}', 'Hi {user}')).toEqual(['chybí proměnné name', 'neznámé proměnné user'])
-    expect(checkMessage('Ahoj', 'Hi {')[0]).toMatch(/neplatná syntaxe ICU/)
-    expect(checkMessage('<b>Pozor</b>', 'Warning')).toEqual(['chybí proměnné <b>'])
+    expect(checkMessage(src, '{count} records')).toEqual([{ key: 'api.i18n.missing_variables', params: { variables: 'name' } }])
+    expect(checkMessage('Ahoj {name}', 'Hi {user}').map((m) => m.key)).toEqual(['api.i18n.missing_variables', 'api.i18n.unknown_variables'])
+    expect(checkMessage('Ahoj', 'Hi {')[0]!.key).toBe('api.i18n.icu_syntax')
+    expect(checkMessage('<b>Pozor</b>', 'Warning')).toEqual([{ key: 'api.i18n.missing_variables', params: { variables: '<b>' } }])
   })
 })
 
@@ -105,6 +105,35 @@ describe.skipIf(!DATABASE_URL)('jazykové verze, texty UI, nastavení uživatele
     const v = (await req('GET', '/v1/settings/locales?include_disabled=true', 'admin')).json().items.find((l: { code: string }) => l.code === 'en').version
     await req('PATCH', '/v1/settings/locales/en', 'admin', { enabled: false }, `"${v}"`)
     expect((await req('GET', '/v1/users/me', 'sales')).json()).toMatchObject({ locale: 'en', effective_locale: 'cs-CZ' })
+  })
+
+  it('chybové texty API v jazyce uživatele, bez přihlášení podle Accept-Language (ADR-110)', async () => {
+    const sk = (await req('POST', '/v1/settings/locales', 'admin', { code: 'sk', name: 'Slovenčina' })).json()
+    const put = await req('PUT', '/v1/i18n/messages/sk', 'admin', { messages: { 'api.problem.not_found': 'Záznam neexistuje', 'api.problem.unauthorized': 'Chýbajúci alebo neplatný token', 'api.schema.max_length': 'môže mať najviac {limit} znakov' } }, '"0"')
+    expect(put.statusCode).toBe(200)
+    await req('PATCH', '/v1/settings/locales/sk', 'admin', { enabled: true }, `"${sk.version + 1}"`)
+    const prefs = (await req('GET', '/v1/users/me/preferences', 'admin')).json()
+    expect((await req('PUT', '/v1/users/me/preferences', 'admin', { locale: 'sk' }, `"${prefs.version}"`)).statusCode).toBe(200)
+
+    const notFound = await req('GET', `/v1/contacts/${randomUUID()}`, 'admin')
+    expect(notFound.statusCode).toBe(404)
+    expect(notFound.headers['content-language']).toBe('sk')
+    expect(notFound.json()).toMatchObject({ type: 'https://crm.example.cz/problems/not-found', title: 'Záznam neexistuje' })
+
+    // Chybějící překlad se vezme z fallbacku, parametry se dosadí.
+    const invalid = await req('POST', '/v1/accounts', 'admin', { name: 'x'.repeat(500), owner_id: ADMIN })
+    expect(invalid.statusCode).toBe(422)
+    expect(invalid.json().title).toBe('Neplatný požadavek')
+    expect(invalid.json().errors).toContainEqual({ field: 'name', message: 'môže mať najviac 200 znakov' })
+
+    const anonymous = (lang: string) => t.app.inject({ method: 'GET', url: '/v1/users/me', headers: { 'accept-language': lang } })
+    const skAnon = await anonymous('fr;q=0.9, sk-SK;q=0.8')
+    expect(skAnon.statusCode).toBe(401)
+    expect(skAnon.headers['content-language']).toBe('sk')
+    expect(skAnon.json().title).toBe('Chýbajúci alebo neplatný token')
+    const fallback = await anonymous('fr')
+    expect(fallback.headers['content-language']).toBe('cs-CZ')
+    expect(fallback.json().title).toBe('Chybějící nebo neplatný token')
   })
 
   it('výchozí jazyk firmy musí být zapnutý jazyk', async () => {

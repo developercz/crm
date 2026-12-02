@@ -7,7 +7,7 @@ import type { PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
 import type { HandlerResult, ModuleDefinition, RequestContext } from './platform/modules.js'
 import { checkRegistry } from './platform/modules.js'
-import { ProblemError, problems } from './platform/problem.js'
+import { msg, ProblemError, problems, type Localization } from './platform/problem.js'
 import { parseIfMatch } from './platform/http.js'
 import { requestHash, reserve, store } from './platform/idempotency.js'
 import type { Metrics } from './platform/metrics.js'
@@ -26,7 +26,11 @@ export type AppDeps = {
   modules: ModuleDefinition[]
   metrics?: Metrics
   logLevel?: string
+  localization: Localization
 }
+
+// Přihlášený uživatel požadavku pro jazyk chybové odpovědi.
+const requestUser = new WeakMap<FastifyRequest, string>()
 
 const header = (req: FastifyRequest, name: string): string | undefined => {
   const v = req.headers[name.toLowerCase()]
@@ -62,20 +66,27 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
   })
 
-  app.setErrorHandler((err, req, reply) => {
+  const render = async (req: FastifyRequest, problem: ProblemError) => {
+    const locale = await deps.localization.locale(requestUser.get(req) ?? null, header(req, 'accept-language'))
+    return { locale, body: problem.toBody(await deps.localization.translator(locale), String(req.id)) }
+  }
+
+  app.setErrorHandler(async (err, req, reply) => {
     let problem: ProblemError
     if (err instanceof ProblemError) problem = err
-    else if ((err as { code?: string }).code === 'FST_ERR_CTP_BODY_TOO_LARGE') problem = new ProblemError(413, 'too-large', 'Tělo je příliš velké')
+    else if ((err as { code?: string }).code === 'FST_ERR_CTP_BODY_TOO_LARGE') problem = new ProblemError(413, 'too-large')
     else if ((err as { statusCode?: number }).statusCode && (err as { statusCode: number }).statusCode < 500) {
-      problem = problems.validation([{ field: '(tělo)', message: 'neplatný formát požadavku' }])
+      problem = problems.validation([{ field: '(tělo)', message: msg('api.platform.neplatny_format_pozadavku') }])
     } else {
       req.log.error({ err }, 'neočekávaná chyba')
-      problem = new ProblemError(500, 'internal', 'Interní chyba')
+      problem = new ProblemError(500, 'internal')
     }
-    reply.status(problem.status).type('application/problem+json').send(problem.toBody(req.id))
+    const { locale, body } = await render(req, problem)
+    return reply.status(problem.status).header('Content-Language', locale).type('application/problem+json').send(body)
   })
-  app.setNotFoundHandler((req, reply) => {
-    reply.status(404).type('application/problem+json').send(problems.notFound().toBody(req.id))
+  app.setNotFoundHandler(async (req, reply) => {
+    const { locale, body } = await render(req, problems.notFound())
+    return reply.status(404).header('Content-Language', locale).type('application/problem+json').send(body)
   })
 
   const handlers = new Map<string, { module: ModuleDefinition; fn: (ctx: RequestContext) => Promise<HandlerResult> }>()
@@ -115,6 +126,7 @@ async function handle(
 ): Promise<HandlerResult> {
   const user = await deps.authenticate(header(req, 'authorization'))
   const principal = await deps.permissions.principal(user)
+  requestUser.set(req, principal.id)
   await deps.users?.touch(principal)
   deps.permissions.authorize(op, principal)
 
@@ -125,10 +137,10 @@ async function handle(
     ...deps.contract.validateParams(op.operationId, 'query', query),
   ]
   for (const p of op.parameters.filter((p) => p.in === 'header' && p.required)) {
-    if (!header(req, p.name)) errors.push({ field: p.name, message: 'povinná hlavička' })
+    if (!header(req, p.name)) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
   }
   if (op.bodySchema) {
-    if (req.body === undefined) errors.push({ field: '(tělo)', message: 'povinné tělo' })
+    if (req.body === undefined) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
     else errors.push(...deps.contract.validateBody(op.operationId, req.body))
   }
   if (errors.length) throw problems.validation(errors)
@@ -175,7 +187,7 @@ async function handle(
     full.mergeParticipants = mergeParticipants(full)
     return full
   }
-  if (op.method === 'get') return fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) }))
+  if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
 
   const key = header(req, 'idempotency-key')
   return deps.db.transaction().execute(async (tx) => {
@@ -185,8 +197,19 @@ async function handle(
       const replay = await reserve(tx, { ...k, hash })
       if (replay) return { ...replay, headers: { ...replay.headers, 'Idempotent-Replayed': 'true' } }
     }
-    const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
+    const result = await localized(deps, req, principal.id, await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) })))
     if (k) await store(tx, k, { status: result.status, body: result.body ?? null, headers: result.headers ?? {} })
     return result
   })
+}
+
+// Odpověď s chybou bez výjimky, například odmítnutá verze přílohy, která se musí zapsat. Přeloží se jako výjimka.
+async function localized(deps: AppDeps, req: FastifyRequest, userId: string, result: HandlerResult): Promise<HandlerResult> {
+  if (!(result.body instanceof ProblemError)) return result
+  const locale = await deps.localization.locale(userId)
+  return {
+    ...result,
+    body: result.body.toBody(await deps.localization.translator(locale), String(req.id)),
+    headers: { ...result.headers, 'Content-Type': 'application/problem+json', 'Content-Language': locale },
+  }
 }

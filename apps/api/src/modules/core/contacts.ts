@@ -3,7 +3,7 @@ import { sql, type Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { problems } from '../../platform/problem.js'
+import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
 
@@ -42,17 +42,17 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
 
 // Změnu blokuje sloučení, anonymizace, archivace a běžící výmaz (ADR-59, ADR-68, ADR-83).
 function assertWritable(row: Row) {
-  if (row.erasure_pending) throw problems.conflict('Na kontakt běží žádost o výmaz (ADR-83)')
-  if (row.anonymized_at) throw problems.conflict('Kontakt je anonymizovaný (ADR-59)')
-  if (row.merged_into_id) throw problems.conflict('Kontakt je sloučený do jiného kontaktu (ADR-68)')
-  if (row.status === 'archived') throw problems.conflict('Kontakt je archivovaný')
+  if (row.erasure_pending) throw problems.conflict(msg('api.core.na_kontakt_bezi_zadost'))
+  if (row.anonymized_at) throw problems.conflict(msg('api.core.kontakt_je_anonymizovany'))
+  if (row.merged_into_id) throw problems.conflict(msg('api.core.kontakt_je_slouceny_do'))
+  if (row.status === 'archived') throw problems.conflict(msg('api.core.kontakt_je_archivovany'))
 }
 
 async function requireAccount(ctx: RequestContext, accountId: string | null | undefined) {
   if (!accountId) return
   const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', accountId).executeTakeFirst()
-  if (!account) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje' }])
-  if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: 'firma není aktivní' }])
+  if (!account) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
+  if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
 }
 
 const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
@@ -174,7 +174,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     const tx = ctx.db as Tx
     const row = await loadVisible(ctx, ctx.params.id, true)
     requireVersion(ctx.ifMatch, row.version)
-    if (row.status === 'archived') throw problems.invalidTransition('Kontakt už je archivovaný')
+    if (row.status === 'archived') throw problems.invalidTransition(msg('api.core.kontakt_uz_je_archivovany'))
     assertWritable(row)
     const version = row.version + 1
     const updated = await tx

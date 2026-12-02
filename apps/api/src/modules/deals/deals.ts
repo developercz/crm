@@ -3,7 +3,7 @@ import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
-import { ProblemError, problems } from '../../platform/problem.js'
+import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
@@ -98,9 +98,8 @@ function gatesProblem(unmet: Gate[]) {
   return new ProblemError(
     409,
     'invalid-transition',
-    'Přechod stavu není povolen',
-    'Nesplněné brány (ADR-49, ADR-72)',
-    unmet.map((g) => ({ field: 'gates', message: `${g.process_type} ${g.required_outcome}` })),
+    msg('api.deals.gates_unmet'),
+    unmet.map((g) => ({ field: 'gates', message: msg('api.deals.gate_unmet', { process_type: g.process_type, required_outcome: g.required_outcome }) })),
   )
 }
 
@@ -181,24 +180,24 @@ export async function insertDeal(
   const tx = ctx.db as Tx
   const stages = await loadStages(tx, b.pipeline_id)
   const stage = stages.find((s) => s.id === b.stage_id)
-  if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: 'pipeline neexistuje' }])
-  if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do pipeline nebo je archivovaná' }])
+  if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: msg('api.deals.pipeline_neexistuje') }])
+  if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: msg('api.deals.faze_nepatri_do_pipeline') }])
   // Obchod vzniká jen v otevřené fázi, na kterou se nevztahuje žádná brána (ADR-72).
   if (gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length) {
-    throw problems.invalidTransition('Obchod lze založit jen v otevřené fázi bez bran (ADR-72)')
+    throw problems.invalidTransition(msg('api.deals.obchod_lze_zalozit_jen'))
   }
   const account = await accountState(tx, b.account_id)
-  if (!account.active) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje nebo není aktivní' }])
+  if (!account.active) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
   if (b.primary_contact_id) {
     const c = await contactState(tx, b.primary_contact_id)
-    if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
-    if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
+    if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+    if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
   }
   if (b.list_amount) {
     if ((await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
-      throw problems.validation([{ field: 'list_amount', message: 'politika deal_level_discount nepovoluje slevu na úrovni obchodu (ADR-64)' }])
+      throw problems.validation([{ field: 'list_amount', message: msg('api.deals.politika_deal_level_discount') }])
     }
-    if (b.list_amount.currency !== b.amount.currency) throw problems.validation([{ field: 'list_amount', message: 'měna musí odpovídat částce' }])
+    if (b.list_amount.currency !== b.amount.currency) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.mena_musi_odpovidat_castce') }])
   }
   const id = randomUUID()
   const deal = await tx
@@ -306,8 +305,8 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       if (b.primary_contact_id !== undefined) {
         if (b.primary_contact_id) {
           const c = await contactState(tx, b.primary_contact_id)
-          if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
-          if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
+          if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+          if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
         }
         set('primary_contact_id', b.primary_contact_id)
       }
@@ -320,15 +319,15 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       // Částky jen u otevřeného obchodu bez položek (ADR-53, ADR-64).
       const amountTouched = b.amount !== undefined || b.list_amount !== undefined
       if (amountTouched) {
-        if (status !== 'open' || deal.has_line_items) throw problems.invalidTransition('Částku lze měnit jen u otevřeného obchodu bez položek (ADR-53)')
+        if (status !== 'open' || deal.has_line_items) throw problems.invalidTransition(msg('api.deals.castku_lze_menit_jen'))
         const currency: string = b.amount?.currency ?? deal.currency
-        if (b.list_amount && b.list_amount.currency !== currency) throw problems.validation([{ field: 'list_amount', message: 'měna musí odpovídat částce' }])
+        if (b.list_amount && b.list_amount.currency !== currency) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.mena_musi_odpovidat_castce') }])
         if (b.list_amount && (await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
           const unchanged = deal.list_amount !== null && sameMoney(b.list_amount, toCents(deal.list_amount), deal.currency)
-          if (!unchanged) throw problems.validation([{ field: 'list_amount', message: 'politika deal_level_discount nepovoluje slevu na úrovni obchodu (ADR-64, ADR-74)' }])
+          if (!unchanged) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.politika_deal_level_discount_nepovoluje') }])
         }
         if (b.amount?.currency && b.amount.currency !== deal.currency) {
-          if (deal.list_amount !== null && b.list_amount === undefined) throw problems.validation([{ field: 'list_amount', message: 'změna měny vyžaduje i list_amount v nové měně nebo null' }])
+          if (deal.list_amount !== null && b.list_amount === undefined) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.zmena_meny_vyzaduje_i') }])
           set('currency', b.amount.currency, 'amount')
         }
         if (b.amount) set('amount', fromCents(toCents(b.amount.amount)), 'amount')
@@ -338,20 +337,20 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       // Oprava uzavíracích údajů jen u uzavřeného obchodu s crm:deals:close_edit a důvodem (ADR-69).
       const closeTouched = b.actual_amount !== undefined || b.closed_at !== undefined || b.loss_reason_code !== undefined
       if (closeTouched) {
-        if (status === 'open') throw problems.invalidTransition('Uzavírací údaje má jen uzavřený obchod')
+        if (status === 'open') throw problems.invalidTransition(msg('api.deals.uzaviraci_udaje_ma_jen'))
         if (!ctx.principal.has('crm:deals:close_edit')) throw problems.forbidden(['crm:deals:close_edit'])
-        if (!b.reason) throw problems.validation([{ field: 'reason', message: 'oprava uzavřeného obchodu vyžaduje důvod' }])
+        if (!b.reason) throw problems.validation([{ field: 'reason', message: msg('api.deals.oprava_uzavreneho_obchodu_vyzaduje') }])
         if (b.actual_amount !== undefined) {
-          if (status !== 'won') throw problems.validation([{ field: 'actual_amount', message: 'skutečnou částku má jen vyhraný obchod' }])
-          if (b.actual_amount.currency !== deal.currency) throw problems.validation([{ field: 'actual_amount', message: 'měna musí odpovídat obchodu' }])
-          if (toCents(b.actual_amount.amount) <= 0n) throw problems.validation([{ field: 'actual_amount', message: 'skutečná částka musí být kladná' }])
+          if (status !== 'won') throw problems.validation([{ field: 'actual_amount', message: msg('api.deals.skutecnou_castku_ma_jen') }])
+          if (b.actual_amount.currency !== deal.currency) throw problems.validation([{ field: 'actual_amount', message: msg('api.deals.mena_musi_odpovidat_obchodu') }])
+          if (toCents(b.actual_amount.amount) <= 0n) throw problems.validation([{ field: 'actual_amount', message: msg('api.deals.skutecna_castka_musi_byt') }])
           set('actual_amount', fromCents(toCents(b.actual_amount.amount)))
         }
         if (b.closed_at !== undefined) set('closed_at', b.closed_at)
         if (b.loss_reason_code !== undefined) {
-          if (status !== 'lost') throw problems.validation([{ field: 'loss_reason_code', message: 'důvod prohry má jen prohraný obchod' }])
+          if (status !== 'lost') throw problems.validation([{ field: 'loss_reason_code', message: msg('api.deals.duvod_prohry_ma_jen') }])
           if (!(await isActiveReasonCode(tx, 'deal_loss', b.loss_reason_code))) {
-            throw problems.validation([{ field: 'loss_reason_code', message: 'neznámý nebo neaktivní kód z číselníku deal_loss (ADR-47)' }])
+            throw problems.validation([{ field: 'loss_reason_code', message: msg('api.deals.neznamy_nebo_neaktivni_kod') }])
           }
           set('loss_reason_code', b.loss_reason_code)
         }
@@ -420,31 +419,31 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       requireVersion(ctx.ifMatch, deal.version)
       const b = ctx.body
       const to = stages.find((s) => s.id === b.stage_id)
-      if (!to) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do pipeline obchodu, pipeline se mění přes /pipeline (ADR-87)' }])
-      if (to.archived) throw problems.invalidTransition('Fáze je archivovaná')
-      if (to.id === from.id) throw problems.invalidTransition('Obchod už v této fázi je')
-      if (deal.on_hold) throw problems.invalidTransition('Pozastavený obchod nelze posunout, nejdřív se obnoví (ADR-48)')
+      if (!to) throw problems.validation([{ field: 'stage_id', message: msg('api.deals.faze_nepatri_do_pipeline_obchodu') }])
+      if (to.archived) throw problems.invalidTransition(msg('api.deals.faze_je_archivovana'))
+      if (to.id === from.id) throw problems.invalidTransition(msg('api.deals.obchod_uz_v_teto'))
+      if (deal.on_hold) throw problems.invalidTransition(msg('api.deals.pozastaveny_obchod_nelze_posunout'))
       const fromStatus = statusOf(from)
       const toStatus = statusOf(to)
 
       const reopening = fromStatus !== 'open'
       if (reopening) {
         if (!ctx.principal.has('crm:deals:reopen')) throw problems.forbidden(['crm:deals:reopen'])
-        if ((await ctx.policies.get<boolean>('deal_reopen_enabled')) !== true) throw problems.invalidTransition('Znovuotevření je vypnuté politikou deal_reopen_enabled (ADR-41, ADR-62)')
-        if (!b.reason) throw problems.validation([{ field: 'reason', message: 'znovuotevření vyžaduje důvod (ADR-41)' }])
+        if ((await ctx.policies.get<boolean>('deal_reopen_enabled')) !== true) throw problems.invalidTransition(msg('api.deals.znovuotevreni_je_vypnute_politikou'))
+        if (!b.reason) throw problems.validation([{ field: 'reason', message: msg('api.deals.znovuotevreni_vyzaduje_duvod') }])
       }
       if (toStatus === 'won') {
-        if (!b.closed_at) throw problems.validation([{ field: 'closed_at', message: 'povinné při výhře (ADR-46)' }])
-        if (toCents(deal.amount) <= 0n) throw problems.invalidTransition('Výhra vyžaduje kladnou částku obchodu (ADR-91)')
+        if (!b.closed_at) throw problems.validation([{ field: 'closed_at', message: msg('api.deals.povinne_pri_vyhre') }])
+        if (toCents(deal.amount) <= 0n) throw problems.invalidTransition(msg('api.deals.vyhra_vyzaduje_kladnou_castku'))
         if (b.actual_amount && !sameMoney(b.actual_amount, toCents(deal.amount), deal.currency)) {
-          throw problems.validation([{ field: 'actual_amount', message: 'skutečná částka se musí rovnat částce obchodu (ADR-91)' }])
+          throw problems.validation([{ field: 'actual_amount', message: msg('api.deals.skutecna_castka_se_musi') }])
         }
       }
       if (toStatus === 'lost') {
-        if (!b.closed_at) throw problems.validation([{ field: 'closed_at', message: 'povinné při prohře (ADR-46)' }])
-        if (!b.loss_reason_code) throw problems.validation([{ field: 'loss_reason_code', message: 'povinné při prohře (ADR-46)' }])
+        if (!b.closed_at) throw problems.validation([{ field: 'closed_at', message: msg('api.deals.povinne_pri_prohre') }])
+        if (!b.loss_reason_code) throw problems.validation([{ field: 'loss_reason_code', message: msg('api.deals.povinne_pri_prohre') }])
         if (!(await isActiveReasonCode(tx, 'deal_loss', b.loss_reason_code))) {
-          throw problems.validation([{ field: 'loss_reason_code', message: 'neznámý nebo neaktivní kód z číselníku deal_loss (ADR-47)' }])
+          throw problems.validation([{ field: 'loss_reason_code', message: msg('api.deals.neznamy_nebo_neaktivni_kod') }])
         }
       }
 
@@ -525,16 +524,16 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       const b = ctx.body
       let next: Partial<DealRow>
       if (b.on_hold) {
-        if (statusOf(stage) !== 'open') throw problems.invalidTransition('Uzavřený obchod nelze pozastavit (ADR-69)')
+        if (statusOf(stage) !== 'open') throw problems.invalidTransition(msg('api.deals.uzavreny_obchod_nelze_pozastavit'))
         const today = await ctx.policies.today()
         const errors = []
-        if (!b.on_hold_until || b.on_hold_until <= today) errors.push({ field: 'on_hold_until', message: 'datum obnovení musí být v budoucnosti' })
-        if (!b.reason) errors.push({ field: 'reason', message: 'pozastavení vyžaduje důvod' })
+        if (!b.on_hold_until || b.on_hold_until <= today) errors.push({ field: 'on_hold_until', message: msg('api.deals.datum_obnoveni_musi_byt') })
+        if (!b.reason) errors.push({ field: 'reason', message: msg('api.deals.pozastaveni_vyzaduje_duvod') })
         if (errors.length) throw problems.validation(errors)
         // Pozastavený obchod je ve forecastu omitted. Opakované pozastavení je prodloužení (ADR-48, ADR-84).
         next = { on_hold: true, on_hold_until: b.on_hold_until, hold_reason: b.reason, forecast_category: 'omitted' }
       } else {
-        if (!deal.on_hold) throw problems.invalidTransition('Obchod není pozastavený')
+        if (!deal.on_hold) throw problems.invalidTransition(msg('api.deals.obchod_neni_pozastaveny'))
         next = { on_hold: false, on_hold_until: null, hold_reason: null, forecast_category: stage.forecast_category }
       }
       const version = deal.version + 1
@@ -550,13 +549,13 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       const { deal, stage: from } = await loadDeal(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, deal.version)
       const b = ctx.body
-      if (statusOf(from) !== 'open' || deal.on_hold) throw problems.invalidTransition('Pipeline lze změnit jen u otevřeného nepozastaveného obchodu (ADR-87)')
-      if (b.pipeline_id === deal.pipeline_id) throw problems.invalidTransition('Obchod už v této pipeline je')
+      if (statusOf(from) !== 'open' || deal.on_hold) throw problems.invalidTransition(msg('api.deals.pipeline_lze_zmenit_jen'))
+      if (b.pipeline_id === deal.pipeline_id) throw problems.invalidTransition(msg('api.deals.obchod_uz_v_teto_pipeline'))
       const stages = await loadStages(tx, b.pipeline_id)
       const to = stages.find((s) => s.id === b.stage_id)
-      if (!to) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do cílové pipeline' }])
+      if (!to) throw problems.validation([{ field: 'stage_id', message: msg('api.deals.faze_nepatri_do_cilove') }])
       if (to.archived || gatesForCreation(stages.map(toStageInfo), toStageInfo(to)).length) {
-        throw problems.invalidTransition('Cílová fáze musí být otevřená, nearchivovaná a bez bran (ADR-87)')
+        throw problems.invalidTransition(msg('api.deals.cilova_faze_musi_byt'))
       }
       const version = deal.version + 1
       const updated = await tx
