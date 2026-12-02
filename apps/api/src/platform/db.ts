@@ -340,6 +340,22 @@ export type Database = {
     decision_comment: string | null
     version: number
   }
+  'activities.activities': {
+    id: string
+    kind: string
+    occurred_at: Timestamp
+    subject: string | null
+    body_snippet: string | null
+    account_id: string | null
+    contact_id: string | null
+    deal_id: string | null
+    lead_id: string | null
+    actor_id: string
+    source_system: string
+    external_id: string | null
+    duration_seconds: number | null
+    created_at: Timestamp
+  }
   'org.assignments': {
     id: string
     user_id: string

@@ -97,7 +97,9 @@ export class EventWriter {
   }
 }
 
-export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, db: Db): Promise<void> }
+// Odběratel události. Zpracování je idempotentní díky záznamu v inboxu (ADR-36).
+export type HandlerTools = { db: Db; events: EventWriter }
+export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
 
 // Rozesílání z outboxu s leasem přes SKIP LOCKED. Každý odběratel má záznam v inboxu,
 // takže opakované doručení přeskočí. Po maxAttempts neúspěších je položka dead a čeká na replay.
@@ -108,6 +110,7 @@ export class OutboxRelay {
   constructor(
     private readonly db: Db,
     private readonly handlers: Handler[],
+    private readonly events: EventWriter,
     private readonly opts = { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 5 },
   ) {}
 
@@ -170,7 +173,7 @@ export class OutboxRelay {
         .executeTakeFirst()
       if (state?.status === 'processed' || state?.status === 'dead') continue
       try {
-        await h.handle(event, this.db)
+        await h.handle(event, { db: this.db, events: this.events })
         await this.recordInbox(h.name, eventId, 'processed', null)
       } catch (e) {
         const attempts = (state?.attempts ?? 0) + 1

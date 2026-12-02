@@ -6,6 +6,8 @@ import { visibleOwners } from '../../platform/permissions.js'
 import { problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
+import { writeAudit } from '../../platform/audit.js'
+import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { accountState, contactState, insertAccount, insertContact } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
@@ -82,6 +84,33 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
 }
 
+// První zaznamenaný kontakt přepne nový lead do contacted (ADR-44). Poznámka se za kontakt nepočítá.
+const firstContact: Handler = {
+  name: 'leads.first_contact',
+  types: ['activity.created'],
+  async handle(event, { db, events }) {
+    const data = event.data as { lead_id: string | null; kind: string }
+    if (!data.lead_id || !['call', 'email', 'meeting'].includes(data.kind)) return
+    await db.transaction().execute(async (tx) => {
+      const lead = await tx.selectFrom('leads.leads').selectAll().where('id', '=', data.lead_id!).forUpdate().executeTakeFirst()
+      if (!lead || lead.status !== 'new' || lead.erasure_pending || lead.merged_into_id) return
+      const version = lead.version + 1
+      await tx.updateTable('leads.leads').set({ status: 'contacted', version, updated_at: new Date() }).where('id', '=', lead.id).execute()
+      await events.write(tx, {
+        type: 'lead.status_changed',
+        aggregateType: 'lead',
+        aggregateId: lead.id,
+        aggregateVersion: version,
+        actor: { type: 'system', id: null },
+        correlationId: event.correlation_id,
+        causationId: event.event_id,
+        data: { lead_id: lead.id, from_status: 'new', to_status: 'contacted', reason_code: null },
+      })
+      await writeAudit(tx, { actorType: 'system', actorId: null, action: 'lead.status_changed', entityType: 'lead', entityId: lead.id, changedFields: ['status'], reason: 'první kontakt (ADR-44)', correlationId: event.correlation_id })
+    })
+  },
+}
+
 export function createLeadsModule(processes: LeadProcesses = noProcesses): ModuleDefinition {
   return {
     id: 'leads',
@@ -91,6 +120,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses): Modul
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
     erasurePhase: 4,
+    eventHandlers: [firstContact],
     operations: {
       async listLeads(ctx) {
         const limit: number = ctx.query.limit

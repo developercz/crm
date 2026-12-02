@@ -1,0 +1,153 @@
+import { randomUUID } from 'node:crypto'
+import type { Selectable } from 'kysely'
+import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Tx } from '../../platform/db.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { ProblemError, problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { accountState, contactState } from '../core/index.js'
+import { dealInfo } from '../deals/index.js'
+import { leadInfo } from '../leads/index.js'
+
+type Row = Selectable<Database['activities.activities']>
+type Links = { account_id?: string | null; contact_id?: string | null; deal_id?: string | null; lead_id?: string | null }
+const LINKS = ['account_id', 'contact_id', 'deal_id', 'lead_id'] as const
+
+function toActivity(a: Row) {
+  return {
+    id: a.id,
+    kind: a.kind,
+    occurred_at: new Date(a.occurred_at).toISOString(),
+    ...(a.subject !== null ? { subject: a.subject } : {}),
+    ...(a.body_snippet !== null ? { body_snippet: a.body_snippet } : {}),
+    account_id: a.account_id,
+    contact_id: a.contact_id,
+    deal_id: a.deal_id,
+    lead_id: a.lead_id,
+    actor_id: a.actor_id,
+    source_system: a.source_system,
+    duration_seconds: a.duration_seconds,
+  }
+}
+
+type LinkState = { exists: boolean; ownerId: string | null; locked: boolean }
+
+async function linkState(ctx: RequestContext, key: (typeof LINKS)[number], id: string): Promise<LinkState> {
+  if (key === 'account_id') {
+    const a = await accountState(ctx.db, id)
+    return { exists: a.exists, ownerId: a.ownerId, locked: false }
+  }
+  if (key === 'contact_id') {
+    const c = await contactState(ctx.db, id)
+    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked }
+  }
+  if (key === 'deal_id') {
+    const d = await dealInfo(ctx.db, id)
+    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false }
+  }
+  const l = await leadInfo(ctx.db, id)
+  return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
+}
+
+async function ownersOf(ctx: RequestContext) {
+  return visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+}
+
+export const activitiesModule: ModuleDefinition = {
+  id: 'activities',
+  category: 'domain',
+  dependsOn: ['platform', 'core', 'deals', 'leads'],
+  migrations: 'activities',
+  // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
+  personalData: true,
+  erasurePhase: 2,
+  operations: {
+    // S filtrem záznamu vrací jeho průběh, pokud je záznam v rozsahu dat. Bez filtru aktivity autorů v rozsahu (ADR-28).
+    async listActivities(ctx) {
+      const limit: number = ctx.query.limit
+      const cursor = decodeCursor(ctx.query.cursor)
+      let q = ctx.db.selectFrom('activities.activities').selectAll()
+      const owners = await ownersOf(ctx)
+      const filters = LINKS.filter((k) => ctx.query[k])
+      for (const k of filters) {
+        const state = await linkState(ctx, k, ctx.query[k])
+        const inScope = state.exists && (owners === null || state.ownerId === null || owners.includes(state.ownerId))
+        if (!inScope) return { status: 200, body: { items: [], next_cursor: null } }
+        q = q.where(k, '=', ctx.query[k])
+      }
+      if (!filters.length && owners) q = q.where('actor_id', 'in', owners)
+      if (cursor) {
+        const t = new Date(cursor.t)
+        q = q.where((eb) => eb.or([eb('occurred_at', '<', t), eb.and([eb('occurred_at', '=', t), eb('id', '<', cursor.id)])]))
+      }
+      const rows = await q.orderBy('occurred_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+      const page = rows.slice(0, limit)
+      const last = page.at(-1)
+      return { status: 200, body: { items: page.map(toActivity), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.occurred_at).toISOString(), id: last.id }) : null } }
+    },
+
+    async createActivity(ctx) {
+      const b = ctx.body as Links & { kind: string; occurred_at: string; subject?: string; body_snippet?: string }
+      const present = LINKS.filter((k) => b[k])
+      if (!present.length) throw problems.validation([{ field: 'account_id', message: 'aktivita musí patřit aspoň k jednomu záznamu' }])
+      const owners = await ownersOf(ctx)
+      for (const k of present) {
+        const state = await linkState(ctx, k, b[k]!)
+        if (!state.exists || (owners !== null && state.ownerId !== null && !owners.includes(state.ownerId))) {
+          throw problems.validation([{ field: k, message: 'záznam neexistuje' }])
+        }
+        // Na zamčený záznam nevznikají nová data (ADR-89, ADR-98).
+        if (state.locked) throw new ProblemError(409, 'conflict', 'Konflikt', 'Navázaný záznam je zamčený žádostí o výmaz (ADR-89)')
+      }
+      const id = randomUUID()
+      const row = await (ctx.db as Tx)
+        .insertInto('activities.activities')
+        .values({
+          id,
+          kind: b.kind,
+          occurred_at: new Date(b.occurred_at),
+          subject: b.subject ?? null,
+          body_snippet: b.body_snippet ?? null,
+          account_id: b.account_id ?? null,
+          contact_id: b.contact_id ?? null,
+          deal_id: b.deal_id ?? null,
+          lead_id: b.lead_id ?? null,
+          actor_id: ctx.principal.id,
+          source_system: 'crm',
+          external_id: null,
+          duration_seconds: null,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      // Událost nese jen identifikátory, předmět ani úryvek ne (ADR-61).
+      await ctx.events.write(ctx.db as Tx, {
+        type: 'activity.created',
+        aggregateType: 'activity',
+        aggregateId: id,
+        aggregateVersion: 1,
+        actor: { type: 'user', id: ctx.principal.id },
+        correlationId: ctx.correlationId,
+        data: { activity_id: id, kind: row.kind, source_system: 'crm', occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
+      })
+      await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'activity.created', entityType: 'activity', entityId: id, changedFields: Object.keys(b), correlationId: ctx.correlationId })
+      return { status: 201, body: toActivity(row) }
+    },
+
+    // Plné tělo e-mailu se čte ze zdrojové schránky přes konektor a nikdy se neukládá (ADR-27).
+    // Každý pokus se audituje, i odmítnutý. Konektor M365 zatím není nasazený, proto 503.
+    async getEmailBody(ctx) {
+      const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
+      const owners = await ownersOf(ctx)
+      const visible = !!a && (owners === null || owners.includes(a.actor_id))
+      const audit = (outcome: 'success' | 'denied' | 'failed') =>
+        writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'mail.body_read', outcome, entityType: 'activity', entityId: ctx.params.id, changedFields: [], correlationId: ctx.correlationId })
+      if (!a || !visible || a.kind !== 'email') {
+        await audit('denied')
+        throw problems.notFound()
+      }
+      await audit('failed')
+      throw new ProblemError(503, 'connector-unavailable', 'Konektor schránky není dostupný', 'Konektor M365 není nasazený (ADR-57)')
+    },
+  },
+}
