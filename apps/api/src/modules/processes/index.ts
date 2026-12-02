@@ -1,4 +1,5 @@
 import type { ModuleDefinition, RequestContext, ScopeExceptionProvider } from '../../platform/modules.js'
+import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import type { GateEvaluator } from '../deals/gates.js'
 import type { LeadProcesses } from '../leads/processes.js'
@@ -87,6 +88,40 @@ const scopeExceptions: ScopeExceptionProvider = async (db: Db | Tx, principal, e
   return !!(await q.executeTakeFirst())
 }
 
+// Uplynutí lhůty fáze nebo úrovně schválení (ADR-65, ADR-93). Upozornění podle process_sla_breach_action
+// ze snapshotu, zatím jen notify, tedy událost process.sla_breached pro modul upozornění.
+const slaJob: Job = {
+  name: 'processes.sla',
+  intervalSeconds: 60,
+  async run(job) {
+    const due = await job.tx
+      .selectFrom('processes.instances')
+      .selectAll()
+      .where('status', '=', 'active')
+      .where('sla_breached_at', 'is', null)
+      .where('due_at', '<', new Date())
+      .forUpdate()
+      .skipLocked()
+      .execute()
+    for (const i of due) {
+      const pending = i.type === 'discount_approval'
+        ? await job.tx.selectFrom('processes.approval_steps').select('level').where('process_id', '=', i.id).where('decision', '=', 'pending').executeTakeFirst()
+        : undefined
+      const version = i.version + 1
+      await job.tx.updateTable('processes.instances').set({ sla_breached_at: new Date(), version }).where('id', '=', i.id).execute()
+      await job.tx.insertInto('processes.history').values({ process_id: i.id, actor_id: null, change_type: 'sla_breached', from_stage_id: i.stage_id, level: pending?.level ?? null } as never).execute()
+      await job.event({
+        type: 'process.sla_breached',
+        aggregateType: 'process',
+        aggregateId: i.id,
+        aggregateVersion: version,
+        data: { process_id: i.id, process_type: i.type, stage_id: i.stage_id, level: pending?.level ?? null, due_at: new Date(i.due_at!).toISOString() },
+      })
+    }
+    return due.length
+  },
+}
+
 export const processesModule: ModuleDefinition = {
   id: 'processes',
   category: 'domain',
@@ -97,6 +132,7 @@ export const processesModule: ModuleDefinition = {
   erasurePhase: 3,
   operations: { ...definitionOperations, ...instanceOperations, ...ruleOperations, ...approvalOperations },
   scopeExceptions,
+  jobs: [slaJob],
 }
 
 export { toInstance, dealApprovals }

@@ -6,7 +6,8 @@ import { PermissionService } from './platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
-import { contractPolicies } from './platform/policies.js'
+import { storedPolicies } from './platform/policies.js'
+import { Scheduler, housekeepingJob } from './platform/scheduler.js'
 import { UserRegistry } from './platform/users.js'
 import { modules } from './modules/index.js'
 
@@ -16,13 +17,14 @@ const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
+const policies = storedPolicies(contract, db)
 const app = await buildApp({
   contract,
   db,
   authenticate: createAuthenticator({ issuer: config.oidcIssuer, audience: config.oidcAudience, jwksUrl: config.oidcJwksUrl }),
   permissions,
   events,
-  policies: contractPolicies(contract),
+  policies,
   users: new UserRegistry(db, contract, events),
   modules,
   metrics,
@@ -31,7 +33,10 @@ const app = await buildApp({
 const management = await buildManagement(db, metrics)
 const relay = new OutboxRelay(db, modules.flatMap((m) => m.eventHandlers ?? []))
 
+const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+
 relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))
+scheduler.start((job, e) => app.log.error({ err: e, job }, 'chyba úlohy plánovače'))
 await app.listen({ host: '0.0.0.0', port: config.port })
 await management.listen({ host: '0.0.0.0', port: config.managementPort })
 app.log.info({ contract: contract.version }, 'CRM API běží')
@@ -44,6 +49,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     stopping = true
     await app.close()
     await relay.stop()
+    await scheduler.stop()
     await management.close()
     await db.destroy()
     process.exit(0)

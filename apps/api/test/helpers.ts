@@ -11,7 +11,8 @@ import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
 import { modules } from '../src/modules/index.js'
 import { buildApp } from '../src/app.js'
-import { contractPolicies } from '../src/platform/policies.js'
+import { storedPolicies, type PolicyReader } from '../src/platform/policies.js'
+import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
@@ -52,13 +53,15 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const permissions = new PermissionService(db, contract, 0)
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
+  const policies = withOverrides(storedPolicies(contract, db, 0), opts.policies ?? {})
+  const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
   const app = await buildApp({
     contract,
     db,
     authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
     permissions,
     events,
-    policies: withOverrides(contractPolicies(contract), opts.policies ?? {}),
+    policies,
     users: new UserRegistry(db, contract, events),
     modules,
     logLevel: 'silent',
@@ -76,6 +79,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     app,
     db,
     token,
+    scheduler,
     async close() {
       await app.close()
       await db.destroy()
@@ -88,6 +92,14 @@ export type TestApp = Awaited<ReturnType<typeof createTestApp>>
 export type { Db }
 
 // Přepsání politik v testu, dokud neexistuje modul nastavení politik.
-function withOverrides(base: ReturnType<typeof contractPolicies>, overrides: Record<string, unknown>) {
-  return { ...base, get: async <T,>(key: string) => (key in overrides ? overrides[key] : await base.get(key)) as T }
+function withOverrides(base: PolicyReader, overrides: Record<string, unknown>): PolicyReader {
+  const reader: PolicyReader = {
+    ...base,
+    get: async <T,>(key: string) => (key in overrides ? overrides[key] : await base.get(key)) as T,
+    today: async () => {
+      const timeZone = await reader.get<string>('company_timezone')
+      return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    },
+  }
+  return reader
 }

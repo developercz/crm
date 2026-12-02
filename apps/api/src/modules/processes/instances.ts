@@ -144,7 +144,8 @@ export async function audit(ctx: RequestContext, action: string, id: string, rea
 export async function save(ctx: RequestContext, i: Instance, changes: Partial<Instance>): Promise<Instance> {
   return (ctx.db as Tx)
     .updateTable('processes.instances')
-    .set({ ...(changes as object), version: i.version + 1 })
+    // Nový termín znamená novou lhůtu, upozornění na uplynutí se pošle znovu (ADR-93).
+    .set({ ...(changes as object), ...('due_at' in changes ? { sla_breached_at: null } : {}), version: i.version + 1 })
     .where('id', '=', i.id)
     .returningAll()
     .executeTakeFirstOrThrow()

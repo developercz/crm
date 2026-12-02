@@ -4,6 +4,7 @@ import type { EventWriter, Handler as EventHandler } from './events.js'
 import type { Operation } from './contract.js'
 import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
+import type { Job } from './scheduler.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -24,6 +25,7 @@ export type RequestContext = {
   roleHas(role: string, permission: string): Promise<boolean>
   // Politiky zachycené v policy_snapshot podprocesu daného typu podle kontraktu (ADR-74).
   snapshotPolicies(processType: string): string[]
+  policyCatalog: { keys: string[]; defaultOf(key: string): unknown }
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
 }
@@ -45,6 +47,7 @@ export type ModuleDefinition = {
   operations: Record<string, OperationHandler>
   eventHandlers?: EventHandler[]
   scopeExceptions?: ScopeExceptionProvider
+  jobs?: Job[]
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {

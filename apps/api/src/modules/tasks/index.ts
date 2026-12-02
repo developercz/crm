@@ -1,0 +1,174 @@
+import { randomUUID } from 'node:crypto'
+import type { Selectable } from 'kysely'
+import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Tx } from '../../platform/db.js'
+import type { Job } from '../../platform/scheduler.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { accountState } from '../core/index.js'
+import { dealInfo, heldDealsDue } from '../deals/index.js'
+import { leadInfo } from '../leads/index.js'
+
+type Row = Selectable<Database['tasks.tasks']>
+
+function toTask(t: Row) {
+  const related = t.deal_id ? { deal_id: t.deal_id } : t.account_id ? { account_id: t.account_id } : t.lead_id ? { lead_id: t.lead_id } : {}
+  return {
+    id: t.id,
+    title: t.title,
+    due_at: new Date(t.due_at).toISOString(),
+    status: t.status,
+    assignee_id: t.assignee_id,
+    related,
+    version: t.version,
+  }
+}
+
+// Úkol vidí řešitel, autor a uživatelé, v jejichž rozsahu dat je řešitel (ADR-28, ADR-104).
+async function visible(ctx: RequestContext, t: Row) {
+  if (t.assignee_id === ctx.principal.id || t.created_by === ctx.principal.id) return true
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  return owners === null || owners.includes(t.assignee_id)
+}
+
+async function load(ctx: RequestContext, id: string, forUpdate: boolean) {
+  let q = ctx.db.selectFrom('tasks.tasks').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const t = await q.executeTakeFirst()
+  if (!t || !(await visible(ctx, t))) throw problems.notFound()
+  return t
+}
+
+// Navázaný záznam musí existovat a nesmí být zamčený výmazem (ADR-89, ADR-98).
+async function checkRelated(ctx: RequestContext, related: { deal_id?: string; account_id?: string; lead_id?: string } | undefined) {
+  if (!related) return
+  if (related.deal_id && !(await dealInfo(ctx.db, related.deal_id))) throw problems.validation([{ field: 'related.deal_id', message: 'obchod neexistuje' }])
+  if (related.account_id && !(await accountState(ctx.db, related.account_id)).exists) throw problems.validation([{ field: 'related.account_id', message: 'firma neexistuje' }])
+  if (related.lead_id) {
+    const lead = await leadInfo(ctx.db, related.lead_id)
+    if (!lead) throw problems.validation([{ field: 'related.lead_id', message: 'lead neexistuje' }])
+    if (lead.locked) throw problems.conflict('Lead je zamčený žádostí o výmaz (ADR-98)')
+  }
+}
+
+async function audit(ctx: RequestContext, action: string, id: string, fields: string[]) {
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'task', entityId: id, changedFields: fields, correlationId: ctx.correlationId })
+}
+
+// Upomínka konce pozastavení s politikou reminder_task. Jeden úkol vlastníkovi, který se neopakuje (ADR-69, ADR-84).
+const holdReminderJob: Job = {
+  name: 'tasks.hold_reminders',
+  intervalSeconds: 300,
+  async run(job) {
+    if ((await job.policies.get<string>('deal_hold_expiry_action')) !== 'reminder_task') return 0
+    let created = 0
+    for (const d of await heldDealsDue(job.tx, await job.policies.today())) {
+      const id = randomUUID()
+      const row = await job.tx
+        .insertInto('tasks.tasks')
+        .values({
+          id,
+          title: `Skončilo pozastavení obchodu ${d.name}`,
+          due_at: new Date(),
+          status: 'open',
+          assignee_id: d.owner_id,
+          deal_id: d.id,
+          account_id: null,
+          lead_id: null,
+          created_by: null,
+          source_ref: `deal_hold:${d.id}:${d.on_hold_until}`,
+          version: 1,
+        })
+        .onConflict((oc) => oc.column('source_ref').doNothing())
+        .returning('id')
+        .executeTakeFirst()
+      if (row) {
+        created++
+        await job.audit('task.hold_reminder_created', 'task', id, [], `deal ${d.id}`)
+      }
+    }
+    return created
+  },
+}
+
+export const tasksModule: ModuleDefinition = {
+  id: 'tasks',
+  category: 'domain',
+  dependsOn: ['platform', 'core', 'deals', 'leads'],
+  migrations: 'tasks',
+  personalData: false,
+  erasurePhase: null,
+  jobs: [holdReminderJob],
+  operations: {
+    async listTasks(ctx) {
+      const limit: number = ctx.query.limit
+      const cursor = decodeCursor(ctx.query.cursor)
+      const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+      let q = ctx.db.selectFrom('tasks.tasks').selectAll()
+      if (owners) q = q.where((eb) => eb.or([eb('assignee_id', 'in', owners), eb('created_by', '=', ctx.principal.id)]))
+      if (ctx.query.assignee_id) q = q.where('assignee_id', '=', ctx.query.assignee_id)
+      if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+      if (cursor) {
+        const t = new Date(cursor.t)
+        q = q.where((eb) => eb.or([eb('due_at', '>', t), eb.and([eb('due_at', '=', t), eb('id', '>', cursor.id)])]))
+      }
+      const rows = await q.orderBy('due_at').orderBy('id').limit(limit + 1).execute()
+      const page = rows.slice(0, limit)
+      const last = page.at(-1)
+      return { status: 200, body: { items: page.map(toTask), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.due_at).toISOString(), id: last.id }) : null } }
+    },
+
+    async createTask(ctx) {
+      const b = ctx.body
+      await checkRelated(ctx, b.related)
+      const id = randomUUID()
+      const row = await (ctx.db as Tx)
+        .insertInto('tasks.tasks')
+        .values({
+          id,
+          title: b.title,
+          due_at: new Date(b.due_at),
+          status: 'open',
+          assignee_id: b.assignee_id ?? ctx.principal.id,
+          deal_id: b.related?.deal_id ?? null,
+          account_id: b.related?.account_id ?? null,
+          lead_id: b.related?.lead_id ?? null,
+          created_by: ctx.principal.id,
+          source_ref: null,
+          version: 1,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await audit(ctx, 'task.created', id, Object.keys(b))
+      return { status: 201, body: toTask(row), headers: { ETag: etag(1) } }
+    },
+
+    async getTask(ctx) {
+      const t = await load(ctx, ctx.params.id, false)
+      return { status: 200, body: toTask(t), headers: { ETag: etag(t.version) } }
+    },
+
+    async updateTask(ctx) {
+      const t = await load(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, t.version)
+      const b = ctx.body
+      const changes: Record<string, unknown> = {}
+      if (b.title !== undefined && b.title !== t.title) changes.title = b.title
+      if (b.due_at !== undefined && new Date(b.due_at).getTime() !== new Date(t.due_at).getTime()) changes.due_at = new Date(b.due_at)
+      if (b.assignee_id !== undefined && b.assignee_id !== t.assignee_id) changes.assignee_id = b.assignee_id
+      if (b.status !== undefined && b.status !== t.status) changes.status = b.status
+      const changed = Object.keys(changes)
+      if (!changed.length) return { status: 200, body: toTask(t), headers: { ETag: etag(t.version) } }
+      const updated = await (ctx.db as Tx)
+        .updateTable('tasks.tasks')
+        .set({ ...changes, version: t.version + 1, updated_at: new Date() })
+        .where('id', '=', t.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await audit(ctx, 'task.updated', t.id, changed)
+      return { status: 200, body: toTask(updated), headers: { ETag: etag(updated.version) } }
+    },
+  },
+}

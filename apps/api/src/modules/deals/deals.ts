@@ -644,3 +644,8 @@ export async function dealForApproval(db: Db | Tx, id: string): Promise<DealForA
   if (!d) return null
   return { id: d.id, ownerId: d.owner_id, currency: d.currency, amount: d.amount, listAmount: d.list_amount, open: !d.is_won && !d.is_lost, stageId: d.stage_id, pipelineId: d.pipeline_id }
 }
+
+// Pozastavené obchody, kterým dnes nebo dřív skončila lhůta (ADR-69).
+export async function heldDealsDue(db: Db | Tx, today: string) {
+  return db.selectFrom('deals.deals').select(['id', 'owner_id', 'on_hold_until', 'name']).where('on_hold', '=', true).where('on_hold_until', '<=', today).execute()
+}

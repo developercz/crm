@@ -34,6 +34,38 @@ export async function checkTranslations(ctx: RequestContext, field: string, valu
   if (unknown.length) throw problems.validation(unknown.map((k) => ({ field: `${field}.${k}`, message: 'jazyk není registrovaný' })))
 }
 
+// Pevný identifikátor agregátu politik (ADR-75, katalog událostí).
+const POLICIES_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000001'
+
+async function policiesBody(ctx: RequestContext) {
+  const row = await ctx.db.selectFrom('settings.policies').selectAll().where('id', '=', 1).executeTakeFirstOrThrow()
+  const values: Record<string, unknown> = {}
+  const defaults: Record<string, unknown> = {}
+  for (const key of ctx.policyCatalog.keys) {
+    defaults[key] = ctx.policyCatalog.defaultOf(key)
+    values[key] = key in (row.values as object) ? (row.values as Record<string, unknown>)[key] : defaults[key]
+  }
+  return {
+    row,
+    body: {
+      values,
+      defaults,
+      changed_by: row.changed_by,
+      changed_at: row.changed_at ? new Date(row.changed_at).toISOString() : null,
+      version: row.version,
+    },
+  }
+}
+
+const isTimeZone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export const settingsModule: ModuleDefinition = {
   id: 'settings',
   category: 'platform',
@@ -42,6 +74,50 @@ export const settingsModule: ModuleDefinition = {
   personalData: false,
   erasurePhase: null,
   operations: {
+    async getPolicies(ctx) {
+      const { body } = await policiesBody(ctx)
+      return { status: 200, body, headers: { ETag: etag(body.version) } }
+    },
+
+    // Změna nepůsobí zpětně a projeví se do 60 sekund (ADR-62). Audituje se s důvodem.
+    async updatePolicies(ctx) {
+      const tx = ctx.db as Tx
+      const row = await tx.selectFrom('settings.policies').selectAll().where('id', '=', 1).forUpdate().executeTakeFirstOrThrow()
+      requireVersion(ctx.ifMatch, row.version)
+      const incoming = ctx.body.values as Record<string, unknown>
+      const errors = []
+      if ('company_timezone' in incoming && !isTimeZone(String(incoming.company_timezone))) {
+        errors.push({ field: 'values.company_timezone', message: 'pásmo není v databázi IANA' })
+      }
+      if ('default_locale' in incoming && !(await ctx.policies.locales()).includes(String(incoming.default_locale))) {
+        errors.push({ field: 'values.default_locale', message: 'jazyk není registrovaný (ADR-96)' })
+      }
+      if (errors.length) throw problems.validation(errors)
+      const current = row.values as Record<string, unknown>
+      const effective = (k: string) => (k in current ? current[k] : ctx.policyCatalog.defaultOf(k))
+      const changed = Object.keys(incoming).filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(effective(k)))
+      if (!changed.length) return { status: 200, body: (await policiesBody(ctx)).body, headers: { ETag: etag(row.version) } }
+      const version = row.version + 1
+      await tx
+        .updateTable('settings.policies')
+        .set({ values: JSON.stringify({ ...current, ...incoming }), version, changed_by: ctx.principal.id, changed_at: new Date() })
+        .where('id', '=', 1)
+        .execute()
+      await ctx.events.write(tx, {
+        type: 'settings.policies_changed',
+        aggregateType: 'policies',
+        aggregateId: POLICIES_AGGREGATE,
+        aggregateVersion: version,
+        actor: { type: 'user', id: ctx.principal.id },
+        correlationId: ctx.correlationId,
+        data: { version, changed_keys: changed },
+      })
+      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.policies_changed', entityType: 'policies', entityId: POLICIES_AGGREGATE, changedFields: changed, reason: ctx.body.reason, correlationId: ctx.correlationId })
+      ctx.policies.invalidate()
+      const { body } = await policiesBody(ctx)
+      return { status: 200, body, headers: { ETag: etag(version) } }
+    },
+
     async listReasonCodes(ctx) {
       let q = ctx.db.selectFrom('settings.reason_codes').selectAll()
       if (ctx.query.list) q = q.where('list', '=', ctx.query.list)

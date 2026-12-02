@@ -29,7 +29,7 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
   })
 
   it('migrace závislosti běží dřív', () => {
-    expect(migrationOrder(modules)).toEqual(['platform', 'settings', 'org', 'core', 'deals', 'leads', 'processes'])
+    expect(migrationOrder(modules)).toEqual(['platform', 'settings', 'org', 'core', 'deals', 'leads', 'processes', 'tasks'])
   })
 
   it('každá implementovaná operace je v kontraktu', () => {

@@ -114,6 +114,13 @@ export type Database = {
     order: number
     version: number
   }
+  'settings.policies': {
+    id: number
+    values: Json
+    version: number
+    changed_by: string | null
+    changed_at: Timestamp | null
+  }
   'leads.leads': {
     id: string
     first_name: string | null
@@ -253,6 +260,7 @@ export type Database = {
     approval_snapshot: Json | null
     approval_rules: Json | null
     required_level: number | null
+    sla_breached_at: Timestamp | null
   }
   'processes.discount_rules': {
     id: string
@@ -301,6 +309,21 @@ export type Database = {
     envelope_status: string | null
     from_parent: Json | null
     comment: string | null
+  }
+  'tasks.tasks': {
+    id: string
+    title: string
+    due_at: Timestamp
+    status: string
+    assignee_id: string
+    deal_id: string | null
+    account_id: string | null
+    lead_id: string | null
+    created_by: string | null
+    source_ref: string | null
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
   }
   'org.assignments': {
     id: string

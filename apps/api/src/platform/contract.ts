@@ -29,6 +29,7 @@ export type Contract = {
   authenticatedOnly: Set<string>
   policyDefault(key: string): unknown
   snapshotPolicies(processType: string): string[]
+  policyKeys(): string[]
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -190,6 +191,9 @@ export function loadContract(path: string): Contract {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})
         .filter(([, p]) => p['x-policy-evaluation']?.mode === 'snapshot' && p['x-policy-evaluation'].process_types?.includes(processType))
         .map(([k]) => k)
+    },
+    policyKeys() {
+      return Object.keys(doc.components.schemas.PolicySet?.properties ?? {})
     },
     policyDefault(key) {
       const p = doc.components.schemas.PolicySet?.properties?.[key]
