@@ -1,0 +1,184 @@
+import { randomUUID } from 'node:crypto'
+import { sql, type Selectable } from 'kysely'
+import type { OperationHandler, RequestContext } from '../../platform/modules.js'
+import type { Database, Tx } from '../../platform/db.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { recordChange } from '../../platform/change.js'
+
+type Row = Selectable<Database['core.contacts']>
+
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
+
+function toContact(r: Row) {
+  return {
+    id: r.id,
+    account_id: r.account_id,
+    ...(r.first_name !== null ? { first_name: r.first_name } : {}),
+    last_name: r.last_name,
+    email: r.email,
+    phone: r.phone,
+    owner_id: r.owner_id,
+    master_source: r.master_source,
+    status: r.status,
+    merged_into_id: r.merged_into_id,
+    anonymized_at: iso(r.anonymized_at),
+    erasure_pending: r.erasure_pending,
+    custom: r.custom ?? {},
+    version: r.version,
+  }
+}
+
+async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean): Promise<Row> {
+  let q = ctx.db.selectFrom('core.contacts').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const row = await q.executeTakeFirst()
+  if (!row) throw problems.notFound()
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  if (owners && !owners.includes(row.owner_id)) throw problems.notFound()
+  return row
+}
+
+// Změnu blokuje sloučení, anonymizace, archivace a běžící výmaz (ADR-59, ADR-68, ADR-83).
+function assertWritable(row: Row) {
+  if (row.erasure_pending) throw problems.conflict('Na kontakt běží žádost o výmaz (ADR-83)')
+  if (row.anonymized_at) throw problems.conflict('Kontakt je anonymizovaný (ADR-59)')
+  if (row.merged_into_id) throw problems.conflict('Kontakt je sloučený do jiného kontaktu (ADR-68)')
+  if (row.status === 'archived') throw problems.conflict('Kontakt je archivovaný')
+}
+
+async function requireAccount(ctx: RequestContext, accountId: string | null | undefined) {
+  if (!accountId) return
+  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', accountId).executeTakeFirst()
+  if (!account) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje' }])
+  if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: 'firma není aktivní' }])
+}
+
+const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
+
+export const contactOperations: Record<string, OperationHandler> = {
+  async listContacts(ctx) {
+    const limit: number = ctx.query.limit
+    const cursor = decodeCursor(ctx.query.cursor)
+    const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+    let q = ctx.db.selectFrom('core.contacts').selectAll()
+    if (owners) q = q.where('owner_id', 'in', owners)
+    if (ctx.query.q) {
+      const term = String(ctx.query.q).trim()
+      q = q.where((eb) =>
+        eb.or([
+          eb(sql`lower(last_name)`, 'like', `${escapeLike(term)}%`),
+          eb(sql`lower(email)`, '=', term.toLowerCase()),
+          eb('phone', '=', term),
+        ]),
+      )
+    }
+    if (cursor) {
+      const t = new Date(cursor.t)
+      q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))
+    }
+    const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+    const page = rows.slice(0, limit)
+    const last = page.at(-1)
+    return {
+      status: 200,
+      body: {
+        items: page.map(toContact),
+        next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
+      },
+    }
+  },
+
+  async createContact(ctx) {
+    const tx = ctx.db as Tx
+    const b = ctx.body
+    await requireAccount(ctx, b.account_id)
+    const id = randomUUID()
+    const row = await tx
+      .insertInto('core.contacts')
+      .values({
+        id,
+        account_id: b.account_id ?? null,
+        first_name: b.first_name ?? null,
+        last_name: b.last_name,
+        email: b.email ?? null,
+        phone: b.phone ?? null,
+        owner_id: b.owner_id,
+        master_source: 'crm',
+        status: 'active',
+        merged_into_id: null,
+        anonymized_at: null,
+        erasure_pending: false,
+        custom: JSON.stringify(b.custom ?? {}),
+        version: 1,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    await recordChange(ctx, {
+      event: {
+        type: 'contact.created',
+        aggregateType: 'contact',
+        aggregateId: id,
+        aggregateVersion: 1,
+        data: { contact_id: id, account_id: row.account_id, owner_id: row.owner_id, master_source: 'crm' },
+      },
+      audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: Object.keys(b) },
+    })
+    return { status: 201, body: toContact(row), headers: { ETag: etag(1) } }
+  },
+
+  async getContact(ctx) {
+    const row = await loadVisible(ctx, ctx.params.id, false)
+    return { status: 200, body: toContact(row), headers: { ETag: etag(row.version) } }
+  },
+
+  async updateContact(ctx) {
+    const tx = ctx.db as Tx
+    const row = await loadVisible(ctx, ctx.params.id, true)
+    requireVersion(ctx.ifMatch, row.version)
+    assertWritable(row)
+    const b = ctx.body
+    if (b.account_id !== undefined) await requireAccount(ctx, b.account_id)
+    const changes: Record<string, unknown> = {}
+    for (const k of ['account_id', 'first_name', 'last_name', 'email', 'phone', 'owner_id'] as const) {
+      if (b[k] !== undefined && b[k] !== row[k]) changes[k] = b[k]
+    }
+    if (b.custom !== undefined && JSON.stringify(b.custom) !== JSON.stringify(row.custom)) changes.custom = JSON.stringify(b.custom)
+    const changed = Object.keys(changes)
+    if (!changed.length) return { status: 200, body: toContact(row), headers: { ETag: etag(row.version) } }
+    const version = row.version + 1
+    const updated = await tx
+      .updateTable('core.contacts')
+      .set({ ...changes, version, updated_at: new Date() })
+      .where('id', '=', row.id)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    // Událost nese jen názvy polí, ne hodnoty, protože jde o osobní údaje (ADR-61).
+    await recordChange(ctx, {
+      event: { type: 'contact.updated', aggregateType: 'contact', aggregateId: row.id, aggregateVersion: version, data: { contact_id: row.id, changed_fields: changed } },
+      audit: { action: 'contact.updated', entityType: 'contact', entityId: row.id, changedFields: changed },
+    })
+    return { status: 200, body: toContact(updated), headers: { ETag: etag(version) } }
+  },
+
+  async archiveContact(ctx) {
+    const tx = ctx.db as Tx
+    const row = await loadVisible(ctx, ctx.params.id, true)
+    requireVersion(ctx.ifMatch, row.version)
+    if (row.status === 'archived') throw problems.invalidTransition('Kontakt už je archivovaný')
+    assertWritable(row)
+    const version = row.version + 1
+    const updated = await tx
+      .updateTable('core.contacts')
+      .set({ status: 'archived', version, updated_at: new Date() })
+      .where('id', '=', row.id)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    await recordChange(ctx, {
+      event: { type: 'contact.archived', aggregateType: 'contact', aggregateId: row.id, aggregateVersion: version, data: { contact_id: row.id } },
+      audit: { action: 'contact.archived', entityType: 'contact', entityId: row.id, changedFields: ['status'] },
+    })
+    return { status: 200, body: toContact(updated), headers: { ETag: etag(version) } }
+  },
+}

@@ -74,6 +74,24 @@ export type Database = {
     created_at: Timestamp
     updated_at: Timestamp
   }
+  'core.contacts': {
+    id: string
+    account_id: string | null
+    first_name: string | null
+    last_name: string
+    email: string | null
+    phone: string | null
+    owner_id: string
+    master_source: string
+    status: string
+    merged_into_id: string | null
+    anonymized_at: Timestamp | null
+    erasure_pending: boolean
+    custom: Json
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'org.assignments': {
     id: string
     user_id: string
