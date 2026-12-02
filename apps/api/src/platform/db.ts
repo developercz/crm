@@ -403,6 +403,16 @@ export type Database = {
     created_at: Timestamp
     anonymized_at: Timestamp | null
   }
+  'settings.mail_visibility': {
+    scope_type: 'company' | 'team'
+    scope_key: string
+    scope_id: string | null
+    manager_metadata_visible: boolean
+    reason: string | null
+    changed_by: string
+    changed_at: Timestamp
+    version: number
+  }
   'platform.user_preferences': {
     user_id: string
     locale: string | null

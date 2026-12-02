@@ -34,6 +34,7 @@ export const problems = {
   conflict: (detail: string) => new ProblemError(409, 'conflict', 'Konflikt', detail),
   invalidTransition: (detail: string) => new ProblemError(409, 'invalid-transition', 'Přechod stavu není povolen', detail),
   preconditionFailed: () => new ProblemError(412, 'precondition-failed', 'Verze neodpovídá If-Match'),
+  preconditionRequired: () => new ProblemError(428, 'precondition-required', 'Změna existujícího záznamu vyžaduje If-Match'),
   validation: (errors: FieldError[]) => new ProblemError(422, 'validation', 'Neplatný požadavek', undefined, errors),
   idempotencyMismatch: () =>
     new ProblemError(422, 'idempotency-key-reused', 'Idempotency-Key byl použit s jiným požadavkem'),

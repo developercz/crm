@@ -383,3 +383,19 @@ export async function managerChain(db: Db | Tx, userId: string, date: string, de
   }
   return chain
 }
+
+// Podřízení manažera k danému dni přes celou hierarchii, s týmem z platného přiřazení (ADR-58).
+export async function subordinates(db: Db | Tx, managerId: string, date: string): Promise<{ userId: string; teamId: string | null }[]> {
+  const rows = await sql<{ user_id: string; team_id: string | null }>`
+    WITH RECURSIVE current AS (
+      SELECT user_id, manager_id, team_id FROM org.assignments
+      WHERE valid_from <= ${date}::date AND (valid_to IS NULL OR valid_to >= ${date}::date)
+    ), tree AS (
+      SELECT user_id, team_id, ARRAY[user_id] AS path FROM current WHERE manager_id = ${managerId}::uuid
+      UNION ALL
+      SELECT c.user_id, c.team_id, t.path || c.user_id FROM current c JOIN tree t ON c.manager_id = t.user_id
+      WHERE NOT c.user_id = ANY(t.path) AND c.user_id <> ${managerId}::uuid
+    )
+    SELECT DISTINCT user_id, team_id FROM tree`.execute(db)
+  return rows.rows.map((r) => ({ userId: r.user_id, teamId: r.team_id }))
+}

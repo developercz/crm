@@ -9,6 +9,8 @@ import { writeAudit } from '../../platform/audit.js'
 import { accountState, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
 import { leadInfo } from '../leads/index.js'
+import { subordinates } from '../org/index.js'
+import { mailMetadataVisible } from '../settings/index.js'
 
 type Row = Selectable<Database['activities.activities']>
 type Links = { account_id?: string | null; contact_id?: string | null; deal_id?: string | null; lead_id?: string | null }
@@ -50,6 +52,14 @@ async function linkState(ctx: RequestContext, key: (typeof LINKS)[number], id: s
   return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
 }
 
+// Autoři, jejichž e-maily přihlášený nevidí: podřízení z týmů s vypnutým náhledem metadat (ADR-42).
+async function hiddenMailActors(ctx: RequestContext): Promise<string[]> {
+  const subs = await subordinates(ctx.db, ctx.principal.id, await ctx.policies.today())
+  if (!subs.length) return []
+  const visible = await mailMetadataVisible(ctx.db, subs.map((s) => s.teamId))
+  return subs.filter((s) => !visible.get(s.teamId)).map((s) => s.userId)
+}
+
 async function ownersOf(ctx: RequestContext) {
   return visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
 }
@@ -57,7 +67,7 @@ async function ownersOf(ctx: RequestContext) {
 export const activitiesModule: ModuleDefinition = {
   id: 'activities',
   category: 'domain',
-  dependsOn: ['platform', 'core', 'deals', 'leads'],
+  dependsOn: ['platform', 'org', 'settings', 'core', 'deals', 'leads'],
   migrations: 'activities',
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
@@ -93,6 +103,8 @@ export const activitiesModule: ModuleDefinition = {
         q = q.where(k, '=', ctx.query[k])
       }
       if (!filters.length && owners) q = q.where('actor_id', 'in', owners)
+      const hidden = await hiddenMailActors(ctx)
+      if (hidden.length) q = q.where((eb) => eb.not(eb.and([eb('kind', '=', 'email'), eb('actor_id', 'in', hidden)])))
       if (cursor) {
         const t = new Date(cursor.t)
         q = q.where((eb) => eb.or([eb('occurred_at', '<', t), eb.and([eb('occurred_at', '=', t), eb('id', '<', cursor.id)])]))
@@ -155,7 +167,7 @@ export const activitiesModule: ModuleDefinition = {
     async getEmailBody(ctx) {
       const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
       const owners = await ownersOf(ctx)
-      const visible = !!a && (owners === null || owners.includes(a.actor_id))
+      const visible = !!a && (owners === null || owners.includes(a.actor_id)) && !(await hiddenMailActors(ctx)).includes(a.actor_id)
       const audit = (outcome: 'success' | 'denied' | 'failed') =>
         writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'mail.body_read', outcome, entityType: 'activity', entityId: ctx.params.id, changedFields: [], correlationId: ctx.correlationId })
       if (!a || !visible || a.kind !== 'email') {

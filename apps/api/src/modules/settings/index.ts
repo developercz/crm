@@ -4,6 +4,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { enabledLocales, registeredLocales } from '../i18n/index.js'
+import { isActiveTeam } from '../org/index.js'
 import { writeAudit } from '../../platform/audit.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
@@ -33,6 +34,32 @@ export async function checkTranslations(ctx: RequestContext, field: string, valu
   const known = await registeredLocales(ctx.db)
   const unknown = Object.keys(value).filter((k) => !known.includes(k))
   if (unknown.length) throw problems.validation(unknown.map((k) => ({ field: `${field}.${k}`, message: 'jazyk není registrovaný' })))
+}
+
+// Pevný identifikátor agregátu náhledu e-mailů pro scope company (katalog událostí).
+const MAIL_VISIBILITY_COMPANY = '6f1c2a00-0000-4000-8000-000000000002'
+
+type MailVisibilityRow = Selectable<Database['settings.mail_visibility']>
+
+function toMailVisibility(r: MailVisibilityRow) {
+  return {
+    scope_type: r.scope_type,
+    scope_id: r.scope_id,
+    manager_metadata_visible: r.manager_metadata_visible,
+    ...(r.reason !== null ? { reason: r.reason } : {}),
+    changed_by: r.changed_by,
+    changed_at: new Date(r.changed_at).toISOString(),
+    version: r.version,
+  }
+}
+
+// Vidí manažer metadata e-mailů podřízeného z daného týmu? Nastavení týmu má přednost před firmou,
+// bez nastavení platí vypnuto (ADR-42). Čte se přímo z databáze, změna platí hned.
+export async function mailMetadataVisible(db: Db | Tx, teamIds: (string | null)[]): Promise<Map<string | null, boolean>> {
+  const rows = await db.selectFrom('settings.mail_visibility').select(['scope_type', 'scope_id', 'manager_metadata_visible']).execute()
+  const company = rows.find((r) => r.scope_type === 'company')?.manager_metadata_visible ?? false
+  const teams = new Map(rows.filter((r) => r.scope_type === 'team').map((r) => [r.scope_id, r.manager_metadata_visible]))
+  return new Map(teamIds.map((t) => [t, (t !== null ? teams.get(t) : undefined) ?? company]))
 }
 
 // Pevný identifikátor agregátu politik (ADR-75, katalog událostí).
@@ -70,7 +97,7 @@ const isTimeZone = (tz: string) => {
 export const settingsModule: ModuleDefinition = {
   id: 'settings',
   category: 'platform',
-  dependsOn: ['platform', 'i18n'],
+  dependsOn: ['platform', 'i18n', 'org'],
   migrations: 'settings',
   personalData: false,
   erasurePhase: null,
@@ -117,6 +144,45 @@ export const settingsModule: ModuleDefinition = {
       ctx.policies.invalidate()
       const { body } = await policiesBody(ctx)
       return { status: 200, body, headers: { ETag: etag(version) } }
+    },
+
+    async listMailVisibilitySettings(ctx) {
+      const rows = await ctx.db.selectFrom('settings.mail_visibility').selectAll().orderBy('scope_type').orderBy('changed_at').execute()
+      return { status: 200, body: { items: rows.map(toMailVisibility) } }
+    },
+
+    // První nastavení scope bez If-Match, změna existujícího s If-Match (ADR-42). Každá změna se audituje.
+    async setMailVisibility(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body as { scope_type: 'company' | 'team'; scope_id: string | null; manager_metadata_visible: boolean; reason?: string }
+      if (b.scope_type === 'company' && b.scope_id !== null) throw problems.validation([{ field: 'scope_id', message: 'scope company nemá scope_id' }])
+      if (b.scope_type === 'team' && (b.scope_id === null || !(await isActiveTeam(tx, b.scope_id)))) throw problems.validation([{ field: 'scope_id', message: 'tým neexistuje nebo není aktivní' }])
+      const key = b.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : b.scope_id!
+      const current = await tx.selectFrom('settings.mail_visibility').selectAll().where('scope_type', '=', b.scope_type).where('scope_key', '=', key).forUpdate().executeTakeFirst()
+      if (current) {
+        if (ctx.ifMatch === null) throw problems.preconditionRequired()
+        requireVersion(ctx.ifMatch, current.version)
+        if (current.manager_metadata_visible === b.manager_metadata_visible) return { status: 200, body: toMailVisibility(current), headers: { ETag: etag(current.version) } }
+      }
+      const version = (current?.version ?? 0) + 1
+      const values = { manager_metadata_visible: b.manager_metadata_visible, reason: b.reason ?? null, changed_by: ctx.principal.id, changed_at: new Date(), version }
+      const row = await tx
+        .insertInto('settings.mail_visibility')
+        .values({ scope_type: b.scope_type, scope_key: key, scope_id: b.scope_id, ...values })
+        .onConflict((oc) => oc.columns(['scope_type', 'scope_key']).doUpdateSet(values))
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await ctx.events.write(tx, {
+        type: 'settings.mail_visibility_changed',
+        aggregateType: 'mail_visibility',
+        aggregateId: key,
+        aggregateVersion: version,
+        actor: { type: 'user', id: ctx.principal.id },
+        correlationId: ctx.correlationId,
+        data: { scope_type: b.scope_type, scope_id: b.scope_id, manager_metadata_visible: b.manager_metadata_visible },
+      })
+      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.mail_visibility_changed', entityType: 'mail_visibility', entityId: key, changedFields: ['manager_metadata_visible'], reason: b.reason ?? null, correlationId: ctx.correlationId })
+      return { status: 200, body: toMailVisibility(row), headers: { ETag: etag(version) } }
     },
 
     async listReasonCodes(ctx) {
