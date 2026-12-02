@@ -4,7 +4,7 @@ import { problems } from './problem.js'
 export const ROLES = ['admin', 'sales', 'manager', 'service', 'readonly', 'bi'] as const
 export type Role = (typeof ROLES)[number]
 
-export type User = { id: string; roles: Role[] }
+export type User = { id: string; roles: Role[]; displayName: string; email: string | null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -28,6 +28,12 @@ export function createAuthenticator(opts: { issuer: string; audience: string; jw
     if (typeof payload.sub !== 'string' || !UUID.test(payload.sub)) throw problems.unauthorized()
     const raw = (payload as { realm_access?: { roles?: unknown } }).realm_access?.roles
     const roles = (Array.isArray(raw) ? raw : []).filter((r): r is Role => (ROLES as readonly string[]).includes(r))
-    return { id: payload.sub.toLowerCase(), roles }
+    const claim = (k: string) => (typeof payload[k] === 'string' ? (payload[k] as string) : null)
+    return {
+      id: payload.sub.toLowerCase(),
+      roles,
+      displayName: claim('name') ?? claim('preferred_username') ?? payload.sub,
+      email: claim('email'),
+    }
   }
 }

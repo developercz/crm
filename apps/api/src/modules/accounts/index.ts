@@ -34,7 +34,7 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
   if (forUpdate) q = q.forUpdate()
   const row = (await q.executeTakeFirst()) as Row | undefined
   if (!row) throw problems.notFound()
-  const owners = await visibleOwners(ctx.db, ctx.principal)
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
   if (owners && !owners.includes(row.owner_id)) throw problems.notFound()
   return row
 }
@@ -55,7 +55,7 @@ export const accountsModule: ModuleDefinition = {
     async listAccounts(ctx) {
       const limit: number = ctx.query.limit
       const cursor = decodeCursor(ctx.query.cursor)
-      const owners = await visibleOwners(ctx.db, ctx.principal)
+      const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
       let q = ctx.db.selectFrom('core.accounts').selectAll()
       if (owners) q = q.where('owner_id', 'in', owners)
       if (ctx.query.q) {

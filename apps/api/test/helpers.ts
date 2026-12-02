@@ -11,6 +11,7 @@ import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
 import { modules } from '../src/modules/index.js'
 import { buildApp } from '../src/app.js'
+import { contractPolicies } from '../src/platform/policies.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.3.yaml')
@@ -55,11 +56,12 @@ export async function createTestApp(adminUrl: string) {
     authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
     permissions,
     events: new EventWriter('crm', new EventSchemas(EVENTS_DIR)),
+    policies: contractPolicies(contract),
     modules,
     logLevel: 'silent',
   })
-  const token = (sub: string, roles: Role[]) =>
-    new SignJWT({ realm_access: { roles } })
+  const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
+    new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setSubject(sub)
       .setIssuer(ISSUER)

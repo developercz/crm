@@ -6,6 +6,7 @@ import { PermissionService } from './platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
+import { contractPolicies } from './platform/policies.js'
 import { modules } from './modules/index.js'
 
 const config = loadConfig()
@@ -19,6 +20,7 @@ const app = await buildApp({
   authenticate: createAuthenticator({ issuer: config.oidcIssuer, audience: config.oidcAudience, jwksUrl: config.oidcJwksUrl }),
   permissions: new PermissionService(db, contract, config.permissionCacheSeconds),
   events,
+  policies: contractPolicies(contract),
   modules,
   metrics,
   logLevel: config.logLevel,

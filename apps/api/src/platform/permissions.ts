@@ -76,14 +76,14 @@ export class PermissionService {
 }
 
 // Vlastníci, jejichž záznamy uživatel vidí. Null znamená bez omezení (ADR-28, ADR-104).
-export async function visibleOwners(db: Db, principal: Principal): Promise<string[] | null> {
+export async function visibleOwners(db: Db, principal: Principal, today: string): Promise<string[] | null> {
   if (principal.scope === 'all') return null
   if (principal.scope === 'own') return [principal.id]
   const rows = await sql<{ user_id: string }>`
     SELECT DISTINCT m.user_id FROM org.assignments me
     JOIN org.assignments m ON m.team_id = me.team_id
     WHERE me.user_id = ${principal.id} AND me.team_id IS NOT NULL
-      AND me.valid_from <= current_date AND (me.valid_to IS NULL OR me.valid_to >= current_date)
-      AND m.valid_from <= current_date AND (m.valid_to IS NULL OR m.valid_to >= current_date)`.execute(db)
+      AND me.valid_from <= ${today}::date AND (me.valid_to IS NULL OR me.valid_to >= ${today}::date)
+      AND m.valid_from <= ${today}::date AND (m.valid_to IS NULL OR m.valid_to >= ${today}::date)`.execute(db)
   return [...new Set([principal.id, ...rows.rows.map((r) => r.user_id)])]
 }

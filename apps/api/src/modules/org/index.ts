@@ -1,0 +1,307 @@
+import { randomUUID } from 'node:crypto'
+import { sql, type Selectable } from 'kysely'
+import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import { problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { recordChange } from '../../platform/change.js'
+
+type Assignment = Selectable<Database['org.assignments']>
+type Team = Selectable<Database['org.teams']>
+
+function toAssignment(r: Assignment) {
+  return {
+    id: r.id,
+    user_id: r.user_id,
+    manager_id: r.manager_id,
+    team_id: r.team_id,
+    valid_from: r.valid_from,
+    valid_to: r.valid_to,
+    reason: r.reason,
+    created_by: r.created_by,
+    created_at: new Date(r.created_at).toISOString(),
+    version: r.version,
+  }
+}
+
+function toTeam(r: Team) {
+  return { id: r.id, name: r.name, status: r.status, version: r.version }
+}
+
+const dayBefore = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+
+// Hierarchie nesmí mít cyklus k žádnému datu (ADR-58). Prochází nadřízené od managerId nahoru
+// jen po přiřazeních, jejichž platnost se protíná s intervalem, a hledá návrat k userId.
+async function createsCycle(db: Db | Tx, userId: string, managerId: string | null, from: string, to: string | null, excludeId: string | null) {
+  if (!managerId) return false
+  if (managerId === userId) return true
+  const rows = await sql<{ hit: number }>`
+    WITH RECURSIVE chain(user_id, span, depth) AS (
+      SELECT ${managerId}::uuid, daterange(${from}::date, ${to}::date, '[]'), 0
+      UNION ALL
+      SELECT a.manager_id, chain.span * daterange(a.valid_from, a.valid_to, '[]'), chain.depth + 1
+      FROM chain JOIN org.assignments a ON a.user_id = chain.user_id
+      WHERE a.manager_id IS NOT NULL AND (${excludeId}::uuid IS NULL OR a.id <> ${excludeId}::uuid)
+        AND daterange(a.valid_from, a.valid_to, '[]') && chain.span AND chain.depth < 100
+    )
+    SELECT 1 AS hit FROM chain WHERE user_id = ${userId}::uuid AND NOT isempty(span) LIMIT 1`.execute(db)
+  return rows.rows.length > 0
+}
+
+async function requireActiveTeam(db: Db | Tx, teamId: string | null | undefined) {
+  if (!teamId) return
+  const team = await db.selectFrom('org.teams').select('status').where('id', '=', teamId).executeTakeFirst()
+  if (!team) throw problems.validation([{ field: 'team_id', message: 'tým neexistuje' }])
+  if (team.status !== 'active') throw problems.validation([{ field: 'team_id', message: 'tým je archivovaný' }])
+}
+
+const overlap = (e: unknown) => {
+  if ((e as { code?: string })?.code === '23P01') throw problems.conflict('Platnost se překrývá s jiným přiřazením uživatele (ADR-58)')
+  throw e
+}
+
+const assignmentEvent = (r: Assignment, change: 'created' | 'updated') => ({
+  type: 'org.assignment_changed',
+  aggregateType: 'org_assignment',
+  aggregateId: r.id,
+  aggregateVersion: r.version,
+  data: {
+    assignment_id: r.id,
+    change,
+    user_id: r.user_id,
+    manager_id: r.manager_id,
+    team_id: r.team_id,
+    valid_from: r.valid_from,
+    valid_to: r.valid_to,
+  },
+})
+
+async function loadAssignment(ctx: RequestContext, id: string, forUpdate: boolean) {
+  let q = ctx.db.selectFrom('org.assignments').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const row = await q.executeTakeFirst()
+  if (!row) throw problems.notFound()
+  return row
+}
+
+async function loadTeam(ctx: RequestContext, id: string, forUpdate: boolean) {
+  let q = ctx.db.selectFrom('org.teams').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const row = await q.executeTakeFirst()
+  if (!row) throw problems.notFound()
+  return row
+}
+
+export const orgModule: ModuleDefinition = {
+  id: 'org',
+  category: 'domain',
+  dependsOn: ['platform'],
+  migrations: 'org',
+  personalData: false,
+  erasurePhase: null,
+  operations: {
+    async getCurrentUser(ctx) {
+      const today = await ctx.policies.today()
+      const current = await ctx.db
+        .selectFrom('org.assignments')
+        .select(['manager_id', 'team_id'])
+        .where('user_id', '=', ctx.principal.id)
+        .where('valid_from', '<=', today)
+        .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', today)]))
+        .executeTakeFirst()
+      return {
+        status: 200,
+        body: {
+          id: ctx.principal.id,
+          display_name: ctx.principal.displayName,
+          ...(ctx.principal.email ? { email: ctx.principal.email } : {}),
+          manager_id: current?.manager_id ?? null,
+          team_id: current?.team_id ?? null,
+          roles: ctx.principal.roles,
+          permissions: [...ctx.principal.permissions].sort(),
+          // Volba jazyka uživatele přibude s modulem jazyků (ADR-96).
+          locale: null,
+          effective_locale: await ctx.policies.get<string>('default_locale'),
+        },
+      }
+    },
+
+    async listOrgAssignments(ctx) {
+      const { limit, user_id, manager_id, team_id, at } = ctx.query
+      const cursor = decodeCursor(ctx.query.cursor)
+      let q = ctx.db.selectFrom('org.assignments').selectAll()
+      if (user_id) q = q.where('user_id', '=', user_id)
+      if (manager_id) q = q.where('manager_id', '=', manager_id)
+      if (team_id) q = q.where('team_id', '=', team_id)
+      if (at) q = q.where('valid_from', '<=', at).where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', at)]))
+      if (cursor) {
+        q = q.where((eb) =>
+          eb.or([eb('valid_from', '<', cursor.t), eb.and([eb('valid_from', '=', cursor.t), eb('id', '<', cursor.id)])]),
+        )
+      }
+      const rows = await q.orderBy('valid_from', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+      const page = rows.slice(0, limit)
+      const last = page.at(-1)
+      return {
+        status: 200,
+        body: { items: page.map(toAssignment), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.valid_from, id: last.id }) : null },
+      }
+    },
+
+    async createOrgAssignment(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body
+      const today = await ctx.policies.today()
+      if (b.valid_from < today && !b.reason) {
+        throw problems.validation([{ field: 'reason', message: 'zpětná změna vyžaduje důvod (ADR-58)' }])
+      }
+      await requireActiveTeam(tx, b.team_id)
+      // Zámek přiřazení uživatele, aby souběžné změny nevytvořily překryv ani cyklus.
+      await sql`SELECT pg_advisory_xact_lock(hashtext('org.assignments'))`.execute(tx)
+      const existing = await tx.selectFrom('org.assignments').selectAll().where('user_id', '=', b.user_id).forUpdate().execute()
+      if (existing.some((a) => a.valid_from >= b.valid_from)) {
+        throw problems.conflict('Uživatel má přiřazení začínající ve stejný nebo pozdější den (ADR-58)')
+      }
+      if (await createsCycle(tx, b.user_id, b.manager_id ?? null, b.valid_from, null, null)) {
+        throw problems.conflict('Přiřazení by vytvořilo cyklus v hierarchii (ADR-58)')
+      }
+      // Předchozí přiřazení se uzavře ke dni před začátkem nového.
+      for (const prev of existing.filter((a) => a.valid_to === null || a.valid_to >= b.valid_from)) {
+        const closed = await tx
+          .updateTable('org.assignments')
+          .set({ valid_to: dayBefore(b.valid_from), version: prev.version + 1 })
+          .where('id', '=', prev.id)
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await recordChange(ctx, {
+          event: assignmentEvent(closed, 'updated'),
+          audit: { action: 'org.assignment_closed', entityType: 'org_assignment', entityId: prev.id, changedFields: ['valid_to'], reason: b.reason ?? null },
+        })
+      }
+      const row = await tx
+        .insertInto('org.assignments')
+        .values({
+          id: randomUUID(),
+          user_id: b.user_id,
+          manager_id: b.manager_id ?? null,
+          team_id: b.team_id ?? null,
+          valid_from: b.valid_from,
+          valid_to: null,
+          reason: b.reason ?? null,
+          created_by: ctx.principal.id,
+          version: 1,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+        .catch(overlap)
+      await recordChange(ctx, {
+        event: assignmentEvent(row, 'created'),
+        audit: { action: 'org.assignment_created', entityType: 'org_assignment', entityId: row.id, changedFields: Object.keys(b), reason: b.reason ?? null },
+      })
+      return { status: 201, body: toAssignment(row), headers: { ETag: etag(row.version) } }
+    },
+
+    async getOrgAssignment(ctx) {
+      const row = await loadAssignment(ctx, ctx.params.id, false)
+      return { status: 200, body: toAssignment(row), headers: { ETag: etag(row.version) } }
+    },
+
+    async updateOrgAssignment(ctx) {
+      const tx = ctx.db as Tx
+      await sql`SELECT pg_advisory_xact_lock(hashtext('org.assignments'))`.execute(tx)
+      const row = await loadAssignment(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, row.version)
+      const b = ctx.body
+      const next = {
+        manager_id: b.manager_id !== undefined ? b.manager_id : row.manager_id,
+        team_id: b.team_id !== undefined ? b.team_id : row.team_id,
+        valid_from: b.valid_from ?? row.valid_from,
+        valid_to: b.valid_to !== undefined ? b.valid_to : row.valid_to,
+      }
+      if (next.valid_to !== null && next.valid_to < next.valid_from) {
+        throw problems.validation([{ field: 'valid_to', message: 'konec platnosti je před začátkem' }])
+      }
+      if (b.team_id !== undefined) await requireActiveTeam(tx, b.team_id)
+      if (await createsCycle(tx, row.user_id, next.manager_id, next.valid_from, next.valid_to, row.id)) {
+        throw problems.conflict('Změna by vytvořila cyklus v hierarchii (ADR-58)')
+      }
+      const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== row[k])
+      if (!changed.length) return { status: 200, body: toAssignment(row), headers: { ETag: etag(row.version) } }
+      const updated = await tx
+        .updateTable('org.assignments')
+        .set({ ...next, reason: b.reason, version: row.version + 1 })
+        .where('id', '=', row.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+        .catch(overlap)
+      await recordChange(ctx, {
+        event: assignmentEvent(updated, 'updated'),
+        audit: { action: 'org.assignment_updated', entityType: 'org_assignment', entityId: row.id, changedFields: changed, reason: b.reason },
+      })
+      return { status: 200, body: toAssignment(updated), headers: { ETag: etag(updated.version) } }
+    },
+
+    async listTeams(ctx) {
+      let q = ctx.db.selectFrom('org.teams').selectAll()
+      if (!ctx.query.include_archived) q = q.where('status', '=', 'active')
+      const rows = await q.orderBy('name').execute()
+      return { status: 200, body: { items: rows.map(toTeam) } }
+    },
+
+    async createTeam(ctx) {
+      const tx = ctx.db as Tx
+      if (ctx.body.status === 'archived') throw problems.validation([{ field: 'status', message: 'nový tým nemůže být archivovaný' }])
+      const row = await tx
+        .insertInto('org.teams')
+        .values({ id: randomUUID(), name: ctx.body.name, status: 'active', version: 1 })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await recordChange(ctx, {
+        event: { type: 'org.team_changed', aggregateType: 'team', aggregateId: row.id, aggregateVersion: 1, data: { team_id: row.id, change: 'created', status: 'active' } },
+        audit: { action: 'org.team_created', entityType: 'team', entityId: row.id, changedFields: ['name'] },
+      })
+      return { status: 201, body: toTeam(row), headers: { ETag: etag(1) } }
+    },
+
+    async getTeam(ctx) {
+      const row = await loadTeam(ctx, ctx.params.id, false)
+      return { status: 200, body: toTeam(row), headers: { ETag: etag(row.version) } }
+    },
+
+    async replaceTeam(ctx) {
+      const tx = ctx.db as Tx
+      const row = await loadTeam(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, row.version)
+      const status: string = ctx.body.status ?? 'active'
+      if (row.status === 'archived' && status === 'active') throw problems.invalidTransition('Archivovaný tým nelze znovu aktivovat (ADR-70)')
+      if (status === 'archived' && row.status === 'active') {
+        const today = await ctx.policies.today()
+        const members = await tx
+          .selectFrom('org.assignments')
+          .select('id')
+          .where('team_id', '=', row.id)
+          .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', today)]))
+          .executeTakeFirst()
+        if (members) throw problems.conflict('Tým má platná nebo budoucí přiřazení (ADR-70)')
+      }
+      const changed = [...(ctx.body.name !== row.name ? ['name'] : []), ...(status !== row.status ? ['status'] : [])]
+      if (!changed.length) return { status: 200, body: toTeam(row), headers: { ETag: etag(row.version) } }
+      const version = row.version + 1
+      const updated = await tx
+        .updateTable('org.teams')
+        .set({ name: ctx.body.name, status, version, updated_at: new Date() })
+        .where('id', '=', row.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await recordChange(ctx, {
+        event: { type: 'org.team_changed', aggregateType: 'team', aggregateId: row.id, aggregateVersion: version, data: { team_id: row.id, change: 'updated', status } },
+        audit: { action: 'org.team_updated', entityType: 'team', entityId: row.id, changedFields: changed },
+      })
+      return { status: 200, body: toTeam(updated), headers: { ETag: etag(version) } }
+    },
+  },
+}

@@ -27,6 +27,7 @@ export type Contract = {
   operations: Map<string, Operation>
   permissions: Map<string, { roles: string[]; sensitive: boolean }>
   authenticatedOnly: Set<string>
+  policyDefault(key: string): unknown
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -183,6 +184,11 @@ export function loadContract(path: string): Contract {
     operations,
     permissions,
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
+    policyDefault(key) {
+      const p = doc.components.schemas.PolicySet?.properties?.[key]
+      if (!p || !('x-default' in p)) throw new Error(`Politika ${key} není v kontraktu`)
+      return p['x-default']
+    },
     validateBody(operationId, body) {
       const v = bodyValidators.get(operationId)
       if (!v) return []

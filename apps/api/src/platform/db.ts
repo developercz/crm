@@ -79,13 +79,28 @@ export type Database = {
     user_id: string
     manager_id: string | null
     team_id: string | null
-    valid_from: ColumnType<string, string, string>
-    valid_to: ColumnType<string | null, string | null, string | null>
+    valid_from: string
+    valid_to: string | null
+    reason: string | null
+    created_by: string
+    created_at: Timestamp
+    version: number
+  }
+  'org.teams': {
+    id: string
+    name: string
+    status: string
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
   }
 }
 
 export type Db = Kysely<Database>
 export type Tx = Transaction<Database>
+
+// Typ DATE zůstává řetězcem RRRR-MM-DD. Převod na Date by posouval den podle časového pásma.
+pg.types.setTypeParser(1082, (value) => value)
 
 export function createDb(connectionString: string): { db: Db; pool: pg.Pool } {
   const pool = new pg.Pool({ connectionString, max: 10 })

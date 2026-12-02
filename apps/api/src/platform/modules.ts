@@ -2,6 +2,7 @@ import type { Principal } from './permissions.js'
 import type { Db, Tx } from './db.js'
 import type { EventWriter, Handler as EventHandler } from './events.js'
 import type { Operation } from './contract.js'
+import type { PolicyReader } from './policies.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -16,6 +17,7 @@ export type RequestContext = {
   correlationId: string
   db: Db | Tx
   events: EventWriter
+  policies: PolicyReader
 }
 
 export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string> }

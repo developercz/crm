@@ -23,6 +23,7 @@ describe.skipIf(!DATABASE_URL)('firmy (integrace s Postgresem)', () => {
     auth.manager = `Bearer ${await t.token(MANAGER, ['manager'])}`
     auth.bi = `Bearer ${await t.token(BI, ['bi'])}`
     // Manažer a první obchodník jsou ve stejném týmu (ADR-104).
+    await t.db.insertInto('org.teams').values({ id: TEAM, name: 'Tým', status: 'active', version: 1 } as never).execute()
     for (const user of [MANAGER, SALES]) {
       await t.db
         .insertInto('org.assignments')

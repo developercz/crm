@@ -11,6 +11,7 @@ import { ProblemError, problems } from './platform/problem.js'
 import { parseIfMatch } from './platform/http.js'
 import { requestHash, reserve, store } from './platform/idempotency.js'
 import type { Metrics } from './platform/metrics.js'
+import type { PolicyReader } from './platform/policies.js'
 
 export type AppDeps = {
   contract: Contract
@@ -18,6 +19,7 @@ export type AppDeps = {
   authenticate: Authenticator
   permissions: PermissionService
   events: EventWriter
+  policies: PolicyReader
   modules: ModuleDefinition[]
   metrics?: Metrics
   logLevel?: string
@@ -135,6 +137,7 @@ async function handle(
     ifMatch: parseIfMatch(header(req, 'if-match')),
     correlationId: String(req.id),
     events: deps.events,
+    policies: deps.policies,
   }
   if (op.method === 'get') return fn({ ...base, db: deps.db })
 
