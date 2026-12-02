@@ -148,6 +148,9 @@ async function handle(
     policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key) },
     permissionCatalog: deps.contract.permissions,
   }
+  const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
+    for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
+  }
   const scopeAllowed = (db: Db | Tx) => async (entityType: string, id: string) => {
     if (!op.scopeException) return false
     for (const m of deps.modules) {
@@ -166,7 +169,12 @@ async function handle(
     }
     return false
   }
-  if (op.method === 'get') return fn({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })
+  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants'>): RequestContext => {
+    const full = ctx as RequestContext
+    full.mergeParticipants = mergeParticipants(full)
+    return full
+  }
+  if (op.method === 'get') return fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) }))
 
   const key = header(req, 'idempotency-key')
   return deps.db.transaction().execute(async (tx) => {
@@ -176,7 +184,7 @@ async function handle(
       const replay = await reserve(tx, { ...k, hash })
       if (replay) return { ...replay, headers: { ...replay.headers, 'Idempotent-Replayed': 'true' } }
     }
-    const result = await fn({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) })
+    const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
     if (k) await store(tx, k, { status: result.status, body: result.body ?? null, headers: result.headers ?? {} })
     return result
   })

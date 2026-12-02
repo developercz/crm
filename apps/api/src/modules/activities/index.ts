@@ -62,6 +62,10 @@ export const activitiesModule: ModuleDefinition = {
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
   erasurePhase: 2,
+  async mergeParticipant(ctx, entity, mergedId, survivorId) {
+    const column = `${entity}_id` as 'account_id' | 'contact_id' | 'lead_id'
+    await (ctx.db as Tx).updateTable('activities.activities').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
+  },
   operations: {
     // S filtrem záznamu vrací jeho průběh, pokud je záznam v rozsahu dat. Bez filtru aktivity autorů v rozsahu (ADR-28).
     async listActivities(ctx) {

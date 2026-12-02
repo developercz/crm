@@ -101,6 +101,11 @@ export const tasksModule: ModuleDefinition = {
   personalData: false,
   erasurePhase: null,
   jobs: [holdReminderJob],
+  async mergeParticipant(ctx, entity, mergedId, survivorId) {
+    if (entity === 'contact') return
+    const column = entity === 'account' ? 'account_id' : 'lead_id'
+    await (ctx.db as Tx).updateTable('tasks.tasks').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
+  },
   operations: {
     async listTasks(ctx) {
       const limit: number = ctx.query.limit

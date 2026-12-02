@@ -84,6 +84,49 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
 }
 
+// ---------- vyhledávání pro deduplikaci (ADR-68) ----------
+
+export async function leadSnapshot(db: Db | Tx, id: string) {
+  return db.selectFrom('leads.leads').select(['id', 'first_name', 'last_name', 'company_name', 'email', 'phone', 'owner_id']).where('id', '=', id).executeTakeFirst()
+}
+
+export async function leadMatches(db: Db | Tx, id: string): Promise<{ id: string; score: number }[]> {
+  const l = await leadSnapshot(db, id)
+  if (!l || (!l.email && !l.phone)) return []
+  const rows = await db
+    .selectFrom('leads.leads')
+    .select(['id', 'email', 'phone'])
+    .where('status', '!=', 'converted')
+    .where('merged_into_id', 'is', null)
+    .where('anonymized_at', 'is', null)
+    .where('id', '!=', id)
+    .where((eb) => eb.or([...(l.email ? [eb(eb.fn('lower', ['email']), '=', l.email.toLowerCase())] : []), ...(l.phone ? [eb('phone', '=', l.phone)] : [])]))
+    .execute()
+  return rows.map((r) => ({ id: r.id, score: l.email && r.email?.toLowerCase() === l.email.toLowerCase() ? 1 : 0.9 }))
+}
+
+// Sloučení leadů (ADR-68, ADR-82). Konvertovaný, anonymizovaný, sloučený nebo zamčený lead sloučit nelze.
+// Přeživší si ponechá stav a vlastníka, prázdná pole doplní ze sloučeného.
+export async function mergeLeads(ctx: RequestContext, survivorId: string, mergedId: string) {
+  const tx = ctx.db as Tx
+  const ids = survivorId < mergedId ? [survivorId, mergedId] : [mergedId, survivorId]
+  const rows = []
+  for (const id of ids) rows.push(await tx.selectFrom('leads.leads').selectAll().where('id', '=', id).forUpdate().executeTakeFirst())
+  const s = rows.find((r) => r?.id === survivorId)
+  const m = rows.find((r) => r?.id === mergedId)
+  if (!s || !m) throw problems.notFound()
+  for (const r of [s, m]) {
+    if (r.erasure_pending) throw problems.conflict('Lead je zamčený žádostí o výmaz (ADR-83)')
+    if (r.status === 'converted' || r.anonymized_at || r.merged_into_id) throw problems.conflict('Lead je konvertovaný, anonymizovaný nebo už sloučený (ADR-68)')
+  }
+  await tx.updateTable('leads.leads').set({ merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
+  const fills: Record<string, unknown> = {}
+  for (const k of ['first_name', 'company_name', 'email', 'phone', 'owner_id'] as const) if (s[k] === null && m[k] !== null) fills[k] = m[k]
+  const version = s.version + 1
+  await tx.updateTable('leads.leads').set({ ...fills, version, updated_at: new Date() }).where('id', '=', s.id).execute()
+  await ctx.events.write(tx, { type: 'lead.merged', aggregateType: 'lead', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
+}
+
 // První zaznamenaný kontakt přepne nový lead do contacted (ADR-44). Poznámka se za kontakt nepočítá.
 const firstContact: Handler = {
   name: 'leads.first_contact',
@@ -111,7 +154,10 @@ const firstContact: Handler = {
   },
 }
 
-export function createLeadsModule(processes: LeadProcesses = noProcesses): ModuleDefinition {
+// Kandidáti duplicit v rozsahu dat uživatele, bez příchozích údajů (ADR-83). Dodá modul deduplikace.
+export type DuplicateFinder = (ctx: RequestContext, leadId: string) => Promise<string[]>
+
+export function createLeadsModule(processes: LeadProcesses = noProcesses, duplicates: DuplicateFinder = async () => []): ModuleDefinition {
   return {
     id: 'leads',
     category: 'domain',
@@ -121,6 +167,12 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses): Modul
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
     erasurePhase: 4,
     eventHandlers: [firstContact],
+    // Odkazy z konverze na sloučenou firmu nebo kontakt se přepojí na přeživší (ADR-82).
+    async mergeParticipant(ctx, entity, mergedId, survivorId) {
+      const tx = ctx.db as Tx
+      if (entity === 'account') await tx.updateTable('leads.leads').set({ converted_account_id: survivorId }).where('converted_account_id', '=', mergedId).execute()
+      if (entity === 'contact') await tx.updateTable('leads.leads').set({ converted_contact_id: survivorId }).where('converted_contact_id', '=', mergedId).execute()
+    },
     operations: {
       async listLeads(ctx) {
         const limit: number = ctx.query.limit
@@ -181,8 +233,8 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses): Modul
           event: { type: 'lead.created', aggregateType: 'lead', aggregateId: id, aggregateVersion: 1, data: { lead_id: id, source: row.source, owner_id: row.owner_id } },
           audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: Object.keys(b) },
         })
-        // Kandidáty duplicit doplní modul deduplikace, jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
-        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: [] }, headers: { ETag: etag(1) } }
+        // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
+        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await duplicates(ctx, id) }, headers: { ETag: etag(1) } }
       },
 
       async getLead(ctx) {

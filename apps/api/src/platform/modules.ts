@@ -27,9 +27,15 @@ export type RequestContext = {
   snapshotPolicies(processType: string): string[]
   policyCatalog: { keys: string[]; defaultOf(key: string): unknown }
   permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
+  // Spustí účastníky sloučení všech modulů v téže transakci (ADR-68, ADR-82).
+  mergeParticipants(entity: MergeEntity, mergedId: string, survivorId: string): Promise<void>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
 }
+
+// Účastník sloučení (ADR-68, ADR-82). Modul v téže transakci přepojí své odkazy ze sloučeného záznamu na přeživší.
+export type MergeEntity = 'account' | 'contact' | 'lead'
+export type MergeParticipant = (ctx: RequestContext, entity: MergeEntity, mergedId: string, survivorId: string) => Promise<void>
 
 export type ScopeExceptionProvider = (db: Db | Tx, principal: Principal, entityType: string, id: string) => Promise<boolean>
 
@@ -48,6 +54,7 @@ export type ModuleDefinition = {
   operations: Record<string, OperationHandler>
   eventHandlers?: EventHandler[]
   scopeExceptions?: ScopeExceptionProvider
+  mergeParticipant?: MergeParticipant
   jobs?: Job[]
 }
 

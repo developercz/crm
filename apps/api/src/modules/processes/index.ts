@@ -133,6 +133,20 @@ export const processesModule: ModuleDefinition = {
   operations: { ...definitionOperations, ...instanceOperations, ...ruleOperations, ...approvalOperations },
   scopeExceptions,
   jobs: [slaJob],
+  // Podprocesy sloučeného leadu přejdou na přeživší. Aktivní podproces stejného typu jako na přeživším se zruší (ADR-82).
+  async mergeParticipant(ctx, entity, mergedId, survivorId) {
+    if (entity !== 'lead') return
+    const tx = ctx.db as Tx
+    const survivorActive = new Set(
+      (await tx.selectFrom('processes.instances').select('type').where('parent_type', '=', 'lead').where('parent_id', '=', survivorId).where('status', '=', 'active').execute()).map((r) => r.type),
+    )
+    const all = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', mergedId).forUpdate().execute()
+    for (const i of all) {
+      const current = i.status === 'active' && survivorActive.has(i.type) ? await cancelInstance(ctx, i, 'merged') : i
+      await tx.updateTable('processes.instances').set({ parent_id: survivorId, version: current.version + 1 }).where('id', '=', i.id).execute()
+      await tx.insertInto('processes.history').values({ process_id: i.id, actor_id: ctx.principal.id, change_type: 'transferred', from_parent: JSON.stringify({ parent_type: 'lead', parent_id: mergedId }) } as never).execute()
+    }
+  },
 }
 
 export { toInstance, dealApprovals }

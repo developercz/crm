@@ -3,6 +3,7 @@ import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
 import { noApprovals, withoutProcesses, type DealHooks } from './gates.js'
 import type { Job } from '../../platform/scheduler.js'
+import type { Tx } from '../../platform/db.js'
 
 // Obchody a pipeline. Vyhodnocení bran dodá modul podprocesů D8, do té doby platí withoutProcesses.
 // Konec pozastavení s politikou auto_resume obnoví obchod systémovou změnou (ADR-69, ADR-84).
@@ -67,6 +68,23 @@ export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, 
     erasurePhase: 3,
     operations: { ...pipelineOperations, ...dealOperations(hooks) },
     jobs: [holdExpiryJob],
+    // Obchody sloučené firmy přejdou na přeživší s historií merged_account a událostí deal.account_changed (ADR-82).
+    async mergeParticipant(ctx, entity, mergedId, survivorId) {
+      const tx = ctx.db as Tx
+      if (entity === 'contact') {
+        await tx.updateTable('deals.deals').set({ primary_contact_id: survivorId }).where('primary_contact_id', '=', mergedId).execute()
+        return
+      }
+      if (entity !== 'account') return
+      const moved = await tx.updateTable('deals.deals').set((eb) => ({ account_id: survivorId, version: eb('version', '+', 1), updated_at: new Date() })).where('account_id', '=', mergedId).returningAll().execute()
+      for (const d of moved) {
+        await tx
+          .insertInto('deals.history')
+          .values({ deal_id: d.id, actor_id: ctx.principal.id, change_type: 'merged_account', cause: 'account_merged', currency: d.currency, amount: d.amount, probability: d.probability, forecast_category: d.forecast_category, on_hold: d.on_hold, on_hold_until: d.on_hold_until, actual_amount: d.actual_amount, closed_at: d.closed_at, loss_reason_code: d.loss_reason_code, from_account_id: mergedId } as never)
+          .execute()
+        await ctx.events.write(tx, { type: 'deal.account_changed', aggregateType: 'deal', aggregateId: d.id, aggregateVersion: d.version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { deal_id: d.id, from_account_id: mergedId, to_account_id: survivorId, cause: 'account_merged' } })
+      }
+    },
   }
 }
 

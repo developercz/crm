@@ -64,7 +64,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     policies,
     users: new UserRegistry(db, contract, events),
     modules,
-    logLevel: 'silent',
+    logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
   })
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
     new SignJWT({ realm_access: { roles }, ...claims })

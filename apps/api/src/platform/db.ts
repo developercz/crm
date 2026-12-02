@@ -356,6 +356,34 @@ export type Database = {
     duration_seconds: number | null
     created_at: Timestamp
   }
+  'dedupe.candidates': {
+    id: Generated<string>
+    entity_type: string
+    incoming: Json
+    record_id: string | null
+    candidate_id: string
+    score: Num
+    status: string
+    resolution: Json | null
+    decided_by: string | null
+    decided_at: Timestamp | null
+    version: number
+    created_at: Timestamp
+  }
+  'dedupe.record_links': {
+    id: string
+    entity_type: string
+    record_a: string
+    record_b: string
+    source: string
+    dedupe_candidate_id: string | null
+    status: string
+    removal_cause: string | null
+    created_by: string | null
+    created_at: Timestamp
+    removed_at: Timestamp | null
+    version: number
+  }
   'org.assignments': {
     id: string
     user_id: string

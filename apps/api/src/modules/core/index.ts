@@ -37,3 +37,51 @@ export async function contactState(db: Db | Tx, id: string): Promise<RecordState
 
 export { insertAccount } from './accounts.js'
 export { insertContact } from './contacts.js'
+export { mergeAccounts, mergeContacts } from './merge.js'
+
+// ---------- vyhledávání pro deduplikaci (ADR-68) ----------
+
+export type Match = { id: string; score: number }
+
+// Název firmy bez právní formy, interpunkce a rozdílů velikosti písmen.
+export function normalizeCompanyName(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\b(spol\.?\s*s\s*r\.?\s*o\.?|s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|v\.?\s*o\.?\s*s\.?|k\.?\s*s\.?|z\.?\s*s\.?|o\.?\s*p\.?\s*s\.?|se)\b\.?/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+export async function accountSnapshot(db: Db | Tx, id: string) {
+  return db.selectFrom('core.accounts').select(['id', 'name', 'ico', 'owner_id', 'status', 'merged_into_id']).where('id', '=', id).executeTakeFirst()
+}
+
+export async function accountMatches(db: Db | Tx, id: string): Promise<Match[]> {
+  const a = await accountSnapshot(db, id)
+  if (!a) return []
+  const key = normalizeCompanyName(a.name)
+  if (!key) return []
+  const others = await db.selectFrom('core.accounts').select(['id', 'name']).where('status', '=', 'active').where('merged_into_id', 'is', null).where('id', '!=', id).execute()
+  return others.filter((o) => normalizeCompanyName(o.name) === key).map((o) => ({ id: o.id, score: 0.8 }))
+}
+
+export async function contactSnapshot(db: Db | Tx, id: string) {
+  return db.selectFrom('core.contacts').select(['id', 'first_name', 'last_name', 'email', 'phone', 'owner_id']).where('id', '=', id).executeTakeFirst()
+}
+
+export async function contactMatches(db: Db | Tx, id: string): Promise<Match[]> {
+  const c = await contactSnapshot(db, id)
+  if (!c || (!c.email && !c.phone)) return []
+  const rows = await db
+    .selectFrom('core.contacts')
+    .select(['id', 'email', 'phone'])
+    .where('status', '=', 'active')
+    .where('merged_into_id', 'is', null)
+    .where('anonymized_at', 'is', null)
+    .where('id', '!=', id)
+    .where((eb) => eb.or([...(c.email ? [eb(eb.fn('lower', ['email']), '=', c.email.toLowerCase())] : []), ...(c.phone ? [eb('phone', '=', c.phone)] : [])]))
+    .execute()
+  return rows.map((r) => ({ id: r.id, score: c.email && r.email?.toLowerCase() === c.email.toLowerCase() ? 1 : 0.9 }))
+}
