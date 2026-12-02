@@ -46,3 +46,9 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: keycloak }
       ports:
         - { port: 8443, protocol: TCP }
+    # Úložiště příloh S3 (ADR-106). Cíl upřesní overlay podle zvoleného úložiště.
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: object-storage }
+      ports:
+        - { port: 443, protocol: TCP }

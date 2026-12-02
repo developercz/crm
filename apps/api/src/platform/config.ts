@@ -12,6 +12,7 @@ export type Config = {
   validateEvents: boolean
   logLevel: string
   permissionCacheSeconds: number
+  s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -38,10 +39,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.4.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.5.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     validateEvents: env.VALIDATE_EVENTS === 'true',
     logLevel: env.LOG_LEVEL ?? 'info',
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),
+    // Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
+    s3: {
+      ...(env.S3_ENDPOINT ? { endpoint: env.S3_ENDPOINT } : {}),
+      region: env.S3_REGION ?? 'eu-central-1',
+      bucket: required(env, 'S3_BUCKET'),
+      forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
+      ...(env.S3_ACCESS_KEY_ID ? { accessKeyId: env.S3_ACCESS_KEY_ID } : {}),
+      ...(env.S3_SECRET_ACCESS_KEY ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY } : {}),
+    },
   }
 }

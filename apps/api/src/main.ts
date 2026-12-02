@@ -9,10 +9,12 @@ import { buildApp } from './app.js'
 import { storedPolicies } from './platform/policies.js'
 import { Scheduler, housekeepingJob } from './platform/scheduler.js'
 import { UserRegistry } from './platform/users.js'
-import { modules } from './modules/index.js'
+import { createModules } from './modules/index.js'
+import { s3Storage } from './platform/storage.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
+const modules = createModules({ storage: s3Storage(config.s3) })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)

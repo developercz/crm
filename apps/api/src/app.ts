@@ -98,7 +98,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         deps.metrics?.observe(op.operationId, result.status, performance.now() - started)
         for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
         reply.status(result.status)
-        return result.body === undefined ? reply.send() : reply.type('application/json').send(result.body)
+        const type = result.headers?.['Content-Type'] ?? 'application/json'
+        return result.body === undefined ? reply.send() : reply.type(type).send(result.body)
       },
     })
   }

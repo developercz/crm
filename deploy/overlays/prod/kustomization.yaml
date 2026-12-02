@@ -9,6 +9,9 @@ configMapGenerator:
     literals:
       - OIDC_ISSUER=https://auth.example.cz/realms/crm
       - OIDC_AUDIENCE=crm-api
+      - S3_BUCKET=crm-prod
+      # Adresa úložiště musí být dostupná i z prohlížečů kvůli předpodepsaným URL (ADR-106).
+      - S3_ENDPOINT=https://storage.example.cz
       - VALIDATE_EVENTS=false
 # Digest nastavuje release pipeline přes kustomize edit set image (ADR-60).
 images:

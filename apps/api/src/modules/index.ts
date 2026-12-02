@@ -1,4 +1,6 @@
 import type { ModuleDefinition } from '../platform/modules.js'
+import type { ObjectStorage } from '../platform/storage.js'
+import { createAttachmentsModule } from './attachments/index.js'
 import { coreModule } from './core/index.js'
 import { orgModule } from './org/index.js'
 import { settingsModule } from './settings/index.js'
@@ -21,4 +23,18 @@ export const platformModule: ModuleDefinition = {
   operations: {},
 }
 
-export const modules: ModuleDefinition[] = [platformModule, settingsModule, orgModule, coreModule, createDealsModule({ gates: processGates, approvals: dealApprovals }), createLeadsModule(leadProcesses, leadDuplicates), processesModule, tasksModule, accessModule, activitiesModule, dedupeModule]
+export type ModuleDeps = { storage: ObjectStorage }
+
+export function createModules(deps: ModuleDeps): ModuleDefinition[] {
+  return [platformModule, settingsModule, orgModule, coreModule, createDealsModule({ gates: processGates, approvals: dealApprovals }), createLeadsModule(leadProcesses, leadDuplicates), processesModule, tasksModule, accessModule, activitiesModule, dedupeModule, createAttachmentsModule(deps.storage)]
+}
+
+// Úložiště pro nástroje, které moduly jen registrují, například migrace.
+export const noStorage: ObjectStorage = {
+  presignPut: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  presignGet: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  head: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  delete: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+}
+
+export const modules = createModules({ storage: noStorage })

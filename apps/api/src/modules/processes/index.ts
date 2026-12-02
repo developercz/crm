@@ -78,6 +78,7 @@ export const leadProcesses: LeadProcesses = {
 const scopeExceptions: ScopeExceptionProvider = async (db: Db | Tx, principal, entityType, id) => {
   let q = db.selectFrom('processes.instances').select('id').where('status', '=', 'active').where('unassigned', '=', false)
   if (entityType === 'process') q = q.where('id', '=', id)
+  else if (entityType === 'attachment') q = q.where('subject_attachment_id', '=', id)
   else if (entityType === 'deal' || entityType === 'lead') q = q.where('parent_type', '=', entityType).where('parent_id', '=', id)
   else return false
   q = q.where((eb) =>
@@ -157,4 +158,9 @@ export async function roleInUse(db: Db | Tx, role: string): Promise<boolean> {
   if (rules.some((r) => (r.approver as { role?: string }).role === role)) return true
   const defs = await db.selectFrom('processes.definitions').select('stages').execute()
   return defs.some((d) => (d.stages as { assignee_role?: string | null }[]).some((s) => s.assignee_role === role))
+}
+
+// Je příloha posuzovanou smlouvou běžící právní kontroly? Taková se nesmí archivovat (ADR-51, ADR-63).
+export async function attachmentInUse(db: Db | Tx, attachmentId: string): Promise<boolean> {
+  return !!(await db.selectFrom('processes.instances').select('id').where('subject_attachment_id', '=', attachmentId).where('status', '=', 'active').executeTakeFirst())
 }

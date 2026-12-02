@@ -9,14 +9,15 @@ import { PermissionService } from '../src/platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from '../src/platform/events.js'
 import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
-import { modules } from '../src/modules/index.js'
+import { createModules, noStorage } from '../src/modules/index.js'
+import { s3Storage } from '../src/platform/storage.js'
 import { buildApp } from '../src/app.js'
 import { storedPolicies, type PolicyReader } from '../src/platform/policies.js'
 import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.4.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.5.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -44,6 +45,12 @@ export async function createTestDatabase(adminUrl: string) {
     },
   }
 }
+
+// S3Mock v testech, pokud je k dispozici (ADR-106).
+export const testStorage = process.env.TEST_S3_ENDPOINT
+  ? s3Storage({ endpoint: process.env.TEST_S3_ENDPOINT, region: 'eu-central-1', bucket: 'crm', forcePathStyle: true, accessKeyId: 'test', secretAccessKey: 'test' })
+  : noStorage
+export const modules = createModules({ storage: testStorage })
 
 export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
   const database = await createTestDatabase(adminUrl)

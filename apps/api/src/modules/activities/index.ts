@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
-import type { Database, Tx } from '../../platform/db.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor } from '../../platform/http.js'
@@ -154,4 +154,10 @@ export const activitiesModule: ModuleDefinition = {
       throw new ProblemError(503, 'connector-unavailable', 'Konektor schránky není dostupný', 'Konektor M365 není nasazený (ADR-57)')
     },
   },
+}
+
+// Veřejné API aktivit pro přílohy (ADR-35).
+export async function activityInfo(db: Db | Tx, id: string): Promise<{ actorId: string } | null> {
+  const a = await db.selectFrom('activities.activities').select('actor_id').where('id', '=', id).executeTakeFirst()
+  return a ? { actorId: a.actor_id } : null
 }

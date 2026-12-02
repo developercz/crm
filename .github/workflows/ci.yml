@@ -27,6 +27,11 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+      s3:
+        image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        env:
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+        ports: ["9090:9090"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -38,6 +43,7 @@ jobs:
       - run: pnpm -r test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+          TEST_S3_ENDPOINT: http://localhost:9090
       - run: pnpm -r build
 
   contract:

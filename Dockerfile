@@ -22,7 +22,7 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/api/dist ./dist
 COPY apps/api/migrations ./migrations
-COPY docs/api/crm-openapi-v1.4.yaml ./contract/crm-openapi.yaml
+COPY docs/api/crm-openapi-v1.5.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
 # Uživatel node (1000) bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.
 USER 1000:1000

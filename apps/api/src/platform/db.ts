@@ -384,6 +384,24 @@ export type Database = {
     removed_at: Timestamp | null
     version: number
   }
+  'attachments.attachments': {
+    id: string
+    document_id: string
+    version: number
+    parent_type: string
+    parent_id: string
+    filename: string
+    mime: string
+    size_bytes: Num
+    sha256: string
+    status: string
+    source: string
+    storage_key: string
+    uploaded_by: string | null
+    upload_expires_at: Timestamp | null
+    revision: number
+    created_at: Timestamp
+  }
   'org.assignments': {
     id: string
     user_id: string
