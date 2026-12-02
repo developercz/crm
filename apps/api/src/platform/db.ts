@@ -3,6 +3,8 @@ import pg from 'pg'
 
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type Json = ColumnType<unknown, string, string>
+// numeric se čte jako řetězec, aby se neztratila přesnost.
+type Num = ColumnType<string, string | number, string | number>
 
 export type Database = {
   'platform.outbox': {
@@ -123,6 +125,81 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
+  }
+  'deals.pipelines': {
+    id: string
+    name: string
+    name_translations: Json
+    team_id: string | null
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'deals.stages': {
+    id: string
+    pipeline_id: string
+    name: string
+    name_translations: Json
+    probability: Num
+    forecast_category: string
+    order: number
+    is_won: boolean
+    is_lost: boolean
+    archived: boolean
+    gates: Json
+  }
+  'deals.deals': {
+    id: string
+    name: string
+    account_id: string
+    primary_contact_id: string | null
+    pipeline_id: string
+    stage_id: string
+    currency: string
+    amount: Num
+    list_amount: Num | null
+    probability: Num
+    forecast_category: string
+    expected_close_date: string | null
+    closed_at: string | null
+    owner_id: string
+    actual_amount: Num | null
+    loss_reason_code: string | null
+    loss_note: string | null
+    reopened_count: number
+    on_hold: boolean
+    on_hold_until: string | null
+    hold_reason: string | null
+    has_line_items: boolean
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'deals.history': {
+    id: Generated<string>
+    deal_id: string
+    occurred_at: Timestamp
+    actor_id: string | null
+    change_type: string
+    cause: string
+    from_stage_id: string | null
+    to_stage_id: string | null
+    from_status: string | null
+    to_status: string | null
+    currency: string
+    amount: Num
+    probability: Num
+    forecast_category: string
+    on_hold: boolean
+    on_hold_until: string | null
+    actual_amount: Num | null
+    closed_at: string | null
+    loss_reason_code: string | null
+    from_account_id: string | null
+    from_pipeline_id: string | null
+    to_pipeline_id: string | null
+    transient: boolean
+    reason: string | null
   }
   'org.assignments': {
     id: string

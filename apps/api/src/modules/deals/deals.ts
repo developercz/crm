@@ -1,0 +1,573 @@
+import { randomUUID } from 'node:crypto'
+import type { Selectable } from 'kysely'
+import type { OperationHandler, RequestContext } from '../../platform/modules.js'
+import type { Database, Tx } from '../../platform/db.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { ProblemError, problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
+import type { EventEnvelope } from '../../platform/events.js'
+import { accountState, contactState } from '../core/index.js'
+import { isActiveReasonCode } from '../settings/index.js'
+import { applicableGates, gatesForCreation, type Gate, type GateEvaluator } from './gates.js'
+import { loadStages, toStageInfo } from './pipelines.js'
+
+type DealRow = Selectable<Database['deals.deals']>
+type StageRow = Selectable<Database['deals.stages']>
+type HistoryRow = Selectable<Database['deals.history']>
+type Status = 'open' | 'won' | 'lost'
+
+const statusOf = (s: StageRow): Status => (s.is_won ? 'won' : s.is_lost ? 'lost' : 'open')
+const m = (amount: string | null, currency: string): Money | null => (amount === null ? null : { amount: fromCents(toCents(amount)), currency })
+
+export function toDeal(d: DealRow, stage: StageRow) {
+  const list = d.list_amount === null ? null : toCents(d.list_amount)
+  const amount = toCents(d.amount)
+  return {
+    id: d.id,
+    name: d.name,
+    account_id: d.account_id,
+    primary_contact_id: d.primary_contact_id,
+    pipeline_id: d.pipeline_id,
+    stage_id: d.stage_id,
+    amount: m(d.amount, d.currency),
+    probability: Number(d.probability),
+    forecast_category: d.forecast_category,
+    ...(d.expected_close_date ? { expected_close_date: d.expected_close_date } : {}),
+    closed_at: d.closed_at,
+    owner_id: d.owner_id,
+    status: statusOf(stage),
+    actual_amount: m(d.actual_amount, d.currency),
+    loss_reason_code: d.loss_reason_code,
+    loss_note: d.loss_note,
+    reopened_count: d.reopened_count,
+    on_hold: d.on_hold,
+    on_hold_until: d.on_hold_until,
+    has_line_items: d.has_line_items,
+    list_amount: m(d.list_amount, d.currency),
+    discount_amount: list === null ? null : { amount: fromCents(list - amount), currency: d.currency },
+    discount_percent: list === null ? null : discountPercent(list, amount),
+    // Marže přibude s nákupními cenami z ERP. Bez nich je vždy null (ADR-53, ADR-81).
+    margin_percent: null,
+    version: d.version,
+  }
+}
+
+function toHistory(h: HistoryRow) {
+  return {
+    id: Number(h.id),
+    occurred_at: new Date(h.occurred_at).toISOString(),
+    actor_id: h.actor_id,
+    change_type: h.change_type,
+    cause: h.cause,
+    from_stage_id: h.from_stage_id,
+    to_stage_id: h.to_stage_id,
+    from_status: h.from_status,
+    to_status: h.to_status,
+    amount: m(h.amount, h.currency),
+    probability: Number(h.probability),
+    forecast_category: h.forecast_category,
+    on_hold: h.on_hold,
+    on_hold_until: h.on_hold_until,
+    actual_amount: m(h.actual_amount, h.currency),
+    closed_at: h.closed_at,
+    loss_reason_code: h.loss_reason_code,
+    from_account_id: h.from_account_id,
+    from_pipeline_id: h.from_pipeline_id,
+    to_pipeline_id: h.to_pipeline_id,
+    transient: h.transient,
+    reason: h.reason,
+  }
+}
+
+type DealContext = { deal: DealRow; stages: StageRow[]; stage: StageRow }
+
+async function loadDeal(ctx: RequestContext, id: string, forUpdate: boolean): Promise<DealContext> {
+  let q = ctx.db.selectFrom('deals.deals').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const deal = await q.executeTakeFirst()
+  if (!deal) throw problems.notFound()
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  if (owners && !owners.includes(deal.owner_id)) throw problems.notFound()
+  const stages = await loadStages(ctx.db, deal.pipeline_id)
+  return { deal, stages, stage: stages.find((s) => s.id === deal.stage_id)! }
+}
+
+function gatesProblem(unmet: Gate[]) {
+  return new ProblemError(
+    409,
+    'invalid-transition',
+    'Přechod stavu není povolen',
+    'Nesplněné brány (ADR-49, ADR-72)',
+    unmet.map((g) => ({ field: 'gates', message: `${g.process_type} ${g.required_outcome}` })),
+  )
+}
+
+// Zápis historie s hodnotami platnými po změně (ADR-32, ADR-40).
+async function history(tx: Tx, ctx: RequestContext, d: DealRow, e: Partial<Database['deals.history']> & { change_type: string }) {
+  await tx
+    .insertInto('deals.history')
+    .values({
+      deal_id: d.id,
+      actor_id: ctx.principal.id,
+      cause: 'user',
+      currency: d.currency,
+      amount: d.amount,
+      probability: d.probability,
+      forecast_category: d.forecast_category,
+      on_hold: d.on_hold,
+      on_hold_until: d.on_hold_until,
+      actual_amount: d.actual_amount,
+      closed_at: d.closed_at,
+      loss_reason_code: d.loss_reason_code,
+      transient: false,
+      reason: null,
+      from_stage_id: null,
+      to_stage_id: null,
+      from_status: null,
+      to_status: null,
+      from_account_id: null,
+      from_pipeline_id: null,
+      to_pipeline_id: null,
+      ...e,
+    } as never)
+    .execute()
+}
+
+async function event(ctx: RequestContext, type: string, version: number, dealId: string, data: Record<string, unknown>, causationId?: string): Promise<EventEnvelope> {
+  return ctx.events.write(ctx.db as Tx, {
+    type,
+    aggregateType: 'deal',
+    aggregateId: dealId,
+    aggregateVersion: version,
+    actor: { type: 'user', id: ctx.principal.id },
+    correlationId: ctx.correlationId,
+    causationId: causationId ?? null,
+    data,
+  })
+}
+
+async function audit(ctx: RequestContext, action: string, id: string, fields: string[], reason: string | null = null) {
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'deal', entityId: id, changedFields: fields, reason, correlationId: ctx.correlationId })
+}
+
+function stageEventData(d: DealRow, from: StageRow | null, to: StageRow | null, fromStatus: Status, toStatus: Status, transient: boolean) {
+  return {
+    deal_id: d.id,
+    pipeline_id: d.pipeline_id,
+    from_stage_id: from?.id ?? null,
+    to_stage_id: to?.id ?? null,
+    from_status: fromStatus,
+    to_status: toStatus,
+    probability: Number(d.probability),
+    forecast_category: d.forecast_category,
+    amount: m(d.amount, d.currency),
+    actual_amount: m(d.actual_amount, d.currency),
+    closed_at: d.closed_at,
+    loss_reason_code: d.loss_reason_code,
+    cause: 'user',
+    transient,
+  }
+}
+
+const sameMoney = (a: Money, cents: bigint, currency: string) => a.currency === currency && toCents(a.amount) === cents
+
+export function dealOperations(gates: GateEvaluator): Record<string, OperationHandler> {
+  return {
+    async listDeals(ctx) {
+      const limit: number = ctx.query.limit
+      const cursor = decodeCursor(ctx.query.cursor)
+      const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+      let q = ctx.db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').selectAll('d')
+      if (owners) q = q.where('d.owner_id', 'in', owners)
+      if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
+      if (ctx.query.owner_id) q = q.where('d.owner_id', '=', ctx.query.owner_id)
+      if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
+      if (ctx.query.status === 'lost') q = q.where('s.is_lost', '=', true)
+      if (ctx.query.status === 'open') q = q.where('s.is_won', '=', false).where('s.is_lost', '=', false)
+      if (cursor) {
+        const t = new Date(cursor.t)
+        q = q.where((eb) => eb.or([eb('d.created_at', '<', t), eb.and([eb('d.created_at', '=', t), eb('d.id', '<', cursor.id)])]))
+      }
+      const rows = await q.orderBy('d.created_at', 'desc').orderBy('d.id', 'desc').limit(limit + 1).execute()
+      const page = rows.slice(0, limit)
+      const stageIds = [...new Set(page.map((d) => d.stage_id))]
+      const stages = stageIds.length ? await ctx.db.selectFrom('deals.stages').selectAll().where('id', 'in', stageIds).execute() : []
+      const last = page.at(-1)
+      return {
+        status: 200,
+        body: {
+          items: page.map((d) => toDeal(d, stages.find((s) => s.id === d.stage_id)!)),
+          next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
+        },
+      }
+    },
+
+    async createDeal(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body
+      const stages = await loadStages(tx, b.pipeline_id)
+      const stage = stages.find((s) => s.id === b.stage_id)
+      if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: 'pipeline neexistuje' }])
+      if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do pipeline nebo je archivovaná' }])
+      // Obchod vzniká jen v otevřené fázi, na kterou se nevztahuje žádná brána (ADR-72).
+      if (gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length) {
+        throw problems.invalidTransition('Obchod lze založit jen v otevřené fázi bez bran (ADR-72)')
+      }
+      const account = await accountState(tx, b.account_id)
+      if (!account.active) throw problems.validation([{ field: 'account_id', message: 'firma neexistuje nebo není aktivní' }])
+      if (b.primary_contact_id) {
+        const c = await contactState(tx, b.primary_contact_id)
+        if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
+        if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
+      }
+      if (b.list_amount) {
+        if ((await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
+          throw problems.validation([{ field: 'list_amount', message: 'politika deal_level_discount nepovoluje slevu na úrovni obchodu (ADR-64)' }])
+        }
+        if (b.list_amount.currency !== b.amount.currency) throw problems.validation([{ field: 'list_amount', message: 'měna musí odpovídat částce' }])
+      }
+      const id = randomUUID()
+      const deal = await tx
+        .insertInto('deals.deals')
+        .values({
+          id,
+          name: b.name,
+          account_id: b.account_id,
+          primary_contact_id: b.primary_contact_id ?? null,
+          pipeline_id: b.pipeline_id,
+          stage_id: stage.id,
+          currency: b.amount.currency,
+          amount: b.amount.amount,
+          list_amount: b.list_amount?.amount ?? null,
+          probability: stage.probability,
+          forecast_category: stage.forecast_category,
+          expected_close_date: b.expected_close_date ?? null,
+          closed_at: null,
+          owner_id: b.owner_id,
+          actual_amount: null,
+          loss_reason_code: null,
+          loss_note: null,
+          reopened_count: 0,
+          on_hold: false,
+          on_hold_until: null,
+          hold_reason: null,
+          has_line_items: false,
+          version: 1,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await history(tx, ctx, deal, { change_type: 'created', to_stage_id: stage.id, to_status: 'open' })
+      await event(ctx, 'deal.created', 1, id, {
+        deal_id: id,
+        account_id: deal.account_id,
+        pipeline_id: deal.pipeline_id,
+        stage_id: deal.stage_id,
+        owner_id: deal.owner_id,
+        amount: m(deal.amount, deal.currency),
+        probability: Number(deal.probability),
+        forecast_category: deal.forecast_category,
+      })
+      await audit(ctx, 'deal.created', id, Object.keys(b))
+      return { status: 201, body: toDeal(deal, stage), headers: { ETag: etag(1) } }
+    },
+
+    async getDeal(ctx) {
+      const { deal, stage } = await loadDeal(ctx, ctx.params.id, false)
+      return { status: 200, body: toDeal(deal, stage), headers: { ETag: etag(deal.version) } }
+    },
+
+    async updateDeal(ctx) {
+      const tx = ctx.db as Tx
+      const { deal, stage } = await loadDeal(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, deal.version)
+      const b = ctx.body
+      const status = statusOf(stage)
+      const changes: Partial<Record<keyof DealRow, unknown>> = {}
+      const changed: string[] = []
+      const set = (k: keyof DealRow, v: unknown, field = k as string) => {
+        if (v !== deal[k]) {
+          changes[k] = v
+          if (!changed.includes(field)) changed.push(field)
+        }
+      }
+
+      if (b.name !== undefined) set('name', b.name)
+      if (b.expected_close_date !== undefined) set('expected_close_date', b.expected_close_date)
+      if (b.primary_contact_id !== undefined) {
+        if (b.primary_contact_id) {
+          const c = await contactState(tx, b.primary_contact_id)
+          if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: 'kontakt neexistuje nebo není aktivní' }])
+          if (c.locked) throw problems.conflict('Kontakt je zamčený žádostí o výmaz (ADR-98)')
+        }
+        set('primary_contact_id', b.primary_contact_id)
+      }
+      if (b.owner_id !== undefined) set('owner_id', b.owner_id)
+
+      // Částky jen u otevřeného obchodu bez položek (ADR-53, ADR-64).
+      const amountTouched = b.amount !== undefined || b.list_amount !== undefined
+      if (amountTouched) {
+        if (status !== 'open' || deal.has_line_items) throw problems.invalidTransition('Částku lze měnit jen u otevřeného obchodu bez položek (ADR-53)')
+        const currency: string = b.amount?.currency ?? deal.currency
+        if (b.list_amount && b.list_amount.currency !== currency) throw problems.validation([{ field: 'list_amount', message: 'měna musí odpovídat částce' }])
+        if (b.list_amount && (await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
+          const unchanged = deal.list_amount !== null && sameMoney(b.list_amount, toCents(deal.list_amount), deal.currency)
+          if (!unchanged) throw problems.validation([{ field: 'list_amount', message: 'politika deal_level_discount nepovoluje slevu na úrovni obchodu (ADR-64, ADR-74)' }])
+        }
+        if (b.amount?.currency && b.amount.currency !== deal.currency) {
+          if (deal.list_amount !== null && b.list_amount === undefined) throw problems.validation([{ field: 'list_amount', message: 'změna měny vyžaduje i list_amount v nové měně nebo null' }])
+          set('currency', b.amount.currency, 'amount')
+        }
+        if (b.amount) set('amount', fromCents(toCents(b.amount.amount)), 'amount')
+        if (b.list_amount !== undefined) set('list_amount', b.list_amount === null ? null : fromCents(toCents(b.list_amount.amount)), 'list_amount')
+      }
+
+      // Oprava uzavíracích údajů jen u uzavřeného obchodu s crm:deals:close_edit a důvodem (ADR-69).
+      const closeTouched = b.actual_amount !== undefined || b.closed_at !== undefined || b.loss_reason_code !== undefined
+      if (closeTouched) {
+        if (status === 'open') throw problems.invalidTransition('Uzavírací údaje má jen uzavřený obchod')
+        if (!ctx.principal.has('crm:deals:close_edit')) throw problems.forbidden(['crm:deals:close_edit'])
+        if (!b.reason) throw problems.validation([{ field: 'reason', message: 'oprava uzavřeného obchodu vyžaduje důvod' }])
+        if (b.actual_amount !== undefined) {
+          if (status !== 'won') throw problems.validation([{ field: 'actual_amount', message: 'skutečnou částku má jen vyhraný obchod' }])
+          if (b.actual_amount.currency !== deal.currency) throw problems.validation([{ field: 'actual_amount', message: 'měna musí odpovídat obchodu' }])
+          if (toCents(b.actual_amount.amount) <= 0n) throw problems.validation([{ field: 'actual_amount', message: 'skutečná částka musí být kladná' }])
+          set('actual_amount', fromCents(toCents(b.actual_amount.amount)))
+        }
+        if (b.closed_at !== undefined) set('closed_at', b.closed_at)
+        if (b.loss_reason_code !== undefined) {
+          if (status !== 'lost') throw problems.validation([{ field: 'loss_reason_code', message: 'důvod prohry má jen prohraný obchod' }])
+          if (!(await isActiveReasonCode(tx, 'deal_loss', b.loss_reason_code))) {
+            throw problems.validation([{ field: 'loss_reason_code', message: 'neznámý nebo neaktivní kód z číselníku deal_loss (ADR-47)' }])
+          }
+          set('loss_reason_code', b.loss_reason_code)
+        }
+      }
+
+      if (!changed.length) return { status: 200, body: toDeal(deal, stage), headers: { ETag: etag(deal.version) } }
+
+      let version = deal.version
+      const after = { ...deal, ...changes } as DealRow
+      const pending: (() => Promise<unknown>)[] = []
+      if ('owner_id' in changes) {
+        const v = ++version
+        pending.push(() => event(ctx, 'deal.owner_changed', v, deal.id, { deal_id: deal.id, from_owner_id: deal.owner_id, to_owner_id: after.owner_id }))
+        pending.push(() => history(tx, ctx, after, { change_type: 'owner_changed' }))
+      }
+      if ('amount' in changes || 'list_amount' in changes || 'currency' in changes) {
+        const v = ++version
+        // Zneplatnění schválení slevy proběhne synchronně v téže transakci, až bude modul D8 (ADR-72).
+        pending.push(() =>
+          event(ctx, 'deal.amount_changed', v, deal.id, {
+            deal_id: deal.id,
+            from_amount: m(deal.amount, deal.currency),
+            to_amount: m(after.amount, after.currency),
+            list_amount: m(after.list_amount, after.currency),
+            cause: 'user',
+          }),
+        )
+        pending.push(() => history(tx, ctx, after, { change_type: 'amount_changed' }))
+      }
+      if (closeTouched) {
+        const v = ++version
+        const fields = changed.filter((f) => ['actual_amount', 'closed_at', 'loss_reason_code'].includes(f))
+        pending.push(() =>
+          event(ctx, 'deal.close_corrected', v, deal.id, {
+            deal_id: deal.id,
+            status,
+            actual_amount: m(after.actual_amount, after.currency),
+            closed_at: after.closed_at,
+            loss_reason_code: after.loss_reason_code,
+            changed_fields: fields,
+          }),
+        )
+        pending.push(() => history(tx, ctx, after, { change_type: 'close_corrected', reason: b.reason }))
+      }
+      if (version === deal.version) version++
+      const updated = await tx
+        .updateTable('deals.deals')
+        .set({ ...(changes as object), version, updated_at: new Date() })
+        .where('id', '=', deal.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      for (const step of pending) await step()
+      await audit(ctx, 'deal.updated', deal.id, changed, b.reason ?? null)
+      return { status: 200, body: toDeal(updated, stage), headers: { ETag: etag(version) } }
+    },
+
+    async changeDealStage(ctx) {
+      const tx = ctx.db as Tx
+      const { deal, stages, stage: from } = await loadDeal(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, deal.version)
+      const b = ctx.body
+      const to = stages.find((s) => s.id === b.stage_id)
+      if (!to) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do pipeline obchodu, pipeline se mění přes /pipeline (ADR-87)' }])
+      if (to.archived) throw problems.invalidTransition('Fáze je archivovaná')
+      if (to.id === from.id) throw problems.invalidTransition('Obchod už v této fázi je')
+      if (deal.on_hold) throw problems.invalidTransition('Pozastavený obchod nelze posunout, nejdřív se obnoví (ADR-48)')
+      const fromStatus = statusOf(from)
+      const toStatus = statusOf(to)
+
+      const reopening = fromStatus !== 'open'
+      if (reopening) {
+        if (!ctx.principal.has('crm:deals:reopen')) throw problems.forbidden(['crm:deals:reopen'])
+        if ((await ctx.policies.get<boolean>('deal_reopen_enabled')) !== true) throw problems.invalidTransition('Znovuotevření je vypnuté politikou deal_reopen_enabled (ADR-41, ADR-62)')
+        if (!b.reason) throw problems.validation([{ field: 'reason', message: 'znovuotevření vyžaduje důvod (ADR-41)' }])
+      }
+      if (toStatus === 'won') {
+        if (!b.closed_at) throw problems.validation([{ field: 'closed_at', message: 'povinné při výhře (ADR-46)' }])
+        if (toCents(deal.amount) <= 0n) throw problems.invalidTransition('Výhra vyžaduje kladnou částku obchodu (ADR-91)')
+        if (b.actual_amount && !sameMoney(b.actual_amount, toCents(deal.amount), deal.currency)) {
+          throw problems.validation([{ field: 'actual_amount', message: 'skutečná částka se musí rovnat částce obchodu (ADR-91)' }])
+        }
+      }
+      if (toStatus === 'lost') {
+        if (!b.closed_at) throw problems.validation([{ field: 'closed_at', message: 'povinné při prohře (ADR-46)' }])
+        if (!b.loss_reason_code) throw problems.validation([{ field: 'loss_reason_code', message: 'povinné při prohře (ADR-46)' }])
+        if (!(await isActiveReasonCode(tx, 'deal_loss', b.loss_reason_code))) {
+          throw problems.validation([{ field: 'loss_reason_code', message: 'neznámý nebo neaktivní kód z číselníku deal_loss (ADR-47)' }])
+        }
+      }
+
+      const required = applicableGates(stages.map(toStageInfo), toStageInfo(from), toStageInfo(to))
+      const unmet = required.length ? await gates(tx, deal, required) : []
+      if (unmet.length) throw gatesProblem(unmet)
+
+      const closing = toStatus !== 'open'
+      const next: Partial<DealRow> = {
+        stage_id: to.id,
+        probability: to.probability,
+        forecast_category: to.forecast_category,
+        closed_at: closing ? b.closed_at : null,
+        actual_amount: toStatus === 'won' ? deal.amount : null,
+        loss_reason_code: toStatus === 'lost' ? b.loss_reason_code : null,
+        loss_note: toStatus === 'lost' ? (b.loss_note ?? null) : null,
+        reopened_count: deal.reopened_count + (reopening ? 1 : 0),
+      }
+      const after = { ...deal, ...next } as DealRow
+      let version = deal.version
+
+      if (reopening && closing) {
+        // Přechod mezi won a lost: znovuotevření s mezistavem transient a nové uzavření (ADR-69, ADR-84, ADR-91, ADR-100).
+        const transient = { ...deal, actual_amount: null, closed_at: null, loss_reason_code: null } as DealRow
+        await history(tx, ctx, transient, {
+          change_type: 'reopened',
+          from_stage_id: from.id,
+          to_stage_id: null,
+          from_status: fromStatus,
+          to_status: 'open',
+          transient: true,
+          reason: b.reason,
+        })
+        const first = await event(ctx, 'deal.stage_changed', ++version, deal.id, stageEventData(transient, from, null, fromStatus, 'open', true))
+        await history(tx, ctx, after, { change_type: 'closed', from_stage_id: null, to_stage_id: to.id, from_status: 'open', to_status: toStatus, reason: b.reason })
+        await event(ctx, 'deal.stage_changed', ++version, deal.id, stageEventData(after, null, to, 'open', toStatus, false), first.event_id)
+      } else {
+        const changeType = reopening ? 'reopened' : closing ? 'closed' : 'stage_changed'
+        await history(tx, ctx, after, {
+          change_type: changeType,
+          from_stage_id: from.id,
+          to_stage_id: to.id,
+          from_status: fromStatus,
+          to_status: toStatus,
+          reason: b.reason ?? null,
+        })
+        await event(ctx, 'deal.stage_changed', ++version, deal.id, stageEventData(after, from, to, fromStatus, toStatus, false))
+      }
+      const updated = await tx
+        .updateTable('deals.deals')
+        .set({ ...(next as object), version, updated_at: new Date() })
+        .where('id', '=', deal.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await audit(ctx, reopening ? 'deal.reopened' : closing ? 'deal.closed' : 'deal.stage_changed', deal.id, ['stage_id'], b.reason ?? null)
+      return { status: 200, body: toDeal(updated, to), headers: { ETag: etag(version) } }
+    },
+
+    async listDealHistory(ctx) {
+      await loadDeal(ctx, ctx.params.id, false)
+      const limit: number = ctx.query.limit
+      const cursor = decodeCursor(ctx.query.cursor)
+      let q = ctx.db.selectFrom('deals.history').selectAll().where('deal_id', '=', ctx.params.id)
+      if (cursor) q = q.where('id', '>', cursor.id)
+      const rows = await q.orderBy('id', 'asc').limit(limit + 1).execute()
+      const page = rows.slice(0, limit)
+      const last = page.at(-1)
+      return {
+        status: 200,
+        body: { items: page.map(toHistory), next_cursor: rows.length > limit && last ? encodeCursor({ t: '', id: String(last.id) }) : null },
+      }
+    },
+
+    async setDealHold(ctx) {
+      const tx = ctx.db as Tx
+      const { deal, stage } = await loadDeal(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, deal.version)
+      const b = ctx.body
+      let next: Partial<DealRow>
+      if (b.on_hold) {
+        if (statusOf(stage) !== 'open') throw problems.invalidTransition('Uzavřený obchod nelze pozastavit (ADR-69)')
+        const today = await ctx.policies.today()
+        const errors = []
+        if (!b.on_hold_until || b.on_hold_until <= today) errors.push({ field: 'on_hold_until', message: 'datum obnovení musí být v budoucnosti' })
+        if (!b.reason) errors.push({ field: 'reason', message: 'pozastavení vyžaduje důvod' })
+        if (errors.length) throw problems.validation(errors)
+        // Pozastavený obchod je ve forecastu omitted. Opakované pozastavení je prodloužení (ADR-48, ADR-84).
+        next = { on_hold: true, on_hold_until: b.on_hold_until, hold_reason: b.reason, forecast_category: 'omitted' }
+      } else {
+        if (!deal.on_hold) throw problems.invalidTransition('Obchod není pozastavený')
+        next = { on_hold: false, on_hold_until: null, hold_reason: null, forecast_category: stage.forecast_category }
+      }
+      const version = deal.version + 1
+      const updated = await tx.updateTable('deals.deals').set({ ...(next as object), version, updated_at: new Date() }).where('id', '=', deal.id).returningAll().executeTakeFirstOrThrow()
+      await history(tx, ctx, updated, { change_type: 'hold_changed', reason: b.reason ?? null })
+      await event(ctx, 'deal.hold_changed', version, deal.id, { deal_id: deal.id, on_hold: updated.on_hold, on_hold_until: updated.on_hold_until, cause: 'user' })
+      await audit(ctx, 'deal.hold_changed', deal.id, ['on_hold', 'on_hold_until'], b.reason ?? null)
+      return { status: 200, body: toDeal(updated, stage), headers: { ETag: etag(version) } }
+    },
+
+    async changeDealPipeline(ctx) {
+      const tx = ctx.db as Tx
+      const { deal, stage: from } = await loadDeal(ctx, ctx.params.id, true)
+      requireVersion(ctx.ifMatch, deal.version)
+      const b = ctx.body
+      if (statusOf(from) !== 'open' || deal.on_hold) throw problems.invalidTransition('Pipeline lze změnit jen u otevřeného nepozastaveného obchodu (ADR-87)')
+      if (b.pipeline_id === deal.pipeline_id) throw problems.invalidTransition('Obchod už v této pipeline je')
+      const stages = await loadStages(tx, b.pipeline_id)
+      const to = stages.find((s) => s.id === b.stage_id)
+      if (!to) throw problems.validation([{ field: 'stage_id', message: 'fáze nepatří do cílové pipeline' }])
+      if (to.archived || gatesForCreation(stages.map(toStageInfo), toStageInfo(to)).length) {
+        throw problems.invalidTransition('Cílová fáze musí být otevřená, nearchivovaná a bez bran (ADR-87)')
+      }
+      const version = deal.version + 1
+      const updated = await tx
+        .updateTable('deals.deals')
+        .set({ pipeline_id: b.pipeline_id, stage_id: to.id, probability: to.probability, forecast_category: to.forecast_category, version, updated_at: new Date() })
+        .where('id', '=', deal.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await history(tx, ctx, updated, {
+        change_type: 'pipeline_changed',
+        from_stage_id: from.id,
+        to_stage_id: to.id,
+        from_status: 'open',
+        to_status: 'open',
+        from_pipeline_id: deal.pipeline_id,
+        to_pipeline_id: b.pipeline_id,
+        reason: b.reason,
+      })
+      await event(ctx, 'deal.pipeline_changed', version, deal.id, {
+        deal_id: deal.id,
+        from_pipeline_id: deal.pipeline_id,
+        to_pipeline_id: b.pipeline_id,
+        from_stage_id: from.id,
+        to_stage_id: to.id,
+        probability: Number(to.probability),
+        forecast_category: to.forecast_category,
+      })
+      await audit(ctx, 'deal.pipeline_changed', deal.id, ['pipeline_id', 'stage_id'], b.reason)
+      return { status: 200, body: toDeal(updated, to), headers: { ETag: etag(version) } }
+    },
+  }
+}

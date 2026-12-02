@@ -305,3 +305,9 @@ export const orgModule: ModuleDefinition = {
     },
   },
 }
+
+// Veřejné API organizace pro ostatní moduly (ADR-35).
+export async function isActiveTeam(db: Db | Tx, teamId: string): Promise<boolean> {
+  const team = await db.selectFrom('org.teams').select('status').where('id', '=', teamId).executeTakeFirst()
+  return team?.status === 'active'
+}
