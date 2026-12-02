@@ -1,0 +1,301 @@
+# UX a UI – CRM
+
+Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.3.yaml`. Rozsah je F1 (ADR-52).
+
+Dokument popisuje, jak se CRM ovládá a jak vypadá. Neurčuje technologii frontendu ani knihovnu komponent. To je otevřená otázka na konci dokumentu.
+
+## 1. Zásady
+
+1. **Známé ovládání, vlastní vzhled.** Vzory chování odpovídají zavedeným CRM, aby se uživatelé rychle zorientovali (ADR-71). Vizuální styl, barvy, typografie, ikony, ilustrace a texty jsou vlastní. Kód, CSS, ikony, fonty ani grafika cizích produktů se nepřebírají. Jejich názvy a značky se v UI ani v dokumentaci pro uživatele nepoužívají (ADR-85).
+2. **Podobnost se posuzuje u celé obrazovky.** Celek nesmí působit jako kopie, i když jednotlivé vzory jsou běžné. Před pilotem obrazovky posoudí právník (ADR-71).
+3. **Stav je vidět vždy.** Fáze obchodu, stav leadu, běžící podprocesy, brány, pozastavení a zámek výmazu jsou vidět v záhlaví záznamu, ne až v detailu.
+4. **UI nehádá pravidla.** Co je dovolené, rozhoduje API. UI předem skrývá jen akce, ke kterým uživatel nemá oprávnění, a zobrazí důvod odmítnutí z odpovědi API.
+5. **Žádný text natvrdo.** Každý text UI má stabilní klíč v balíčku ICU (ADR-96). Konfigurované názvy se zobrazují v jazyce uživatele z polí `_translations`.
+6. **Přístupnost.** Cílem je WCAG 2.2 úrovně AA. Vše jde ovládat klávesnicí, fokus je vidět a stav se nesděluje jen barvou.
+
+## 2. Názvosloví v UI
+
+Názvy prvků jsou vlastní české (ADR-85). Ostatní jazyky je přebírají z balíčků textů.
+
+| Prvek | Název v UI | Popis |
+|---|---|---|
+| Horní lišta s hledáním a profilem | Lišta | Globální hledání, rychlé vytvoření, upozornění, profil |
+| Přepínání oblastí | Navigace | Firmy, Kontakty, Leady, Obchody, Úkoly, Schvalování, Nastavení |
+| Seznam záznamů s uloženým filtrem | Pohled | Například Moje otevřené obchody |
+| Záhlaví záznamu s klíčovými údaji | Souhrn | Název, stav, vlastník, částka a hlavní akce |
+| Pruh s fázemi obchodu | Pruh fází | Fáze pipeline, aktuální fáze, brány |
+| Seznamy navázaných záznamů | Související | Kontakty firmy, obchody, přílohy |
+| Časová osa aktivit | Průběh | Aktivity, e-maily, změny stavu |
+| Akce v záhlaví nebo na kartě | Rychlá akce | Zapsat hovor, Nový úkol, Pozastavit |
+| Tabule fází pipeline | Tabule | Obchody ve sloupcích podle fáze |
+| Fronta úkolů z podprocesů | Ke zpracování | Schválení, posouzení smluv, předprodej |
+
+## 3. Rozvržení aplikace
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│ Lišta: logo │ hledání (Ctrl+K)            │ + Nový │ 🔔 │ profil   │
+├────────────┬───────────────────────────────────────────────────────┤
+│ Navigace   │ Obsah                                                 │
+│ Firmy      │                                                       │
+│ Kontakty   │                                                       │
+│ Leady      │                                                       │
+│ Obchody    │                                                       │
+│ Úkoly      │                                                       │
+│ Ke zpraco- │                                                       │
+│ vání (3)   │                                                       │
+│ Nastavení  │                                                       │
+└────────────┴───────────────────────────────────────────────────────┘
+```
+
+- Navigace je vlevo a dá se sbalit na ikony. Položka Nastavení je vidět jen s `crm:settings:admin` nebo `crm:i18n:translate`.
+- Ke zpracování ukazuje počet úkolů, které na uživatele čekají: přidělené fáze, úrovně schválení, fronta jeho role a úrovně bez řešitele pro držitele `crm:processes:manage`.
+- Obsah má dvě hlavní šablony, pohled a stránku záznamu.
+- Na šířce pod 1024 px se navigace skryje do nabídky. Na telefonu je v F1 jen čtení a rychlé akce. Úplná práce s pipeline a nastavením počítá s počítačem.
+
+## 4. Globální hledání
+
+- Otevírá ho klávesa Ctrl+K nebo Cmd+K a kliknutí do lišty.
+- Hledá ve firmách, kontaktech, leadech a obchodech v rozsahu dat uživatele (ADR-28). Výsledky jsou seskupené podle typu, nejvýš pět na typ, a dají se zobrazit všechny.
+- Hledá se podle názvu, jména, e-mailu, telefonu a IČO. IČO má přednost, protože jednoznačně určuje firmu (ADR-55).
+- Šipky vybírají výsledek, Enter ho otevře a Esc hledání zavře.
+- Výsledek mimo rozsah dat se nezobrazí vůbec, ani jako zamčený záznam.
+
+## 5. Pohledy
+
+Pohled je seznam záznamů jednoho typu s filtrem, řazením a sloupci.
+
+```
+┌ Obchody ▾ Moje otevřené obchody ▾ ───────── [Tabule] [Seznam] [+ Nový] ┐
+│ Filtr: vlastník = já, stav = open             Hledat v pohledu…        │
+├──────────────┬────────────┬──────────┬─────────────┬─────────┬─────────┤
+│ Název        │ Firma      │ Fáze     │ Částka      │ Uzavření│ Vlastník│
+│ ERP licence  │ Alfa s.r.o.│ Nabídka  │ 125 000 Kč  │ 15. 12. │ J. N.   │
+│ ⏸ Servis 26  │ Beta a.s.  │ Jednání  │ 40 000 Kč   │ 31. 1.  │ J. N.   │
+└──────────────┴────────────┴──────────┴─────────────┴─────────┴─────────┘
+```
+
+- Každá oblast má výchozí pohledy, například Moje otevřené, Moje tým a Nedávno zobrazené. Uživatel si může uložit vlastní pohled, sdílený pohled pro tým spravuje admin.
+- Sloupce lze přidat, odebrat, přesunout a měnit jejich šířku. Řazení kliknutím na záhlaví.
+- Hromadné akce v F1: změna vlastníka a export do CSV. Hromadná změna fáze v F1 není, protože každý přechod kontroluje brány.
+- Stránkování je kurzorové podle API. Seznam načítá další stránku při posunu na konec.
+- Ikony stavu v řádku: ⏸ pozastaveno, 🔒 zámek výmazu, ⚠ nesplněná brána nebo zneplatněné schválení. Každá ikona má textový popis pro čtečky a tooltip.
+
+## 6. Stránka záznamu
+
+Společná šablona pro firmu, kontakt, lead a obchod.
+
+```
+┌ Souhrn ─────────────────────────────────────────────────────────────┐
+│ Obchod  ERP licence                               [Upravit] [⋯]     │
+│ Alfa s.r.o. · vlastník J. Novák · 125 000 Kč · uzavření 15. 12.     │
+│ Rychlé akce: [Zapsat hovor] [Nový úkol] [Pozastavit] [Spustit…]     │
+├ Pruh fází ──────────────────────────────────────────────────────────┤
+│ ✓ Kvalifikace ▸ ✓ Analýza ▸ ● Nabídka ▸ ○ Jednání 🔒 ▸ ○ Uzavření    │
+├───────────────────────────────────────┬─────────────────────────────┤
+│ Karty: Podrobnosti | Položky |        │ Podprocesy                  │
+│        Související | Historie         │  Předprodej · dokončen ✓    │
+│                                       │  Schválení slevy · čeká     │
+│ (obsah karty)                         │   úroveň 1: P. Svoboda      │
+│                                       │  Právní kontrola · Podpis   │
+│                                       ├─────────────────────────────┤
+│                                       │ Průběh                      │
+│                                       │  dnes 10:12 e-mail          │
+│                                       │  včera hovor 12 min         │
+└───────────────────────────────────────┴─────────────────────────────┘
+```
+
+- **Souhrn** obsahuje název, typ záznamu, klíčová pole, hlavní akce a rychlé akce. Akce bez oprávnění se nezobrazí. Akce, kterou aktuální stav nedovoluje, je neaktivní a tooltip říká proč.
+- **Karty** jsou Podrobnosti, Související a Historie. Obchod má navíc Položky. Poslední otevřená karta se pamatuje pro daný typ záznamu.
+- **Pravý panel** ukazuje podprocesy a průběh. Na užší obrazovce se přesune pod karty.
+- **Úpravy** probíhají přímo v poli (inline). Ukládá se jedním tlačítkem pro celý formulář, ne po polích, protože PATCH nese If-Match celého záznamu.
+- **Pole, která spravuje jiný systém,** jsou jen pro čtení se štítkem zdroje. Je to IČO a DIČ po spárování s ERP (ADR-55) a ceníková cena položky.
+- **Skrytá pole** bez oprávnění se nezobrazují vůbec. Marže a nákupní ceny bez `crm:products:cost` nejsou vidět ani jako prázdné pole (ADR-64, ADR-81).
+
+### 6.1 Firma
+
+- **Souhrn:** název, IČO, stav spárování s ERP, vlastník.
+- **Související:** kontakty, obchody, leady z konverze, přílohy, vazby na příbuzné firmy (ADR-79).
+- **IČO** se zadává jen při vytvoření. Formulář na to upozorní textem u pole (ADR-55).
+
+### 6.2 Kontakt
+
+- **Souhrn:** jméno, firma, e-mail, telefon, zdroj.
+- **Průběh** ukazuje metadata a úryvky e-mailů z M365. Plné tělo e-mailu se otevře jen s `crm:mail:body` a otevření se zapíše do auditu (ADR-27).
+- **Zámek výmazu:** kontakt s běžící žádostí o výmaz má v souhrnu pruh se zámkem a všechny akce jsou neaktivní (ADR-83, ADR-89).
+
+### 6.3 Lead
+
+- **Stavy** new, contacted, qualified, disqualified a converted jsou v souhrnu jako pruh stavů ve stejném stylu jako pruh fází obchodu.
+- **Diskvalifikace** otevře dialog s povinným důvodem z číselníku.
+- **Znovuotevření** je vidět jen s `crm:leads:reopen`.
+- **Konverze** je průvodce o třech krocích:
+  1. Firma: existující, nebo nová.
+  2. Kontakt: existující, nebo nový.
+  3. Obchod: založit, nebo ne, a pipeline.
+
+  Poslední krok ukáže, které podprocesy se přenesou a které se zruší (ADR-66, ADR-73). Kroky bez oprávnění k vytvoření nabídnou jen výběr existujícího záznamu.
+- **Duplicity:** při založení leadu se zobrazí upozornění na možné duplicity jen u záznamů v rozsahu dat uživatele (ADR-83).
+
+### 6.4 Obchod
+
+**Pruh fází**
+- Ukazuje fáze pipeline v pořadí. Dokončené mají ✓, aktuální ●, budoucí ○.
+- Fáze, na kterou se vztahuje nesplněná brána, má 🔒. Tooltip uvádí, co chybí, například „Chybí schválení slevy“.
+- Kliknutí na fázi nabídne přechod.
+  - **Výhra** otevře dialog s datem uzavření. Skutečnou částku převezme z částky obchodu a ukáže ji jen pro kontrolu (ADR-91).
+  - **Prohra** otevře dialog s povinným důvodem a datem.
+  - **Znovuotevření** vyžaduje důvod a je vidět jen s `crm:deals:reopen` a se zapnutou politikou `deal_reopen_enabled`.
+- Neúspěšný přechod (409) ukáže seznam nesplněných bran z odpovědi a u každé odkaz na podproces, který ji splní.
+- Návrat do dřívější fáze je povolený bez kontroly bran (ADR-87).
+
+**Další akce**
+- **Tabule** zobrazí obchody pipeline ve sloupcích podle fáze. Přetažení karty je stejný přechod jako kliknutí v pruhu fází a stejně se kontroluje. Odmítnuté přetažení vrátí kartu zpět a zobrazí důvod.
+- **Pozastavení** je rychlá akce s datem obnovení a důvodem. Pozastavený obchod má v souhrnu pruh s datem obnovení a akcí Prodloužit (ADR-84).
+- **Položky** jsou tabulka produktů z ERP. Ukazuje ceníkovou cenu, jednotkovou cenu, slevu a součet. Přepsání ceny je dostupné jen s politikou `line_item_price_override` allowed. Změna položek upozorní, že zneplatní schválení slevy, a vyžaduje potvrzení.
+- **Změna pipeline** je akce v menu ⋯. Nabídne jen otevřené fáze cílové pipeline bez bran (ADR-87).
+- **Nedostupné ERP** (503): tabulka položek zůstane v režimu čtení a ukáže čas posledních načtených dat.
+
+## 7. Podprocesy a Ke zpracování
+
+**Ke zpracování** je společná fronta pro předprodej, schválení slevy a právní kontrolu.
+
+```
+┌ Ke zpracování ─────────────── [Moje] [Moje role] [Bez řešitele] ┐
+│ Typ             │ Záznam        │ Fáze / úroveň │ Lhůta         │
+│ Schválení slevy │ ERP licence   │ úroveň 1      │ zbývá 4 h     │
+│ Právní kontrola │ Servis 26     │ Posouzení     │ ⚠ po lhůtě    │
+└─────────────────┴───────────────┴───────────────┴───────────────┘
+```
+
+**Fronta**
+- **Moje** jsou úkoly přidělené uživateli. **Moje role** jsou úkoly ve frontě jeho role. **Bez řešitele** vidí jen držitel `crm:processes:manage` (ADR-76, ADR-97).
+- Úkol mimo rozsah dat uživatele lze otevřít jen jako detail podprocesu, rodiče a posuzovanou přílohu. Ostatní karty jsou skryté a UI upozorní, že přístup se zapisuje do auditu (ADR-99).
+
+**Detail podprocesu**
+- Má lineární průběh fází, řešitele, lhůtu, historii a akce.
+- Akce jsou Posunout dál, Zamítnout (jen ve fázi s can_reject, s povinným komentářem), Zrušit a Přeřadit.
+- Přeřazení nabídne jen uživatele, kteří splňují pravidla ADR-86 a ADR-97.
+
+**Schválení slevy**
+- Ukazuje úrovně pod sebou se stavem čeká, přiděleno, schváleno a zamítnuto.
+- Ukazuje i snapshot částky a slevy, se kterými se žádalo.
+- Schvalovatel má velká tlačítka Schválit a Zamítnout, zamítnutí vyžaduje komentář.
+- Vlastník obchodu ani žadatel tlačítka nevidí.
+- Bez `crm:products:cost` není vidět, kterou podmínkou úroveň vznikla (ADR-81).
+
+**Právní kontrola**
+- Ukazuje posuzovanou verzi smlouvy s náhledem, stav obálky DocuSign a akce:
+  - **Odeslat k podpisu:** jen ve fázi podpisu.
+  - **Nahrát novou verzi:** vrátí proces do posouzení a odvolá obálku podle politiky (ADR-80, ADR-88).
+- Stav obálky se aktualizuje bez obnovení stránky.
+
+## 8. Formuláře a dialogy
+
+- Povinná pole mají hvězdičku a text „povinné“ pro čtečky.
+- Validace probíhá v prohlížeči podle schématu z kontraktu. Chyby 422 z API se zobrazí u příslušných polí podle `errors[].field`, ostatní nahoře ve formuláři.
+- Destruktivní a nevratné akce mají potvrzovací dialog s popisem důsledku a s tlačítkem pojmenovaným podle akce, ne „OK“. Jsou to archivace, zrušení podprocesu a schválení výmazu.
+- Dialog se zavírá Esc, fokus zůstává uvnitř dialogu a po zavření se vrátí na prvek, který dialog otevřel.
+
+## 9. Chyby, konflikty a prázdné stavy
+
+| Situace | Chování UI |
+|---|---|
+| 401 | Tiché obnovení tokenu. Když se nepodaří, přihlášení s návratem na stejnou stránku a s uchovanou rozepsanou změnou. |
+| 403 | Text „Na tuto akci nemáte oprávnění“ a název chybějícího oprávnění pro admina. |
+| 404 | „Záznam neexistuje nebo k němu nemáte přístup.“ UI nerozlišuje, které z toho platí (ADR-28). |
+| 409 | Důvod z odpovědi a nabídka dalšího kroku, například otevřít nesplněnou bránu. |
+| 412 | Dialog „Záznam mezitím změnil jiný uživatel“ s porovnáním změněných polí a volbami Načíst znovu a Přepsat mými hodnotami. Přepsání pošle novou změnu s novou verzí. |
+| 422 | Chyby u polí. |
+| 503 z ERP nebo DocuSign | Pruh „Služba je dočasně nedostupná“, data jen pro čtení, opakování na tlačítko. |
+
+- **Prázdný stav** pohledu má krátký text a jednu hlavní akci, například „Zatím žádné obchody. Vytvořit obchod“.
+- **Načítání** ukazuje kostru obsahu, ne točící se kolečko přes celou stránku.
+- **Opakované odeslání:** každá akce měnící data posílá Idempotency-Key, takže dvojklik ani opakované odeslání po výpadku sítě nic nezdvojí.
+
+## 10. Upozornění
+
+- **Zvonek v liště** ukazuje upozornění z podprocesů, SLA, nerozhodnutých žádostí, zneplatnění schválení a změn citlivých oprávnění.
+- **Odkaz:** každé upozornění vede na záznam, kterého se týká.
+- **Přečtení:** upozornění se označí jako přečtené otevřením. Všechna najednou lze označit jedním tlačítkem.
+- **E-mailové kopie** upozornění se v F1 posílají jen u SLA a schvalování. Píšou se v jazyce příjemce.
+
+## 11. Klávesové zkratky
+
+Zkratky odpovídají běžným vzorům (ADR-85). Přehled otevře klávesa ?.
+
+| Zkratka | Akce |
+|---|---|
+| Ctrl+K nebo Cmd+K | Globální hledání |
+| / | Hledat v aktuálním pohledu |
+| N | Nový záznam v aktuální oblasti |
+| E | Upravit otevřený záznam |
+| Ctrl+S nebo Cmd+S | Uložit formulář |
+| Esc | Zavřít dialog nebo zrušit úpravu |
+| J a K | Další a předchozí řádek v pohledu |
+| Enter | Otevřít vybraný řádek |
+| G potom O | Přejít na Obchody |
+| G potom L | Přejít na Leady |
+| G potom Z | Přejít na Ke zpracování |
+| ? | Přehled zkratek |
+
+Zkratky jedním písmenem nefungují, když je fokus v textovém poli. Uživatel je může vypnout v nastavení profilu kvůli čtečkám obrazovky.
+
+## 12. Nastavení
+
+Nastavení je samostatná oblast s vlastní navigací. Každá sekce ukazuje, kdo a kdy ji naposledy změnil. Každá změna vyžaduje důvod, protože se zapisuje do auditu.
+
+**Obchody a procesy**
+- **Pipeline:** editor fází s přetahováním pořadí, příznaky výhra a prohra a branami. Editor hned hlídá pravidla ADR-72 a ADR-87, tedy první otevřenou fázi bez bran a fázi prohry bez bran.
+- **Definice podprocesů:** fáze, řešitel, lhůta a způsob dokončení. Uložení vytvoří novou verzi a editor upozorní, že běžící procesy zůstávají na staré (ADR-54).
+- **Pravidla slev:** tabulka úrovní s podmínkami a schvalovateli. Prahy částek mají sloupec pro každou měnu (ADR-77). Skrytá maržová podmínka se zobrazí jako „Podmínka marže, skryto“ (ADR-81).
+- **Číselníky:** důvody diskvalifikace a prohry s překlady.
+
+**Oprávnění a organizace**
+- **Politiky:** seznam s aktuální a výchozí hodnotou, popisem chování každé hodnoty a štítkem, zda se čte aktuálně, nebo ze snapshotu podprocesu (ADR-74).
+- **Role a oprávnění:** matice rolí a oprávnění. Citlivá oprávnění mají štítek a změna vytvoří žádost ke schválení druhou osobou (ADR-78). Čekající žádosti jsou nahoře.
+- **Organizace:** týmy a organizační přiřazení s platností od a do. Časová osa ukazuje historii nadřízených.
+
+**Ostatní**
+- **Jazyky:** seznam jazyků s pokrytím překladů. Editor textů UI má hledání podle klíče a textu, zobrazení chybějících překladů a kontrolu proměnných ICU při uložení (ADR-96).
+- **Schránky a náhled e-mailů:** zapnutí synchronizace M365 a nastavení náhledu metadat podřízených (ADR-42, ADR-57).
+- **Soukromí:** žádosti o výmaz se stavem a rozsahem zahrnutých záznamů. Schvalovatel vidí celý rozsah před rozhodnutím a žadatel nevidí tlačítko Schválit (ADR-59, ADR-89).
+
+## 13. Jazyky a formáty
+
+- **Jazyk uživatele** se volí v profilu. Výchozí je jazyk firmy z politiky `default_locale` (ADR-96).
+- **Změna jazyka** se projeví bez odhlášení.
+- **Formát dat, čísel a měn** se řídí jazykem uživatele přes Intl. Časové údaje se zobrazují v pásmu `company_timezone` a pásmo je uvedené u lhůt.
+- **Rozvržení** musí unést o 40 % delší texty, než mají české. Texty se nezkracují ořezem bez tooltipu.
+- **Chybějící překlad** se zobrazí ve fallback jazyce, nikdy jako klíč.
+- Jazyky psané zprava doleva F1 nepodporuje. Rozvržení se ale staví na logických vlastnostech CSS, aby se daly doplnit.
+
+## 14. Vizuální styl
+
+Vizuální styl je vlastní a navrhne ho grafik. Tato pravidla platí pro návrh:
+
+- **Design tokens:** barvy, typografie, mezery, zaoblení a stíny se definují jako tokeny. Komponenty nepoužívají pevné hodnoty.
+- **Barva:** primární barva značky CRM a sémantické barvy pro úspěch, varování, chybu a informaci. Kontrast textu aspoň 4,5 : 1, u velkého textu a ikon 3 : 1.
+- **Písmo:** písmo s licencí pro webové použití a s plnou podporou češtiny. Číslice v tabulkách jsou tabulární.
+- **Hustota:** výchozí kompaktní hustota pro práci se seznamy a pohodlná hustota jako volba v profilu.
+- **Ikony:** vlastní, nebo z knihovny s otevřenou licencí. Každá ikona bez textu má popisek pro čtečky.
+- **Režimy:** světlý režim v F1 a tmavý režim připravený tokeny pro pozdější fázi.
+
+## 15. Měření a pilot
+
+- **Hlavní úlohy pilotu,** které se měří časem a počtem kroků:
+  1. založení leadu
+  2. konverze
+  3. posun obchodu do výhry přes brány
+  4. schválení slevy
+  5. odeslání smlouvy k podpisu
+- **Testy použitelnosti** s pěti uživateli pilotu před spuštěním a po čtyřech týdnech.
+- **Přístupnost** se kontroluje automaticky v CI a ručně s klávesnicí a čtečkou obrazovky u hlavních úloh.
+- **Právník** posoudí podobnost obrazovek před pilotem (ADR-71).
+
+## 16. Otevřené otázky
+
+- Technologie frontendu a knihovna komponent. Rozhodne ADR před začátkem implementace UI.
+- Vizuální návrh a logo od grafika.
+- Rozsah mobilního použití po F1.
+- Zda sdílené pohledy pro tým smí vytvářet i manažer, nebo jen admin.

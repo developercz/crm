@@ -100,6 +100,7 @@ docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-104 a historick
 docs/api/crm-openapi-v1.3.yaml platný kontrakt (v0.2 až v1.2 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
+docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
 apps/api/                      API (Fastify), migrace a testy
 deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security
 .github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image
