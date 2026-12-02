@@ -51,3 +51,25 @@ describe('validace podle kontraktu', () => {
     expect(empty.limit).toBe(50)
   })
 })
+
+describe('tvar kontraktu', () => {
+  // Čárka v popisu uvnitř inline mapy YAML rozdělí mapu a vznikne nesmyslný klíč (oprava ve v1.6).
+  it('klíče schémat neobsahují mezery', () => {
+    const bad: string[] = []
+    const walk = (o: unknown, path: string) => {
+      if (Array.isArray(o)) o.forEach((v, i) => walk(v, `${path}[${i}]`))
+      else if (o && typeof o === 'object') {
+        for (const [k, v] of Object.entries(o)) {
+          if (/\s/.test(k)) bad.push(`${path}.${k}`)
+          walk(v, `${path}.${k}`)
+        }
+      }
+    }
+    walk(raw().components, 'components')
+    expect(bad).toEqual([])
+  })
+
+  it('pole jen pro čtení se v těle požadavku nevyžadují (OpenAPI 3.1)', () => {
+    expect(contract.validateBody('updateMyPreferences', { locale: null })).toEqual([])
+  })
+})

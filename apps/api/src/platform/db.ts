@@ -403,6 +403,24 @@ export type Database = {
     created_at: Timestamp
     anonymized_at: Timestamp | null
   }
+  'platform.user_preferences': {
+    user_id: string
+    locale: string | null
+    version: number
+    updated_at: Timestamp
+  }
+  'i18n.locales': {
+    id: string
+    code: string
+    name: string
+    enabled: boolean
+    fallback: string | null
+    messages: Json
+    messages_version: number
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'privacy.erasure_requests': {
     id: string
     subject_type: 'contact' | 'lead'

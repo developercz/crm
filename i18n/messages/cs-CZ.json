@@ -1,0 +1,21 @@
+{
+  "app.title": "CRM",
+  "common.save": "Uložit",
+  "common.cancel": "Zrušit",
+  "common.edit": "Upravit",
+  "common.delete": "Smazat",
+  "common.search": "Hledat",
+  "common.loading": "Načítám",
+  "common.anonymized": "Anonymizováno",
+  "common.records_count": "{count, plural, one {# záznam} few {# záznamy} other {# záznamů}}",
+  "nav.accounts": "Firmy",
+  "nav.contacts": "Kontakty",
+  "nav.leads": "Leady",
+  "nav.deals": "Obchody",
+  "nav.activities": "Aktivity",
+  "nav.tasks": "Úkoly",
+  "nav.settings": "Nastavení",
+  "user.greeting": "Dobrý den, {name}",
+  "error.generic": "Něco se pokazilo. Zkuste to znovu.",
+  "error.conflict": "Záznam mezitím změnil někdo jiný. Načtěte ho znovu."
+}

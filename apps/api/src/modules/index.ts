@@ -1,5 +1,8 @@
 import type { ModuleDefinition } from '../platform/modules.js'
 import type { ObjectStorage } from '../platform/storage.js'
+import type { ShippedMessages } from '../platform/messages.js'
+import { createI18nModule } from './i18n/index.js'
+import { auditModule } from './audit/index.js'
 import { createAttachmentsModule } from './attachments/index.js'
 import { coreModule } from './core/index.js'
 import { orgModule } from './org/index.js'
@@ -25,11 +28,13 @@ export const platformModule: ModuleDefinition = {
   operations: {},
 }
 
-export type ModuleDeps = { storage: ObjectStorage }
+export type ModuleDeps = { storage: ObjectStorage; messages: ShippedMessages }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
   const domain = [
     platformModule,
+    auditModule,
+    createI18nModule(deps.messages),
     settingsModule,
     orgModule,
     coreModule,
@@ -54,4 +59,7 @@ export const noStorage: ObjectStorage = {
   delete: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
 }
 
-export const modules = createModules({ storage: noStorage })
+// Texty pro nástroje, které moduly jen registrují. Aplikace načte balíčky z nasazení (ADR-108).
+export const noMessages: ShippedMessages = { source: 'cs-CZ', bundles: new Map([['cs-CZ', {}]]) }
+
+export const modules = createModules({ storage: noStorage, messages: noMessages })

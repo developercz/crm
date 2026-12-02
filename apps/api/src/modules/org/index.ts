@@ -5,6 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
+import { enabledLocales, userLocale } from '../i18n/index.js'
 
 type Assignment = Selectable<Database['org.assignments']>
 type Team = Selectable<Database['org.teams']>
@@ -96,10 +97,15 @@ async function loadTeam(ctx: RequestContext, id: string, forUpdate: boolean) {
   return row
 }
 
+async function localeOf(ctx: RequestContext, userId: string) {
+  const l = await userLocale(ctx.db, userId, await ctx.policies.get<string>('default_locale'))
+  return { locale: l.locale, effective_locale: l.effective }
+}
+
 export const orgModule: ModuleDefinition = {
   id: 'org',
   category: 'domain',
-  dependsOn: ['platform'],
+  dependsOn: ['platform', 'i18n'],
   migrations: 'org',
   personalData: false,
   erasurePhase: null,
@@ -123,11 +129,47 @@ export const orgModule: ModuleDefinition = {
           team_id: current?.team_id ?? null,
           roles: ctx.principal.roles,
           permissions: [...ctx.principal.permissions].sort(),
-          // Volba jazyka uživatele přibude s modulem jazyků (ADR-96).
-          locale: null,
-          effective_locale: await ctx.policies.get<string>('default_locale'),
+          ...(await localeOf(ctx, ctx.principal.id)),
         },
       }
+    },
+
+    // Uživatelé z registru posledního přihlášení (ADR-90) s organizačním přiřazením platným dnes (ADR-58).
+    // Slouží k výběru vlastníka, řešitele a schvalovatele, proto vrací všechny aktivní uživatele.
+    async listUsers(ctx) {
+      const today = await ctx.policies.today()
+      const users = await ctx.db.selectFrom('platform.users').select(['id', 'display_name', 'email', 'roles']).where('active', '=', true).orderBy('display_name').orderBy('id').execute()
+      const assignments = new Map(
+        (
+          await ctx.db
+            .selectFrom('org.assignments')
+            .select(['user_id', 'manager_id', 'team_id'])
+            .where('valid_from', '<=', today)
+            .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', today)]))
+            .execute()
+        ).map((a) => [a.user_id, a]),
+      )
+      const prefs = new Map((await ctx.db.selectFrom('platform.user_preferences').select(['user_id', 'locale']).execute()).map((p) => [p.user_id, p.locale]))
+      const enabled = await enabledLocales(ctx.db)
+      const defaultLocale = await ctx.policies.get<string>('default_locale')
+      const items = []
+      for (const u of users) {
+        const known = await ctx.knownUser(u.id)
+        const locale = prefs.get(u.id) ?? null
+        const a = assignments.get(u.id)
+        items.push({
+          id: u.id,
+          display_name: u.display_name,
+          ...(u.email ? { email: u.email } : {}),
+          manager_id: a?.manager_id ?? null,
+          team_id: a?.team_id ?? null,
+          roles: u.roles,
+          permissions: [...(known?.permissions ?? [])].sort(),
+          locale,
+          effective_locale: locale && enabled.includes(locale) ? locale : defaultLocale,
+        })
+      }
+      return { status: 200, body: { items } }
     },
 
     async listOrgAssignments(ctx) {

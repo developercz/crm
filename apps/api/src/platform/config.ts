@@ -9,6 +9,9 @@ export type Config = {
   oidcJwksUrl: string
   contractPath: string
   eventsSchemaDir: string
+  // Texty UI dodané nasazením a jejich zdrojový jazyk (ADR-96, ADR-108).
+  messagesDir: string
+  sourceLocale: string
   validateEvents: boolean
   logLevel: string
   permissionCacheSeconds: number
@@ -39,8 +42,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.5.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.6.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
+    messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
+    sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
     validateEvents: env.VALIDATE_EVENTS === 'true',
     logLevel: env.LOG_LEVEL ?? 'info',
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),

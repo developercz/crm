@@ -3,6 +3,7 @@ import type { ModuleDefinition, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
+import { enabledLocales, registeredLocales } from '../i18n/index.js'
 import { writeAudit } from '../../platform/audit.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
@@ -29,7 +30,7 @@ export async function isActiveReasonCode(db: Db | Tx, list: ReasonList, code: st
 // Klíče překladů musí být registrované jazyky, jinak 422 (LocalizedTexts, ADR-96).
 export async function checkTranslations(ctx: RequestContext, field: string, value: Record<string, string> | undefined) {
   if (!value) return
-  const known = await ctx.policies.locales()
+  const known = await registeredLocales(ctx.db)
   const unknown = Object.keys(value).filter((k) => !known.includes(k))
   if (unknown.length) throw problems.validation(unknown.map((k) => ({ field: `${field}.${k}`, message: 'jazyk není registrovaný' })))
 }
@@ -69,7 +70,7 @@ const isTimeZone = (tz: string) => {
 export const settingsModule: ModuleDefinition = {
   id: 'settings',
   category: 'platform',
-  dependsOn: ['platform'],
+  dependsOn: ['platform', 'i18n'],
   migrations: 'settings',
   personalData: false,
   erasurePhase: null,
@@ -89,8 +90,8 @@ export const settingsModule: ModuleDefinition = {
       if ('company_timezone' in incoming && !isTimeZone(String(incoming.company_timezone))) {
         errors.push({ field: 'values.company_timezone', message: 'pásmo není v databázi IANA' })
       }
-      if ('default_locale' in incoming && !(await ctx.policies.locales()).includes(String(incoming.default_locale))) {
-        errors.push({ field: 'values.default_locale', message: 'jazyk není registrovaný (ADR-96)' })
+      if ('default_locale' in incoming && !(await enabledLocales(ctx.db)).includes(String(incoming.default_locale))) {
+        errors.push({ field: 'values.default_locale', message: 'jazyk není zapnutý (ADR-96)' })
       }
       if (errors.length) throw problems.validation(errors)
       const current = row.values as Record<string, unknown>

@@ -106,6 +106,17 @@ export function checkPermissionRules(doc: Doc): string[] {
   return errors
 }
 
+// Kopie schématu, ve které required nevyžaduje vlastnosti s readOnly.
+function forRequest<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map(forRequest) as T
+  if (!schema || typeof schema !== 'object') return schema
+  const out: Doc = Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, forRequest(v)]))
+  if (Array.isArray(out.required) && out.properties && typeof out.properties === 'object') {
+    out.required = out.required.filter((k: string) => out.properties[k]?.readOnly !== true)
+  }
+  return out as T
+}
+
 export function loadContract(path: string): Contract {
   const doc = parse(readFileSync(path, 'utf8')) as Doc
   const ruleErrors = checkPermissionRules(doc)
@@ -115,7 +126,7 @@ export function loadContract(path: string): Contract {
   const defs = JSON.parse(
     JSON.stringify(doc.components.schemas).replaceAll('#/components/schemas/', 'contract#/$defs/'),
   )
-  const makeAjv = (coerce: boolean) => {
+  const makeAjv = (coerce: boolean, schemas: unknown = defs) => {
     // Výchozí hodnoty se doplňují jen do parametrů. Do těla ne, aby PATCH nepřepsal neuvedená pole (ADR-74).
     const ajv = new Ajv2020({
       strict: false,
@@ -124,10 +135,11 @@ export function loadContract(path: string): Contract {
       useDefaults: coerce,
     })
     addFormats.default(ajv)
-    ajv.addSchema({ $id: 'contract', $defs: defs })
+    ajv.addSchema({ $id: 'contract', $defs: schemas })
     return ajv
   }
-  const bodyAjv = makeAjv(false)
+  // V těle požadavku se pole jen pro čtení nevyžadují, required u nich platí jen pro odpovědi (OpenAPI 3.1).
+  const bodyAjv = makeAjv(false, forRequest(defs))
   const paramAjv = makeAjv(true)
   const rewrite = (schema: unknown) =>
     JSON.parse(JSON.stringify(schema).replaceAll('#/components/schemas/', 'contract#/$defs/'))
@@ -160,7 +172,7 @@ export function loadContract(path: string): Contract {
         bodySchema,
       }
       operations.set(operation.operationId, operation)
-      if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(rewrite(bodySchema)))
+      if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(forRequest(rewrite(bodySchema))))
       for (const loc of ['path', 'query'] as const) {
         const ps = params.filter((p) => p.in === loc)
         paramValidators.set(
