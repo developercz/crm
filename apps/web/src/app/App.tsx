@@ -25,6 +25,8 @@ export const routes: RouteObject[] = [
       { path: 'leads/:id', lazy: screen(() => import('../features/leads/LeadPage'), 'LeadPage') },
       { path: 'deals', lazy: screen(() => import('../features/deals/DealsView'), 'DealsView') },
       { path: 'deals/:id', lazy: screen(() => import('../features/deals/DealPage'), 'DealPage') },
+      { path: 'work', lazy: screen(() => import('../features/processes/WorkQueue'), 'WorkQueue') },
+      { path: 'processes/:id', lazy: screen(() => import('../features/processes/ProcessPage'), 'ProcessPage') },
       { path: '*', element: <NotFound /> },
     ],
   },

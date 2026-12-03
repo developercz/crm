@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { ApiError, type Api, type Query } from '../src/api/client'
-import type { Account, Contact, Deal, DealHistoryEntry, Lead, Pipeline, User } from '../src/api/types'
+import type { Account, Contact, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 export const MESSAGES: Record<string, string> = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/messages/cs-CZ.json'), 'utf8'))
 
@@ -63,6 +63,42 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
     lead(L(3), { first_name: 'Ota', last_name: 'Odmítnutý', status: 'disqualified', disqualification_reason_code: 'lost' }),
   ]
   const OPEN = ['new', 'contacted', 'qualified']
+  const P = (n: number) => `70000000-0000-4000-8000-00000000001${n}`
+  const D = (n: number) => `71000000-0000-4000-8000-00000000000${n}`
+  const definitions: ProcessDefinition[] = [
+    { id: D(1), type: 'presales', name: 'Předprodej', attachable_to: ['lead', 'deal'], version: 1, stages: [
+      { id: D(1) + 'a', name: 'Analýza', order: 10, completion: 'manual', can_reject: true, terminal_outcome: 'none' },
+      { id: D(1) + 'b', name: 'Návrh', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
+      { id: D(1) + 'c', name: 'Dokončeno', order: 30, completion: 'manual', can_reject: false, terminal_outcome: 'completed' },
+    ] },
+    { id: D(2), type: 'discount_approval', name: 'Schválení slevy', attachable_to: ['deal'], version: 1, stages: [
+      { id: D(2) + 'a', name: 'Schvalování', order: 10, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
+      { id: D(2) + 'b', name: 'Schváleno', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'approved' },
+    ] },
+    { id: D(3), type: 'legal_review', name: 'Právní kontrola', attachable_to: ['deal'], version: 1, stages: [
+      { id: D(3) + 'a', name: 'Posouzení', order: 10, completion: 'manual', can_reject: true, terminal_outcome: 'none' },
+      { id: D(3) + 'b', name: 'Podpis', order: 20, completion: 'signature', can_reject: false, terminal_outcome: 'none' },
+    ] },
+  ]
+  const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
+  const proc = (id: string, def: ProcessDefinition, extra: Partial<ProcessInstance>): ProcessInstance => ({
+    id, definition_id: def.id, definition_version: 1, type: def.type, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', parent_name: 'Licence',
+    stage_id: def.stages[0]!.id, stage_name: def.stages[0]!.name, status: 'active', assignee_id: ME, assignee_role: null, unassigned: false, due_at: inHours(-2),
+    requested_by: OTHER, started_at: '2026-12-01T08:00:00Z', version: 1, ...extra,
+  })
+  const processes: ProcessInstance[] = [
+    proc(P(1), definitions[0]!, {}),
+    proc(P(2), definitions[1]!, {
+      due_at: inHours(30),
+      approval: { required_level: 2, snapshot: { amount: { amount: '90000.00', currency: 'CZK' }, list_amount: { amount: '100000.00', currency: 'CZK' }, discount_percent: 10 }, steps: [
+        { level: 1, decision: 'approved', approver_id: OTHER, decided_by: OTHER },
+        { level: 2, decision: 'pending', approver_id: ME },
+      ] },
+    }),
+    proc(P(3), definitions[2]!, { assignee_id: null, assignee_role: 'sales', due_at: inHours(5) }),
+    proc(P(4), definitions[0]!, { assignee_id: null, unassigned: true, parent_name: 'Servis', parent_id: '30000000-0000-4000-8000-000000000002', due_at: null }),
+  ]
+  const processHistory = new Map<string, ProcessHistoryEntry[]>()
   const LEAD_TRANSITIONS: Record<string, string[]> = { new: ['contacted', 'qualified', 'disqualified'], contacted: ['qualified', 'disqualified'], qualified: ['disqualified'], disqualified: ['new'] }
   // Jednorázové chyby pro další volání dané operace.
   const failNext = new Map<string, ApiError>()
@@ -131,7 +167,26 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         if (!l) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
         return { ...l } as T
       }
-      if (path === '/v1/processes') return { items: query?.parent_id === L(2) ? [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }] : [], next_cursor: null } as T
+      if (path === '/v1/processes') {
+        if (query?.parent_id === L(2)) return { items: [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }], next_cursor: null } as T
+        const q = query?.queue
+        const items = processes.filter((x) =>
+          q === 'mine' ? x.status === 'active' && x.assignee_id === ME
+          : q === 'role' ? x.status === 'active' && !x.assignee_id && !x.unassigned && !!x.assignee_role && !!user.roles?.includes(x.assignee_role)
+          : q === 'unassigned' ? x.status === 'active' && x.unassigned
+          : (!query?.parent_id || x.parent_id === query.parent_id))
+        return { items, next_cursor: null } as T
+      }
+      const pd = path.match(/^\/v1\/process-definitions\/(.+)$/)
+      if (pd) return definitions.find((x) => x.id === pd[1]) as T
+      const ph = path.match(/^\/v1\/processes\/(.+)\/history$/)
+      if (ph) return { items: processHistory.get(ph[1]!) ?? [], next_cursor: null } as T
+      const pm = path.match(/^\/v1\/processes\/([^/]+)$/)
+      if (pm) {
+        const x = processes.find((y) => y.id === pm[1])
+        if (!x) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return structuredClone(x) as T
+      }
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
       if (path === '/v1/search') {
         // Zjednodušená shoda pro testy obrazovek, skutečné pravidlo shody testuje API.
@@ -178,6 +233,35 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (fail) {
         failNext.delete(`POST ${path}`)
         throw fail
+      }
+      const pa = path.match(/^\/v1\/processes\/(.+)\/(transition|decision|cancel|assignee)$/)
+      if (pa) {
+        const x = processes.find((y) => y.id === pa[1])!
+        if ((o as { ifMatch: number }).ifMatch !== x.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { stage_id?: string; outcome?: string; comment?: string; decision?: string; reason?: string; assignee_id?: string }
+        const def = definitions.find((d) => d.id === x.definition_id)!
+        const entries = processHistory.get(x.id) ?? []
+        if (pa[2] === 'transition') {
+          if (b.outcome === 'rejected') {
+            if (!b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
+            Object.assign(x, { status: 'rejected' })
+          } else {
+            const to = def.stages.find((st) => st.id === b.stage_id)!
+            entries.push({ id: entries.length + 1, occurred_at: '2026-12-03T10:00:00Z', actor_id: ME, change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: to.id })
+            Object.assign(x, { stage_id: to.id, stage_name: to.name, status: to.terminal_outcome === 'none' ? 'active' : to.terminal_outcome })
+          }
+        }
+        if (pa[2] === 'decision') {
+          if (b.decision === 'reject' && !b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
+          const step = x.approval!.steps!.find((st) => st.decision === 'pending')!
+          Object.assign(step, { decision: b.decision === 'approve' ? 'approved' : 'rejected', decided_by: ME, comment: b.comment ?? null })
+          Object.assign(x, { status: b.decision === 'approve' ? 'approved' : 'rejected' })
+        }
+        if (pa[2] === 'cancel') Object.assign(x, { status: 'cancelled' })
+        if (pa[2] === 'assignee') Object.assign(x, { assignee_id: b.assignee_id, unassigned: false })
+        processHistory.set(x.id, entries)
+        Object.assign(x, { version: x.version + 1 })
+        return structuredClone(x) as T
       }
       if (path === '/v1/leads') {
         const b = body as Partial<Lead>
@@ -272,5 +356,5 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       throw new Error('fakeApi: PUT')
     },
   }
-  return { api, calls, accounts, contacts, deals, leads, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, contacts, deals, leads, processes, failNext, problem, ME, OTHER }
 }

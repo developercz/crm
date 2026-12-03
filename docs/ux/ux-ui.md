@@ -173,6 +173,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 
 **Fronta**
 - **Moje** jsou úkoly přidělené uživateli. **Moje role** jsou úkoly ve frontě jeho role. **Bez řešitele** vidí jen držitel `crm:processes:manage` (ADR-76, ADR-97).
+- Fronty Moje a Moje role ukazují i úkoly, jejichž záznam je mimo rozsah dat uživatele, jinak by přidělený řešitel svůj úkol nenašel. Fronta je parametr `queue` u `listProcesses` v kontraktu v1.11 (ADR-115).
 - Úkol mimo rozsah dat uživatele lze otevřít jen jako detail podprocesu, rodiče a posuzovanou přílohu. Ostatní karty jsou skryté a UI upozorní, že přístup se zapisuje do auditu (ADR-99).
 
 **Detail podprocesu**

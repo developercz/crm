@@ -18,6 +18,7 @@ import { StageBar, type StageTarget } from './StageBar'
 import { CloseDialog, ReopenDialog } from './StageDialogs'
 import { HoldDialog } from './HoldDialog'
 import { DealForm } from './DealForm'
+import { ProcessList } from '../processes/ProcessList'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -41,6 +42,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const i18n = useI18n()
   const { nameOf } = useUsers()
+  const { can } = useSession()
   return (
     <article aria-labelledby="deal-title">
       <header className={record.summary}>
@@ -61,10 +63,20 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}
           </Tab>
+          {can('crm:processes:read') ? (
+            <Tab id="processes" className={record.tab}>
+              {t('processes.list')}
+            </Tab>
+          ) : null}
           <Tab id="history" className={record.tab}>
             {t('record.tab_history')}
           </Tab>
         </TabList>
+        {can('crm:processes:read') ? (
+          <TabPanel id="processes" className={record.panel}>
+            <ProcessList parentType="deal" parentId={deal.id} />
+          </TabPanel>
+        ) : null}
         <TabPanel id="details" className={record.panel}>
           <Details deal={deal} pipeline={pipeline} />
         </TabPanel>
