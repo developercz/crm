@@ -15,6 +15,7 @@ import { accessModule } from './access/index.js'
 import { activitiesModule } from './activities/index.js'
 import { dedupeModule, leadDuplicates } from './dedupe/index.js'
 import { createPrivacyModule } from './privacy/index.js'
+import { createSearchModule } from './search/index.js'
 import { erasurePlan } from '../platform/erasure.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
@@ -47,8 +48,8 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     dedupeModule,
     createAttachmentsModule(deps.storage),
   ]
-  // Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  return [...domain, createPrivacyModule(erasurePlan(domain))]
+  // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
+  return [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain))]
 }
 
 // Úložiště pro nástroje, které moduly jen registrují, například migrace.

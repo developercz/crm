@@ -2,6 +2,7 @@ import { NavLink, Outlet, useHref, useNavigate } from 'react-router'
 import { Button, Menu, MenuItem, MenuTrigger, Popover, RouterProvider as AriaRouter } from 'react-aria-components'
 import { useT } from '../i18n/I18n'
 import { useSession } from './Session'
+import { GlobalSearch } from '../features/search/GlobalSearch'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
@@ -20,6 +21,7 @@ export function Shell() {
       </a>
       <header className={styles.bar}>
         <span className={styles.logo}>{t('app.title')}</span>
+        <GlobalSearch />
         <MenuTrigger>
           <Button className={styles.profile} aria-label={t('shell.profile_menu')}>
             {user.display_name}

@@ -14,6 +14,7 @@ import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { currentTeam } from '../org/index.js'
 import { noProcesses, type LeadProcesses } from './processes.js'
 import { eraseLeads } from './erasure.js'
+import { leadSearch } from './search.js'
 
 type Row = Selectable<Database['leads.leads']>
 type Status = 'new' | 'contacted' | 'qualified' | 'disqualified' | 'converted'
@@ -166,6 +167,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core', 'deals'],
     migrations: 'leads',
+    search: [leadSearch],
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
     erasurePhase: 4,

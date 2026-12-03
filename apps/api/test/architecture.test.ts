@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
 import { checkRegistry, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
 import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
-import { MIGRATIONS_DIR, contract } from './helpers.js'
+import { SEARCH_TYPES } from '../src/platform/search.js'
+import { CONTRACT_PATH, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
   id,
@@ -32,6 +35,14 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
 
   it('migrace závislosti běží dřív', () => {
     expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'privacy'])
+  })
+
+  it('hledání pokrývá právě typy z kontraktu, každý jedním modulem (ADR-112)', () => {
+    const types: string[] = parse(readFileSync(CONTRACT_PATH, 'utf8')).components.schemas.SearchType.enum
+    expect([...SEARCH_TYPES]).toEqual(types)
+    expect(modules.flatMap((m) => m.search ?? []).map((p) => p.type).sort()).toEqual([...types].sort())
+    const twice = { search: [{ type: 'deal' as const, permission: 'x', find: async () => [] }] }
+    expect(checkRegistry([mod('a', [], twice), mod('b', [], twice)])).toEqual(['b: hledání typu deal už poskytuje modul a'])
   })
 
   it('každá implementovaná operace je v kontraktu', () => {

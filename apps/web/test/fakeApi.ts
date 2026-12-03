@@ -49,6 +49,18 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
       if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague' } } as T
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
+      if (path === '/v1/search') {
+        // Zjednodušená shoda pro testy obrazovek, skutečné pravidlo shody testuje API.
+        const q = String(query?.q).toLowerCase()
+        const limit = Number(query?.limit ?? 5)
+        const found = accounts.filter((a) => a.name.toLowerCase().includes(q))
+        const contactHits = contacts.filter((c) => (c.last_name ?? '').toLowerCase().includes(q))
+        const groups = [
+          { type: 'account', items: found.slice(0, limit).map((a) => ({ id: a.id, type: 'account', title: a.name, subtitle: a.ico ?? null, status: a.status })), has_more: found.length > limit },
+          { type: 'contact', items: contactHits.map((c) => ({ id: c.id, type: 'contact', title: `${c.first_name} ${c.last_name}`, subtitle: c.email ?? null, status: c.status })), has_more: false },
+        ].filter((g) => !query?.type || g.type === query.type)
+        return { groups } as T
+      }
       if (path === '/v1/contacts') return page(contacts.filter((c) => c.account_id === query?.account_id), query) as T
       if (path === '/v1/deals') return page(deals.filter((d) => d.account_id === query?.account_id), query) as T
       const m = path.match(/^\/v1\/accounts\/(.+)$/)

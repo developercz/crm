@@ -3,6 +3,7 @@ import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
 import { eraseContacts } from './erasure.js'
+import { accountSearch, contactSearch } from './search.js'
 
 // Fáze výmazu: moduly, které subjekt dohledávají podle údajů, mají nižší číslo,
 // modul vlastnící subjekt je poslední (ADR-67). Jádro vlastní kontakty.
@@ -16,6 +17,7 @@ export const coreModule: ModuleDefinition = {
   personalData: true,
   erasurePhase: CORE_ERASURE_PHASE,
   erase: eraseContacts,
+  search: [accountSearch, contactSearch],
   operations: { ...accountOperations, ...contactOperations },
 }
 
@@ -88,3 +90,12 @@ export async function contactMatches(db: Db | Tx, id: string): Promise<Match[]> 
     .execute()
   return rows.map((r) => ({ id: r.id, score: c.email && r.email?.toLowerCase() === c.email.toLowerCase() ? 1 : 0.9 }))
 }
+
+// Názvy firem pro zobrazení u záznamů jiných modulů, například ve výsledcích hledání (ADR-112).
+export async function accountNames(db: Db | Tx, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await db.selectFrom('core.accounts').select(['id', 'name']).where('id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
+export { accountSearch, contactSearch } from './search.js'

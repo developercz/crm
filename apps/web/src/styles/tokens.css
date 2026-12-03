@@ -13,6 +13,7 @@
   --color-surface-sunken: #f3f5f4;
   --color-surface-hover: #e7ecea;
   --color-border: #cfd8d5;
+  --color-overlay: rgb(0 0 0 / 0.35);
   --color-focus: #1a5fd0;
 
   --color-success: #1d6b2f;

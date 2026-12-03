@@ -5,6 +5,7 @@ import { clearAuditReasons } from '../../platform/audit.js'
 import { noApprovals, withoutProcesses, type DealHooks } from './gates.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Tx } from '../../platform/db.js'
+import { dealSearch } from './search.js'
 
 // Obchody a pipeline. Vyhodnocení bran dodá modul podprocesů D8, do té doby platí withoutProcesses.
 // Konec pozastavení s politikou auto_resume obnoví obchod systémovou změnou (ADR-69, ADR-84).
@@ -64,6 +65,7 @@ export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, 
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core'],
     migrations: 'deals',
+    search: [dealSearch],
     // Obchod nese poznámky a důvody, které mohou obsahovat osobní údaje. Volný text anonymizuje ve své fázi (ADR-89, ADR-98).
     personalData: true,
     erasurePhase: 3,

@@ -1,6 +1,6 @@
 # UX a UI – CRM
 
-Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.7.yaml`. Rozsah je F1 (ADR-52).
+Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.8.yaml`. Rozsah je F1 (ADR-52).
 
 Dokument popisuje, jak se CRM ovládá a jak vypadá. Technologii frontendu určuje ADR-111.
 
@@ -58,6 +58,8 @@ Názvy prvků jsou vlastní české (ADR-85). Ostatní jazyky je přebírají z 
 - Otevírá ho klávesa Ctrl+K nebo Cmd+K a kliknutí do lišty.
 - Hledá ve firmách, kontaktech, leadech a obchodech v rozsahu dat uživatele (ADR-28). Výsledky jsou seskupené podle typu, nejvýš pět na typ, a dají se zobrazit všechny.
 - Hledá se podle názvu, jména, e-mailu, telefonu a IČO. IČO má přednost, protože jednoznačně určuje firmu (ADR-55).
+- Nerozlišuje velikost písmen ani diakritiku. Shoduje se začátek kteréhokoli slova, takže „stast“ najde „Nová Šťastná“. Hledá se od dvou znaků, s krátkou prodlevou po psaní.
+- Typ, ke kterému uživatel nemá oprávnění ke čtení, se v nabídce neukáže. Operace je `searchRecords` v kontraktu v1.8 (ADR-112).
 - Šipky vybírají výsledek, Enter ho otevře a Esc hledání zavře.
 - Výsledek mimo rozsah dat se nezobrazí vůbec, ani jako zamčený záznam.
 
@@ -295,7 +297,6 @@ Vizuální styl je vlastní a navrhne ho grafik. Tato pravidla platí pro návrh
 
 ## 16. Otevřené otázky
 
-- Globální hledání (kapitola 4) nemá v kontraktu operaci. Doplní ji další verze kontraktu.
 - Vizuální návrh a logo od grafika.
 - Rozsah mobilního použití po F1.
 - Zda sdílené pohledy pro tým smí vytvářet i manažer, nebo jen admin.

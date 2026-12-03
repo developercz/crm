@@ -11,3 +11,6 @@ export type User = S['User']
 export type Problem = S['Problem']
 export type MessageBundle = S['MessageBundle']
 export type Page<T> = { items: T[]; next_cursor?: string | null }
+export type SearchType = S['SearchType']
+export type SearchHit = S['SearchHit']
+export type SearchResults = S['SearchResults']

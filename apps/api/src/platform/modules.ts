@@ -5,6 +5,7 @@ import type { Operation } from './contract.js'
 import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
 import type { Job } from './scheduler.js'
+import type { SearchProvider } from './search.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -75,6 +76,8 @@ export type ModuleDefinition = {
   jobs?: Job[]
   erase?: ErasureHandler
   gauges?: Gauge[]
+  // Poskytovatelé globálního hledání pro typy záznamů modulu (ADR-112).
+  search?: SearchProvider[]
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {
@@ -85,6 +88,14 @@ export function checkRegistry(modules: ModuleDefinition[]): string[] {
     if (m.personalData && m.erasurePhase === null) errors.push(`${m.id}: drží osobní údaje bez fáze výmazu`)
     if (m.personalData && !m.erase) errors.push(`${m.id}: drží osobní údaje bez obsluhy výmazu`)
     if (m.erase && m.erasurePhase === null) errors.push(`${m.id}: obsluha výmazu bez fáze`)
+  }
+  const searchTypes = new Map<string, string>()
+  for (const m of modules) {
+    for (const p of m.search ?? []) {
+      const other = searchTypes.get(p.type)
+      if (other) errors.push(`${m.id}: hledání typu ${p.type} už poskytuje modul ${other}`)
+      else searchTypes.set(p.type, m.id)
+    }
   }
   const state = new Map<string, 'visiting' | 'done'>()
   const visit = (id: string, path: string[]) => {
