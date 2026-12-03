@@ -248,3 +248,30 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  cursor: pointer;
+}
+.radio::before {
+  content: '';
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-full);
+}
+.radio[data-selected]::before {
+  border: 5px solid var(--color-brand);
+}
+.radio[data-disabled] {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+.radio[data-focus-visible]::before {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

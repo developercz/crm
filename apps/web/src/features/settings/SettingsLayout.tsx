@@ -8,6 +8,8 @@ const SECTIONS = [
   { path: 'policies', key: 'settings.policies', permission: 'crm:settings:admin' },
   { path: 'reason-codes', key: 'settings.reason_codes', permission: 'crm:settings:admin' },
   { path: 'pipelines', key: 'settings.pipelines', permission: 'crm:settings:admin' },
+  { path: 'discount-rules', key: 'settings.discount_rules', permission: 'crm:settings:admin' },
+  { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin' },
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
 ]
 

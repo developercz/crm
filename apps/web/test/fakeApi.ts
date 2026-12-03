@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DiscountRule, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -117,6 +117,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const roleChanges: RolePermissionChange[] = [
     { id: '92000000-0000-4000-8000-000000000001', role: 'manager', added: ['crm:audit:read'], removed: [], reason: 'Kontrola týmu', status: 'pending', requested_by: OTHER, requested_at: '2026-12-02T08:00:00Z', version: 1 },
   ]
+  const discountRules: DiscountRule[] = [
+    { id: '93000000-0000-4000-8000-000000000001', level: 1, combine: 'any', min_discount_percent: 5, min_discount_amounts: null, max_margin_percent: null, margin_condition_hidden: false, approver: { kind: 'manager_level', manager_level: 1 }, sla_hours: 24, active: true, version: 1 },
+    { id: '93000000-0000-4000-8000-000000000002', level: 2, combine: 'any', min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }], margin_condition_hidden: true, approver: { kind: 'role', role: 'admin' }, sla_hours: null, active: true, version: 1 },
+  ]
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
     { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
@@ -202,6 +206,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
+      if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
+      if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
       if (path === '/v1/settings/roles') return { items: structuredClone(roles) } as T
       if (path === '/v1/settings/role-changes') return { items: roleChanges.filter((c) => !query?.status || c.status === query.status).map((c) => ({ ...c })), next_cursor: null } as T
       if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
@@ -305,6 +311,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/settings/discount-rules') {
+        const r = { ...(body as DiscountRule), id: '93000000-0000-4000-8000-000000000099', margin_condition_hidden: false, version: 1 }
+        discountRules.push(r)
+        return structuredClone(r) as T
       }
       if (path === '/v1/pipelines') {
         const b = body as Pipeline
@@ -507,6 +518,19 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     },
     async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
       calls.push({ method: 'PUT', path, body, opts: o })
+      const dr = discountRules.find((x) => `/v1/settings/discount-rules/${x.id}` === path)
+      if (dr) {
+        if (o.ifMatch !== dr.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(dr, body, { version: (dr.version ?? 1) + 1 })
+        return structuredClone(dr) as T
+      }
+      const pdf = definitions.find((x) => `/v1/process-definitions/${x.id}` === path)
+      if (pdf) {
+        if (o.ifMatch !== pdf.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as ProcessDefinition
+        Object.assign(pdf, b, { version: pdf.version + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `${pdf.id}n${i}` })) })
+        return structuredClone(pdf) as T
+      }
       const rm = path.match(/^\/v1\/settings\/roles\/(.+)$/)
       if (rm) {
         const r = roles.find((x) => x.role === rm[1])!

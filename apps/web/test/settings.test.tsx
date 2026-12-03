@@ -155,3 +155,81 @@ describe('role a oprávnění (UX 12, ADR-78, ADR-90)', () => {
     expect((screen.getByRole('checkbox', { name: /Číselníky, pravidla slev/ }) as HTMLInputElement).disabled).toBe(true)
   })
 })
+
+describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
+  it('bez crm:products:cost je podmínka marže skrytá a při uložení se neodešle', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/discount-rules')
+    const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
+    expect(within(row).getByText(/sleva aspoň 15\s?% nebo sleva aspoň 50\s000,00\sKč \/ 2\s000,00\s€ nebo Podmínka marže, skryto/)).toBeTruthy()
+    expect(within(row).getByText('fronta role Admin')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+    await userEvent.click(within(row).getByRole('button', { name: 'Upravit pravidlo úrovně 2' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pravidlo úrovně 2' })
+    expect(within(dialog).queryByRole('textbox', { name: /Marže/ })).toBeNull()
+    expect(within(dialog).getByText(/podmínku marže, kterou bez oprávnění/)).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const put = fake.calls.find((c) => c.method === 'PUT')!
+    expect(put.body).not.toHaveProperty('max_margin_percent')
+    expect(put.body).toMatchObject({ level: 2, min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }], approver: { kind: 'role', role: 'admin' } })
+  })
+
+  it('nové pravidlo: práh částky pro všechny měny a aspoň jedna podmínka', async () => {
+    const fake = fakeApi({ permissions: [...ADMIN, 'crm:products:cost'] })
+    renderApp(fake, '/settings/discount-rules')
+    await userEvent.click(await screen.findByRole('button', { name: 'Nové pravidlo' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nové pravidlo' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(await within(dialog).findByText('Pravidlo potřebuje aspoň jednu podmínku.')).toBeTruthy()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v CZK' }), '100 000')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(await within(dialog).findByText(/Práh částky zadejte pro všechny měny/)).toBeTruthy()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v EUR' }), '4000')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Marže nejvýš/ }), '12,5')
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Úroveň' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Úroveň' }), '3')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/settings/discount-rules')!.body).toEqual({
+      level: 3,
+      combine: 'any',
+      min_discount_percent: null,
+      min_discount_amounts: [{ amount: '100000.00', currency: 'CZK' }, { amount: '4000.00', currency: 'EUR' }],
+      max_margin_percent: 12.5,
+      approver: { kind: 'manager_level', manager_level: 1 },
+      sla_hours: null,
+      active: true,
+    })
+  })
+})
+
+describe('definice podprocesů (UX 12, ADR-54)', () => {
+  it('uložení vytvoří novou verzi a editor hlídá pravidla fází', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/definitions')
+    await userEvent.click(await screen.findByRole('rowheader', { name: 'Předprodej' }))
+    expect(await screen.findByRole('heading', { name: 'Předprodej, verze 1' })).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+    const last = screen.getByRole('listitem', { name: 'Dokončeno' })
+    await userEvent.click(within(last).getByRole('button', { name: /Výsledek po dokončení/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Schváleno' }))
+    expect(screen.getByText(/Poslední fáze musí mít výsledek Dokončeno/)).toBeTruthy()
+    await userEvent.click(within(last).getByRole('button', { name: /Výsledek po dokončení/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Dokončeno' }))
+    const first = screen.getByRole('listitem', { name: 'Analýza' })
+    await userEvent.click(within(first).getByRole('button', { name: /Řešitel/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'fronta role Manažer' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit novou verzi' }))
+    expect(await screen.findByText(/Nová verze je uložená/)).toBeTruthy()
+    const put = fake.calls.find((c) => c.method === 'PUT' && c.path.startsWith('/v1/process-definitions/'))!
+    expect((put.opts as { ifMatch: number }).ifMatch).toBe(1)
+    expect((put.body as { stages: { name: string; assignee_role: string | null; order: number }[] }).stages[0]).toMatchObject({ name: 'Analýza', assignee_role: 'manager', order: 10 })
+  })
+
+  it('schválení slevy fáze neupravuje', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/definitions/71000000-0000-4000-8000-000000000002')
+    expect(await screen.findByText(/Úrovně schválení slevy určují pravidla slev/)).toBeTruthy()
+    expect((screen.getAllByRole('textbox', { name: /Název fáze/ })[0] as HTMLInputElement).disabled).toBe(true)
+  })
+})
