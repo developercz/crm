@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { ApiError, type Api, type Query } from '../src/api/client'
-import type { Account, Contact, Deal, User } from '../src/api/types'
+import type { Account, Contact, Deal, DealHistoryEntry, Pipeline, User } from '../src/api/types'
 
 export const MESSAGES: Record<string, string> = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/messages/cs-CZ.json'), 'utf8'))
 
@@ -24,7 +24,30 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
   const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [{ id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, status: 'active', version: 1 }]
-  const deals: Deal[] = [{ id: '30000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, name: 'Licence', status: 'open', stage_id: '40000000-0000-4000-8000-000000000001', amount: { amount: '125000.00', currency: 'CZK' }, expected_close_date: '2026-12-15', version: 1 }]
+  const S = (n: number) => `40000000-0000-4000-8000-00000000000${n}`
+  const pipeline: Pipeline = {
+    id: '50000000-0000-4000-8000-000000000001',
+    name: 'Prodej',
+    version: 1,
+    stages: [
+      { id: S(1), name: 'Kvalifikace', probability: 0.1, forecast_category: 'pipeline', order: 10, gates: [] },
+      { id: S(2), name: 'Nabídka', probability: 0.4, forecast_category: 'best_case', order: 20, gates: [{ process_type: 'discount_approval', required_outcome: 'approved' }] },
+      { id: S(3), name: 'Jednání', probability: 0.7, forecast_category: 'commit', order: 30, gates: [] },
+      { id: S(4), name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 40, is_won: true },
+      { id: S(5), name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
+    ],
+  }
+  const deal = (id: string, name: string, extra: Partial<Deal> = {}): Deal => ({
+    id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
+    amount: { amount: '125000.00', currency: 'CZK' }, probability: 0.1, forecast_category: 'pipeline', expected_close_date: '2026-12-15',
+    owner_id: ME, on_hold: false, on_hold_until: null, closed_at: null, actual_amount: null, loss_reason_code: null, loss_note: null,
+    list_amount: null, discount_percent: null, version: 1, ...extra,
+  })
+  const deals: Deal[] = [
+    deal('30000000-0000-4000-8000-000000000001', 'Licence'),
+    deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
+  ]
+  const history = new Map<string, DealHistoryEntry[]>()
   // Jednorázové chyby pro další volání dané operace.
   const failNext = new Map<string, ApiError>()
   const problem = (status: number, slug: string, title: string, errors?: { field: string; message: string }[]) =>
@@ -34,6 +57,33 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
     const limit = Number(q.limit ?? 50)
     const slice = items.slice(start, start + limit)
     return { items: slice, next_cursor: start + limit < items.length ? slice.at(-1)!.id : null }
+  }
+
+  // Zjednodušená pravidla přechodu podle DealStageChange. Brány a podmínky skutečně kontroluje API, tady jen tvar odpovědí.
+  const changeStage = (id: string, b: { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, ifMatch: number) => {
+    const d = deals.find((x) => x.id === id)!
+    if (ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+    const to = pipeline.stages.find((s) => s.id === b.stage_id)!
+    const from = pipeline.stages.find((s) => s.id === d.stage_id)!
+    const toStatus = to.is_won ? 'won' : to.is_lost ? 'lost' : 'open'
+    if (d.status !== 'open' && !b.reason) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason', message: 'Důvod je povinný' }])
+    if (to.is_lost && !b.loss_reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'loss_reason_code', message: 'Důvod prohry je povinný' }])
+    if (toStatus === 'open' && to.order > from.order && (to.gates ?? []).length) {
+      throw problem(409, 'invalid-transition', 'Přechod není povolen', [{ field: 'gates', message: 'Chybí schválení slevy' }])
+    }
+    Object.assign(d, {
+      stage_id: to.id,
+      status: toStatus,
+      probability: to.probability,
+      closed_at: toStatus === 'open' ? null : (b.closed_at ?? null),
+      actual_amount: toStatus === 'won' ? d.amount : null,
+      loss_reason_code: toStatus === 'lost' ? b.loss_reason_code : null,
+      version: d.version + 1,
+    })
+    const entries = history.get(id) ?? []
+    entries.push({ id: entries.length + 1, occurred_at: '2026-12-03T09:00:00Z', actor_id: ME, change_type: toStatus === 'open' ? (from.is_won || from.is_lost ? 'reopened' : 'stage_changed') : 'closed', cause: 'user', from_stage_id: from.id, to_stage_id: to.id, transient: false })
+    history.set(id, entries)
+    return { ...d }
   }
 
   const api: Api = {
@@ -47,7 +97,9 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') return { items: users } as T
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
-      if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague' } } as T
+      if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague', deal_reopen_enabled: true }, defaults: {}, version: 1 } as T
+      if (path === '/v1/pipelines') return { items: [pipeline] } as T
+      if (path === '/v1/settings/reason-codes') return { items: [{ list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1 }, { list: 'deal_loss', code: 'out_sold', label: 'Konkurence', active: true, order: 2 }] } as T
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
       if (path === '/v1/search') {
         // Zjednodušená shoda pro testy obrazovek, skutečné pravidlo shody testuje API.
@@ -62,7 +114,15 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         return { groups } as T
       }
       if (path === '/v1/contacts') return page(contacts.filter((c) => c.account_id === query?.account_id), query) as T
-      if (path === '/v1/deals') return page(deals.filter((d) => d.account_id === query?.account_id), query) as T
+      if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.status || d.status === query.status)), query) as T
+      const h = path.match(/^\/v1\/deals\/(.+)\/history$/)
+      if (h) return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
+      const dm = path.match(/^\/v1\/deals\/([^/]+)$/)
+      if (dm) {
+        const d = deals.find((x) => x.id === dm[1])
+        if (!d) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return { ...d } as T
+      }
       const m = path.match(/^\/v1\/accounts\/(.+)$/)
       if (m) {
         const a = accounts.find((x) => x.id === m[1])
@@ -78,6 +138,8 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`POST ${path}`)
         throw fail
       }
+      const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
+      if (sm) return changeStage(sm[1]!, body as { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, (o as { ifMatch: number }).ifMatch) as T
       if (path === '/v1/accounts') {
         const b = body as { name: string; ico?: string; owner_id: string }
         const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, owner_id: b.owner_id, status: 'active', version: 1 }
@@ -102,5 +164,5 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       throw new Error('fakeApi: PUT')
     },
   }
-  return { api, calls, accounts, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, deals, failNext, problem, ME, OTHER }
 }

@@ -23,6 +23,7 @@ describe('texty UI', () => {
     }
     for (const s of ['active', 'archived']) if (!(`accounts.status_${s}` in MESSAGES)) missing.push(`accounts.status_${s}`)
     for (const s of ['open', 'won', 'lost']) if (!(`deals.status_${s}` in MESSAGES)) missing.push(`deals.status_${s}`)
+    for (const s of ['done', 'current', 'future']) if (!(`deals.stage_state_${s}` in MESSAGES)) missing.push(`deals.stage_state_${s}`)
     expect(missing).toEqual([])
   })
 })

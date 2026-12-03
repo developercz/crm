@@ -6,7 +6,10 @@ import { GlobalSearch } from '../features/search/GlobalSearch'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
-const AREAS = [{ path: '/accounts', key: 'nav.accounts', permission: 'crm:accounts:read' }]
+const AREAS = [
+  { path: '/accounts', key: 'nav.accounts', permission: 'crm:accounts:read' },
+  { path: '/deals', key: 'nav.deals', permission: 'crm:deals:read' },
+]
 
 export function Shell() {
   const t = useT()

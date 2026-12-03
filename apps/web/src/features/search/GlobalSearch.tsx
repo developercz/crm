@@ -12,7 +12,7 @@ const TYPES: Record<SearchType, { key: string; path?: (id: string) => string }> 
   account: { key: 'search.type_account', path: (id) => `/accounts/${id}` },
   contact: { key: 'search.type_contact' },
   lead: { key: 'search.type_lead' },
-  deal: { key: 'search.type_deal' },
+  deal: { key: 'search.type_deal', path: (id) => `/deals/${id}` },
 }
 
 // Stejné minimum jako v kontraktu (searchRecords, q minLength).

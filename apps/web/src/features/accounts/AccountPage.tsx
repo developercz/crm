@@ -14,7 +14,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
 import ui from '../../components/ui.module.css'
-import styles from './AccountPage.module.css'
+import styles from '../../components/record.module.css'
 
 // Stránka firmy: souhrn, karty Podrobnosti a Související (UX 6, 6.1).
 export function AccountPage() {
@@ -206,7 +206,7 @@ function Related({ accountId }: { accountId: string }) {
               </TableHeader>
               <TableBody items={deals.items}>
                 {(d) => (
-                  <Row id={d.id}>
+                  <Row id={d.id} href={`/deals/${d.id}`}>
                     <Cell>{d.name}</Cell>
                     <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
                     <Cell>{t(`deals.status_${d.status}`)}</Cell>

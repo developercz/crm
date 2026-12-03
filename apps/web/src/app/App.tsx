@@ -9,6 +9,8 @@ import { SessionProvider, type Session } from './Session'
 import { Shell } from './Shell'
 import { AccountsView } from '../features/accounts/AccountsView'
 import { AccountPage } from '../features/accounts/AccountPage'
+import { DealsView } from '../features/deals/DealsView'
+import { DealPage } from '../features/deals/DealPage'
 import { NotFound } from '../components/NotFound'
 
 export const routes: RouteObject[] = [
@@ -18,6 +20,8 @@ export const routes: RouteObject[] = [
       { index: true, element: <Navigate to="/accounts" replace /> },
       { path: 'accounts', element: <AccountsView /> },
       { path: 'accounts/:id', element: <AccountPage /> },
+      { path: 'deals', element: <DealsView /> },
+      { path: 'deals/:id', element: <DealPage /> },
       { path: '*', element: <NotFound /> },
     ],
   },
