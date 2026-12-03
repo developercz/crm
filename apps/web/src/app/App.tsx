@@ -7,21 +7,20 @@ import type { MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
 import { Shell } from './Shell'
-import { AccountsView } from '../features/accounts/AccountsView'
-import { AccountPage } from '../features/accounts/AccountPage'
-import { DealsView } from '../features/deals/DealsView'
-import { DealPage } from '../features/deals/DealPage'
 import { NotFound } from '../components/NotFound'
+
+// Obrazovky se načítají až při prvním otevření, aby úvodní načtení neslo jen rozvržení a sdílené knihovny (ADR-111).
+const screen = (load: () => Promise<Record<string, unknown>>, name: string) => async () => ({ Component: (await load())[name] as () => ReactNode })
 
 export const routes: RouteObject[] = [
   {
     element: <Shell />,
     children: [
       { index: true, element: <Navigate to="/accounts" replace /> },
-      { path: 'accounts', element: <AccountsView /> },
-      { path: 'accounts/:id', element: <AccountPage /> },
-      { path: 'deals', element: <DealsView /> },
-      { path: 'deals/:id', element: <DealPage /> },
+      { path: 'accounts', lazy: screen(() => import('../features/accounts/AccountsView'), 'AccountsView') },
+      { path: 'accounts/:id', lazy: screen(() => import('../features/accounts/AccountPage'), 'AccountPage') },
+      { path: 'deals', lazy: screen(() => import('../features/deals/DealsView'), 'DealsView') },
+      { path: 'deals/:id', lazy: screen(() => import('../features/deals/DealPage'), 'DealPage') },
       { path: '*', element: <NotFound /> },
     ],
   },
