@@ -16,6 +16,7 @@ import { ConflictAlert } from '../../components/ConflictAlert'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ContactForm } from './ContactForm'
 import { contactName } from './names'
+import { Attachments } from '../attachments/Attachments'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -124,6 +125,11 @@ function ContactDetail({ contact }: { contact: Contact }) {
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}
           </Tab>
+          {can('crm:attachments:read') ? (
+            <Tab id="attachments" className={record.tab}>
+              {t('attachments.title')}
+            </Tab>
+          ) : null}
         </TabList>
         <TabPanel id="details" className={record.panel}>
           {editing ? (
@@ -180,6 +186,11 @@ function ContactDetail({ contact }: { contact: Contact }) {
             </>
           )}
         </TabPanel>
+        {can('crm:attachments:read') ? (
+          <TabPanel id="attachments" className={record.panel}>
+            <Attachments parentType="contact" parentId={contact.id} writable={!contact.erasure_pending} />
+          </TabPanel>
+        ) : null}
       </Tabs>
     </article>
   )

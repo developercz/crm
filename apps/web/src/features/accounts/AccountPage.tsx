@@ -14,6 +14,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
 import { CreateDealDialog } from '../deals/CreateDealDialog'
+import { Attachments } from '../attachments/Attachments'
 import { CreateContactDialog } from '../contacts/CreateContactDialog'
 import { contactName } from '../contacts/names'
 import ui from '../../components/ui.module.css'
@@ -244,6 +245,7 @@ function Related({ accountId }: { accountId: string }) {
           ) : null}
         </section>
       ) : null}
+      {can('crm:attachments:read') ? <Attachments parentType="account" parentId={accountId} /> : null}
     </div>
   )
 }

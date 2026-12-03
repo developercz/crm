@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { ApiError, type Api, type Query } from '../src/api/client'
-import type { Account, Contact, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Attachment, Contact, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 export const MESSAGES: Record<string, string> = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/messages/cs-CZ.json'), 'utf8'))
 
@@ -99,6 +99,18 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
     proc(P(4), definitions[0]!, { assignee_id: null, unassigned: true, parent_name: 'Servis', parent_id: '30000000-0000-4000-8000-000000000002', due_at: null }),
   ]
   const processHistory = new Map<string, ProcessHistoryEntry[]>()
+  type StoredAttachment = Attachment & { revision: number }
+  const attachments: StoredAttachment[] = [
+    { id: '80000000-0000-4000-8000-000000000001', document_id: '81000000-0000-4000-8000-000000000001', version: 1, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', filename: 'smlouva.pdf', mime: 'application/pdf', size_bytes: 250_000, sha256: 'a'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-01T10:00:00Z', revision: 2 },
+  ]
+  const uploads: { url: string; headers: Record<string, string>; size: number }[] = []
+  const opened: string[] = []
+  const publicAttachment = ({ revision: _r, ...a }: StoredAttachment): Attachment => ({ ...a })
+  const latest = () => {
+    const byDoc = new Map<string, StoredAttachment>()
+    for (const a of attachments) if (a.status === 'available' && (byDoc.get(a.document_id)?.version ?? 0) < a.version) byDoc.set(a.document_id, a)
+    return [...byDoc.values()]
+  }
   const LEAD_TRANSITIONS: Record<string, string[]> = { new: ['contacted', 'qualified', 'disqualified'], contacted: ['qualified', 'disqualified'], qualified: ['disqualified'], disqualified: ['new'] }
   // Jednorázové chyby pro další volání dané operace.
   const failNext = new Map<string, ApiError>()
@@ -167,6 +179,7 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         if (!l) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
         return { ...l } as T
       }
+      if (path === '/v1/attachments') return { items: latest().filter((a) => a.parent_type === query?.parent_type && a.parent_id === query?.parent_id).map(publicAttachment), next_cursor: null } as T
       if (path === '/v1/processes') {
         if (query?.parent_id === L(2)) return { items: [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }], next_cursor: null } as T
         const q = query?.queue
@@ -235,7 +248,7 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         throw fail
       }
       if (path === '/v1/processes') {
-        const b = body as { type: 'presales' | 'discount_approval'; parent_type: 'deal' | 'lead'; parent_id: string; assignee_id?: string }
+        const b = body as { type: 'presales' | 'discount_approval' | 'legal_review'; parent_type: 'deal' | 'lead'; parent_id: string; assignee_id?: string; attachment_id?: string }
         const parent = deals.find((d) => d.id === b.parent_id)
         // Obchod bez slevy schválení nepotřebuje (ADR-72).
         if (b.type === 'discount_approval' && !parent?.list_amount) throw problem(422, 'approval-not-required', 'Schválení není potřeba')
@@ -362,9 +375,36 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       Object.assign(a, body, { version: a.version + 1 })
       return { ...a } as T
     },
+    async versioned<T>(method: 'GET' | 'POST', path: string, opts: { body?: unknown; idempotencyKey?: string; ifMatch?: number } = {}) {
+      calls.push({ method, path, ...(opts.body !== undefined ? { body: opts.body } : {}), opts })
+      const find = (id: string) => attachments.find((a) => a.id === id)!
+      if (method === 'POST' && path === '/v1/attachments') {
+        const b = opts.body as Attachment & { document_id?: string }
+        const doc = b.document_id ?? `81000000-0000-4000-8000-0000000000${String(attachments.length + 10)}`
+        const version = attachments.filter((a) => a.document_id === doc).length + 1
+        const a: StoredAttachment = { ...b, id: `80000000-0000-4000-8000-0000000000${String(attachments.length + 10)}`, document_id: doc, version, status: 'pending', source: 'upload', uploaded_by: ME, created_at: '2026-12-03T10:00:00Z', revision: 1 }
+        attachments.push(a)
+        return { body: { id: a.id, document_id: doc, version, upload_url: `https://s3.test/put/${a.id}`, upload_headers: { 'x-amz-checksum-sha256': 'b64' }, expires_at: '2026-12-03T10:15:00Z' } as T, etag: 1 }
+      }
+      const m = path.match(/^\/v1\/attachments\/([^/]+)(?:\/(complete|download|archive))?$/)
+      if (m) {
+        const a = find(m[1]!)
+        if (method === 'GET') return { body: publicAttachment(a) as T, etag: a.revision }
+        if (m[2] === 'download') {
+          return { body: { download_url: `https://s3.test/get/${a.id}`, expires_at: '2026-12-03T10:15:00Z' } as T, etag: null }
+        }
+        if (opts.ifMatch !== a.revision) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(a, { status: m[2] === 'complete' ? 'available' : 'archived', revision: a.revision + 1 })
+        return { body: publicAttachment(a) as T, etag: a.revision }
+      }
+      throw new Error(`fakeApi: ${method} ${path} (versioned)`)
+    },
+    async upload(url: string, headers: Record<string, string>, file: Blob) {
+      uploads.push({ url, headers, size: file.size })
+    },
     async put<T>(): Promise<T> {
       throw new Error('fakeApi: PUT')
     },
   }
-  return { api, calls, accounts, contacts, deals, leads, processes, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, contacts, deals, leads, processes, attachments, uploads, opened, failNext, problem, ME, OTHER }
 }

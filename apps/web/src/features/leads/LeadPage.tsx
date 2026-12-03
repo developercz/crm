@@ -19,6 +19,7 @@ import { DisqualifyDialog } from './DisqualifyDialog'
 import { ConvertDialog } from './ConvertDialog'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
+import { Attachments } from '../attachments/Attachments'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
 import ui from '../../components/ui.module.css'
@@ -180,6 +181,11 @@ function LeadDetail({ lead }: { lead: Lead }) {
               {t('processes.list')}
             </Tab>
           ) : null}
+          {can('crm:attachments:read') ? (
+            <Tab id="attachments" className={record.tab}>
+              {t('attachments.title')}
+            </Tab>
+          ) : null}
         </TabList>
         {can('crm:processes:read') ? (
           <TabPanel id="processes" className={record.panel}>
@@ -189,6 +195,11 @@ function LeadDetail({ lead }: { lead: Lead }) {
         <TabPanel id="details" className={record.panel}>
           <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
         </TabPanel>
+        {can('crm:attachments:read') ? (
+          <TabPanel id="attachments" className={record.panel}>
+            <Attachments parentType="lead" parentId={lead.id} writable={!locked} />
+          </TabPanel>
+        ) : null}
       </Tabs>
     </article>
   )

@@ -1,31 +1,38 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Dialog, Form, Heading, Label, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Select, SelectValue } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { ProcessInstance, ProcessStart } from '../../api/types'
+import type { Attachment, Page, ProcessInstance, ProcessStart } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
 
-type Startable = 'presales' | 'discount_approval'
+type Startable = 'presales' | 'discount_approval' | 'legal_review'
 const AUTO = 'auto'
 
 // Spuštění podprocesu z obchodu nebo leadu (UX 6). Schválení slevy jen na obchodu. Řešitelem předprodeje nesmí být
 // vlastník záznamu (ADR-97), proto ho výběr nenabízí. Bez výběru určí řešitele pravidlo definice.
-// Právní kontrola potřebuje verzi smlouvy z příloh a spouští se s nimi.
+// Právní kontrola posuzuje konkrétní verzi smlouvy z příloh obchodu (ADR-51, ADR-80).
 export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOpenChange }: { parentType: 'deal' | 'lead'; parentId: string; ownerId: string | null | undefined; isOpen: boolean; onOpenChange(open: boolean): void }) {
   const t = useT()
   const api = useApi()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { users } = useUsers()
-  const types: Startable[] = parentType === 'deal' ? ['presales', 'discount_approval'] : ['presales']
+  const types: Startable[] = parentType === 'deal' ? ['presales', 'discount_approval', 'legal_review'] : ['presales']
   const [type, setType] = useState<Startable>('presales')
   const [assignee, setAssignee] = useState<string>(AUTO)
   const [notRequired, setNotRequired] = useState(false)
+  const [contract, setContract] = useState<string | null>(null)
+  const attachments = useQuery({
+    queryKey: ['attachments', parentType, parentId, 'contracts'],
+    enabled: isOpen && type === 'legal_review',
+    queryFn: () => api.get<Page<Attachment>>('/v1/attachments', { parent_type: parentType, parent_id: parentId, limit: 50 }),
+  })
+  const contracts = (attachments.data?.items ?? []).filter((a) => a.status === 'available')
   const idempotencyKey = useRef(crypto.randomUUID())
   const start = useMutation({
     mutationFn: (body: ProcessStart) => api.post<ProcessInstance>('/v1/processes', body, { idempotencyKey: idempotencyKey.current }),
@@ -57,7 +64,13 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
             onSubmit={(e) => {
               e.preventDefault()
               setNotRequired(false)
-              start.mutate({ type, parent_type: parentType, parent_id: parentId, ...(type === 'presales' && assignee !== AUTO ? { assignee_id: assignee } : {}) })
+              start.mutate({
+                type,
+                parent_type: parentType,
+                parent_id: parentId,
+                ...(type !== 'discount_approval' && assignee !== AUTO ? { assignee_id: assignee } : {}),
+                ...(type === 'legal_review' && contract ? { attachment_id: contract } : {}),
+              })
             }}
           >
             {notRequired ? (
@@ -82,7 +95,28 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
                 </ListBox>
               </Popover>
             </Select>
-            {type === 'presales' ? (
+            {type === 'legal_review' ? (
+              contracts.length || attachments.isPending ? (
+                <Select className={ui.field} isRequired selectedKey={contract} onSelectionChange={(k) => setContract(k === null ? null : String(k))}>
+                  <Label>{t('processes.field_contract')}</Label>
+                  <Button>
+                    <SelectValue />
+                  </Button>
+                  <Popover className={ui.popover}>
+                    <ListBox className={ui.listBox}>
+                      {contracts.map((a) => (
+                        <ListBoxItem key={a.id} id={a.id} className={ui.option}>
+                          {`${a.filename} · ${t('attachments.version', { version: a.version })}`}
+                        </ListBoxItem>
+                      ))}
+                    </ListBox>
+                  </Popover>
+                </Select>
+              ) : (
+                <p className={ui.hint}>{t('processes.no_contract')}</p>
+              )
+            ) : null}
+            {type !== 'discount_approval' ? (
               <Select className={ui.field} selectedKey={assignee} onSelectionChange={(k) => setAssignee(String(k))}>
                 <Label>{t('processes.field_assignee_start')}</Label>
                 <Button>
@@ -110,7 +144,7 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={start.isPending}>
+              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={start.isPending || (type === 'legal_review' && !contract)}>
                 {t('processes.start')}
               </Button>
             </div>

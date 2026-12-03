@@ -178,3 +178,12 @@
 .option[data-selected] {
   font-weight: var(--font-weight-bold);
 }
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.rowActions .button {
+  padding: var(--space-1) var(--space-2);
+}

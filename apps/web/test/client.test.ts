@@ -31,3 +31,21 @@ describe('klient API', () => {
     expect(unauthorized).toHaveBeenCalledOnce()
   })
 })
+
+describe('revize z ETag (ADR-106)', () => {
+  it('versioned vrátí tělo i revizi a upload pošle PUT bez tokenu', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ id: 'a' }), { status: 200, headers: { ETag: '"4"' } }))
+    const api = createApi({ fetch: fetch as unknown as typeof globalThis.fetch, token: async () => 'tok', unauthorized: () => {} })
+    expect(await api.versioned('GET', '/v1/attachments/a')).toEqual({ body: { id: 'a' }, etag: 4 })
+    await api.upload('https://s3.test/put/a', { 'x-amz-checksum-sha256': 'x' }, new Blob(['abc']))
+    const [url, init] = fetch.mock.calls[1] as unknown as [string, RequestInit]
+    expect(url).toBe('https://s3.test/put/a')
+    expect(init.method).toBe('PUT')
+    expect(init.headers).toEqual({ 'x-amz-checksum-sha256': 'x' })
+  })
+
+  it('parseEtag přijme silný i slabý ETag', async () => {
+    const { parseEtag } = await import('../src/api/client')
+    expect([parseEtag('"7"'), parseEtag('W/"8"'), parseEtag('abc'), parseEtag(null)]).toEqual([7, 8, null, null])
+  })
+})

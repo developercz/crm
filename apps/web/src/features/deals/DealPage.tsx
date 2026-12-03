@@ -20,6 +20,7 @@ import { HoldDialog } from './HoldDialog'
 import { DealForm } from './DealForm'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
+import { Attachments } from '../attachments/Attachments'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -72,6 +73,11 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           <Tab id="history" className={record.tab}>
             {t('record.tab_history')}
           </Tab>
+          {can('crm:attachments:read') ? (
+            <Tab id="attachments" className={record.tab}>
+              {t('attachments.title')}
+            </Tab>
+          ) : null}
         </TabList>
         {can('crm:processes:read') ? (
           <TabPanel id="processes" className={record.panel}>
@@ -84,6 +90,11 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         <TabPanel id="history" className={record.panel}>
           <History deal={deal} pipeline={pipeline} />
         </TabPanel>
+        {can('crm:attachments:read') ? (
+          <TabPanel id="attachments" className={record.panel}>
+            <Attachments parentType="deal" parentId={deal.id} writable={true} />
+          </TabPanel>
+        ) : null}
       </Tabs>
     </article>
   )
