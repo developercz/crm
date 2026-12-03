@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DiscountRule, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DiscountRule, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -121,6 +121,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '93000000-0000-4000-8000-000000000001', level: 1, combine: 'any', min_discount_percent: 5, min_discount_amounts: null, max_margin_percent: null, margin_condition_hidden: false, approver: { kind: 'manager_level', manager_level: 1 }, sla_hours: 24, active: true, version: 1 },
     { id: '93000000-0000-4000-8000-000000000002', level: 2, combine: 'any', min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }], margin_condition_hidden: true, approver: { kind: 'role', role: 'admin' }, sla_hours: null, active: true, version: 1 },
   ]
+  const teams: Team[] = [
+    { id: '94000000-0000-4000-8000-000000000001', name: 'Prodej Praha', status: 'active', version: 1 },
+    { id: '94000000-0000-4000-8000-000000000002', name: 'Prodej Brno', status: 'archived', version: 2 },
+  ]
+  const assignments: OrgAssignment[] = [
+    { id: '95000000-0000-4000-8000-000000000001', user_id: ME, manager_id: OTHER, team_id: teams[0]!.id, valid_from: '2026-01-01', valid_to: null, reason: null, version: 1 },
+    { id: '95000000-0000-4000-8000-000000000002', user_id: ME, manager_id: null, team_id: null, valid_from: '2025-06-01', valid_to: '2025-12-31', reason: 'nástup', version: 1 },
+  ]
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
     { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
@@ -208,6 +216,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
       if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
+      if (path === '/v1/org/teams') return { items: structuredClone(teams) } as T
+      if (path === '/v1/org/assignments') {
+        const at = query?.at ? String(query.at) : null
+        return {
+          items: assignments.filter((a) => (!query?.user_id || a.user_id === query.user_id) && (!at || (a.valid_from <= at && (!a.valid_to || a.valid_to >= at)))).map((a) => ({ ...a })),
+          next_cursor: null,
+        } as T
+      }
       if (path === '/v1/settings/roles') return { items: structuredClone(roles) } as T
       if (path === '/v1/settings/role-changes') return { items: roleChanges.filter((c) => !query?.status || c.status === query.status).map((c) => ({ ...c })), next_cursor: null } as T
       if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
@@ -311,6 +327,19 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/org/teams') {
+        const team: Team = { id: '94000000-0000-4000-8000-000000000099', name: (body as TeamWrite).name, status: 'active', version: 1 }
+        teams.push(team)
+        return { ...team } as T
+      }
+      if (path === '/v1/org/assignments') {
+        const b = body as OrgAssignment
+        const previous = assignments.find((a) => a.user_id === b.user_id && !a.valid_to)
+        if (previous) Object.assign(previous, { valid_to: '2026-12-02', version: (previous.version ?? 1) + 1 })
+        const a: OrgAssignment = { reason: null, ...b, id: '95000000-0000-4000-8000-000000000099', valid_to: null, version: 1 }
+        assignments.push(a)
+        return { ...a } as T
       }
       if (path === '/v1/settings/discount-rules') {
         const r = { ...(body as DiscountRule), id: '93000000-0000-4000-8000-000000000099', margin_condition_hidden: false, version: 1 }
@@ -518,6 +547,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     },
     async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
       calls.push({ method: 'PUT', path, body, opts: o })
+      const oa = assignments.find((x) => `/v1/org/assignments/${x.id}` === path)
+      if (oa) {
+        if (o.ifMatch !== (oa.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(oa, body, { version: (oa.version ?? 1) + 1 })
+        return { ...oa } as T
+      }
       const dr = discountRules.find((x) => `/v1/settings/discount-rules/${x.id}` === path)
       if (dr) {
         if (o.ifMatch !== dr.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
@@ -530,6 +565,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = body as ProcessDefinition
         Object.assign(pdf, b, { version: pdf.version + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `${pdf.id}n${i}` })) })
         return structuredClone(pdf) as T
+      }
+      const tm = teams.find((x) => `/v1/org/teams/${x.id}` === path)
+      if (tm) {
+        if (o.ifMatch !== tm.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as TeamWrite
+        if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw problem(409, 'conflict', 'Tým má platné členy')
+        Object.assign(tm, b, { version: tm.version + 1 })
+        return { ...tm } as T
       }
       const rm = path.match(/^\/v1\/settings\/roles\/(.+)$/)
       if (rm) {

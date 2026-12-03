@@ -233,3 +233,58 @@ describe('definice podprocesů (UX 12, ADR-54)', () => {
     expect((screen.getAllByRole('textbox', { name: /Název fáze/ })[0] as HTMLInputElement).disabled).toBe(true)
   })
 })
+
+describe('organizace (UX 12, ADR-58, ADR-70)', () => {
+  it('lidé s dnešním týmem a nadřízeným, změna přiřazení od data se zpětným důvodem', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/org')
+    const me = (await screen.findByRole('rowheader', { name: 'Jana Nováková' })).closest('tr')!
+    await waitFor(() => expect(within(me).getByText('Prodej Praha')).toBeTruthy())
+    expect(within(me).getByText('Petr Svoboda')).toBeTruthy()
+    expect(fake.calls.find((c) => c.path === '/v1/org/assignments')!.query).toMatchObject({ at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
+    expect(await axeViolations(container)).toEqual([])
+
+    await userEvent.click(within(me).getByRole('button', { name: 'Změnit přiřazení uživatele Jana Nováková' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Přiřazení uživatele Jana Nováková' })
+    await userEvent.click(within(dialog).getByRole('button', { name: /Nadřízený/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Bez nadřízeného' }))
+    const from = within(dialog).getByLabelText('Platí od')
+    await userEvent.clear(from)
+    await userEvent.type(from, '2026-11-01')
+    expect(within(dialog).getByText(/Zpětná změna vyžaduje důvod/)).toBeTruthy()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Reorganizace')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/org/assignments')!.body).toEqual({
+      user_id: fake.ME,
+      team_id: '94000000-0000-4000-8000-000000000001',
+      manager_id: null,
+      valid_from: '2026-11-01',
+      reason: 'Reorganizace',
+    })
+  })
+
+  it('historie přiřazení a ukončení s důvodem a If-Match', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/org')
+    await userEvent.click(await screen.findByRole('button', { name: 'Historie přiřazení uživatele Jana Nováková' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Historie přiřazení: Jana Nováková' })
+    expect(await within(dialog).findByText('od 1. 1. 2026')).toBeTruthy()
+    expect(within(dialog).getByText('1. 6. 2025 až 31. 12. 2025')).toBeTruthy()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ukončit přiřazení' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Odchod z firmy')
+    await userEvent.click(within(dialog).getAllByRole('button', { name: 'Ukončit přiřazení' }).at(-1)!)
+    await waitFor(() => expect(fake.calls.some((c) => c.method === 'PATCH')).toBe(true))
+    const patch = fake.calls.find((c) => c.method === 'PATCH')!
+    expect([patch.path, (patch.body as { reason: string }).reason, (patch.opts as { ifMatch: number }).ifMatch]).toEqual(['/v1/org/assignments/95000000-0000-4000-8000-000000000001', 'Odchod z firmy', 1])
+  })
+
+  it('tým s platnými členy nejde archivovat a UI ukáže důvod', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/org')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit tým Prodej Praha' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Upravit tým' })
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Archivovaný' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(await within(dialog).findByText('Tým má platné členy')).toBeTruthy()
+  })
+})

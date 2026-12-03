@@ -39,6 +39,7 @@ export const routes: RouteObject[] = [
           { path: 'discount-rules', lazy: screen(() => import('../features/settings/DiscountRulesPage'), 'DiscountRulesPage') },
           { path: 'definitions', lazy: screen(() => import('../features/settings/DefinitionsPage'), 'DefinitionsPage') },
           { path: 'definitions/:id', lazy: screen(() => import('../features/settings/DefinitionsPage'), 'DefinitionEditorPage') },
+          { path: 'org', lazy: screen(() => import('../features/settings/OrgPage'), 'OrgPage') },
           { path: 'roles', lazy: screen(() => import('../features/settings/RolesPage'), 'RolesPage') },
           { path: 'pipelines/:id', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelineEditorPage') },
         ],

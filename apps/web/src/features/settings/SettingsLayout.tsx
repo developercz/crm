@@ -11,6 +11,7 @@ const SECTIONS = [
   { path: 'discount-rules', key: 'settings.discount_rules', permission: 'crm:settings:admin' },
   { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin' },
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
+  { path: 'org', key: 'settings.org', permission: 'crm:settings:admin' },
 ]
 
 export function SettingsLayout() {
