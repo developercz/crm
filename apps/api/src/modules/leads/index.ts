@@ -28,6 +28,8 @@ const TRANSITIONS: Record<Status, Status[]> = {
   converted: [],
 }
 
+const OPEN_STATUSES: Status[] = ['new', 'contacted', 'qualified']
+
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 const opt = <K extends string>(key: K, value: string | null) => (value !== null ? { [key]: value } : {})
 
@@ -79,11 +81,13 @@ function assertWritable(row: Row) {
 }
 
 // Veřejné API leadů pro modul podprocesů (ADR-35).
-export type ParentInfo = { ownerId: string | null; locked: boolean; closed: boolean }
+export type ParentInfo = { ownerId: string | null; locked: boolean; closed: boolean; name: string | null }
 export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | null> {
-  const r = await db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status']).where('id', '=', id).executeTakeFirst()
+  const r = await db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status', 'first_name', 'last_name']).where('id', '=', id).executeTakeFirst()
   if (!r) return null
-  return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
+  // Jméno pro zobrazení ve frontě podprocesů. Anonymizovaný lead jméno nemá (ADR-59, ADR-115).
+  const name = r.anonymized_at ? null : [r.first_name, r.last_name].filter(Boolean).join(' ')
+  return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
 }
 
 export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
@@ -186,6 +190,9 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
         let q = ctx.db.selectFrom('leads.leads').selectAll()
         if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
+        // Filtry pohledu Leady (ADR-114). Otevřený lead je ve stavu, ze kterého může ještě přejít dál.
+        if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+        if (ctx.query.active !== undefined) q = q.where('status', ctx.query.active ? 'in' : 'not in', OPEN_STATUSES)
         if (cursor) {
           const t = new Date(cursor.t)
           q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))

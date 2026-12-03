@@ -5,3 +5,4 @@ coverage/
 .env.*
 *.log
 apps/web/src/api/schema.d.ts
+apps/web/src/api/contract-catalog.json

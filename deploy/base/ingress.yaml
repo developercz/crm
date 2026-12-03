@@ -1,0 +1,22 @@
+# UI a API na stejném původu, API pod /v1 (ADR-111, ADR-116). Host a certifikát určuje overlay.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: crm
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [crm.example.invalid]
+      secretName: crm-tls
+  rules:
+    - host: crm.example.invalid
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service: { name: crm-api, port: { name: http } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: crm-web, port: { name: http } }

@@ -1,0 +1,6 @@
+{
+  "oidc": {
+    "authority": "https://auth.dev.example.cz/realms/crm",
+    "clientId": "crm-web"
+  }
+}

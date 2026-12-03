@@ -1,6 +1,6 @@
 # UX a UI – CRM
 
-Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.8.yaml`. Rozsah je F1 (ADR-52).
+Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.12.yaml`. Rozsah je F1 (ADR-52).
 
 Dokument popisuje, jak se CRM ovládá a jak vypadá. Technologii frontendu určuje ADR-111.
 
@@ -144,6 +144,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 **Pruh fází**
 - Ukazuje fáze pipeline v pořadí. Dokončené mají ✓, aktuální ●, budoucí ○.
 - Fáze, na kterou se vztahuje nesplněná brána, má 🔒. Tooltip uvádí, co chybí, například „Chybí schválení slevy“.
+  Zatím pruh označuje fáze, které mají bránu podle konfigurace pipeline, a nesplněné brány ukáže až odpověď 409 (ADR-113).
 - Kliknutí na fázi nabídne přechod.
   - **Výhra** otevře dialog s datem uzavření. Skutečnou částku převezme z částky obchodu a ukáže ji jen pro kontrolu (ADR-91).
   - **Prohra** otevře dialog s povinným důvodem a datem.
@@ -172,6 +173,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 
 **Fronta**
 - **Moje** jsou úkoly přidělené uživateli. **Moje role** jsou úkoly ve frontě jeho role. **Bez řešitele** vidí jen držitel `crm:processes:manage` (ADR-76, ADR-97).
+- Fronty Moje a Moje role ukazují i úkoly, jejichž záznam je mimo rozsah dat uživatele, jinak by přidělený řešitel svůj úkol nenašel. Fronta je parametr `queue` u `listProcesses` v kontraktu v1.11 (ADR-115).
 - Úkol mimo rozsah dat uživatele lze otevřít jen jako detail podprocesu, rodiče a posuzovanou přílohu. Ostatní karty jsou skryté a UI upozorní, že přístup se zapisuje do auditu (ADR-99).
 
 **Detail podprocesu**
@@ -297,6 +299,7 @@ Vizuální styl je vlastní a navrhne ho grafik. Tato pravidla platí pro návrh
 
 ## 16. Otevřené otázky
 
+- Operace pro vyhodnocení bran obchodu bez pokusu o přechod, aby pruh fází mohl označit jen nesplněné brány (kapitola 6.4, ADR-113).
 - Vizuální návrh a logo od grafika.
 - Rozsah mobilního použití po F1.
 - Zda sdílené pohledy pro tým smí vytvářet i manažer, nebo jen admin.

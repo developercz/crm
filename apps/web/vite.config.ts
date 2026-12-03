@@ -8,7 +8,8 @@ export default defineConfig({
     port: 5173,
     proxy: { '/v1': { target: process.env.API_URL ?? 'http://localhost:8080', changeOrigin: false } },
   },
-  build: { sourcemap: true },
+  // Source mapy bez odkazu v souborech. Image webu je smaže, veřejně se zdrojový kód nevydává (ADR-116).
+  build: { sourcemap: 'hidden' },
   test: {
     environment: 'jsdom',
     include: ['test/**/*.test.{ts,tsx}'],

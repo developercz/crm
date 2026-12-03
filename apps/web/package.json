@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.8.yaml src/api/schema.d.ts",
+    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.12.yaml src/api/schema.d.ts src/api/contract-catalog.json",
     "dev": "pnpm gen:api && vite",
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "test": "pnpm gen:api && vitest run",
-    "build": "pnpm gen:api && tsc -p tsconfig.json --noEmit && vite build"
+    "build": "pnpm gen:api && tsc -p tsconfig.build.json --noEmit && vite build",
+    "demo": "pnpm gen:api && vite --host 127.0.0.1 --open /demo.html"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.4",

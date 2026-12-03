@@ -7,17 +7,47 @@ import type { MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
 import { Shell } from './Shell'
-import { AccountsView } from '../features/accounts/AccountsView'
-import { AccountPage } from '../features/accounts/AccountPage'
 import { NotFound } from '../components/NotFound'
+
+// Obrazovky se načítají až při prvním otevření, aby úvodní načtení neslo jen rozvržení a sdílené knihovny (ADR-111).
+const screen = (load: () => Promise<Record<string, unknown>>, name: string) => async () => ({ Component: (await load())[name] as () => ReactNode })
 
 export const routes: RouteObject[] = [
   {
     element: <Shell />,
     children: [
       { index: true, element: <Navigate to="/accounts" replace /> },
-      { path: 'accounts', element: <AccountsView /> },
-      { path: 'accounts/:id', element: <AccountPage /> },
+      { path: 'accounts', lazy: screen(() => import('../features/accounts/AccountsView'), 'AccountsView') },
+      { path: 'accounts/:id', lazy: screen(() => import('../features/accounts/AccountPage'), 'AccountPage') },
+      { path: 'contacts', lazy: screen(() => import('../features/contacts/ContactsView'), 'ContactsView') },
+      { path: 'contacts/:id', lazy: screen(() => import('../features/contacts/ContactPage'), 'ContactPage') },
+      { path: 'leads', lazy: screen(() => import('../features/leads/LeadsView'), 'LeadsView') },
+      { path: 'leads/:id', lazy: screen(() => import('../features/leads/LeadPage'), 'LeadPage') },
+      { path: 'deals', lazy: screen(() => import('../features/deals/DealsView'), 'DealsView') },
+      { path: 'deals/:id', lazy: screen(() => import('../features/deals/DealPage'), 'DealPage') },
+      { path: 'duplicates', lazy: screen(() => import('../features/dedupe/DuplicatesPage'), 'DuplicatesPage') },
+      { path: 'tasks', lazy: screen(() => import('../features/tasks/TasksView'), 'TasksView') },
+      { path: 'work', lazy: screen(() => import('../features/processes/WorkQueue'), 'WorkQueue') },
+      { path: 'processes/:id', lazy: screen(() => import('../features/processes/ProcessPage'), 'ProcessPage') },
+      {
+        path: 'settings',
+        lazy: screen(() => import('../features/settings/SettingsLayout'), 'SettingsLayout'),
+        children: [
+          { index: true, lazy: screen(() => import('../features/settings/SettingsLayout'), 'SettingsIndex') },
+          { path: 'policies', lazy: screen(() => import('../features/settings/PoliciesPage'), 'PoliciesPage') },
+          { path: 'reason-codes', lazy: screen(() => import('../features/settings/ReasonCodesPage'), 'ReasonCodesPage') },
+          { path: 'pipelines', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelinesPage') },
+          { path: 'discount-rules', lazy: screen(() => import('../features/settings/DiscountRulesPage'), 'DiscountRulesPage') },
+          { path: 'definitions', lazy: screen(() => import('../features/settings/DefinitionsPage'), 'DefinitionsPage') },
+          { path: 'definitions/:id', lazy: screen(() => import('../features/settings/DefinitionsPage'), 'DefinitionEditorPage') },
+          { path: 'privacy', lazy: screen(() => import('../features/settings/PrivacyPage'), 'PrivacyPage') },
+          { path: 'languages', lazy: screen(() => import('../features/settings/LanguagesPage'), 'LanguagesPage') },
+          { path: 'languages/:code', lazy: screen(() => import('../features/settings/LanguagesPage'), 'TranslationEditorPage') },
+          { path: 'org', lazy: screen(() => import('../features/settings/OrgPage'), 'OrgPage') },
+          { path: 'roles', lazy: screen(() => import('../features/settings/RolesPage'), 'RolesPage') },
+          { path: 'pipelines/:id', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelineEditorPage') },
+        ],
+      },
       { path: '*', element: <NotFound /> },
     ],
   },

@@ -7,7 +7,8 @@
     "lib": ["es2024", "dom", "dom.iterable"],
     "types": ["vite/client"],
     "noEmit": true,
+    "resolveJsonModule": true,
     "sourceMap": false
   },
-  "include": ["src", "test", "vite.config.ts"]
+  "include": ["src", "test", "demo", "vite.config.ts"]
 }

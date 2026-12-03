@@ -42,7 +42,7 @@ describe('rozvržení a pohled Firmy', () => {
 })
 
 describe('založení firmy', () => {
-  it('chyba 422 z API se ukáže u pole a opakování pošle nový Idempotency-Key', async () => {
+  it('chyba 422 z API se ukáže u pole a opakování pošle týž Idempotency-Key', async () => {
     const fake = fakeApi()
     renderApp(fake)
     await userEvent.click(await screen.findByRole('button', { name: 'Nová firma' }))
@@ -66,7 +66,8 @@ describe('založení firmy', () => {
     const posts = fake.calls.filter((c) => c.method === 'POST')
     expect(posts).toHaveLength(2)
     expect(posts[1]!.body).toEqual({ name: 'Gama s.r.o.', owner_id: fake.ME })
-    expect((posts[0]!.opts as { idempotencyKey: string }).idempotencyKey).not.toBe((posts[1]!.opts as { idempotencyKey: string }).idempotencyKey)
+    // Neúspěšný požadavek server vrátí i s rezervací klíče, opakování stejného pokusu tedy nese týž klíč (UX 9).
+    expect((posts[0]!.opts as { idempotencyKey: string }).idempotencyKey).toBe((posts[1]!.opts as { idempotencyKey: string }).idempotencyKey)
   })
 })
 

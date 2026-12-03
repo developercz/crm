@@ -13,8 +13,14 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
+import { CreateDealDialog } from '../deals/CreateDealDialog'
+import { Attachments } from '../attachments/Attachments'
+import { CreateContactDialog } from '../contacts/CreateContactDialog'
+import { contactName } from '../contacts/names'
+import { Timeline } from '../activities/Timeline'
+import { TaskList } from '../tasks/TaskList'
 import ui from '../../components/ui.module.css'
-import styles from './AccountPage.module.css'
+import styles from '../../components/record.module.css'
 
 // Stránka firmy: souhrn, karty Podrobnosti a Související (UX 6, 6.1).
 export function AccountPage() {
@@ -31,6 +37,7 @@ export function AccountPage() {
 function AccountDetail({ account }: { account: Account }) {
   const t = useT()
   const { nameOf } = useUsers()
+  const { can } = useSession()
   return (
     <article aria-labelledby="account-title">
       <header className={styles.summary}>
@@ -51,6 +58,11 @@ function AccountDetail({ account }: { account: Account }) {
           <Tab id="related" className={styles.tab}>
             {t('record.tab_related')}
           </Tab>
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <Tab id="activity" className={styles.tab}>
+              {t('activities.tab')}
+            </Tab>
+          ) : null}
         </TabList>
         <TabPanel id="details" className={styles.panel}>
           <Details account={account} />
@@ -58,6 +70,12 @@ function AccountDetail({ account }: { account: Account }) {
         <TabPanel id="related" className={styles.panel}>
           <Related accountId={account.id} />
         </TabPanel>
+        {can('crm:activities:read') || can('crm:tasks:read') ? (
+          <TabPanel id="activity" className={styles.panel}>
+            {can('crm:tasks:read') ? <TaskList query={{ account_id: account.id }} parent={{ account_id: account.id }} writable={account.status === 'active'} title={t('tasks.title')} /> : null}
+            {can('crm:activities:read') ? <Timeline record={{ account_id: account.id }} writable={account.status === 'active'} /> : null}
+          </TabPanel>
+        ) : null}
       </Tabs>
     </article>
   )
@@ -153,11 +171,21 @@ function Related({ accountId }: { accountId: string }) {
   const { can } = useSession()
   const contacts = usePaged<Contact>(['contacts', 'account'], '/v1/contacts', { account_id: accountId }, can('crm:contacts:read'))
   const deals = usePaged<Deal>(['deals', 'account'], '/v1/deals', { account_id: accountId }, can('crm:deals:read'))
+  const [creatingDeal, setCreatingDeal] = useState(false)
+  const [creatingContact, setCreatingContact] = useState(false)
   return (
     <div className={styles.related}>
       {can('crm:contacts:read') ? (
         <section aria-labelledby="related-contacts">
-          <h2 id="related-contacts">{t('nav.contacts')}</h2>
+          <div className={ui.toolbar}>
+            <h2 id="related-contacts">{t('nav.contacts')}</h2>
+            {can('crm:contacts:write') ? (
+              <Button className={ui.button} onPress={() => setCreatingContact(true)}>
+                {t('contacts.create')}
+              </Button>
+            ) : null}
+          </div>
+          <CreateContactDialog isOpen={creatingContact} onOpenChange={setCreatingContact} accountId={accountId} />
           <ProblemAlert error={contacts.error} />
           {contacts.isPending ? (
             <Skeleton label={t('common.loading')} />
@@ -172,8 +200,8 @@ function Related({ accountId }: { accountId: string }) {
               </TableHeader>
               <TableBody items={contacts.items}>
                 {(c) => (
-                  <Row id={c.id}>
-                    <Cell>{c.anonymized_at ? t('common.anonymized') : [c.first_name, c.last_name].filter(Boolean).join(' ')}</Cell>
+                  <Row id={c.id} href={`/contacts/${c.id}`}>
+                    <Cell>{contactName(c, t)}</Cell>
                     <Cell>{c.email ?? ''}</Cell>
                     <Cell>{c.phone ?? ''}</Cell>
                   </Row>
@@ -190,7 +218,15 @@ function Related({ accountId }: { accountId: string }) {
       ) : null}
       {can('crm:deals:read') ? (
         <section aria-labelledby="related-deals">
-          <h2 id="related-deals">{t('nav.deals')}</h2>
+          <div className={ui.toolbar}>
+            <h2 id="related-deals">{t('nav.deals')}</h2>
+            {can('crm:deals:write') ? (
+              <Button className={ui.button} onPress={() => setCreatingDeal(true)}>
+                {t('deals.create')}
+              </Button>
+            ) : null}
+          </div>
+          <CreateDealDialog isOpen={creatingDeal} onOpenChange={setCreatingDeal} accountId={accountId} />
           <ProblemAlert error={deals.error} />
           {deals.isPending ? (
             <Skeleton label={t('common.loading')} />
@@ -206,7 +242,7 @@ function Related({ accountId }: { accountId: string }) {
               </TableHeader>
               <TableBody items={deals.items}>
                 {(d) => (
-                  <Row id={d.id}>
+                  <Row id={d.id} href={`/deals/${d.id}`}>
                     <Cell>{d.name}</Cell>
                     <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
                     <Cell>{t(`deals.status_${d.status}`)}</Cell>
@@ -223,6 +259,7 @@ function Related({ accountId }: { accountId: string }) {
           ) : null}
         </section>
       ) : null}
+      {can('crm:attachments:read') ? <Attachments parentType="account" parentId={accountId} /> : null}
     </div>
   )
 }

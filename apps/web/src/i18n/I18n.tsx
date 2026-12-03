@@ -56,3 +56,9 @@ export function useT() {
   const i18n = useI18n()
   return useMemo(() => i18n.t, [i18n])
 }
+
+// Konfigurovaný název v jazyce uživatele, jinak základní hodnota ve výchozím jazyce firmy (ADR-96).
+// Řetězec fallback jazyků z /v1/settings/locales se zatím nepoužívá, chybějící překlad ukáže rovnou základní hodnotu.
+export function localized(base: string, translations: Record<string, string> | null | undefined, locale: string): string {
+  return translations?.[locale] ?? base
+}

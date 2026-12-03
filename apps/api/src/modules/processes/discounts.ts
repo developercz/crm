@@ -11,7 +11,7 @@ import { dealForApproval, type DealForApproval } from '../deals/index.js'
 import type { DealApprovals, InvalidationCause } from '../deals/gates.js'
 import { managerChain } from '../org/index.js'
 import { currentDefinition, definitionVersion } from './definitions.js'
-import { audit, event, finished, history, loadVisible, parentVisible, save, toInstance, type Instance } from './instances.js'
+import { audit, event, finished, history, loadVisible, parentVisible, save, presentInstance, type Instance } from './instances.js'
 
 type RuleRow = Selectable<Database['processes.discount_rules']>
 type StepRow = Selectable<Database['processes.approval_steps']>
@@ -279,7 +279,7 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
   const tx = ctx.db as Tx
   if (b.parent_type !== 'deal') throw problems.validation([{ field: 'parent_type', message: msg('api.processes.schvaleni_slevy_jen_na') }])
   const deal = await dealForApproval(tx, b.parent_id)
-  if (!deal || !(await parentVisible(ctx, { ownerId: deal.ownerId, locked: false, closed: !deal.open }))) {
+  if (!deal || !(await parentVisible(ctx, { ownerId: deal.ownerId }))) {
     throw problems.validation([{ field: 'parent_id', message: msg('api.processes.obchod_neexistuje') }])
   }
   if (!deal.open) throw problems.conflict(msg('api.processes.obchod_je_uzavreny'))
@@ -366,7 +366,7 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
   const r = lv1 ? await resolveApprover(ctx, lv1.approver, deal.ownerId, ctx.principal.id, [], escalate) : { approver_id: null, approver_role: null, unassigned: true, cause: 'rule' as const }
   inst = await assignStep(ctx, inst, step1, r, r.cause)
   await audit(ctx, 'process.started', id)
-  return { status: 201, body: { ...toInstance(inst), approval: await approvalView(ctx, inst) }, headers: { ETag: etag(inst.version) } }
+  return { status: 201, body: { ...(await presentInstance(ctx.db, inst)), approval: await approvalView(ctx, inst) }, headers: { ETag: etag(inst.version) } }
 }
 
 async function invalidateInstance(ctx: RequestContext, inst: Instance, cause: string) {
@@ -424,7 +424,7 @@ export const approvalOperations: Record<string, OperationHandler> = {
       }
     }
     await audit(ctx, 'discount_approval.decided', inst.id, b.comment ?? null)
-    return { status: 200, body: { ...toInstance(updated), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
+    return { status: 200, body: { ...(await presentInstance(ctx.db, updated)), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
   },
 }
 
@@ -449,7 +449,7 @@ export async function reassignApprover(ctx: RequestContext, inst: Instance, assi
   if (!allowed) throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.schvalovatel_nesplnuje_pravidla_prerazeni') }])
   const updated = await assignStep(ctx, inst, step, { approver_id: assigneeId, approver_role: null, unassigned: false, cause: 'rule' }, 'reassigned')
   await audit(ctx, 'discount_approval.reassigned', inst.id, reason)
-  return { status: 200, body: { ...toInstance(updated), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
+  return { status: 200, body: { ...(await presentInstance(ctx.db, updated)), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
 }
 
 // ---------- brána a háčky obchodu ----------

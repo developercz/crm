@@ -29,6 +29,16 @@ export type Api = {
   post<T>(path: string, body: unknown, opts: { idempotencyKey: string; ifMatch?: number }): Promise<T>
   patch<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
   put<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
+  // Odpověď s revizí z hlavičky ETag u agregátů, které revizi nenesou v těle, například metadata přílohy (ADR-106).
+  versioned<T>(method: 'GET' | 'POST', path: string, opts?: { body?: unknown; idempotencyKey?: string; ifMatch?: number }): Promise<{ body: T; etag: number | null }>
+  // Nahrání souboru do úložiště předpodepsanou URL s hlavičkami z API. Jde mimo API, bez tokenu (ADR-106).
+  upload(url: string, headers: Record<string, string>, file: Blob): Promise<void>
+}
+
+// Revize z hlavičky ETag ve tvaru "7".
+export function parseEtag(value: string | null): number | null {
+  const m = value ? /^(?:W\/)?"(\d+)"$/.exec(value) : null
+  return m ? Number(m[1]) : null
 }
 
 export type ApiDeps = {
@@ -40,6 +50,9 @@ export type ApiDeps = {
 
 export function createApi(deps: ApiDeps): Api {
   async function request<T>(method: string, path: string, init: { query?: Query; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+    return (await requestFull<T>(method, path, init)).body
+  }
+  async function requestFull<T>(method: string, path: string, init: { query?: Query; body?: unknown; headers?: Record<string, string> } = {}): Promise<{ body: T; etag: number | null }> {
     const url = new URL(path, window.location.origin)
     for (const [k, v] of Object.entries(init.query ?? {})) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
     const token = await deps.token()
@@ -52,13 +65,23 @@ export function createApi(deps: ApiDeps): Api {
       const problem = (await res.json().catch(() => ({ type: 'about:blank', title: res.statusText, status: res.status }))) as Problem
       throw new ApiError(res.status, problem)
     }
-    if (res.status === 204) return undefined as T
-    return (await res.json()) as T
+    const etag = parseEtag(res.headers.get('ETag'))
+    if (res.status === 204) return { body: undefined as T, etag }
+    return { body: (await res.json()) as T, etag }
   }
   return {
     get: (path, query) => request('GET', path, { ...(query ? { query } : {}) }),
     post: (path, body, opts) => request('POST', path, { body, headers: { 'Idempotency-Key': opts.idempotencyKey, ...(opts.ifMatch !== undefined ? { 'If-Match': `"${opts.ifMatch}"` } : {}) } }),
     patch: (path, body, opts) => request('PATCH', path, { body, headers: { 'If-Match': `"${opts.ifMatch}"` } }),
     put: (path, body, opts) => request('PUT', path, { body, headers: { 'If-Match': `"${opts.ifMatch}"` } }),
+    versioned: (method, path, opts = {}) =>
+      requestFull(method, path, {
+        ...(opts.body !== undefined ? { body: opts.body } : {}),
+        headers: { ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}), ...(opts.ifMatch !== undefined ? { 'If-Match': `"${opts.ifMatch}"` } : {}) },
+      }),
+    async upload(url, headers, file) {
+      const res = await deps.fetch(url, { method: 'PUT', headers, body: file })
+      if (!res.ok) throw new ApiError(res.status, { type: 'about:blank', title: res.statusText, status: res.status })
+    },
   }
 }

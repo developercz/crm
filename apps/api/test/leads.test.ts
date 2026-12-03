@@ -75,6 +75,21 @@ describe.skipIf(!DATABASE_URL)('leady a číselníky (ADR-31, ADR-44, ADR-47, AD
     expect((await t.app.inject({ method: 'GET', url: `/v1/leads/${owned.id}`, headers: { authorization: other } })).statusCode).toBe(404)
   })
 
+  it('seznam filtruje podle stavu a otevřenosti (ADR-114)', async () => {
+    const owner = randomUUID()
+    const who = `Bearer ${await t.token(owner, ['sales'])}`
+    const open = (await createLead({ last_name: 'Otevřený', source: 'web', owner_id: owner }, who)).json().lead
+    const closed = (await createLead({ last_name: 'Uzavřený', source: 'web', owner_id: owner }, who)).json().lead
+    expect((await status(closed.id, { status: 'disqualified', reason_code: 'lost' }, '"1"', who)).statusCode).toBe(200)
+    const list = async (query: string) =>
+      (await t.app.inject({ method: 'GET', url: `/v1/leads?${query}`, headers: { authorization: who } })).json().items.filter((l: { owner_id: string }) => l.owner_id === owner).map((l: { id: string }) => l.id)
+    expect(await list('active=true')).toEqual([open.id])
+    expect(await list('active=false')).toEqual([closed.id])
+    expect(await list('status=disqualified')).toEqual([closed.id])
+    expect(await list('status=new')).toEqual([open.id])
+    expect((await t.app.inject({ method: 'GET', url: '/v1/leads?status=lost', headers: { authorization: who } })).statusCode).toBe(422)
+  })
+
   it('číselník: výchozí položky, nový kód, duplicita 409, deaktivace a neznámý jazyk překladu', async () => {
     const list = (await t.app.inject({ method: 'GET', url: '/v1/settings/reason-codes?list=lead_disqualification', headers: { authorization: readonly } })).json()
     expect(list.items.map((i: { code: string }) => i.code)).toEqual(['lost', 'cannot_contact', 'no_longer_interested', 'cancelled'])

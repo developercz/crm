@@ -15,7 +15,7 @@ import ui from '../../components/ui.module.css'
 export function AccountsView() {
   const t = useT()
   const { can } = useSession()
-  const { nameOf } = useUsers()
+  const { nameOf, users } = useUsers()
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
@@ -55,7 +55,7 @@ export function AccountsView() {
             <Column>{t('common.owner')}</Column>
             <Column>{t('common.status')}</Column>
           </TableHeader>
-          <TableBody items={list.items}>
+          <TableBody items={list.items} dependencies={[users]}>
             {(a) => (
               <Row id={a.id} href={`/accounts/${a.id}`}>
                 <Cell>{a.name}</Cell>

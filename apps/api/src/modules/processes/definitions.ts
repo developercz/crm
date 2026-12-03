@@ -138,6 +138,15 @@ export const definitionOperations: Record<string, OperationHandler> = {
   async getProcessDefinition(ctx) {
     const row = await ctx.db.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
     if (!row) throw problems.notFound()
+    // Starší verze pro podproces, který na ní běží (ADR-54, ADR-115). ETag zůstává aktuální verze pro If-Match úpravy.
+    const wanted: number | undefined = ctx.query.version
+    if (wanted !== undefined && wanted !== row.version) {
+      const v = await ctx.db.selectFrom('processes.definition_versions').selectAll().where('definition_id', '=', row.id).where('version', '=', wanted).executeTakeFirst()
+      if (!v) throw problems.notFound()
+      // Verze neukládá překlady názvu definice. Starší verze je proto vrací prázdné, aby se nemíchaly s aktuální verzí
+      // a UI ukázalo název té verze. Překlady názvů fází jsou součástí uložených fází.
+      return { status: 200, body: toDefinition({ ...row, name: v.name, name_translations: {}, attachable_to: v.attachable_to, stages: v.stages, version: v.version }), headers: { ETag: etag(row.version) } }
+    }
     return { status: 200, body: toDefinition(row), headers: { ETag: etag(row.version) } }
   },
 

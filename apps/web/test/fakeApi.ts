@@ -1,9 +1,11 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { ApiError, type Api, type Query } from '../src/api/client'
-import type { Account, Contact, Deal, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
-export const MESSAGES: Record<string, string> = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/messages/cs-CZ.json'), 'utf8'))
+import { ApiError, type Api, type Query } from '../src/api/client'
+import catalog from '../../../i18n/messages/cs-CZ.json'
+import { PERMISSIONS, POLICIES } from '../src/api/catalog'
+
+// Import JSON místo čtení souboru, aby testovací API běželo i v prohlížeči v ukázkovém režimu.
+export const MESSAGES: Record<string, string> = catalog
 
 const ME = '00000000-0000-4000-8000-000000000001'
 const OTHER = '00000000-0000-4000-8000-000000000002'
@@ -11,7 +13,7 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 export type Call = { method: string; path: string; query?: Query; body?: unknown; opts?: unknown }
 
 // API v paměti pro testy obrazovek. Odpovídá tvarem kontraktu, chyby jsou problem+json jako z API.
-export function fakeApi(opts: { permissions?: string[] } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -23,8 +25,165 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
   }
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
   const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
-  const contacts: Contact[] = [{ id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, status: 'active', version: 1 }]
-  const deals: Deal[] = [{ id: '30000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, name: 'Licence', status: 'open', stage_id: '40000000-0000-4000-8000-000000000001', amount: { amount: '125000.00', currency: 'CZK' }, expected_close_date: '2026-12-15', version: 1 }]
+  const contacts: Contact[] = [
+    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000003', account_id: null, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+  ]
+  const S = (n: number) => `40000000-0000-4000-8000-00000000000${n}`
+  const pipeline: Pipeline = {
+    id: '50000000-0000-4000-8000-000000000001',
+    name: 'Prodej',
+    version: 1,
+    stages: [
+      { id: S(1), name: 'Kvalifikace', probability: 0.1, forecast_category: 'pipeline', order: 10, gates: [] },
+      { id: S(2), name: 'Nabídka', probability: 0.4, forecast_category: 'best_case', order: 20, gates: [{ process_type: 'discount_approval', required_outcome: 'approved' }] },
+      { id: S(3), name: 'Jednání', probability: 0.7, forecast_category: 'commit', order: 30, gates: [] },
+      { id: S(4), name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 40, is_won: true },
+      { id: S(5), name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
+    ],
+  }
+  const pipelines: Pipeline[] = [pipeline]
+  const deal = (id: string, name: string, extra: Partial<Deal> = {}): Deal => ({
+    id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
+    amount: { amount: '125000.00', currency: 'CZK' }, probability: 0.1, forecast_category: 'pipeline', expected_close_date: '2026-12-15',
+    owner_id: ME, on_hold: false, on_hold_until: null, closed_at: null, actual_amount: null, loss_reason_code: null, loss_note: null,
+    list_amount: null, discount_percent: null, version: 1, ...extra,
+  })
+  const deals: Deal[] = [
+    deal('30000000-0000-4000-8000-000000000001', 'Licence'),
+    deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
+    deal('30000000-0000-4000-8000-000000000003', 'Školení obchodníků', { account_id: accounts[5]!.id, account_name: 'Firma 05', stage_id: S(2), amount: { amount: '48000.00', currency: 'CZK' }, expected_close_date: '2027-01-20', owner_id: OTHER }),
+    deal('30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště', { account_id: accounts[6]!.id, account_name: 'Firma 06', stage_id: S(3), amount: { amount: '9800.00', currency: 'EUR' }, expected_close_date: '2027-02-10' }),
+    deal('30000000-0000-4000-8000-000000000005', 'Servisní smlouva 2027', { account_id: accounts[7]!.id, account_name: 'Firma 07', stage_id: S(3), amount: { amount: '210000.00', currency: 'CZK' }, expected_close_date: '2027-01-31', on_hold: true, on_hold_until: '2027-01-15' }),
+  ]
+  const history = new Map<string, DealHistoryEntry[]>()
+  const L = (n: number) => `60000000-0000-4000-8000-00000000000${n}`
+  const lead = (id: string, extra: Partial<Lead>): Lead => ({
+    id, first_name: 'Jan', last_name: 'Nový', company_name: 'Delta s.r.o.', email: 'jan@delta.cz', phone: null, source: 'web', status: 'new', owner_id: ME,
+    first_response_due_at: '2026-01-01T09:00:00Z', erasure_pending: false, anonymized_at: null, merged_into_id: null, disqualification_reason_code: null,
+    disqualification_note: null, converted_account_id: null, converted_contact_id: null, converted_deal_id: null, version: 1, ...extra,
+  })
+  const leads: Lead[] = [
+    lead(L(1), {}),
+    lead(L(2), { first_name: 'Petra', last_name: 'Kvalitní', company_name: 'Omega a.s.', status: 'qualified', first_response_due_at: '2099-01-01T09:00:00Z' }),
+    lead(L(3), { first_name: 'Ota', last_name: 'Odmítnutý', status: 'disqualified', disqualification_reason_code: 'lost' }),
+  ]
+  const OPEN = ['new', 'contacted', 'qualified']
+  const P = (n: number) => `70000000-0000-4000-8000-00000000001${n}`
+  const D = (n: number) => `71000000-0000-4000-8000-00000000000${n}`
+  const definitions: ProcessDefinition[] = [
+    { id: D(1), type: 'presales', name: 'Předprodej', attachable_to: ['lead', 'deal'], version: 1, stages: [
+      { id: D(1) + 'a', name: 'Analýza', order: 10, completion: 'manual', can_reject: true, terminal_outcome: 'none' },
+      { id: D(1) + 'b', name: 'Návrh', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
+      { id: D(1) + 'c', name: 'Dokončeno', order: 30, completion: 'manual', can_reject: false, terminal_outcome: 'completed' },
+    ] },
+    { id: D(2), type: 'discount_approval', name: 'Schválení slevy', attachable_to: ['deal'], version: 1, stages: [
+      { id: D(2) + 'a', name: 'Schvalování', order: 10, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
+      { id: D(2) + 'b', name: 'Schváleno', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'approved' },
+    ] },
+    { id: D(3), type: 'legal_review', name: 'Právní kontrola', attachable_to: ['deal'], version: 1, stages: [
+      { id: D(3) + 'a', name: 'Posouzení', order: 10, completion: 'manual', can_reject: true, terminal_outcome: 'none' },
+      { id: D(3) + 'b', name: 'Podpis', order: 20, completion: 'signature', can_reject: false, terminal_outcome: 'none' },
+    ] },
+  ]
+  const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
+  const proc = (id: string, def: ProcessDefinition, extra: Partial<ProcessInstance>): ProcessInstance => ({
+    id, definition_id: def.id, definition_version: 1, type: def.type, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', parent_name: 'Licence',
+    stage_id: def.stages[0]!.id, stage_name: def.stages[0]!.name, status: 'active', assignee_id: ME, assignee_role: null, unassigned: false, due_at: inHours(-2),
+    requested_by: OTHER, started_at: '2026-12-01T08:00:00Z', version: 1, ...extra,
+  })
+  const processes: ProcessInstance[] = [
+    proc(P(1), definitions[0]!, {}),
+    proc(P(2), definitions[1]!, {
+      due_at: inHours(30),
+      approval: { required_level: 2, snapshot: { amount: { amount: '90000.00', currency: 'CZK' }, list_amount: { amount: '100000.00', currency: 'CZK' }, discount_percent: 10 }, steps: [
+        { level: 1, decision: 'approved', approver_id: OTHER, decided_by: OTHER },
+        { level: 2, decision: 'pending', approver_id: ME },
+      ] },
+    }),
+    proc(P(3), definitions[2]!, { assignee_id: null, assignee_role: 'sales', due_at: inHours(5) }),
+    proc(P(4), definitions[0]!, { assignee_id: null, unassigned: true, parent_name: 'Servis', parent_id: '30000000-0000-4000-8000-000000000002', due_at: null }),
+  ]
+  const processHistory = new Map<string, ProcessHistoryEntry[]>()
+  const policies = {
+    values: { ...Object.fromEntries(POLICIES.map((p) => [p.key, p.default])), company_timezone: 'Europe/Prague' } as Record<string, unknown>,
+    defaults: Object.fromEntries(POLICIES.map((p) => [p.key, p.default])),
+    changed_by: OTHER as string | null,
+    changed_at: '2026-11-20T08:00:00Z' as string | null,
+    version: 3,
+  }
+  const roleNames = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const
+  const roles: RolePermissions[] = roleNames.map((role) => ({ role, permissions: PERMISSIONS.filter((p) => p.roles.includes(role)).map((p) => p.name), is_default: true, pending_change_id: null, version: 1 }))
+  const roleChanges: RolePermissionChange[] = [
+    { id: '92000000-0000-4000-8000-000000000001', role: 'manager', added: ['crm:audit:read'], removed: [], reason: 'Kontrola týmu', status: 'pending', requested_by: OTHER, requested_at: '2026-12-02T08:00:00Z', version: 1 },
+  ]
+  const discountRules: DiscountRule[] = [
+    { id: '93000000-0000-4000-8000-000000000001', level: 1, combine: 'any', min_discount_percent: 5, min_discount_amounts: null, max_margin_percent: null, margin_condition_hidden: false, approver: { kind: 'manager_level', manager_level: 1 }, sla_hours: 24, active: true, version: 1 },
+    { id: '93000000-0000-4000-8000-000000000002', level: 2, combine: 'any', min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }], margin_condition_hidden: true, approver: { kind: 'role', role: 'admin' }, sla_hours: null, active: true, version: 1 },
+  ]
+  const teams: Team[] = [
+    { id: '94000000-0000-4000-8000-000000000001', name: 'Prodej Praha', status: 'active', version: 1 },
+    { id: '94000000-0000-4000-8000-000000000002', name: 'Prodej Brno', status: 'archived', version: 2 },
+  ]
+  const assignments: OrgAssignment[] = [
+    { id: '95000000-0000-4000-8000-000000000001', user_id: ME, manager_id: OTHER, team_id: teams[0]!.id, valid_from: '2026-01-01', valid_to: null, reason: null, version: 1 },
+    { id: '95000000-0000-4000-8000-000000000002', user_id: ME, manager_id: null, team_id: null, valid_from: '2025-06-01', valid_to: '2025-12-31', reason: 'nástup', version: 1 },
+  ]
+  const C1 = '20000000-0000-4000-8000-000000000001'
+  const C3 = '20000000-0000-4000-8000-000000000003'
+  const erasures: ErasureRequest[] = [
+    {
+      id: '96000000-0000-4000-8000-000000000001', subject_type: 'contact', subject_id: C1, status: 'requested', reason_code: 'subject_request', ticket_ref: 'GDPR-17',
+      requested_by: OTHER, requested_at: '2026-12-01T10:00:00Z', due_at: '2026-12-08T10:00:00Z',
+      included_records: [{ record_type: 'contact', record_id: C1, inclusion: 'subject' }, { record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000001', inclusion: 'converted_from' }],
+      modules: [], version: 1,
+    },
+    {
+      id: '96000000-0000-4000-8000-000000000002', subject_type: 'lead', subject_id: '60000000-0000-4000-8000-000000000003', status: 'failed', reason_code: 'consent_withdrawn',
+      requested_by: ME, requested_at: '2026-11-20T10:00:00Z', included_records: [{ record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
+      modules: [{ module_id: 'dedupe', phase: 1, status: 'completed', counts: { candidates: 2 } }, { module_id: 'activities', phase: 2, status: 'failed', error_code: 'timeout' }], version: 3,
+    },
+  ]
+  const dedupe: DedupeCandidate[] = [
+    { id: 1, entity_type: 'contact', incoming: { first_name: 'Eva', last_name: 'Malá', email: 'eva.mala@firma.cz' }, record_id: C3, candidate_id: C1, score: 0.92, status: 'open', version: 1 },
+    { id: 2, entity_type: 'account', incoming: { name: 'Firma 01 s.r.o.' }, record_id: null, candidate_id: '10000000-0000-4000-8000-000000000001', score: 0.81, status: 'open', version: 1 },
+  ]
+  const locales: Locale[] = [
+    { id: '98000000-0000-4000-8000-000000000001', code: 'cs-CZ', name: 'Čeština', enabled: true, fallback: null, coverage: 1, version: 1 },
+    { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
+  ]
+  const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
+  type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
+  const reasonCodes: Code[] = [
+    { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
+    { list: 'deal_loss', code: 'out_sold', label: 'Konkurence', active: true, order: 2, version: 1 },
+    { list: 'deal_loss', code: 'no_decision', label: 'Bez rozhodnutí', active: false, order: 3, version: 2 },
+    { list: 'lead_disqualification', code: 'lost', label: 'Ztracený zájem', active: true, order: 1, version: 1 },
+    { list: 'lead_disqualification', code: 'cannot_contact', label: 'Nelze kontaktovat', active: true, order: 2, version: 1 },
+  ]
+  const DEAL1 = '30000000-0000-4000-8000-000000000001'
+  const activities: Activity[] = [
+    { id: '90000000-0000-4000-8000-000000000001', kind: 'call', occurred_at: '2026-12-02T09:30:00Z', subject: 'Úvodní hovor', body_snippet: 'Zájem o licenci na 20 uživatelů', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: ME, source_system: 'crm', duration_seconds: null },
+    { id: '90000000-0000-4000-8000-000000000002', kind: 'email', occurred_at: '2026-12-01T15:00:00Z', subject: 'Nabídka', body_snippet: 'Posílám nabídku v příloze', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: OTHER, source_system: 'mail_m365', duration_seconds: null },
+  ]
+  const tasks: Task[] = [
+    { id: '91000000-0000-4000-8000-000000000001', title: 'Poslat upravenou nabídku', due_at: '2026-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { deal_id: DEAL1 }, version: 1 },
+    { id: '91000000-0000-4000-8000-000000000002', title: 'Ověřit IČO', due_at: '2099-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { account_id: '10000000-0000-4000-8000-000000000000' }, version: 1 },
+  ]
+  type StoredAttachment = Attachment & { revision: number }
+  const attachments: StoredAttachment[] = [
+    { id: '80000000-0000-4000-8000-000000000001', document_id: '81000000-0000-4000-8000-000000000001', version: 1, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', filename: 'smlouva.pdf', mime: 'application/pdf', size_bytes: 250_000, sha256: 'a'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-01T10:00:00Z', revision: 2 },
+  ]
+  const uploads: { url: string; headers: Record<string, string>; size: number }[] = []
+  const opened: string[] = []
+  const publicAttachment = ({ revision: _r, ...a }: StoredAttachment): Attachment => ({ ...a })
+  const latest = () => {
+    const byDoc = new Map<string, StoredAttachment>()
+    for (const a of attachments) if (a.status === 'available' && (byDoc.get(a.document_id)?.version ?? 0) < a.version) byDoc.set(a.document_id, a)
+    return [...byDoc.values()]
+  }
+  const LEAD_TRANSITIONS: Record<string, string[]> = { new: ['contacted', 'qualified', 'disqualified'], contacted: ['qualified', 'disqualified'], qualified: ['disqualified'], disqualified: ['new'] }
   // Jednorázové chyby pro další volání dané operace.
   const failNext = new Map<string, ApiError>()
   const problem = (status: number, slug: string, title: string, errors?: { field: string; message: string }[]) =>
@@ -36,6 +195,33 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
     return { items: slice, next_cursor: start + limit < items.length ? slice.at(-1)!.id : null }
   }
 
+  // Zjednodušená pravidla přechodu podle DealStageChange. Brány a podmínky skutečně kontroluje API, tady jen tvar odpovědí.
+  const changeStage = (id: string, b: { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, ifMatch: number) => {
+    const d = deals.find((x) => x.id === id)!
+    if (ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+    const to = pipeline.stages.find((s) => s.id === b.stage_id)!
+    const from = pipeline.stages.find((s) => s.id === d.stage_id)!
+    const toStatus = to.is_won ? 'won' : to.is_lost ? 'lost' : 'open'
+    if (d.status !== 'open' && !b.reason) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason', message: 'Důvod je povinný' }])
+    if (to.is_lost && !b.loss_reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'loss_reason_code', message: 'Důvod prohry je povinný' }])
+    if (toStatus === 'open' && to.order > from.order && (to.gates ?? []).length) {
+      throw problem(409, 'invalid-transition', 'Přechod není povolen', [{ field: 'gates', message: 'Chybí schválení slevy' }])
+    }
+    Object.assign(d, {
+      stage_id: to.id,
+      status: toStatus,
+      probability: to.probability,
+      closed_at: toStatus === 'open' ? null : (b.closed_at ?? null),
+      actual_amount: toStatus === 'won' ? d.amount : null,
+      loss_reason_code: toStatus === 'lost' ? b.loss_reason_code : null,
+      version: d.version + 1,
+    })
+    const entries = history.get(id) ?? []
+    entries.push({ id: entries.length + 1, occurred_at: '2026-12-03T09:00:00Z', actor_id: ME, change_type: toStatus === 'open' ? (from.is_won || from.is_lost ? 'reopened' : 'stage_changed') : 'closed', cause: 'user', from_stage_id: from.id, to_stage_id: to.id, transient: false })
+    history.set(id, entries)
+    return { ...d }
+  }
+
   const api: Api = {
     async get<T>(path: string, query?: Query) {
       calls.push({ method: 'GET', path, ...(query ? { query } : {}) })
@@ -45,9 +231,77 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         throw fail
       }
       if (path === '/v1/users/me') return user as T
-      if (path === '/v1/users') return { items: users } as T
-      if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
-      if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague' } } as T
+      if (path === '/v1/users') {
+        // Uživatelé se mohou načíst až po záznamech. UI musí jména doplnit i potom.
+        if (opts.slowUsers) await new Promise((r) => setTimeout(r, 150))
+        return { items: users } as T
+      }
+      if (path.startsWith('/v1/i18n/messages/')) {
+        const code = path.split('/').pop()!
+        if (code === 'cs-CZ' || query?.resolved !== false) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
+        const b = bundles.get(code) ?? { messages: {}, version: 1 }
+        return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
+      }
+      if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
+      if (path === '/v1/settings/policies') return structuredClone(policies) as T
+      if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
+      if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
+      if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
+      if (path === '/v1/privacy/erasure-requests') return { items: erasures.filter((r) => !query?.status || r.status === query.status).map((r) => structuredClone(r)), next_cursor: null } as T
+      if (path === '/v1/record-links') return { items: query?.record_id === C1 ? [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }] : [] } as T
+      if (path === '/v1/dedupe/candidates') return { items: dedupe.filter((c) => c.status === (query?.status ?? 'open')).map((c) => structuredClone(c)), next_cursor: null } as T
+      if (path === '/v1/org/teams') return { items: structuredClone(teams) } as T
+      if (path === '/v1/org/assignments') {
+        const at = query?.at ? String(query.at) : null
+        return {
+          items: assignments.filter((a) => (!query?.user_id || a.user_id === query.user_id) && (!at || (a.valid_from <= at && (!a.valid_to || a.valid_to >= at)))).map((a) => ({ ...a })),
+          next_cursor: null,
+        } as T
+      }
+      if (path === '/v1/settings/roles') return { items: structuredClone(roles) } as T
+      if (path === '/v1/settings/role-changes') return { items: roleChanges.filter((c) => !query?.status || c.status === query.status).map((c) => ({ ...c })), next_cursor: null } as T
+      if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
+      if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status)), query) as T
+      const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
+      if (lm) {
+        const l = leads.find((x) => x.id === lm[1])
+        if (!l) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return { ...l } as T
+      }
+      if (path === '/v1/activities') {
+        const keys = ['account_id', 'contact_id', 'deal_id', 'lead_id'] as const
+        return { items: activities.filter((a) => keys.every((k) => !query?.[k] || a[k] === query[k])), next_cursor: null } as T
+      }
+      if (path === '/v1/tasks') {
+        const rel = (['deal_id', 'account_id', 'lead_id'] as const).find((k) => query?.[k])
+        return {
+          items: tasks
+            .filter((x) => (!query?.status || x.status === query.status) && (!query?.assignee_id || x.assignee_id === query.assignee_id) && (!rel || x.related?.[rel] === query?.[rel]))
+            .sort((a, b) => a.due_at.localeCompare(b.due_at)),
+          next_cursor: null,
+        } as T
+      }
+      if (path === '/v1/attachments') return { items: latest().filter((a) => a.parent_type === query?.parent_type && a.parent_id === query?.parent_id).map(publicAttachment), next_cursor: null } as T
+      if (path === '/v1/processes') {
+        if (query?.parent_id === L(2)) return { items: [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }], next_cursor: null } as T
+        const q = query?.queue
+        const items = processes.filter((x) =>
+          q === 'mine' ? x.status === 'active' && x.assignee_id === ME
+          : q === 'role' ? x.status === 'active' && !x.assignee_id && !x.unassigned && !!x.assignee_role && !!user.roles?.includes(x.assignee_role)
+          : q === 'unassigned' ? x.status === 'active' && x.unassigned
+          : (!query?.parent_id || x.parent_id === query.parent_id))
+        return { items, next_cursor: null } as T
+      }
+      const pd = path.match(/^\/v1\/process-definitions\/(.+)$/)
+      if (pd) return definitions.find((x) => x.id === pd[1]) as T
+      const ph = path.match(/^\/v1\/processes\/(.+)\/history$/)
+      if (ph) return { items: processHistory.get(ph[1]!) ?? [], next_cursor: null } as T
+      const pm = path.match(/^\/v1\/processes\/([^/]+)$/)
+      if (pm) {
+        const x = processes.find((y) => y.id === pm[1])
+        if (!x) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return structuredClone(x) as T
+      }
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
       if (path === '/v1/search') {
         // Zjednodušená shoda pro testy obrazovek, skutečné pravidlo shody testuje API.
@@ -61,8 +315,25 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         ].filter((g) => !query?.type || g.type === query.type)
         return { groups } as T
       }
-      if (path === '/v1/contacts') return page(contacts.filter((c) => c.account_id === query?.account_id), query) as T
-      if (path === '/v1/deals') return page(deals.filter((d) => d.account_id === query?.account_id), query) as T
+      if (path === '/v1/contacts') {
+        const q = String(query?.q ?? '').toLowerCase()
+        return page(contacts.filter((c) => (!query?.account_id || c.account_id === query.account_id) && (!q || (c.last_name ?? '').toLowerCase().startsWith(q) || c.email === q)), query) as T
+      }
+      const cm = path.match(/^\/v1\/contacts\/([^/]+)$/)
+      if (cm) {
+        const c = contacts.find((x) => x.id === cm[1])
+        if (!c) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return { ...c } as T
+      }
+      if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.status || d.status === query.status)), query) as T
+      const h = path.match(/^\/v1\/deals\/(.+)\/history$/)
+      if (h) return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
+      const dm = path.match(/^\/v1\/deals\/([^/]+)$/)
+      if (dm) {
+        const d = deals.find((x) => x.id === dm[1])
+        if (!d) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return { ...d } as T
+      }
       const m = path.match(/^\/v1\/accounts\/(.+)$/)
       if (m) {
         const a = accounts.find((x) => x.id === m[1])
@@ -78,6 +349,179 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`POST ${path}`)
         throw fail
       }
+      const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
+      if (rch) {
+        const c = roleChanges.find((x) => x.id === rch[1])!
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (rch[2] === 'decision' && c.requested_by === ME) throw problem(403, 'forbidden', 'Žadatel nesmí rozhodnout')
+        const decision = (body as { decision?: string }).decision
+        Object.assign(c, { status: rch[2] === 'withdraw' ? 'withdrawn' : decision === 'approve' ? 'approved' : 'rejected', version: c.version + 1 })
+        if (c.status === 'approved') {
+          const r = roles.find((x) => x.role === c.role)!
+          r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
+        }
+        return { ...c } as T
+      }
+      if (path === '/v1/settings/locales') {
+        const b = body as Locale
+        const l: Locale = { id: '98000000-0000-4000-8000-000000000099', code: b.code, name: b.name, enabled: b.enabled ?? false, fallback: b.fallback ?? 'cs-CZ', coverage: 0, version: 1 }
+        locales.push(l)
+        return { ...l } as T
+      }
+      if (path === '/v1/privacy/erasure-requests') {
+        const b = body as ErasureRequest & { include_linked_ids?: string[] }
+        const r: ErasureRequest = { id: '96000000-0000-4000-8000-000000000099', subject_type: b.subject_type, subject_id: b.subject_id, status: 'requested', reason_code: b.reason_code, requested_by: ME, requested_at: '2026-12-03T12:00:00Z', included_records: [{ record_type: b.subject_type, record_id: b.subject_id, inclusion: 'subject' }], version: 1 }
+        erasures.unshift(r)
+        return structuredClone(r) as T
+      }
+      const er = path.match(/^\/v1\/privacy\/erasure-requests\/(.+)\/(decision|withdraw|retry)$/)
+      if (er) {
+        const r = erasures.find((x) => x.id === er[1])!
+        if ((o as { ifMatch: number }).ifMatch !== r.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (er[2] === 'decision' && r.requested_by === ME) throw problem(403, 'forbidden', 'Žadatel nesmí rozhodnout')
+        const status = er[2] === 'withdraw' ? 'withdrawn' : er[2] === 'retry' ? 'processing' : (body as { decision: string }).decision === 'approve' ? 'approved' : 'rejected'
+        Object.assign(r, { status, version: (r.version ?? 1) + 1 })
+        return structuredClone(r) as T
+      }
+      const dd = path.match(/^\/v1\/dedupe\/candidates\/(\d+)\/decision$/)
+      if (dd) {
+        const c = dedupe.find((x) => x.id === Number(dd[1]))!
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, { status: (body as { decision: string }).decision === 'accept' ? 'accepted' : 'rejected', version: (c.version ?? 1) + 1 })
+        return structuredClone(c) as T
+      }
+      if (path === '/v1/org/teams') {
+        const team: Team = { id: '94000000-0000-4000-8000-000000000099', name: (body as TeamWrite).name, status: 'active', version: 1 }
+        teams.push(team)
+        return { ...team } as T
+      }
+      if (path === '/v1/org/assignments') {
+        const b = body as OrgAssignment
+        const previous = assignments.find((a) => a.user_id === b.user_id && !a.valid_to)
+        if (previous) Object.assign(previous, { valid_to: '2026-12-02', version: (previous.version ?? 1) + 1 })
+        const a: OrgAssignment = { reason: null, ...b, id: '95000000-0000-4000-8000-000000000099', valid_to: null, version: 1 }
+        assignments.push(a)
+        return { ...a } as T
+      }
+      if (path === '/v1/settings/discount-rules') {
+        const r = { ...(body as DiscountRule), id: '93000000-0000-4000-8000-000000000099', margin_condition_hidden: false, version: 1 }
+        discountRules.push(r)
+        return structuredClone(r) as T
+      }
+      if (path === '/v1/pipelines') {
+        const b = body as Pipeline
+        const created: Pipeline = { ...b, id: '50000000-0000-4000-8000-000000000099', version: 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `52000000-0000-4000-8000-00000000000${i}` })) }
+        pipelines.push(created)
+        return structuredClone(created) as T
+      }
+      if (path === '/v1/settings/reason-codes') {
+        const b = body as Code
+        if (reasonCodes.some((c) => c.list === b.list && c.code === b.code)) throw problem(409, 'conflict', 'Kód už v číselníku existuje')
+        const c: Code = { ...b, active: b.active ?? true, order: b.order ?? 0, version: 1 }
+        reasonCodes.push(c)
+        return { ...c } as T
+      }
+      if (path === '/v1/activities') {
+        const a = { id: `90000000-0000-4000-8000-0000000000${String(activities.length + 10)}`, actor_id: ME, source_system: 'crm', account_id: null, contact_id: null, deal_id: null, lead_id: null, duration_seconds: null, ...(body as object) } as Activity
+        activities.unshift(a)
+        return a as T
+      }
+      if (path === '/v1/tasks') {
+        const b = body as Partial<Task>
+        const task = { id: `91000000-0000-4000-8000-0000000000${String(tasks.length + 10)}`, status: 'open', assignee_id: b.assignee_id ?? ME, version: 1, ...b } as Task
+        tasks.push(task)
+        return task as T
+      }
+      if (path === '/v1/processes') {
+        const b = body as { type: 'presales' | 'discount_approval' | 'legal_review'; parent_type: 'deal' | 'lead'; parent_id: string; assignee_id?: string; attachment_id?: string }
+        const parent = deals.find((d) => d.id === b.parent_id)
+        // Obchod bez slevy schválení nepotřebuje (ADR-72).
+        if (b.type === 'discount_approval' && !parent?.list_amount) throw problem(422, 'approval-not-required', 'Schválení není potřeba')
+        const def = definitions.find((d) => d.type === b.type)!
+        const created = proc('70000000-0000-4000-8000-000000000099', def, { parent_type: b.parent_type, parent_id: b.parent_id, parent_name: parent?.name ?? 'Lead', assignee_id: b.assignee_id ?? null, assignee_role: b.assignee_id ? null : 'sales', due_at: null })
+        processes.unshift(created)
+        return structuredClone(created) as T
+      }
+      const pa = path.match(/^\/v1\/processes\/(.+)\/(transition|decision|cancel|assignee)$/)
+      if (pa) {
+        const x = processes.find((y) => y.id === pa[1])!
+        if ((o as { ifMatch: number }).ifMatch !== x.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { stage_id?: string; outcome?: string; comment?: string; decision?: string; reason?: string; assignee_id?: string }
+        const def = definitions.find((d) => d.id === x.definition_id)!
+        const entries = processHistory.get(x.id) ?? []
+        if (pa[2] === 'transition') {
+          if (b.outcome === 'rejected') {
+            if (!b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
+            Object.assign(x, { status: 'rejected' })
+          } else {
+            const to = def.stages.find((st) => st.id === b.stage_id)!
+            entries.push({ id: entries.length + 1, occurred_at: '2026-12-03T10:00:00Z', actor_id: ME, change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: to.id })
+            Object.assign(x, { stage_id: to.id, stage_name: to.name, status: to.terminal_outcome === 'none' ? 'active' : to.terminal_outcome })
+          }
+        }
+        if (pa[2] === 'decision') {
+          if (b.decision === 'reject' && !b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
+          const step = x.approval!.steps!.find((st) => st.decision === 'pending')!
+          Object.assign(step, { decision: b.decision === 'approve' ? 'approved' : 'rejected', decided_by: ME, comment: b.comment ?? null })
+          Object.assign(x, { status: b.decision === 'approve' ? 'approved' : 'rejected' })
+        }
+        if (pa[2] === 'cancel') Object.assign(x, { status: 'cancelled' })
+        if (pa[2] === 'assignee') Object.assign(x, { assignee_id: b.assignee_id, unassigned: false })
+        processHistory.set(x.id, entries)
+        Object.assign(x, { version: x.version + 1 })
+        return structuredClone(x) as T
+      }
+      if (path === '/v1/leads') {
+        const b = body as Partial<Lead>
+        // Lead jen s údaji z požadavku, bez výchozích hodnot vzorového leadu.
+        const { company_name: _company, first_name: _first, ...base } = lead(L(9), { email: null })
+        const created: Lead = { ...base, ...b }
+        leads.unshift(created)
+        return { lead: { ...created }, duplicate_candidate_ids: ['60000000-0000-4000-8000-000000000001'] } as T
+      }
+      const ls = path.match(/^\/v1\/leads\/(.+)\/(status|convert)$/)
+      if (ls) {
+        const l = leads.find((x) => x.id === ls[1])!
+        if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (ls[2] === 'convert') {
+          const b = body as { account_id?: string; contact_id?: string; create_deal?: boolean }
+          Object.assign(l, { status: 'converted', converted_account_id: b.account_id ?? accounts[0]!.id, converted_contact_id: b.contact_id ?? contacts[0]!.id, converted_deal_id: b.create_deal ? deals[0]!.id : null, version: l.version + 1 })
+          return { lead: { ...l }, account_id: l.converted_account_id, contact_id: l.converted_contact_id, deal_id: l.converted_deal_id } as T
+        }
+        const b = body as { status: string; reason_code?: string }
+        if (!(LEAD_TRANSITIONS[l.status] ?? []).includes(b.status)) throw problem(409, 'invalid-transition', 'Přechod není povolen')
+        if (b.status === 'disqualified' && !b.reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason_code', message: 'Důvod je povinný' }])
+        Object.assign(l, { status: b.status, disqualification_reason_code: b.status === 'disqualified' ? b.reason_code : null, version: l.version + 1 })
+        return { ...l } as T
+      }
+      if (path === '/v1/contacts') {
+        const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, ...(body as object) }
+        contacts.unshift(c)
+        return { ...c } as T
+      }
+      const am = path.match(/^\/v1\/contacts\/(.+)\/archive$/)
+      if (am) {
+        const c = contacts.find((x) => x.id === am[1])!
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, { status: 'archived', version: c.version + 1 })
+        return { ...c } as T
+      }
+      if (path === '/v1/deals') {
+        const b = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string }
+        const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: accounts.find((a) => a.id === b.account_id)?.name ?? null })
+        deals.unshift(created)
+        return { ...created } as T
+      }
+      const hm = path.match(/^\/v1\/deals\/(.+)\/hold$/)
+      if (hm) {
+        const d = deals.find((x) => x.id === hm[1])!
+        if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { on_hold: boolean; on_hold_until?: string }
+        Object.assign(d, { on_hold: b.on_hold, on_hold_until: b.on_hold ? b.on_hold_until : null, version: d.version + 1 })
+        return { ...d } as T
+      }
+      const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
+      if (sm) return changeStage(sm[1]!, body as { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, (o as { ifMatch: number }).ifMatch) as T
       if (path === '/v1/accounts') {
         const b = body as { name: string; ico?: string; owner_id: string }
         const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, owner_id: b.owner_id, status: 'active', version: 1 }
@@ -93,14 +537,143 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      if (path === '/v1/settings/policies') {
+        if (o.ifMatch !== policies.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { values: Record<string, unknown>; reason: string }
+        Object.assign(policies.values, b.values)
+        Object.assign(policies, { changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: policies.version + 1 })
+        return structuredClone(policies) as T
+      }
+      const rc = path.match(/^\/v1\/settings\/reason-codes\/([^/]+)\/([^/]+)$/)
+      if (rc) {
+        const c = reasonCodes.find((x) => x.list === rc[1] && x.code === rc[2])!
+        if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, body, { version: c.version + 1 })
+        return { ...c } as T
+      }
+      const tk = tasks.find((x) => `/v1/tasks/${x.id}` === path)
+      if (tk) {
+        if (o.ifMatch !== tk.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(tk, body, { version: tk.version + 1 })
+        return { ...tk } as T
+      }
+      const l = leads.find((x) => `/v1/leads/${x.id}` === path)
+      if (l) {
+        if (o.ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(l, body, { version: l.version + 1 })
+        return { ...l } as T
+      }
+      const c = contacts.find((x) => `/v1/contacts/${x.id}` === path)
+      if (c) {
+        if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, body, { version: c.version + 1 })
+        return { ...c } as T
+      }
+      const d = deals.find((x) => `/v1/deals/${x.id}` === path)
+      if (d) {
+        if (o.ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(d, body, { version: d.version + 1 })
+        return { ...d } as T
+      }
       const a = accounts.find((x) => `/v1/accounts/${x.id}` === path)!
       if (o.ifMatch !== a.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
       Object.assign(a, body, { version: a.version + 1 })
       return { ...a } as T
     },
-    async put<T>(): Promise<T> {
-      throw new Error('fakeApi: PUT')
+    async versioned<T>(method: 'GET' | 'POST', path: string, opts: { body?: unknown; idempotencyKey?: string; ifMatch?: number } = {}) {
+      calls.push({ method, path, ...(opts.body !== undefined ? { body: opts.body } : {}), opts })
+      const find = (id: string) => attachments.find((a) => a.id === id)!
+      if (method === 'POST' && path === '/v1/attachments') {
+        const b = opts.body as Attachment & { document_id?: string }
+        const doc = b.document_id ?? `81000000-0000-4000-8000-0000000000${String(attachments.length + 10)}`
+        const version = attachments.filter((a) => a.document_id === doc).length + 1
+        const a: StoredAttachment = { ...b, id: `80000000-0000-4000-8000-0000000000${String(attachments.length + 10)}`, document_id: doc, version, status: 'pending', source: 'upload', uploaded_by: ME, created_at: '2026-12-03T10:00:00Z', revision: 1 }
+        attachments.push(a)
+        return { body: { id: a.id, document_id: doc, version, upload_url: `https://s3.test/put/${a.id}`, upload_headers: { 'x-amz-checksum-sha256': 'b64' }, expires_at: '2026-12-03T10:15:00Z' } as T, etag: 1 }
+      }
+      const m = path.match(/^\/v1\/attachments\/([^/]+)(?:\/(complete|download|archive))?$/)
+      if (m) {
+        const a = find(m[1]!)
+        if (method === 'GET') return { body: publicAttachment(a) as T, etag: a.revision }
+        if (m[2] === 'download') {
+          return { body: { download_url: `https://s3.test/get/${a.id}`, expires_at: '2026-12-03T10:15:00Z' } as T, etag: null }
+        }
+        if (opts.ifMatch !== a.revision) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(a, { status: m[2] === 'complete' ? 'available' : 'archived', revision: a.revision + 1 })
+        return { body: publicAttachment(a) as T, etag: a.revision }
+      }
+      throw new Error(`fakeApi: ${method} ${path} (versioned)`)
+    },
+    async upload(url: string, headers: Record<string, string>, file: Blob) {
+      uploads.push({ url, headers, size: file.size })
+    },
+    async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
+      calls.push({ method: 'PUT', path, body, opts: o })
+      const lc = locales.find((x) => `/v1/settings/locales/${x.code}` === path)
+      if (lc) {
+        if (o.ifMatch !== lc.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(lc, body, { version: lc.version + 1 })
+        return { ...lc } as T
+      }
+      const oa = assignments.find((x) => `/v1/org/assignments/${x.id}` === path)
+      if (oa) {
+        if (o.ifMatch !== (oa.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(oa, body, { version: (oa.version ?? 1) + 1 })
+        return { ...oa } as T
+      }
+      const dr = discountRules.find((x) => `/v1/settings/discount-rules/${x.id}` === path)
+      if (dr) {
+        if (o.ifMatch !== dr.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(dr, body, { version: (dr.version ?? 1) + 1 })
+        return structuredClone(dr) as T
+      }
+      const pdf = definitions.find((x) => `/v1/process-definitions/${x.id}` === path)
+      if (pdf) {
+        if (o.ifMatch !== pdf.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as ProcessDefinition
+        Object.assign(pdf, b, { version: pdf.version + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `${pdf.id}n${i}` })) })
+        return structuredClone(pdf) as T
+      }
+      const tm = teams.find((x) => `/v1/org/teams/${x.id}` === path)
+      if (tm) {
+        if (o.ifMatch !== tm.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as TeamWrite
+        if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw problem(409, 'conflict', 'Tým má platné členy')
+        Object.assign(tm, b, { version: tm.version + 1 })
+        return { ...tm } as T
+      }
+      const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)
+      if (bm) {
+        const b = bundles.get(bm[1]!) ?? { messages: {}, version: 1 }
+        if (o.ifMatch !== b.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const next = { messages: { ...(body as { messages: Record<string, string> }).messages }, version: b.version + 1 }
+        bundles.set(bm[1]!, next)
+        return { locale: bm[1], messages: next.messages, missing_keys: [], version: next.version } as T
+      }
+      const rm = path.match(/^\/v1\/settings\/roles\/(.+)$/)
+      if (rm) {
+        const r = roles.find((x) => x.role === rm[1])!
+        if (o.ifMatch !== r.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const wanted = new Set((body as { permissions: string[] }).permissions)
+        const sensitive = new Set(PERMISSIONS.filter((p) => p.sensitive).map((p) => p.name))
+        const added = [...wanted].filter((p) => !r.permissions.includes(p) && sensitive.has(p))
+        const removed = r.permissions.filter((p) => !wanted.has(p) && sensitive.has(p))
+        // Necitlivá část platí hned, citlivá čeká na schválení (ADR-90).
+        r.permissions = [...[...wanted].filter((p) => !sensitive.has(p)), ...r.permissions.filter((p) => sensitive.has(p))]
+        Object.assign(r, { version: r.version + 1 })
+        if (!added.length && !removed.length) return structuredClone(r) as T
+        const change: RolePermissionChange = { id: '92000000-0000-4000-8000-000000000099', role: r.role, added, removed, reason: (body as { reason: string }).reason, status: 'pending', requested_by: ME, requested_at: '2026-12-03T12:00:00Z', version: 1 }
+        roleChanges.push(change)
+        Object.assign(r, { pending_change_id: change.id })
+        return { ...change } as T
+      }
+      const p = pipelines.find((x) => `/v1/pipelines/${x.id}` === path)
+      if (!p) throw new Error(`fakeApi: PUT ${path}`)
+      if (o.ifMatch !== (p.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+      const b = body as Pipeline
+      Object.assign(p, b, { version: (p.version ?? 1) + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `53000000-0000-4000-8000-00000000000${i}` })) })
+      return structuredClone(p) as T
     },
   }
-  return { api, calls, accounts, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem, ME, OTHER }
 }
