@@ -19,6 +19,7 @@ import { DisqualifyDialog } from './DisqualifyDialog'
 import { ConvertDialog } from './ConvertDialog'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
+import { ErasureRequestDialog } from '../privacy/ErasureRequestDialog'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
@@ -71,7 +72,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const policies = usePolicies()
   const location = useLocation()
   const duplicates = (location.state as CreatedLeadState | null)?.duplicates ?? 0
-  const [dialog, setDialog] = useState<'disqualify' | 'convert' | 'start' | null>(null)
+  const [dialog, setDialog] = useState<'disqualify' | 'convert' | 'start' | 'erase' | null>(null)
   const related = [['leads']]
   const status = useRecordChange<Lead, LeadStatusChange>({
     key: ['lead', lead.id],
@@ -145,6 +146,11 @@ function LeadDetail({ lead }: { lead: Lead }) {
             {t('leads.disqualify')}
           </Button>
         ) : null}
+        {can('crm:privacy:request') && !locked ? (
+          <Button className={ui.button} onPress={() => setDialog('erase')}>
+            {t('privacy.create')}
+          </Button>
+        ) : null}
         {actions.includes('new') && canReopen ? (
           <Button className={ui.button} isDisabled={status.mutation.isPending} onPress={() => status.submit({ status: 'new' })}>
             {t('leads.reopen')}
@@ -172,6 +178,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
         onSubmit={status.submit}
       />
       <StartProcessDialog parentType="lead" parentId={lead.id} ownerId={lead.owner_id} isOpen={dialog === 'start'} onOpenChange={(o) => setDialog(o ? 'start' : null)} />
+      {dialog === 'erase' ? <ErasureRequestDialog subjectType="lead" subjectId={lead.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'convert' ? <ConvertDialog lead={lead} policy={String(policies.data?.values.conversion_processes_without_deal ?? 'cancel')} onClose={() => setDialog(null)} /> : null}
       <Tabs className={record.tabs}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>

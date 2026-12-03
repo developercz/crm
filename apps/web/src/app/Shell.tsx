@@ -6,14 +6,16 @@ import { GlobalSearch } from '../features/search/GlobalSearch'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
+// Položka se zobrazí s kterýmkoli z uvedených oprávnění.
 const AREAS = [
-  { path: '/work', key: 'nav.work', permission: 'crm:processes:read' },
-  { path: '/tasks', key: 'nav.tasks', permission: 'crm:tasks:read' },
-  { path: '/accounts', key: 'nav.accounts', permission: 'crm:accounts:read' },
-  { path: '/contacts', key: 'nav.contacts', permission: 'crm:contacts:read' },
-  { path: '/leads', key: 'nav.leads', permission: 'crm:leads:read' },
-  { path: '/deals', key: 'nav.deals', permission: 'crm:deals:read' },
-  { path: '/settings', key: 'nav.settings', permission: 'crm:settings:admin' },
+  { path: '/work', key: 'nav.work', permissions: ['crm:processes:read'] },
+  { path: '/tasks', key: 'nav.tasks', permissions: ['crm:tasks:read'] },
+  { path: '/accounts', key: 'nav.accounts', permissions: ['crm:accounts:read'] },
+  { path: '/contacts', key: 'nav.contacts', permissions: ['crm:contacts:read'] },
+  { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'] },
+  { path: '/deals', key: 'nav.deals', permissions: ['crm:deals:read'] },
+  { path: '/duplicates', key: 'nav.duplicates', permissions: ['crm:dedupe:decide'] },
+  { path: '/settings', key: 'nav.settings', permissions: ['crm:settings:admin', 'crm:privacy:request', 'crm:privacy:approve'] },
 ]
 
 export function Shell() {
@@ -45,7 +47,7 @@ export function Shell() {
       </header>
       <nav className={styles.nav} aria-label={t('shell.navigation')}>
         <ul>
-          {AREAS.filter((a) => can(a.permission)).map((a) => (
+          {AREAS.filter((a) => a.permissions.some(can)).map((a) => (
             <li key={a.path}>
               <NavLink to={a.path} className={({ isActive }) => (isActive ? `${styles.navLink} ${styles.active}` : styles.navLink)}>
                 {t(a.key)}

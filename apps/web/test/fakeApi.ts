@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DiscountRule, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -28,6 +28,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const contacts: Contact[] = [
     { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000003', account_id: null, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
   ]
   const S = (n: number) => `40000000-0000-4000-8000-00000000000${n}`
   const pipeline: Pipeline = {
@@ -129,6 +130,25 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '95000000-0000-4000-8000-000000000001', user_id: ME, manager_id: OTHER, team_id: teams[0]!.id, valid_from: '2026-01-01', valid_to: null, reason: null, version: 1 },
     { id: '95000000-0000-4000-8000-000000000002', user_id: ME, manager_id: null, team_id: null, valid_from: '2025-06-01', valid_to: '2025-12-31', reason: 'nástup', version: 1 },
   ]
+  const C1 = '20000000-0000-4000-8000-000000000001'
+  const C3 = '20000000-0000-4000-8000-000000000003'
+  const erasures: ErasureRequest[] = [
+    {
+      id: '96000000-0000-4000-8000-000000000001', subject_type: 'contact', subject_id: C1, status: 'requested', reason_code: 'subject_request', ticket_ref: 'GDPR-17',
+      requested_by: OTHER, requested_at: '2026-12-01T10:00:00Z', due_at: '2026-12-08T10:00:00Z',
+      included_records: [{ record_type: 'contact', record_id: C1, inclusion: 'subject' }, { record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000001', inclusion: 'converted_from' }],
+      modules: [], version: 1,
+    },
+    {
+      id: '96000000-0000-4000-8000-000000000002', subject_type: 'lead', subject_id: '60000000-0000-4000-8000-000000000003', status: 'failed', reason_code: 'consent_withdrawn',
+      requested_by: ME, requested_at: '2026-11-20T10:00:00Z', included_records: [{ record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
+      modules: [{ module_id: 'dedupe', phase: 1, status: 'completed', counts: { candidates: 2 } }, { module_id: 'activities', phase: 2, status: 'failed', error_code: 'timeout' }], version: 3,
+    },
+  ]
+  const dedupe: DedupeCandidate[] = [
+    { id: 1, entity_type: 'contact', incoming: { first_name: 'Eva', last_name: 'Malá', email: 'eva.mala@firma.cz' }, record_id: C3, candidate_id: C1, score: 0.92, status: 'open', version: 1 },
+    { id: 2, entity_type: 'account', incoming: { name: 'Firma 01 s.r.o.' }, record_id: null, candidate_id: '10000000-0000-4000-8000-000000000001', score: 0.81, status: 'open', version: 1 },
+  ]
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
     { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
@@ -216,6 +236,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
       if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
+      if (path === '/v1/privacy/erasure-requests') return { items: erasures.filter((r) => !query?.status || r.status === query.status).map((r) => structuredClone(r)), next_cursor: null } as T
+      if (path === '/v1/record-links') return { items: query?.record_id === C1 ? [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }] : [] } as T
+      if (path === '/v1/dedupe/candidates') return { items: dedupe.filter((c) => c.status === (query?.status ?? 'open')).map((c) => structuredClone(c)), next_cursor: null } as T
       if (path === '/v1/org/teams') return { items: structuredClone(teams) } as T
       if (path === '/v1/org/assignments') {
         const at = query?.at ? String(query.at) : null
@@ -327,6 +350,28 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/privacy/erasure-requests') {
+        const b = body as ErasureRequest & { include_linked_ids?: string[] }
+        const r: ErasureRequest = { id: '96000000-0000-4000-8000-000000000099', subject_type: b.subject_type, subject_id: b.subject_id, status: 'requested', reason_code: b.reason_code, requested_by: ME, requested_at: '2026-12-03T12:00:00Z', included_records: [{ record_type: b.subject_type, record_id: b.subject_id, inclusion: 'subject' }], version: 1 }
+        erasures.unshift(r)
+        return structuredClone(r) as T
+      }
+      const er = path.match(/^\/v1\/privacy\/erasure-requests\/(.+)\/(decision|withdraw|retry)$/)
+      if (er) {
+        const r = erasures.find((x) => x.id === er[1])!
+        if ((o as { ifMatch: number }).ifMatch !== r.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (er[2] === 'decision' && r.requested_by === ME) throw problem(403, 'forbidden', 'Žadatel nesmí rozhodnout')
+        const status = er[2] === 'withdraw' ? 'withdrawn' : er[2] === 'retry' ? 'processing' : (body as { decision: string }).decision === 'approve' ? 'approved' : 'rejected'
+        Object.assign(r, { status, version: (r.version ?? 1) + 1 })
+        return structuredClone(r) as T
+      }
+      const dd = path.match(/^\/v1\/dedupe\/candidates\/(\d+)\/decision$/)
+      if (dd) {
+        const c = dedupe.find((x) => x.id === Number(dd[1]))!
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, { status: (body as { decision: string }).decision === 'accept' ? 'accepted' : 'rejected', version: (c.version ?? 1) + 1 })
+        return structuredClone(c) as T
       }
       if (path === '/v1/org/teams') {
         const team: Team = { id: '94000000-0000-4000-8000-000000000099', name: (body as TeamWrite).name, status: 'active', version: 1 }

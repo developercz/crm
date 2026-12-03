@@ -15,6 +15,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ContactForm } from './ContactForm'
+import { ErasureRequestDialog } from '../privacy/ErasureRequestDialog'
 import { contactName } from './names'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
@@ -55,6 +56,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
   const accountName = useAccountName(contact.account_id)
   const [editing, setEditing] = useState(false)
   const [archiving, setArchiving] = useState(false)
+  const [erasing, setErasing] = useState(false)
   const [pending, setPending] = useState<ContactUpdate | null>(null)
   const related = [['contacts']]
   const save = useRecordChange<Contact, ContactUpdate>({
@@ -100,13 +102,21 @@ function ContactDetail({ contact }: { contact: Contact }) {
             {t('contacts.erasure_locked')}
           </p>
         ) : null}
-        {writable && !editing ? (
+        {(writable || (can('crm:privacy:request') && !locked && !contact.anonymized_at)) && !editing ? (
           <div className={record.actions}>
-            <Button className={ui.button} onPress={() => setArchiving(true)}>
-              {t('contacts.archive')}
-            </Button>
+            {writable ? (
+              <Button className={ui.button} onPress={() => setArchiving(true)}>
+                {t('contacts.archive')}
+              </Button>
+            ) : null}
+            {can('crm:privacy:request') && !locked && !contact.anonymized_at ? (
+              <Button className={ui.button} onPress={() => setErasing(true)}>
+                {t('privacy.create')}
+              </Button>
+            ) : null}
           </div>
         ) : null}
+        {erasing ? <ErasureRequestDialog subjectType="contact" subjectId={contact.id} onClose={() => setErasing(false)} /> : null}
       </header>
       {archive.conflict ? <ConflictAlert onReload={() => void archive.reload()} /> : null}
       <ConfirmDialog
