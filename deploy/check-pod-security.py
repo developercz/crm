@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Kontrola vyrenderovaných manifestů proti Pod Security restricted (ADR-60).
+"""Kontrola vyrenderovaných manifestů proti Pod Security restricted a připnutí image přes digest (ADR-60).
 
 Čte vícedokumentový YAML ze standardního vstupu a ověří každou specifikaci podu.
 Neúspěch vrací nenulový kód a seznam porušení.
 """
+import re
 import sys
 import yaml
 
@@ -46,6 +47,9 @@ def check(doc):
         seccomp = (sc.get('seccompProfile') or pod.get('seccompProfile') or {}).get('type')
         if seccomp not in ('RuntimeDefault', 'Localhost'):
             errors.append(f'{cname}: seccompProfile RuntimeDefault')
+        # Pravidlo projektu: image připnutý přes digest (ADR-60).
+        if not re.search(r'@sha256:[a-f0-9]{64}$', c.get('image', '')):
+            errors.append(f"{cname}: image {c.get('image')} není připnutý přes digest")
         # Pravidlo projektu nad rámec restricted: souborový systém jen pro čtení.
         if sc.get('readOnlyRootFilesystem') is not True:
             errors.append(f'{cname}: readOnlyRootFilesystem musí být true')

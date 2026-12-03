@@ -4,6 +4,13 @@ namespace: crm-dev
 resources:
   - ../../base
 configMapGenerator:
+  # Konfigurace a hlavičky webu prostředí (ADR-116). Bez tajemství, veřejný klient OIDC používá PKCE.
+  - name: crm-web-config
+    files:
+      - config.json=web/config.json
+  - name: crm-web-headers
+    files:
+      - security.conf=web/security.conf
   - name: crm-api
     behavior: merge
     literals:
@@ -18,6 +25,9 @@ images:
   - name: crm-api
     newName: ghcr.io/developercz/crm-api
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: crm-web
+    newName: ghcr.io/developercz/crm-web
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 patches:
   - target: { kind: HorizontalPodAutoscaler, name: crm-api }
     patch: |-
@@ -27,3 +37,11 @@ patches:
       - op: replace
         path: /spec/maxReplicas
         value: 2
+  - target: { kind: Ingress, name: crm }
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: crm.dev.example.cz
+      - op: replace
+        path: /spec/rules/0/host
+        value: crm.dev.example.cz

@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1.7
+# Image webu (ADR-111, ADR-116). Build v Node, běh ve statickém nginx bez rootu, obrazy připnuté přes digest (ADR-60).
+ARG NODE_IMAGE=node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+RUN npm install -g pnpm@12.23.0
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY apps/web/package.json apps/web/
+COPY tools/api-types/package.json tools/api-types/
+RUN pnpm install --frozen-lockfile --filter @crm/web...
+COPY tools/api-types tools/api-types
+COPY docs/api docs/api
+COPY apps/web apps/web
+# config.json dodá každé prostředí ConfigMapou. Vývojová konfigurace se do image nedostane.
+RUN pnpm --filter @crm/web build && rm apps/web/dist/config.json
+
+FROM ${NGINX_IMAGE} AS runtime
+COPY apps/web/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY apps/web/nginx/security.conf /etc/nginx/headers/security.conf
+COPY --from=build /src/apps/web/dist /usr/share/nginx/html
+USER 101:101
+EXPOSE 8080
+# Bez vstupních skriptů image, které by zapisovaly do /etc/nginx. Kořen je v Kubernetes jen pro čtení.
+ENTRYPOINT ["nginx", "-g", "daemon off;"]
