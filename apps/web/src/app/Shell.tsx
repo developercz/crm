@@ -8,6 +8,7 @@ import styles from './Shell.module.css'
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
 const AREAS = [
   { path: '/work', key: 'nav.work', permission: 'crm:processes:read' },
+  { path: '/tasks', key: 'nav.tasks', permission: 'crm:tasks:read' },
   { path: '/accounts', key: 'nav.accounts', permission: 'crm:accounts:read' },
   { path: '/contacts', key: 'nav.contacts', permission: 'crm:contacts:read' },
   { path: '/leads', key: 'nav.leads', permission: 'crm:leads:read' },

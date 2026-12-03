@@ -20,6 +20,8 @@ import { ConvertDialog } from './ConvertDialog'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
 import { Attachments } from '../attachments/Attachments'
+import { Timeline } from '../activities/Timeline'
+import { TaskList } from '../tasks/TaskList'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
 import ui from '../../components/ui.module.css'
@@ -186,6 +188,11 @@ function LeadDetail({ lead }: { lead: Lead }) {
               {t('attachments.title')}
             </Tab>
           ) : null}
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <Tab id="activity" className={record.tab}>
+              {t('activities.tab')}
+            </Tab>
+          ) : null}
         </TabList>
         {can('crm:processes:read') ? (
           <TabPanel id="processes" className={record.panel}>
@@ -198,6 +205,12 @@ function LeadDetail({ lead }: { lead: Lead }) {
         {can('crm:attachments:read') ? (
           <TabPanel id="attachments" className={record.panel}>
             <Attachments parentType="lead" parentId={lead.id} writable={!locked} />
+          </TabPanel>
+        ) : null}
+        {can('crm:activities:read') || can('crm:tasks:read') ? (
+          <TabPanel id="activity" className={record.panel}>
+            {can('crm:tasks:read') ? <TaskList query={{ lead_id: lead.id }} parent={{ lead_id: lead.id }} writable={!locked} title={t('tasks.title')} /> : null}
+            {can('crm:activities:read') ? <Timeline record={{ lead_id: lead.id }} writable={!locked} /> : null}
           </TabPanel>
         ) : null}
       </Tabs>

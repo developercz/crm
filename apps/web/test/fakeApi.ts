@@ -1,4 +1,4 @@
-import type { Account, Attachment, Contact, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -100,6 +100,15 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
     proc(P(4), definitions[0]!, { assignee_id: null, unassigned: true, parent_name: 'Servis', parent_id: '30000000-0000-4000-8000-000000000002', due_at: null }),
   ]
   const processHistory = new Map<string, ProcessHistoryEntry[]>()
+  const DEAL1 = '30000000-0000-4000-8000-000000000001'
+  const activities: Activity[] = [
+    { id: '90000000-0000-4000-8000-000000000001', kind: 'call', occurred_at: '2026-12-02T09:30:00Z', subject: 'Úvodní hovor', body_snippet: 'Zájem o licenci na 20 uživatelů', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: ME, source_system: 'crm', duration_seconds: null },
+    { id: '90000000-0000-4000-8000-000000000002', kind: 'email', occurred_at: '2026-12-01T15:00:00Z', subject: 'Nabídka', body_snippet: 'Posílám nabídku v příloze', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: OTHER, source_system: 'mail_m365', duration_seconds: null },
+  ]
+  const tasks: Task[] = [
+    { id: '91000000-0000-4000-8000-000000000001', title: 'Poslat upravenou nabídku', due_at: '2026-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { deal_id: DEAL1 }, version: 1 },
+    { id: '91000000-0000-4000-8000-000000000002', title: 'Ověřit IČO', due_at: '2099-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { account_id: '10000000-0000-4000-8000-000000000000' }, version: 1 },
+  ]
   type StoredAttachment = Attachment & { revision: number }
   const attachments: StoredAttachment[] = [
     { id: '80000000-0000-4000-8000-000000000001', document_id: '81000000-0000-4000-8000-000000000001', version: 1, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', filename: 'smlouva.pdf', mime: 'application/pdf', size_bytes: 250_000, sha256: 'a'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-01T10:00:00Z', revision: 2 },
@@ -180,6 +189,19 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         if (!l) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
         return { ...l } as T
       }
+      if (path === '/v1/activities') {
+        const keys = ['account_id', 'contact_id', 'deal_id', 'lead_id'] as const
+        return { items: activities.filter((a) => keys.every((k) => !query?.[k] || a[k] === query[k])), next_cursor: null } as T
+      }
+      if (path === '/v1/tasks') {
+        const rel = (['deal_id', 'account_id', 'lead_id'] as const).find((k) => query?.[k])
+        return {
+          items: tasks
+            .filter((x) => (!query?.status || x.status === query.status) && (!query?.assignee_id || x.assignee_id === query.assignee_id) && (!rel || x.related?.[rel] === query?.[rel]))
+            .sort((a, b) => a.due_at.localeCompare(b.due_at)),
+          next_cursor: null,
+        } as T
+      }
       if (path === '/v1/attachments') return { items: latest().filter((a) => a.parent_type === query?.parent_type && a.parent_id === query?.parent_id).map(publicAttachment), next_cursor: null } as T
       if (path === '/v1/processes') {
         if (query?.parent_id === L(2)) return { items: [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }], next_cursor: null } as T
@@ -247,6 +269,17 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (fail) {
         failNext.delete(`POST ${path}`)
         throw fail
+      }
+      if (path === '/v1/activities') {
+        const a = { id: `90000000-0000-4000-8000-0000000000${String(activities.length + 10)}`, actor_id: ME, source_system: 'crm', account_id: null, contact_id: null, deal_id: null, lead_id: null, duration_seconds: null, ...(body as object) } as Activity
+        activities.unshift(a)
+        return a as T
+      }
+      if (path === '/v1/tasks') {
+        const b = body as Partial<Task>
+        const task = { id: `91000000-0000-4000-8000-0000000000${String(tasks.length + 10)}`, status: 'open', assignee_id: b.assignee_id ?? ME, version: 1, ...b } as Task
+        tasks.push(task)
+        return task as T
       }
       if (path === '/v1/processes') {
         const b = body as { type: 'presales' | 'discount_approval' | 'legal_review'; parent_type: 'deal' | 'lead'; parent_id: string; assignee_id?: string; attachment_id?: string }
@@ -353,6 +386,12 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      const tk = tasks.find((x) => `/v1/tasks/${x.id}` === path)
+      if (tk) {
+        if (o.ifMatch !== tk.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(tk, body, { version: tk.version + 1 })
+        return { ...tk } as T
+      }
       const l = leads.find((x) => `/v1/leads/${x.id}` === path)
       if (l) {
         if (o.ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
@@ -407,5 +446,5 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       throw new Error('fakeApi: PUT')
     },
   }
-  return { api, calls, accounts, contacts, deals, leads, processes, attachments, uploads, opened, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem, ME, OTHER }
 }

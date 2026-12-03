@@ -21,6 +21,8 @@ import { DealForm } from './DealForm'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
 import { Attachments } from '../attachments/Attachments'
+import { Timeline } from '../activities/Timeline'
+import { TaskList } from '../tasks/TaskList'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -78,6 +80,11 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
               {t('attachments.title')}
             </Tab>
           ) : null}
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <Tab id="activity" className={record.tab}>
+              {t('activities.tab')}
+            </Tab>
+          ) : null}
         </TabList>
         {can('crm:processes:read') ? (
           <TabPanel id="processes" className={record.panel}>
@@ -93,6 +100,12 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         {can('crm:attachments:read') ? (
           <TabPanel id="attachments" className={record.panel}>
             <Attachments parentType="deal" parentId={deal.id} writable={true} />
+          </TabPanel>
+        ) : null}
+        {can('crm:activities:read') || can('crm:tasks:read') ? (
+          <TabPanel id="activity" className={record.panel}>
+            {can('crm:tasks:read') ? <TaskList query={{ deal_id: deal.id }} parent={{ deal_id: deal.id }} writable={true} title={t('tasks.title')} /> : null}
+            {can('crm:activities:read') ? <Timeline record={{ deal_id: deal.id }} writable={true} /> : null}
           </TabPanel>
         ) : null}
       </Tabs>

@@ -17,6 +17,8 @@ import { CreateDealDialog } from '../deals/CreateDealDialog'
 import { Attachments } from '../attachments/Attachments'
 import { CreateContactDialog } from '../contacts/CreateContactDialog'
 import { contactName } from '../contacts/names'
+import { Timeline } from '../activities/Timeline'
+import { TaskList } from '../tasks/TaskList'
 import ui from '../../components/ui.module.css'
 import styles from '../../components/record.module.css'
 
@@ -35,6 +37,7 @@ export function AccountPage() {
 function AccountDetail({ account }: { account: Account }) {
   const t = useT()
   const { nameOf } = useUsers()
+  const { can } = useSession()
   return (
     <article aria-labelledby="account-title">
       <header className={styles.summary}>
@@ -55,6 +58,11 @@ function AccountDetail({ account }: { account: Account }) {
           <Tab id="related" className={styles.tab}>
             {t('record.tab_related')}
           </Tab>
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <Tab id="activity" className={styles.tab}>
+              {t('activities.tab')}
+            </Tab>
+          ) : null}
         </TabList>
         <TabPanel id="details" className={styles.panel}>
           <Details account={account} />
@@ -62,6 +70,12 @@ function AccountDetail({ account }: { account: Account }) {
         <TabPanel id="related" className={styles.panel}>
           <Related accountId={account.id} />
         </TabPanel>
+        {can('crm:activities:read') || can('crm:tasks:read') ? (
+          <TabPanel id="activity" className={styles.panel}>
+            {can('crm:tasks:read') ? <TaskList query={{ account_id: account.id }} parent={{ account_id: account.id }} writable={account.status === 'active'} title={t('tasks.title')} /> : null}
+            {can('crm:activities:read') ? <Timeline record={{ account_id: account.id }} writable={account.status === 'active'} /> : null}
+          </TabPanel>
+        ) : null}
       </Tabs>
     </article>
   )

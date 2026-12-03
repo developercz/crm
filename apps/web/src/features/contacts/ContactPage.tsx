@@ -17,6 +17,8 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ContactForm } from './ContactForm'
 import { contactName } from './names'
 import { Attachments } from '../attachments/Attachments'
+import { Timeline } from '../activities/Timeline'
+import { TaskList } from '../tasks/TaskList'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -130,6 +132,11 @@ function ContactDetail({ contact }: { contact: Contact }) {
               {t('attachments.title')}
             </Tab>
           ) : null}
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <Tab id="activity" className={record.tab}>
+              {t('activities.tab')}
+            </Tab>
+          ) : null}
         </TabList>
         <TabPanel id="details" className={record.panel}>
           {editing ? (
@@ -189,6 +196,11 @@ function ContactDetail({ contact }: { contact: Contact }) {
         {can('crm:attachments:read') ? (
           <TabPanel id="attachments" className={record.panel}>
             <Attachments parentType="contact" parentId={contact.id} writable={!contact.erasure_pending} />
+          </TabPanel>
+        ) : null}
+        {can('crm:activities:read') || can('crm:tasks:read') ? (
+          <TabPanel id="activity" className={record.panel}>
+            {can('crm:activities:read') ? <Timeline record={{ contact_id: contact.id }} writable={!contact.erasure_pending && !contact.anonymized_at} /> : null}
           </TabPanel>
         ) : null}
       </Tabs>
