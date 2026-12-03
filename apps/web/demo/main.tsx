@@ -9,7 +9,7 @@ import '../src/styles/base.css'
 const PERMISSIONS = [
   'crm:accounts:read', 'crm:accounts:write', 'crm:contacts:read', 'crm:contacts:write', 'crm:leads:read', 'crm:leads:write', 'crm:leads:reopen',
   'crm:deals:read', 'crm:deals:write', 'crm:deals:reopen', 'crm:processes:read', 'crm:processes:write', 'crm:processes:manage',
-  'crm:attachments:read', 'crm:attachments:write', 'crm:activities:read', 'crm:activities:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:users:read',
+  'crm:attachments:read', 'crm:attachments:write', 'crm:activities:read', 'crm:activities:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:settings:admin', 'crm:users:read',
 ]
 const start = new URLSearchParams(window.location.search).get('path') ?? '/accounts'
 const { api } = fakeApi({ permissions: PERMISSIONS })

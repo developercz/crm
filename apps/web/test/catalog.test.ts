@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { MESSAGES } from './fakeApi'
-import { POLICIES } from '../src/api/catalog'
+import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 
 // Každý text UI má klíč v katalogu zdrojového jazyka (ADR-96, ADR-108). Dynamické klíče se ověřují výčtem.
 describe('texty UI', () => {
@@ -28,6 +28,10 @@ describe('texty UI', () => {
     for (const p of POLICIES) {
       for (const k of [`policies.${p.key}.label`, `policies.${p.key}.help`]) if (!(k in MESSAGES)) missing.push(k)
       for (const v of p.enum ?? []) if (!(`policies.value.${p.key}.${v}` in MESSAGES)) missing.push(`policies.value.${p.key}.${v}`)
+    }
+    for (const p of PERMISSIONS) {
+      const key = `permissions.${p.name.replace('crm:', '').replace(':', '.')}`
+      if (!(key in MESSAGES)) missing.push(key)
     }
     for (const s of ['done', 'current', 'future']) if (!(`deals.stage_state_${s}` in MESSAGES)) missing.push(`deals.stage_state_${s}`)
     expect(missing).toEqual([])

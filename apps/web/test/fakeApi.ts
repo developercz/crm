@@ -1,8 +1,8 @@
-import type { Account, Activity, Attachment, Contact, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
-import { POLICIES } from '../src/api/catalog'
+import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 
 // Import JSON místo čtení souboru, aby testovací API běželo i v prohlížeči v ukázkovém režimu.
 export const MESSAGES: Record<string, string> = catalog
@@ -42,6 +42,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       { id: S(5), name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
     ],
   }
+  const pipelines: Pipeline[] = [pipeline]
   const deal = (id: string, name: string, extra: Partial<Deal> = {}): Deal => ({
     id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
     amount: { amount: '125000.00', currency: 'CZK' }, probability: 0.1, forecast_category: 'pipeline', expected_close_date: '2026-12-15',
@@ -111,6 +112,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     changed_at: '2026-11-20T08:00:00Z' as string | null,
     version: 3,
   }
+  const roleNames = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const
+  const roles: RolePermissions[] = roleNames.map((role) => ({ role, permissions: PERMISSIONS.filter((p) => p.roles.includes(role)).map((p) => p.name), is_default: true, pending_change_id: null, version: 1 }))
+  const roleChanges: RolePermissionChange[] = [
+    { id: '92000000-0000-4000-8000-000000000001', role: 'manager', added: ['crm:audit:read'], removed: [], reason: 'Kontrola týmu', status: 'pending', requested_by: OTHER, requested_at: '2026-12-02T08:00:00Z', version: 1 },
+  ]
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
     { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
@@ -195,7 +201,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       }
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
-      if (path === '/v1/pipelines') return { items: [pipeline] } as T
+      if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
+      if (path === '/v1/settings/roles') return { items: structuredClone(roles) } as T
+      if (path === '/v1/settings/role-changes') return { items: roleChanges.filter((c) => !query?.status || c.status === query.status).map((c) => ({ ...c })), next_cursor: null } as T
       if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
       if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status)), query) as T
       const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
@@ -284,6 +292,25 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (fail) {
         failNext.delete(`POST ${path}`)
         throw fail
+      }
+      const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
+      if (rch) {
+        const c = roleChanges.find((x) => x.id === rch[1])!
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (rch[2] === 'decision' && c.requested_by === ME) throw problem(403, 'forbidden', 'Žadatel nesmí rozhodnout')
+        const decision = (body as { decision?: string }).decision
+        Object.assign(c, { status: rch[2] === 'withdraw' ? 'withdrawn' : decision === 'approve' ? 'approved' : 'rejected', version: c.version + 1 })
+        if (c.status === 'approved') {
+          const r = roles.find((x) => x.role === c.role)!
+          r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
+        }
+        return { ...c } as T
+      }
+      if (path === '/v1/pipelines') {
+        const b = body as Pipeline
+        const created: Pipeline = { ...b, id: '50000000-0000-4000-8000-000000000099', version: 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `52000000-0000-4000-8000-00000000000${i}` })) }
+        pipelines.push(created)
+        return structuredClone(created) as T
       }
       if (path === '/v1/settings/reason-codes') {
         const b = body as Code
@@ -478,8 +505,31 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     async upload(url: string, headers: Record<string, string>, file: Blob) {
       uploads.push({ url, headers, size: file.size })
     },
-    async put<T>(): Promise<T> {
-      throw new Error('fakeApi: PUT')
+    async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
+      calls.push({ method: 'PUT', path, body, opts: o })
+      const rm = path.match(/^\/v1\/settings\/roles\/(.+)$/)
+      if (rm) {
+        const r = roles.find((x) => x.role === rm[1])!
+        if (o.ifMatch !== r.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const wanted = new Set((body as { permissions: string[] }).permissions)
+        const sensitive = new Set(PERMISSIONS.filter((p) => p.sensitive).map((p) => p.name))
+        const added = [...wanted].filter((p) => !r.permissions.includes(p) && sensitive.has(p))
+        const removed = r.permissions.filter((p) => !wanted.has(p) && sensitive.has(p))
+        // Necitlivá část platí hned, citlivá čeká na schválení (ADR-90).
+        r.permissions = [...[...wanted].filter((p) => !sensitive.has(p)), ...r.permissions.filter((p) => sensitive.has(p))]
+        Object.assign(r, { version: r.version + 1 })
+        if (!added.length && !removed.length) return structuredClone(r) as T
+        const change: RolePermissionChange = { id: '92000000-0000-4000-8000-000000000099', role: r.role, added, removed, reason: (body as { reason: string }).reason, status: 'pending', requested_by: ME, requested_at: '2026-12-03T12:00:00Z', version: 1 }
+        roleChanges.push(change)
+        Object.assign(r, { pending_change_id: change.id })
+        return { ...change } as T
+      }
+      const p = pipelines.find((x) => `/v1/pipelines/${x.id}` === path)
+      if (!p) throw new Error(`fakeApi: PUT ${path}`)
+      if (o.ifMatch !== (p.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+      const b = body as Pipeline
+      Object.assign(p, b, { version: (p.version ?? 1) + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `53000000-0000-4000-8000-00000000000${i}` })) })
+      return structuredClone(p) as T
     },
   }
   return { api, calls, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem, ME, OTHER }

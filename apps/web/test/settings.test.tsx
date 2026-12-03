@@ -67,3 +67,91 @@ describe('nastavení (UX 12)', () => {
     expect([patch.path, patch.body, (patch.opts as { ifMatch: number }).ifMatch]).toEqual(['/v1/settings/reason-codes/deal_loss/price', { active: false }, 1])
   })
 })
+
+describe('editor pipeline (UX 12)', () => {
+  it('nová pipeline: pravidla hlídá hned a uložení pošle pořadí a brány', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/pipelines/new')
+    expect(await screen.findByRole('heading', { name: 'Nová pipeline', level: 2 })).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+    await userEvent.type(screen.getByRole('textbox', { name: 'Název' }), 'Projekty')
+    const first = screen.getByRole('listitem', { name: 'Kvalifikace' })
+    await userEvent.click(within(first).getByRole('checkbox', { name: 'Brána: předprodej' }))
+    expect(screen.getByText('První otevřená fáze nesmí mít bránu, vzniká v ní obchod.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Uložit' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(first).getByRole('checkbox', { name: 'Brána: předprodej' }))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Přidat fázi' }))
+    const added = screen.getByRole('listitem', { name: 'Fáze 2' })
+    await userEvent.type(within(added).getByRole('textbox', { name: /Název fáze/ }), 'Analýza')
+    await userEvent.click(within(screen.getByRole('listitem', { name: 'Analýza' })).getByRole('checkbox', { name: 'Brána: předprodej' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    expect(await screen.findByRole('heading', { name: 'Pipeline Projekty', level: 2 })).toBeTruthy()
+    const post = fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/pipelines')!.body as { name: string; stages: { name: string; order: number; gates: unknown[] }[] }
+    expect(post.name).toBe('Projekty')
+    expect(post.stages.map((s) => [s.name, s.order, s.gates])).toEqual([
+      ['Kvalifikace', 10, []],
+      ['Analýza', 20, [{ process_type: 'presales', required_outcome: 'completed' }]],
+      ['Vyhráno', 30, []],
+      ['Prohráno', 40, []],
+    ])
+  })
+
+  it('úprava existující pipeline: fázi nejde odebrat, jen archivovat, PUT s If-Match', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/pipelines/50000000-0000-4000-8000-000000000001')
+    const stage = await screen.findByRole('listitem', { name: 'Jednání' })
+    expect(within(stage).queryByRole('button', { name: /Odebrat/ })).toBeNull()
+    await userEvent.click(within(stage).getByRole('checkbox', { name: 'Archivovaná' }))
+    await userEvent.click(within(stage).getByRole('button', { name: 'Posunout fázi Jednání výš' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(fake.calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = fake.calls.find((c) => c.method === 'PUT')!
+    const stages = (put.body as { stages: { name: string; archived: boolean; id?: string }[] }).stages
+    expect(stages.map((s) => s.name)).toEqual(['Kvalifikace', 'Jednání', 'Nabídka', 'Vyhráno', 'Prohráno'])
+    expect(stages[1]).toMatchObject({ archived: true, id: '40000000-0000-4000-8000-000000000003' })
+    expect((put.opts as { ifMatch: number }).ifMatch).toBe(1)
+  })
+})
+
+describe('role a oprávnění (UX 12, ADR-78, ADR-90)', () => {
+  it('matice s citlivými oprávněními a čekající žádost jiného správce ke schválení', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/roles')
+    expect(await screen.findByRole('table', { name: 'Oprávnění rolí' })).toBeTruthy()
+    const row = screen.getByRole('rowheader', { name: /Čtení auditu/ }).closest('tr')!
+    expect(within(row).getByText('citlivé')).toBeTruthy()
+    const request = screen.getByRole('article', { name: 'Žádost o změnu role Manažer' })
+    expect(within(request).getByText('Přidat: Čtení auditu')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+    await userEvent.click(within(request).getByRole('button', { name: 'Schválit' }))
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Žádost o změnu role Manažer' })).toBeNull())
+    const decision = fake.calls.find((c) => c.path.endsWith('/decision'))!
+    expect([decision.body, (decision.opts as { ifMatch: number }).ifMatch]).toEqual([{ decision: 'approve' }, 1])
+  })
+
+  it('změna role: necitlivá část platí hned, citlivá vytvoří žádost, kterou žadatel jen stáhne', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/roles')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit roli Obchodník' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /Čtení nákupních cen a marže/ }))
+    expect(screen.getByText(/vytvoří žádost, kterou musí schválit jiný správce/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('checkbox', { name: /Znovuotevření uzavřeného obchodu/ }))
+    await userEvent.type(screen.getByRole('textbox', { name: /Důvod změny/ }), 'Pilot marže')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    expect(await screen.findByText(/Necitlivé změny platí/)).toBeTruthy()
+    const put = fake.calls.find((c) => c.method === 'PUT')!
+    expect(put.path).toBe('/v1/settings/roles/sales')
+    expect((put.body as { permissions: string[] }).permissions).toEqual(expect.arrayContaining(['crm:products:cost', 'crm:deals:reopen']))
+    await userEvent.click(screen.getByRole('button', { name: 'Hotovo' }))
+    const own = await screen.findByRole('article', { name: 'Žádost o změnu role Obchodník' })
+    expect(within(own).queryByRole('button', { name: 'Schválit' })).toBeNull()
+    expect(within(own).getByRole('button', { name: 'Stáhnout žádost' })).toBeTruthy()
+  })
+
+  it('roli Admin nejde odebrat správu nastavení', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/roles')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit roli Admin' }))
+    expect((screen.getByRole('checkbox', { name: /Číselníky, pravidla slev/ }) as HTMLInputElement).disabled).toBe(true)
+  })
+})
