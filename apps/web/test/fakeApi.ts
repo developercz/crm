@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { ApiError, type Api, type Query } from '../src/api/client'
-import type { Account, Contact, Deal, DealHistoryEntry, Pipeline, User } from '../src/api/types'
+import type { Account, Contact, Deal, DealHistoryEntry, Lead, Pipeline, User } from '../src/api/types'
 
 export const MESSAGES: Record<string, string> = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/messages/cs-CZ.json'), 'utf8'))
 
@@ -51,6 +51,19 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
     deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
   ]
   const history = new Map<string, DealHistoryEntry[]>()
+  const L = (n: number) => `60000000-0000-4000-8000-00000000000${n}`
+  const lead = (id: string, extra: Partial<Lead>): Lead => ({
+    id, first_name: 'Jan', last_name: 'Nový', company_name: 'Delta s.r.o.', email: 'jan@delta.cz', phone: null, source: 'web', status: 'new', owner_id: ME,
+    first_response_due_at: '2026-01-01T09:00:00Z', erasure_pending: false, anonymized_at: null, merged_into_id: null, disqualification_reason_code: null,
+    disqualification_note: null, converted_account_id: null, converted_contact_id: null, converted_deal_id: null, version: 1, ...extra,
+  })
+  const leads: Lead[] = [
+    lead(L(1), {}),
+    lead(L(2), { first_name: 'Petra', last_name: 'Kvalitní', company_name: 'Omega a.s.', status: 'qualified', first_response_due_at: '2099-01-01T09:00:00Z' }),
+    lead(L(3), { first_name: 'Ota', last_name: 'Odmítnutý', status: 'disqualified', disqualification_reason_code: 'lost' }),
+  ]
+  const OPEN = ['new', 'contacted', 'qualified']
+  const LEAD_TRANSITIONS: Record<string, string[]> = { new: ['contacted', 'qualified', 'disqualified'], contacted: ['qualified', 'disqualified'], qualified: ['disqualified'], disqualified: ['new'] }
   // Jednorázové chyby pro další volání dané operace.
   const failNext = new Map<string, ApiError>()
   const problem = (status: number, slug: string, title: string, errors?: { field: string; message: string }[]) =>
@@ -102,7 +115,23 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
       if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague', deal_reopen_enabled: true }, defaults: {}, version: 1 } as T
       if (path === '/v1/pipelines') return { items: [pipeline] } as T
-      if (path === '/v1/settings/reason-codes') return { items: [{ list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1 }, { list: 'deal_loss', code: 'out_sold', label: 'Konkurence', active: true, order: 2 }] } as T
+      if (path === '/v1/settings/reason-codes') {
+        const codes = [
+          { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1 },
+          { list: 'deal_loss', code: 'out_sold', label: 'Konkurence', active: true, order: 2 },
+          { list: 'lead_disqualification', code: 'lost', label: 'Ztracený zájem', active: true, order: 1 },
+          { list: 'lead_disqualification', code: 'cannot_contact', label: 'Nelze kontaktovat', active: true, order: 2 },
+        ]
+        return { items: codes.filter((c) => c.list === query?.list) } as T
+      }
+      if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status)), query) as T
+      const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
+      if (lm) {
+        const l = leads.find((x) => x.id === lm[1])
+        if (!l) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return { ...l } as T
+      }
+      if (path === '/v1/processes') return { items: query?.parent_id === L(2) ? [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }] : [], next_cursor: null } as T
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
       if (path === '/v1/search') {
         // Zjednodušená shoda pro testy obrazovek, skutečné pravidlo shody testuje API.
@@ -150,6 +179,29 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`POST ${path}`)
         throw fail
       }
+      if (path === '/v1/leads') {
+        const b = body as Partial<Lead>
+        // Lead jen s údaji z požadavku, bez výchozích hodnot vzorového leadu.
+        const { company_name: _company, first_name: _first, ...base } = lead(L(9), { email: null })
+        const created: Lead = { ...base, ...b }
+        leads.unshift(created)
+        return { lead: { ...created }, duplicate_candidate_ids: ['60000000-0000-4000-8000-000000000001'] } as T
+      }
+      const ls = path.match(/^\/v1\/leads\/(.+)\/(status|convert)$/)
+      if (ls) {
+        const l = leads.find((x) => x.id === ls[1])!
+        if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (ls[2] === 'convert') {
+          const b = body as { account_id?: string; contact_id?: string; create_deal?: boolean }
+          Object.assign(l, { status: 'converted', converted_account_id: b.account_id ?? accounts[0]!.id, converted_contact_id: b.contact_id ?? contacts[0]!.id, converted_deal_id: b.create_deal ? deals[0]!.id : null, version: l.version + 1 })
+          return { lead: { ...l }, account_id: l.converted_account_id, contact_id: l.converted_contact_id, deal_id: l.converted_deal_id } as T
+        }
+        const b = body as { status: string; reason_code?: string }
+        if (!(LEAD_TRANSITIONS[l.status] ?? []).includes(b.status)) throw problem(409, 'invalid-transition', 'Přechod není povolen')
+        if (b.status === 'disqualified' && !b.reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason_code', message: 'Důvod je povinný' }])
+        Object.assign(l, { status: b.status, disqualification_reason_code: b.status === 'disqualified' ? b.reason_code : null, version: l.version + 1 })
+        return { ...l } as T
+      }
       if (path === '/v1/contacts') {
         const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, ...(body as object) }
         contacts.unshift(c)
@@ -193,6 +245,12 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      const l = leads.find((x) => `/v1/leads/${x.id}` === path)
+      if (l) {
+        if (o.ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(l, body, { version: l.version + 1 })
+        return { ...l } as T
+      }
       const c = contacts.find((x) => `/v1/contacts/${x.id}` === path)
       if (c) {
         if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
@@ -214,5 +272,5 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       throw new Error('fakeApi: PUT')
     },
   }
-  return { api, calls, accounts, contacts, deals, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, contacts, deals, leads, failNext, problem, ME, OTHER }
 }

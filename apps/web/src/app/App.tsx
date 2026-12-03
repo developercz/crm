@@ -21,6 +21,8 @@ export const routes: RouteObject[] = [
       { path: 'accounts/:id', lazy: screen(() => import('../features/accounts/AccountPage'), 'AccountPage') },
       { path: 'contacts', lazy: screen(() => import('../features/contacts/ContactsView'), 'ContactsView') },
       { path: 'contacts/:id', lazy: screen(() => import('../features/contacts/ContactPage'), 'ContactPage') },
+      { path: 'leads', lazy: screen(() => import('../features/leads/LeadsView'), 'LeadsView') },
+      { path: 'leads/:id', lazy: screen(() => import('../features/leads/LeadPage'), 'LeadPage') },
       { path: 'deals', lazy: screen(() => import('../features/deals/DealsView'), 'DealsView') },
       { path: 'deals/:id', lazy: screen(() => import('../features/deals/DealPage'), 'DealPage') },
       { path: '*', element: <NotFound /> },

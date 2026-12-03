@@ -1,7 +1,7 @@
 import type { Deal, Pipeline } from '../../api/types'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { openStages, stageState } from './stages'
-import styles from './Deal.module.css'
+import styles from '../../components/steps.module.css'
 
 export type StageTarget = { kind: 'stage'; stageId: string } | { kind: 'close' }
 

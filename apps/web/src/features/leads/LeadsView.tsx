@@ -1,0 +1,100 @@
+import { useState } from 'react'
+import { useSearchParams } from 'react-router'
+import { Button, Cell, Column, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader } from 'react-aria-components'
+import type { Lead } from '../../api/types'
+import { usePaged, useUsers } from '../../api/hooks'
+import { useI18n, useT } from '../../i18n/I18n'
+import { useSession } from '../../app/Session'
+import { EmptyState } from '../../components/EmptyState'
+import { ProblemAlert } from '../../components/ProblemAlert'
+import { Skeleton } from '../../components/Skeleton'
+import { contactName } from '../contacts/names'
+import { CreateLeadDialog } from './CreateLeadDialog'
+import { responseOverdue } from './status'
+import ui from '../../components/ui.module.css'
+
+const FILTERS = ['active', 'new', 'contacted', 'qualified', 'disqualified', 'converted', 'all'] as const
+type Filter = (typeof FILTERS)[number]
+
+// Pohled Leady (UX 5). Výchozí jsou otevřené leady, filtr je v URL (ADR-114).
+export function LeadsView() {
+  const t = useT()
+  const i18n = useI18n()
+  const { can } = useSession()
+  const { nameOf } = useUsers()
+  const [params, setParams] = useSearchParams()
+  const [creating, setCreating] = useState(false)
+  const filter: Filter = (FILTERS as readonly string[]).includes(params.get('filter') ?? '') ? (params.get('filter') as Filter) : 'active'
+  const query = filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }
+  const list = usePaged<Lead>(['leads'], '/v1/leads', query)
+  return (
+    <section aria-labelledby="leads-title">
+      <div className={ui.toolbar}>
+        <h1 id="leads-title">{t('nav.leads')}</h1>
+        {can('crm:leads:write') ? (
+          <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+            {t('leads.create')}
+          </Button>
+        ) : null}
+      </div>
+      <Select className={ui.field} selectedKey={filter} onSelectionChange={(k) => setParams(k === 'active' ? {} : { filter: String(k) })}>
+        <Label>{t('common.status')}</Label>
+        <Button>
+          <SelectValue />
+        </Button>
+        <Popover className={ui.popover}>
+          <ListBox className={ui.listBox}>
+            {FILTERS.map((f) => (
+              <ListBoxItem key={f} id={f} className={ui.option}>
+                {t('leads.filter', { filter: f })}
+              </ListBoxItem>
+            ))}
+          </ListBox>
+        </Popover>
+      </Select>
+      <ProblemAlert error={list.error} />
+      {list.isPending ? (
+        <Skeleton lines={5} label={t('common.loading')} />
+      ) : list.items.length === 0 && !list.error ? (
+        <EmptyState text={t('leads.empty')} />
+      ) : (
+        <Table aria-labelledby="leads-title" className={ui.table}>
+          <TableHeader>
+            <Column isRowHeader>{t('contacts.field_name')}</Column>
+            <Column>{t('leads.field_company')}</Column>
+            <Column>{t('common.status')}</Column>
+            <Column>{t('leads.field_first_response')}</Column>
+            <Column>{t('common.owner')}</Column>
+          </TableHeader>
+          <TableBody items={list.items}>
+            {(l) => (
+              <Row id={l.id} href={`/leads/${l.id}`}>
+                <Cell>{contactName(l, t)}</Cell>
+                <Cell>{l.company_name ?? ''}</Cell>
+                <Cell>{t('leads.status', { status: l.status })}</Cell>
+                <Cell>
+                  {l.status === 'new' && l.first_response_due_at ? (
+                    <>
+                      {responseOverdue(l) ? <span aria-hidden="true">⚠ </span> : null}
+                      {i18n.dateTime(l.first_response_due_at)}
+                      {responseOverdue(l) ? <span className="visually-hidden">, {t('leads.response_overdue')}</span> : null}
+                    </>
+                  ) : (
+                    ''
+                  )}
+                </Cell>
+                <Cell>{l.owner_id ? nameOf(l.owner_id) : t('leads.unassigned')}</Cell>
+              </Row>
+            )}
+          </TableBody>
+        </Table>
+      )}
+      {list.hasNextPage ? (
+        <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>
+          {t('common.load_more')}
+        </Button>
+      ) : null}
+      <CreateLeadDialog isOpen={creating} onOpenChange={setCreating} />
+    </section>
+  )
+}

@@ -11,7 +11,7 @@ import styles from './GlobalSearch.module.css'
 const TYPES: Record<SearchType, { key: string; path?: (id: string) => string }> = {
   account: { key: 'search.type_account', path: (id) => `/accounts/${id}` },
   contact: { key: 'search.type_contact', path: (id) => `/contacts/${id}` },
-  lead: { key: 'search.type_lead' },
+  lead: { key: 'search.type_lead', path: (id) => `/leads/${id}` },
   deal: { key: 'search.type_deal', path: (id) => `/deals/${id}` },
 }
 

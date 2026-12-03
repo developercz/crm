@@ -9,6 +9,7 @@ import styles from './Shell.module.css'
 const AREAS = [
   { path: '/accounts', key: 'nav.accounts', permission: 'crm:accounts:read' },
   { path: '/contacts', key: 'nav.contacts', permission: 'crm:contacts:read' },
+  { path: '/leads', key: 'nav.leads', permission: 'crm:leads:read' },
   { path: '/deals', key: 'nav.deals', permission: 'crm:deals:read' },
 ]
 
