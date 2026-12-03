@@ -9,7 +9,7 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { AccountPicker, ContactPicker } from '../../components/fields'
-import { parseAmount } from '../deals/money'
+import { CURRENCIES, parseAmount } from '../deals/money'
 import ui from '../../components/ui.module.css'
 import styles from './Lead.module.css'
 
@@ -38,6 +38,7 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
   const [pipelineId, setPipelineId] = useState<string>(TEAM_PIPELINE)
   const [dealName, setDealName] = useState(lead.company_name ?? lead.last_name ?? '')
   const [amount, setAmount] = useState('')
+  const [currency, setCurrency] = useState<(typeof CURRENCIES)[number]>('CZK')
   const processes = useQuery({
     queryKey: ['processes', 'lead', lead.id],
     enabled: can('crm:processes:read'),
@@ -54,9 +55,6 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
       onClose()
       navigate(r.deal_id ? `/deals/${r.deal_id}` : `/accounts/${r.account_id}`)
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const parsedAmount = amount.trim() ? parseAmount(amount) : null
   const stepValid = step === 1 ? accountChoice === 'new' || !!accountId : step === 2 ? contactChoice === 'new' || !!contactId : !createDeal || !amount.trim() || parsedAmount !== null
@@ -66,7 +64,7 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
       ...(contactChoice === 'existing' && contactId ? { contact_id: contactId } : {}),
       create_deal: createDeal,
       ...(createDeal && dealName.trim() ? { deal_name: dealName.trim() } : {}),
-      ...(createDeal && parsedAmount ? { deal_amount: { amount: parsedAmount, currency: 'CZK' as const } } : {}),
+      ...(createDeal && parsedAmount ? { deal_amount: { amount: parsedAmount, currency } } : {}),
       ...(createDeal && pipelineId !== TEAM_PIPELINE ? { pipeline_id: pipelineId } : {}),
     })
   const items = processes.data?.items ?? []
@@ -136,6 +134,21 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
                     <Label>{t('leads.convert_amount')}</Label>
                     <Input inputMode="decimal" />
                   </TextField>
+                  <Select className={ui.field} selectedKey={currency} onSelectionChange={(k) => setCurrency(k as (typeof CURRENCIES)[number])}>
+                    <Label>{t('deals.field_currency')}</Label>
+                    <Button>
+                      <SelectValue />
+                    </Button>
+                    <Popover className={ui.popover}>
+                      <ListBox className={ui.listBox}>
+                        {CURRENCIES.map((c) => (
+                          <ListBoxItem key={c} id={c} className={ui.option}>
+                            {c}
+                          </ListBoxItem>
+                        ))}
+                      </ListBox>
+                    </Popover>
+                  </Select>
                 </>
               ) : null}
               <section aria-labelledby="convert-processes">

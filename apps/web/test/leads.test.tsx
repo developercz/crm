@@ -84,10 +84,12 @@ describe('leady (UX 6.3)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Další' }))
     expect(await within(dialog).findByText(/předprodej: přenese se na obchod/)).toBeTruthy()
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Částka obchodu/ }), '50 000')
+    await userEvent.click(within(dialog).getByRole('button', { name: /Měna/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'EUR' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Konvertovat' }))
     expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
     const convert = posts(fake, '/convert')[0]!
-    expect([convert.body, (convert.opts as { ifMatch: number }).ifMatch]).toEqual([{ create_deal: true, deal_name: 'Omega a.s.', deal_amount: { amount: '50000.00', currency: 'CZK' } }, 1])
+    expect([convert.body, (convert.opts as { ifMatch: number }).ifMatch]).toEqual([{ create_deal: true, deal_name: 'Omega a.s.', deal_amount: { amount: '50000.00', currency: 'EUR' } }, 1])
   })
 
   it('konverze bez obchodu ukáže, co se stane s podprocesy', async () => {

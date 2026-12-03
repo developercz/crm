@@ -14,7 +14,8 @@ COPY tools/api-types tools/api-types
 COPY docs/api docs/api
 COPY apps/web apps/web
 # config.json dodá každé prostředí ConfigMapou. Vývojová konfigurace se do image nedostane.
-RUN pnpm --filter @crm/web build && rm apps/web/dist/config.json
+# Source mapy se nevydávají, celý zdrojový kód frontendu by byl veřejně dostupný.
+RUN pnpm --filter @crm/web build && rm apps/web/dist/config.json && find apps/web/dist -name '*.map' -delete
 
 FROM ${NGINX_IMAGE} AS runtime
 COPY apps/web/nginx/nginx.conf /etc/nginx/nginx.conf

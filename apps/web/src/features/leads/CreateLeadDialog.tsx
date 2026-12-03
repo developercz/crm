@@ -26,9 +26,6 @@ export function CreateLeadDialog({ isOpen, onOpenChange }: { isOpen: boolean; on
       const state: CreatedLeadState = { duplicates: duplicate_candidate_ids?.length ?? 0 }
       navigate(`/leads/${lead.id}`, { state })
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   return (
     <ModalOverlay className={ui.overlay} isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>

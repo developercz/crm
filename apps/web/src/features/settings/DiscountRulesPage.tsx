@@ -111,9 +111,6 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
       await queryClient.invalidateQueries({ queryKey: ['discount-rules'] })
       onClose()
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const amountOf = (currency: string) => rule?.min_discount_amounts?.find((m) => m.currency === currency)
   const submit = (data: FormData) => {

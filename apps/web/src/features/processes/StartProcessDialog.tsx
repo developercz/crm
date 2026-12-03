@@ -43,7 +43,6 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
       navigate(`/processes/${p.id}`)
     },
     onError: (e) => {
-      idempotencyKey.current = crypto.randomUUID()
       // Obchod schválení nevyžaduje a brána je přesto splněná (ADR-72). Není to chyba uživatele.
       setNotRequired(e instanceof ApiError && e.slug === 'approval-not-required')
     },

@@ -110,9 +110,6 @@ function LocaleDialog({ locale, locales, isDefault, onClose }: { locale: Locale 
       await queryClient.invalidateQueries({ queryKey: ['locales'] })
       onClose()
     },
-    onError: () => {
-      key.current = crypto.randomUUID()
-    },
   })
   const fieldErrors = save.error instanceof ApiError && save.error.status === 422 ? save.error.fieldErrors() : {}
   return (

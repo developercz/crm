@@ -229,6 +229,14 @@ describe('tabule pipeline (UX 5, 6.4)', () => {
     expect(within(screen.getByRole('region', { name: /Kvalifikace/ })).getByText('Licence')).toBeTruthy()
   })
 
+  it('součty sloupce po měnách a pozastavený obchod bez tlačítka Přesunout', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, '/deals?view=board')
+    const column = await screen.findByRole('region', { name: /Jednání/ })
+    expect(within(column).getByText(/2 obchody · 9\s800,00\s€ · 210\s000,00\sKč/)).toBeTruthy()
+    expect(within(column).queryByRole('button', { name: 'Přesunout obchod Servisní smlouva 2027' })).toBeNull()
+  })
+
   it('bez oprávnění k zápisu karty nejdou přesunout', async () => {
     renderApp(fakeApi({ permissions: ['crm:deals:read', 'crm:users:read'] }), '/deals?view=board')
     await screen.findByRole('region', { name: /Kvalifikace/ })

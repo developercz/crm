@@ -37,9 +37,6 @@ export function ErasureRequestDialog({ subjectType, subjectId, onClose }: { subj
       onClose()
       navigate('/settings/privacy')
     },
-    onError: () => {
-      key.current = crypto.randomUUID()
-    },
   })
   const fieldErrors = create.error instanceof ApiError && create.error.status === 422 ? create.error.fieldErrors() : {}
   return (

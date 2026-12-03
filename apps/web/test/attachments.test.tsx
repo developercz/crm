@@ -36,7 +36,9 @@ describe('přílohy (ADR-51, ADR-106)', () => {
   })
 
   it('nová verze dokumentu, stažení a archivace s potvrzením', async () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    // Okno se otevře hned při kliknutí a po vydání URL se na ni přesměruje, jinak by ho prohlížeč zablokoval.
+    const target = { location: { href: '' }, opener: window as unknown, close: vi.fn() }
+    const open = vi.spyOn(window, 'open').mockImplementation(() => target as unknown as Window)
     const fake = fakeApi({ permissions: WRITER })
     const { container } = renderApp(fake, DEAL)
     await openTab()
@@ -47,7 +49,9 @@ describe('přílohy (ADR-51, ADR-106)', () => {
     expect(versioned(fake)[0]!.body).toMatchObject({ document_id: '81000000-0000-4000-8000-000000000001' })
 
     await userEvent.click(screen.getByRole('button', { name: 'Stáhnout smlouva.pdf' }))
-    await waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/s3\.test\/get\//), '_blank', 'noopener'))
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    await waitFor(() => expect(target.location.href).toMatch(/^https:\/\/s3\.test\/get\//))
+    expect(target.opener).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: 'Archivovat smlouva.pdf' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Archivovat přílohu' })
@@ -57,6 +61,19 @@ describe('přílohy (ADR-51, ADR-106)', () => {
     expect(screen.queryByText('v2')).toBeNull()
     const archive = versioned(fake).find((c) => c.path.endsWith('/archive'))!
     expect((archive.opts as { ifMatch: number }).ifMatch).toBe(2)
+  })
+
+  it('archivace nese revizi z otevření potvrzení a souběžnou změnu odmítne', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, DEAL)
+    await openTab()
+    await userEvent.click(await screen.findByRole('button', { name: 'Archivovat smlouva.pdf' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Archivovat přílohu' })
+    // Jiný uživatel mezitím přílohu změnil.
+    fake.attachments[0]!.revision = 3
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archivovat' }))
+    expect(await screen.findByText(/Záznam mezitím změnil někdo jiný/)).toBeTruthy()
+    expect(fake.attachments[0]!.status).toBe('available')
   })
 
   it('právní kontrola se spouští s vybranou verzí smlouvy', async () => {

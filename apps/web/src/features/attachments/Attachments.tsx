@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, FileTrigger, Row, Table, TableBody, TableHeader } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
@@ -10,6 +10,8 @@ import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { ConflictAlert } from '../../components/ConflictAlert'
+import { ApiError } from '../../api/client'
 import { MAX_BYTES, uploadAttachment } from './upload'
 import ui from '../../components/ui.module.css'
 
@@ -26,27 +28,43 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
   const queryClient = useQueryClient()
   const list = usePaged<Attachment>(['attachments', parentType, parentId], '/v1/attachments', { parent_type: parentType, parent_id: parentId })
   const [tooLarge, setTooLarge] = useState(false)
-  const [archiving, setArchiving] = useState<Attachment | null>(null)
+  // Archivace nese revizi z okamžiku, kdy uživatel otevřel potvrzení. Změnu jiného uživatele pak API odmítne 412 (UX 9).
+  const [archiving, setArchiving] = useState<{ attachment: Attachment; etag: number } | null>(null)
+  const archiveKey = useRef(crypto.randomUUID())
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['attachments', parentType, parentId] })
   const upload = useMutation({
     mutationFn: ({ file, documentId }: { file: File; documentId?: string }) => uploadAttachment(api, file, { parent_type: parentType, parent_id: parentId, ...(documentId ? { document_id: documentId } : {}) }),
     onSuccess: refresh,
   })
+  // Okno pro stažení se otevře hned při kliknutí, jinak by ho prohlížeč po čekání na API zablokoval jako nevyžádané.
+  // Předpodepsaná URL má krátkou platnost, proto se vydá až teď a okno se na ni přesměruje (ADR-106).
   const download = useMutation({
-    mutationFn: (a: Attachment) => api.versioned<AttachmentDownload>('POST', `/v1/attachments/${a.id}/download`),
-    // Předpodepsaná URL má krátkou platnost, otevře se hned (ADR-106).
-    onSuccess: (r) => window.open(r.body.download_url, '_blank', 'noopener'),
+    mutationFn: ({ attachment }: { attachment: Attachment; target: Window | null }) => api.versioned<AttachmentDownload>('POST', `/v1/attachments/${attachment.id}/download`),
+    onSuccess: (r, { target }) => {
+      if (target) target.location.href = r.body.download_url
+      else window.location.assign(r.body.download_url)
+    },
+    onError: (_e, { target }) => target?.close(),
+  })
+  const startDownload = (attachment: Attachment) => {
+    const target = window.open('', '_blank')
+    if (target) target.opener = null
+    download.mutate({ attachment, target })
+  }
+  const openArchive = useMutation({
+    mutationFn: (a: Attachment) => api.versioned<Attachment>('GET', `/v1/attachments/${a.id}`),
+    onSuccess: (r, a) => setArchiving({ attachment: a, etag: r.etag ?? 1 }),
   })
   const archive = useMutation({
-    mutationFn: async (a: Attachment) => {
-      const current = await api.versioned<Attachment>('GET', `/v1/attachments/${a.id}`)
-      return api.versioned<Attachment>('POST', `/v1/attachments/${a.id}/archive`, { idempotencyKey: crypto.randomUUID(), ifMatch: current.etag ?? 1 })
-    },
+    mutationFn: ({ attachment, etag }: { attachment: Attachment; etag: number }) =>
+      api.versioned<Attachment>('POST', `/v1/attachments/${attachment.id}/archive`, { idempotencyKey: archiveKey.current, ifMatch: etag }),
     onSuccess: async () => {
+      archiveKey.current = crypto.randomUUID()
       setArchiving(null)
       await refresh()
     },
   })
+  const archiveConflict = archive.error instanceof ApiError && archive.error.status === 412
   const pick = (files: FileList | null, documentId?: string) => {
     const file = files?.[0]
     if (!file) return
@@ -69,7 +87,16 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
         ) : null}
       </div>
       {tooLarge ? <p role="alert" className={ui.alert}>{t('attachments.too_large')}</p> : null}
-      <ProblemAlert error={upload.error ?? download.error ?? list.error} />
+      <ProblemAlert error={upload.error ?? download.error ?? openArchive.error ?? list.error} />
+      {archiveConflict ? (
+        <ConflictAlert
+          onReload={() => {
+            archive.reset()
+            setArchiving(null)
+            void refresh()
+          }}
+        />
+      ) : null}
       {list.isPending ? (
         <Skeleton label={t('common.loading')} />
       ) : !list.items.length ? (
@@ -95,7 +122,7 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
                 <Cell>{a.created_at ? `${i18n.date(a.created_at)} · ${nameOf(a.uploaded_by)}` : ''}</Cell>
                 <Cell>
                   <div className={ui.rowActions}>
-                    <Button className={ui.button} onPress={() => download.mutate(a)} aria-label={t('attachments.download_named', { name: a.filename })}>
+                    <Button className={ui.button} onPress={() => startDownload(a)} aria-label={t('attachments.download_named', { name: a.filename })}>
                       {t('attachments.download')}
                     </Button>
                     {canWrite ? (
@@ -105,7 +132,7 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
                             {t('attachments.new_version')}
                           </Button>
                         </FileTrigger>
-                        <Button className={ui.button} onPress={() => setArchiving(a)} aria-label={t('attachments.archive_named', { name: a.filename })}>
+                        <Button className={ui.button} onPress={() => openArchive.mutate(a)} aria-label={t('attachments.archive_named', { name: a.filename })}>
                           {t('attachments.archive')}
                         </Button>
                       </>
@@ -118,13 +145,13 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
         </Table>
       )}
       <ConfirmDialog
-        isOpen={!!archiving}
+        isOpen={!!archiving && !archiveConflict}
         onOpenChange={(o) => {
           if (!o) setArchiving(null)
           archive.reset()
         }}
         title={t('attachments.archive_title')}
-        text={t('attachments.archive_text', { name: archiving?.filename ?? '' })}
+        text={t('attachments.archive_text', { name: archiving?.attachment.filename ?? '' })}
         action={t('attachments.archive')}
         pending={archive.isPending}
         error={archive.error}

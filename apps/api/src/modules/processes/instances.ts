@@ -20,10 +20,19 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
 type Labels = { parent_name: string | null; stage_name: string; stage_name_translations: Record<string, string> }
 
-// Podproces s názvem rodiče a aktuální fáze pro zobrazení (ADR-115).
-export async function presentInstance(db: Db | Tx, i: Instance, parent?: Parent | null) {
+export type DefinitionCache = Map<string, Promise<DefinitionVersion>>
+
+// Podproces s názvem rodiče a aktuální fáze pro zobrazení (ADR-115). Seznam předá cache, aby se každá verze definice
+// načetla jen jednou za stránku.
+export async function presentInstance(db: Db | Tx, i: Instance, parent?: Parent | null, cache?: DefinitionCache) {
   const p = parent === undefined ? await parentInfo(db, i.parent_type, i.parent_id) : parent
-  const def = await definitionVersion(db, i.definition_id, i.definition_version, i.type as ProcessType)
+  const key = `${i.definition_id}:${i.definition_version}`
+  let loading = cache?.get(key)
+  if (!loading) {
+    loading = definitionVersion(db, i.definition_id, i.definition_version, i.type as ProcessType)
+    cache?.set(key, loading)
+  }
+  const def = await loading
   const stage = def.stages.find((s) => s.id === i.stage_id)
   return toInstance(i, { parent_name: p?.name ?? null, stage_name: stage?.name ?? '', stage_name_translations: stage?.name_translations ?? {} })
 }
@@ -222,9 +231,13 @@ export const instanceOperations: Record<string, OperationHandler> = {
     // Seznam nemá výjimku rozsahu dat (ADR-99), vrací jen podprocesy s rodičem v rozsahu.
     const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
     const items = []
+    const definitions: DefinitionCache = new Map()
     for (const i of page) {
       const p = await parentInfo(ctx.db, i.parent_type, i.parent_id)
-      if (p && (resolverQueue || owners === null || p.ownerId === null || owners.includes(p.ownerId))) items.push(await presentInstance(ctx.db, i, p))
+      if (!p) continue
+      // Vlastník rodiče není nikdy řešitelem z fronty role, úkol k vlastnímu záznamu mu fronta neukáže (ADR-97).
+      if (queue === 'role' && p.ownerId === ctx.principal.id) continue
+      if (resolverQueue || owners === null || p.ownerId === null || owners.includes(p.ownerId)) items.push(await presentInstance(ctx.db, i, p, definitions))
     }
     const last = page.at(-1)
     return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.started_at).toISOString(), id: last.id }) : null } }

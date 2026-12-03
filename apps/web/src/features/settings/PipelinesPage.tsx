@@ -118,9 +118,6 @@ function PipelineEditor({ pipeline }: { pipeline?: Pipeline }) {
       await queryClient.invalidateQueries({ queryKey: ['pipelines'] })
       navigate(`/settings/pipelines/${saved.id}`, { replace: true })
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const conflict = save.error instanceof ApiError && save.error.status === 412
   const update = (key: string, change: Partial<DraftStage>) => setStages((all) => all.map((s) => (s.key === key ? { ...s, ...change } : s)))

@@ -29,7 +29,6 @@ export function CreateAccountDialog({ isOpen, onOpenChange }: { isOpen: boolean;
       navigate(`/accounts/${account.id}`)
     },
     onError: (e) => {
-      idempotencyKey.current = crypto.randomUUID()
       setFieldErrors(e instanceof ApiError ? e.fieldErrors() : {})
     },
   })

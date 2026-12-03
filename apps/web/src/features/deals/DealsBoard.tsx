@@ -10,6 +10,7 @@ import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { openStages } from './stages'
+import { sumAmounts } from './money'
 import ui from '../../components/ui.module.css'
 import styles from './Board.module.css'
 
@@ -27,6 +28,7 @@ export function DealsBoard({ pipeline }: { pipeline: Pipeline }) {
   const list = usePaged<Deal>(['deals'], '/v1/deals', { status: 'open', pipeline_id: pipeline.id, limit: 200 })
   const stages = openStages(pipeline)
   const [failed, setFailed] = useState<{ deal: string; error: unknown } | null>(null)
+  const [paused, setPaused] = useState<string | null>(null)
   const keyRef = useRef(new Map<string, string>())
   const move = useMutation({
     mutationFn: ({ deal, stage }: { deal: Deal; stage: Stage }) => {
@@ -45,13 +47,26 @@ export function DealsBoard({ pipeline }: { pipeline: Pipeline }) {
   const writable = can('crm:deals:write')
   const moveTo = (dealId: string, stage: Stage) => {
     const deal = list.items.find((d) => d.id === dealId)
-    if (deal && deal.stage_id !== stage.id && !deal.on_hold) move.mutate({ deal, stage })
+    if (!deal || deal.stage_id === stage.id) return
+    // Pozastavený obchod fázi nemění, dokud se neobnoví (ADR-48). Tabule to řekne místo tichého návratu karty.
+    if (deal.on_hold) {
+      setFailed(null)
+      setPaused(deal.name)
+      return
+    }
+    setPaused(null)
+    move.mutate({ deal, stage })
   }
 
   if (list.isPending) return <Skeleton lines={5} label={t('common.loading')} />
   return (
     <>
       <ProblemAlert error={list.error} />
+      {paused ? (
+        <p role="alert" className={ui.alert}>
+          {t('deals.board_paused', { name: paused })}
+        </p>
+      ) : null}
       {failed ? (
         <div className={styles.failed}>
           <p className={ui.hint}>{t('deals.board_move_failed', { name: failed.deal })}</p>
@@ -93,9 +108,10 @@ function StageColumn({ stage, stages, deals, writable, onMove }: { stage: Stage;
       for (const item of e.items.filter(isTextDropItem)) onMove(await item.getText(DEAL_TYPE), stage)
     },
   })
-  // Součet po měnách, bez přepočtu kurzem (ADR-77).
-  const totals = new Map<string, number>()
-  for (const d of deals) totals.set(d.amount.currency, (totals.get(d.amount.currency) ?? 0) + Number(d.amount.amount))
+  // Součet po měnách, bez přepočtu kurzem (ADR-77), v celých setinách bez chyb plovoucí čárky.
+  const byCurrency = new Map<string, string[]>()
+  for (const d of deals) byCurrency.set(d.amount.currency, [...(byCurrency.get(d.amount.currency) ?? []), d.amount.amount])
+  const totals = [...byCurrency].map(([currency, amounts]) => [currency, sumAmounts(amounts)] as const)
   const id = `column-${stage.id}`
   return (
     <section className={styles.column} aria-labelledby={id}>
@@ -110,7 +126,7 @@ function StageColumn({ stage, stages, deals, writable, onMove }: { stage: Stage;
         </h2>
         <p className={styles.columnMeta}>
           {t('deals.board_count', { count: deals.length })}
-          {[...totals].map(([currency, sum]) => ` · ${i18n.money(sum.toFixed(2), currency)}`).join('')}
+          {totals.map(([currency, sum]) => ` · ${i18n.money(sum, currency)}`).join('')}
         </p>
       </header>
       <GridList

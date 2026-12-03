@@ -91,9 +91,6 @@ function TeamDialog({ team, onClose }: { team: Team | null; onClose(): void }) {
       await queryClient.invalidateQueries({ queryKey: ['teams'] })
       onClose()
     },
-    onError: () => {
-      key.current = crypto.randomUUID()
-    },
   })
   return (
     <ModalOverlay className={ui.overlay} isOpen onOpenChange={(o) => !o && onClose()} isDismissable>
@@ -214,9 +211,6 @@ function AssignDialog({ user, current, onClose }: { user: User; current?: OrgAss
       key.current = crypto.randomUUID()
       await queryClient.invalidateQueries({ queryKey: ['org-assignments'] })
       onClose()
-    },
-    onError: () => {
-      key.current = crypto.randomUUID()
     },
   })
   const past = from < day

@@ -46,9 +46,6 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
       onOpenChange(false)
       navigate(`/deals/${deal.id}`)
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const fieldErrors = create.error instanceof ApiError ? create.error.fieldErrors() : {}
   const submit = (data: FormData) => {

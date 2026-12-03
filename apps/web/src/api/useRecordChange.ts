@@ -4,7 +4,9 @@ import { ApiError } from './client'
 
 export type ChangeOpts = { idempotencyKey: string; ifMatch: number }
 
-// Změna záznamu s If-Match a jedním Idempotency-Key na pokus (UX 9). Odpověď nahradí záznam v cache
+// Změna záznamu s If-Match a jedním Idempotency-Key na pokus (UX 9). Klíč se mění jen po úspěchu: neúspěšný požadavek
+// server v transakci vrátí i s rezervací klíče, takže opakování po výpadku sítě se stejným klíčem nic nezdvojí,
+// a když server změnu uložil, ale odpověď se ztratila, vrátí uložený výsledek. Odpověď nahradí záznam v cache
 // a obnoví seznamy uvedené v related. Konflikt 412 se hlásí zvlášť, aby UI nabídlo načtení znovu.
 export function useRecordChange<R, B>(opts: {
   key: unknown[]
@@ -23,9 +25,6 @@ export function useRecordChange<R, B>(opts: {
       queryClient.setQueryData(opts.key, opts.store ? opts.store(result) : result)
       opts.onDone?.(result)
       for (const k of opts.related ?? []) await queryClient.invalidateQueries({ queryKey: k })
-    },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
     },
   })
   const conflict = mutation.error instanceof ApiError && mutation.error.status === 412

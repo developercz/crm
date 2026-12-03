@@ -108,9 +108,6 @@ function CodeDialog({ list, code, onClose }: { list: List; code: ReasonCode | nu
       await queryClient.invalidateQueries({ queryKey: ['reason-codes'] })
       onClose()
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const fieldErrors = save.error instanceof ApiError && save.error.status === 422 ? save.error.fieldErrors() : {}
   return (

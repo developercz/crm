@@ -122,6 +122,10 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect((await queue('unassigned', 'admin')).statusCode).toBe(200)
     expect((await queue('role')).statusCode).toBe(200)
     expect((await req('GET', '/v1/processes?queue=all', 'engineer')).statusCode).toBe(422)
+    // Fronta role: řešitel ji vidí, vlastník obchodu ne, protože řešitelem být nesmí (ADR-97).
+    await t.db.updateTable('processes.instances').set({ assignee_id: null, assignee_role: 'sales' }).where('id', '=', inst.id).execute()
+    expect((await queue('role')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(true)
+    expect((await queue('role', 'owner')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
     await req('POST', `/v1/processes/${inst.id}/cancel`, 'owner', { reason: 'nepotřebné' }, '"1"')
     expect((await queue('mine')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
   })
@@ -164,6 +168,7 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     const old = await req('GET', `/v1/process-definitions/${def.id}?version=${def.version}`, 'owner')
     expect(old.json().stages.map((x: { name: string }) => x.name)).toEqual(def.stages.map((x: { name: string }) => x.name))
     expect(old.headers.etag).toBe(`"${def.version + 1}"`)
+    expect(old.json().name_translations).toEqual({})
     expect((await req('GET', `/v1/process-definitions/${def.id}`, 'owner')).json().stages.map((x: { name: string }) => x.name)).toEqual(['Analýza', 'Technický návrh', 'Dokončeno'])
     expect((await req('GET', `/v1/process-definitions/${def.id}?version=99`, 'owner')).statusCode).toBe(404)
     const fin = await req('POST', `/v1/processes/${running.id}/transition`, 'engineer', { stage_id: '7d1e0000-0000-4000-8000-000000000102' }, '"1"')

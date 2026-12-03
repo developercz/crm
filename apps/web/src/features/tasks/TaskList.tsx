@@ -117,9 +117,6 @@ function CreateTaskDialog({ parent, onClose }: { parent?: TaskParent; onClose():
       await queryClient.invalidateQueries({ queryKey: ['tasks'] })
       onClose()
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const fieldErrors = create.error instanceof ApiError ? create.error.fieldErrors() : {}
   const tomorrow = new Date(Date.now() + 24 * 3_600_000)

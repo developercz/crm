@@ -66,9 +66,6 @@ function Candidate({ candidate, action }: { candidate: DedupeCandidate; action: 
       key.current = crypto.randomUUID()
       await queryClient.invalidateQueries({ queryKey: ['dedupe'] })
     },
-    onError: () => {
-      key.current = crypto.randomUUID()
-    },
   })
   const incoming = Object.entries(candidate.incoming ?? {}).filter(([, v]) => v !== null && v !== '')
   const title = t('dedupe.candidate_title', { type: candidate.entity_type, score: candidate.score })

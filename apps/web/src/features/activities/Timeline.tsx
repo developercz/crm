@@ -94,9 +94,6 @@ function LogDialog({ kind, record, onClose }: { kind: Kind; record: RecordRef; o
       for (const k of [['activities'], ['lead'], ['leads']]) await queryClient.invalidateQueries({ queryKey: k })
       onClose()
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   const fieldErrors = log.error instanceof ApiError ? log.error.fieldErrors() : {}
   return (

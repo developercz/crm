@@ -196,9 +196,6 @@ function PendingChange({ change }: { change: RolePermissionChange }) {
       await queryClient.invalidateQueries({ queryKey: ['role-changes'] })
       await queryClient.invalidateQueries({ queryKey: ['roles'] })
     },
-    onError: () => {
-      key.current = crypto.randomUUID()
-    },
   })
   const mine = change.requested_by === user.id
   const list = (names: string[]) => names.map((n) => t(permKey(n))).join(', ')

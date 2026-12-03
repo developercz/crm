@@ -24,9 +24,6 @@ export function CreateContactDialog({ isOpen, onOpenChange, accountId }: { isOpe
       onOpenChange(false)
       navigate(`/contacts/${contact.id}`)
     },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
   })
   return (
     <ModalOverlay className={ui.overlay} isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>

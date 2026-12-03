@@ -105,9 +105,6 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
       setMode(null)
       await queryClient.invalidateQueries({ queryKey: ['erasure-requests'] })
     },
-    onError: () => {
-      key.current = crypto.randomUUID()
-    },
   })
   const mine = request.requested_by === user.id
   const decidable = request.status === 'requested' && can('crm:privacy:approve') && !mine
