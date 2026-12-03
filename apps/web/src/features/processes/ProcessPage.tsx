@@ -205,7 +205,9 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
         onSubmit={(b) => reassign.submit(b)}
       />
 
-      <h2 id="process-history">{t('record.tab_history')}</h2>
+      <h2 id="process-history" className={styles.history}>
+        {t('record.tab_history')}
+      </h2>
       <History process={process} stages={stages} />
     </article>
   )

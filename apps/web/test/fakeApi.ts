@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { ApiError, type Api, type Query } from '../src/api/client'
 import type { Account, Attachment, Contact, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
-export const MESSAGES: Record<string, string> = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../i18n/messages/cs-CZ.json'), 'utf8'))
+import { ApiError, type Api, type Query } from '../src/api/client'
+import catalog from '../../../i18n/messages/cs-CZ.json'
+
+// Import JSON místo čtení souboru, aby testovací API běželo i v prohlížeči v ukázkovém režimu.
+export const MESSAGES: Record<string, string> = catalog
 
 const ME = '00000000-0000-4000-8000-000000000001'
 const OTHER = '00000000-0000-4000-8000-000000000002'

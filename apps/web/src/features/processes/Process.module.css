@@ -28,3 +28,7 @@
 .levels li[data-decision='pending'] {
   border-inline-start-color: var(--color-brand);
 }
+
+.history {
+  margin-block-start: var(--space-5);
+}
