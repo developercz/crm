@@ -119,3 +119,77 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
     expect(stageCalls(fake).map((c) => (c.opts as { ifMatch: number }).ifMatch)).toEqual([1, 2])
   })
 })
+
+describe('založení, úprava a pozastavení obchodu', () => {
+  it('nový obchod ze stránky firmy: fáze jen před první branou, částka s desetinnou čárkou', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Nový obchod' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nový obchod' })
+    expect(within(dialog).queryByRole('combobox', { name: /Firma/ })).toBeNull()
+    await userEvent.click(within(dialog).getByRole('button', { name: /Fáze/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Kvalifikace'])
+    await userEvent.keyboard('{Escape}')
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Název/ }), 'Rozšíření licencí')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Částka/ }), '12 500,5')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit obchod' }))
+    expect(await screen.findByRole('heading', { name: 'Rozšíření licencí', level: 1 })).toBeTruthy()
+    const post = fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/deals')!
+    expect(post.body).toEqual({
+      name: 'Rozšíření licencí',
+      account_id: fake.accounts[0]!.id,
+      pipeline_id: '50000000-0000-4000-8000-000000000001',
+      stage_id: '40000000-0000-4000-8000-000000000001',
+      amount: { amount: '12500.50', currency: 'CZK' },
+      owner_id: fake.ME,
+    })
+  })
+
+  it('nový obchod z pohledu vybere firmu hledáním', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, '/deals')
+    await userEvent.click(await screen.findByRole('button', { name: 'Nový obchod' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nový obchod' })
+    await userEvent.type(within(dialog).getByRole('combobox', { name: /Firma/ }), 'Firma 07')
+    await userEvent.click(await screen.findByRole('option', { name: 'Firma 07' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Název/ }), 'Servis')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Částka/ }), '1000')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit obchod' }))
+    await screen.findByRole('heading', { name: 'Servis', level: 1 })
+    expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/deals')!.body).toMatchObject({ account_id: fake.accounts[7]!.id, amount: { amount: '1000.00', currency: 'CZK' } })
+  })
+
+  it('úprava posílá jen změněná pole s If-Match', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit' }))
+    const amount = screen.getByRole('textbox', { name: /Částka/ })
+    expect((amount as HTMLInputElement).value).toBe('125000,00')
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '130000')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Uložit' })).toBeNull())
+    const patch = fake.calls.find((c) => c.method === 'PATCH')!
+    expect([patch.body, (patch.opts as { ifMatch: number }).ifMatch]).toEqual([{ amount: { amount: '130000.00', currency: 'CZK' } }, 1])
+  })
+
+  it('pozastavení s datem a důvodem zamkne pruh fází, obnovení ho odemkne', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    await userEvent.click(await screen.findByRole('button', { name: 'Pozastavit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pozastavit obchod' })
+    await userEvent.type(within(dialog).getByLabelText(/Obnovit dne/), '2099-01-31')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod pozastavení/ }), 'Čeká na rozpočet')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Pozastavit' }))
+    expect(await screen.findByText(/Pozastaveno do 31\. 1\. 2099/)).toBeTruthy()
+    const bar = screen.getByRole('navigation', { name: 'Pruh fází' })
+    expect((within(bar).getByRole('button', { name: /Jednání/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(fake.calls.find((c) => c.path.endsWith('/hold'))!.body).toEqual({ on_hold: true, on_hold_until: '2099-01-31', reason: 'Čeká na rozpočet' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Obnovit' }))
+    await waitFor(() => expect(screen.queryByText(/Pozastaveno do/)).toBeNull())
+    expect((within(bar).getByRole('button', { name: /Jednání/ }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})

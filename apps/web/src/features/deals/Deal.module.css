@@ -91,3 +91,16 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+.amount {
+  display: grid;
+  grid-template-columns: 1fr 7rem;
+  gap: var(--space-3);
+}
+
+.quickActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}

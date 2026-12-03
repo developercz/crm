@@ -138,6 +138,20 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`POST ${path}`)
         throw fail
       }
+      if (path === '/v1/deals') {
+        const b = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string }
+        const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: accounts.find((a) => a.id === b.account_id)?.name ?? null })
+        deals.unshift(created)
+        return { ...created } as T
+      }
+      const hm = path.match(/^\/v1\/deals\/(.+)\/hold$/)
+      if (hm) {
+        const d = deals.find((x) => x.id === hm[1])!
+        if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { on_hold: boolean; on_hold_until?: string }
+        Object.assign(d, { on_hold: b.on_hold, on_hold_until: b.on_hold ? b.on_hold_until : null, version: d.version + 1 })
+        return { ...d } as T
+      }
       const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
       if (sm) return changeStage(sm[1]!, body as { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, (o as { ifMatch: number }).ifMatch) as T
       if (path === '/v1/accounts') {
@@ -154,6 +168,12 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (fail) {
         failNext.delete(`PATCH ${path}`)
         throw fail
+      }
+      const d = deals.find((x) => `/v1/deals/${x.id}` === path)
+      if (d) {
+        if (o.ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(d, body, { version: d.version + 1 })
+        return { ...d } as T
       }
       const a = accounts.find((x) => `/v1/accounts/${x.id}` === path)!
       if (o.ifMatch !== a.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Deal, DealHistoryEntry, DealStageChange, Pipeline } from '../../api/types'
+import type { Deal, DealHistoryEntry, DealHold, DealStageChange, DealUpdate, Pipeline } from '../../api/types'
 import { usePaged, usePipelines, usePolicies, useReasonCodes, useUsers } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -14,6 +14,8 @@ import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { StageBar, type StageTarget } from './StageBar'
 import { CloseDialog, ReopenDialog } from './StageDialogs'
+import { HoldDialog } from './HoldDialog'
+import { DealForm } from './DealForm'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -49,6 +51,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           <span>{t('deals.owner_value', { name: nameOf(deal.owner_id) })}</span>
           <span className={ui.badge}>{t(`deals.status_${deal.status}`)}</span>
         </p>
+        <QuickActions deal={deal} />
       </header>
       <StageSection deal={deal} pipeline={pipeline} />
       <Tabs className={record.tabs}>
@@ -71,25 +74,16 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   )
 }
 
-// Pruh fází s akcí pro vybranou fázi. Brány a podmínky kontroluje API, UI ukáže jeho odpověď (UX 6.4, UX 9).
-function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
-  const t = useT()
-  const i18n = useI18n()
-  const api = useApi()
-  const { can } = useSession()
-  const policies = usePolicies()
+// Změna obchodu s If-Match a jedním Idempotency-Key na pokus (UX 9). Odpověď nahradí obchod v cache.
+function useDealChange<B>(deal: Deal, send: (body: B, opts: { idempotencyKey: string; ifMatch: number }) => Promise<Deal>, onDone: () => void) {
   const queryClient = useQueryClient()
-  const [selected, setSelected] = useState<StageTarget | null>(null)
-  const [dialog, setDialog] = useState<'close' | 'reopen' | null>(null)
-  // Jeden klíč na jeden pokus o přechod (UX 9).
   const idempotencyKey = useRef(crypto.randomUUID())
-  const change = useMutation({
-    mutationFn: (body: DealStageChange) => api.post<Deal>(`/v1/deals/${deal.id}/stage`, body, { idempotencyKey: idempotencyKey.current, ifMatch: deal.version }),
+  const mutation = useMutation({
+    mutationFn: ({ body, version }: { body: B; version: number }) => send(body, { idempotencyKey: idempotencyKey.current, ifMatch: version }),
     onSuccess: async (updated) => {
       idempotencyKey.current = crypto.randomUUID()
       queryClient.setQueryData(['deal', deal.id], updated)
-      setSelected(null)
-      setDialog(null)
+      onDone()
       await queryClient.invalidateQueries({ queryKey: ['deals'] })
       await queryClient.invalidateQueries({ queryKey: ['deal-history', deal.id] })
     },
@@ -97,11 +91,92 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
       idempotencyKey.current = crypto.randomUUID()
     },
   })
-  const conflict = change.error instanceof ApiError && change.error.status === 412
+  const conflict = mutation.error instanceof ApiError && mutation.error.status === 412
   const reload = async () => {
-    change.reset()
-    setDialog(null)
+    mutation.reset()
     await queryClient.invalidateQueries({ queryKey: ['deal', deal.id] })
+  }
+  return { mutation, conflict, reload, submit: (body: B) => mutation.mutate({ body, version: deal.version }) }
+}
+
+function ConflictAlert({ onReload, onOverwrite }: { onReload(): void; onOverwrite?: () => void }) {
+  const t = useT()
+  return (
+    <div role="alert" className={ui.alert}>
+      <strong>{t('error.conflict')}</strong>
+      <div className={ui.actions}>
+        <Button className={ui.button} onPress={onReload}>
+          {t('record.conflict_reload')}
+        </Button>
+        {onOverwrite ? (
+          <Button className={`${ui.button} ${ui.primary}`} onPress={onOverwrite}>
+            {t('record.conflict_overwrite')}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+// Rychlé akce v souhrnu: pozastavení, prodloužení a obnovení otevřeného obchodu (UX 6.4, ADR-48, ADR-84).
+function QuickActions({ deal }: { deal: Deal }) {
+  const t = useT()
+  const api = useApi()
+  const { can } = useSession()
+  const [holding, setHolding] = useState(false)
+  const hold = useDealChange<DealHold>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts), () => setHolding(false))
+  if (!can('crm:deals:write') || deal.status !== 'open') return null
+  return (
+    <>
+      <div className={styles.quickActions}>
+        <Button className={ui.button} onPress={() => setHolding(true)}>
+          {deal.on_hold ? t('deals.hold_extend') : t('deals.hold')}
+        </Button>
+        {deal.on_hold ? (
+          <Button className={ui.button} isDisabled={hold.mutation.isPending} onPress={() => hold.submit({ on_hold: false })}>
+            {t('deals.resume')}
+          </Button>
+        ) : null}
+      </div>
+      {hold.conflict ? <ConflictAlert onReload={() => void hold.reload()} /> : !holding ? <ProblemAlert error={hold.mutation.error} /> : null}
+      <HoldDialog
+        key={`hold-${deal.version}`}
+        deal={deal}
+        isOpen={holding && !hold.conflict}
+        onOpenChange={(o) => {
+          setHolding(o)
+          hold.mutation.reset()
+        }}
+        pending={hold.mutation.isPending}
+        error={hold.mutation.error}
+        onSubmit={hold.submit}
+      />
+    </>
+  )
+}
+
+// Pruh fází s akcí pro vybranou fázi. Brány a podmínky kontroluje API, UI ukáže jeho odpověď (UX 6.4, UX 9).
+function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+  const t = useT()
+  const i18n = useI18n()
+  const api = useApi()
+  const { can } = useSession()
+  const policies = usePolicies()
+  const [selected, setSelected] = useState<StageTarget | null>(null)
+  const [dialog, setDialog] = useState<'close' | 'reopen' | null>(null)
+  const stage = useDealChange<DealStageChange>(
+    deal,
+    (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/stage`, body, opts),
+    () => {
+      setSelected(null)
+      setDialog(null)
+    },
+  )
+  const change = stage.mutation
+  const conflict = stage.conflict
+  const reload = async () => {
+    setDialog(null)
+    await stage.reload()
   }
 
   const writable = can('crm:deals:write') && !deal.on_hold
@@ -123,7 +198,7 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
     )
   } else if (writable && targetStage && !closed && targetStage.id !== deal.stage_id) {
     action = (
-      <Button className={`${ui.button} ${ui.primary}`} isDisabled={change.isPending} onPress={() => change.mutate({ stage_id: targetStage.id })}>
+      <Button className={`${ui.button} ${ui.primary}`} isDisabled={change.isPending} onPress={() => stage.submit({ stage_id: targetStage.id })}>
         {t('deals.move_to', { stage: stageName })}
       </Button>
     )
@@ -147,14 +222,7 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
       <StageBar deal={deal} pipeline={pipeline} selected={selected} onSelect={select} interactive={writable} />
       <div className={styles.stageActions}>{action}</div>
       {conflict ? (
-        <div role="alert" className={ui.alert}>
-          <strong>{t('error.conflict')}</strong>
-          <div className={ui.actions}>
-            <Button className={ui.button} onPress={() => void reload()}>
-              {t('record.conflict_reload')}
-            </Button>
-          </div>
-        </div>
+        <ConflictAlert onReload={() => void reload()} />
       ) : dialog === null ? (
         <ProblemAlert error={change.error} listErrors />
       ) : null}
@@ -169,7 +237,7 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         }}
         pending={change.isPending}
         error={change.error}
-        onSubmit={(body) => change.mutate(body)}
+        onSubmit={stage.submit}
       />
       {targetStage ? (
         <ReopenDialog
@@ -184,14 +252,72 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           }}
           pending={change.isPending}
           error={change.error}
-          onSubmit={(body) => change.mutate(body)}
+          onSubmit={stage.submit}
         />
       ) : null}
     </div>
   )
 }
 
+// Podrobnosti s úpravou. Souběžná změna nabídne načtení nebo přepsání rozepsanými hodnotami (UX 9).
 function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+  const t = useT()
+  const api = useApi()
+  const { can } = useSession()
+  const queryClient = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [pending, setPending] = useState<DealUpdate | null>(null)
+  const save = useDealChange<DealUpdate>(deal, (body, opts) => api.patch<Deal>(`/v1/deals/${deal.id}`, body, { ifMatch: opts.ifMatch }), () => {
+    setEditing(false)
+    setPending(null)
+  })
+  const overwrite = async () => {
+    const latest = await api.get<Deal>(`/v1/deals/${deal.id}`)
+    queryClient.setQueryData(['deal', deal.id], latest)
+    save.mutation.mutate({ body: pending!, version: latest.version })
+  }
+  if (editing) {
+    return (
+      <>
+        {save.conflict ? (
+          <ConflictAlert
+            onReload={() => {
+              setEditing(false)
+              void save.reload()
+            }}
+            onOverwrite={() => void overwrite()}
+          />
+        ) : null}
+        <DealForm
+          deal={deal}
+          pending={save.mutation.isPending}
+          error={save.conflict ? null : save.mutation.error}
+          onCancel={() => {
+            setEditing(false)
+            save.mutation.reset()
+          }}
+          onSave={(changes) => {
+            if (!Object.keys(changes).length) return setEditing(false)
+            setPending(changes)
+            save.submit(changes)
+          }}
+        />
+      </>
+    )
+  }
+  return (
+    <>
+      <DealFields deal={deal} pipeline={pipeline} />
+      {can('crm:deals:write') ? (
+        <Button className={ui.button} onPress={() => setEditing(true)}>
+          {t('common.edit')}
+        </Button>
+      ) : null}
+    </>
+  )
+}
+
+function DealFields({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const i18n = useI18n()
   const { nameOf } = useUsers()

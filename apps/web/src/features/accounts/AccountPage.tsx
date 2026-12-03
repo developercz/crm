@@ -13,6 +13,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
+import { CreateDealDialog } from '../deals/CreateDealDialog'
 import ui from '../../components/ui.module.css'
 import styles from '../../components/record.module.css'
 
@@ -153,6 +154,7 @@ function Related({ accountId }: { accountId: string }) {
   const { can } = useSession()
   const contacts = usePaged<Contact>(['contacts', 'account'], '/v1/contacts', { account_id: accountId }, can('crm:contacts:read'))
   const deals = usePaged<Deal>(['deals', 'account'], '/v1/deals', { account_id: accountId }, can('crm:deals:read'))
+  const [creatingDeal, setCreatingDeal] = useState(false)
   return (
     <div className={styles.related}>
       {can('crm:contacts:read') ? (
@@ -190,7 +192,15 @@ function Related({ accountId }: { accountId: string }) {
       ) : null}
       {can('crm:deals:read') ? (
         <section aria-labelledby="related-deals">
-          <h2 id="related-deals">{t('nav.deals')}</h2>
+          <div className={ui.toolbar}>
+            <h2 id="related-deals">{t('nav.deals')}</h2>
+            {can('crm:deals:write') ? (
+              <Button className={ui.button} onPress={() => setCreatingDeal(true)}>
+                {t('deals.create')}
+              </Button>
+            ) : null}
+          </div>
+          <CreateDealDialog isOpen={creatingDeal} onOpenChange={setCreatingDeal} accountId={accountId} />
           <ProblemAlert error={deals.error} />
           {deals.isPending ? (
             <Skeleton label={t('common.loading')} />

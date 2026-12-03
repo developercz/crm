@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Button, Cell, Column, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader } from 'react-aria-components'
 import type { Deal } from '../../api/types'
@@ -6,6 +7,8 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
+import { useSession } from '../../app/Session'
+import { CreateDealDialog } from './CreateDealDialog'
 import ui from '../../components/ui.module.css'
 
 const STATUSES = ['open', 'won', 'lost', 'all'] as const
@@ -18,6 +21,8 @@ export function DealsView() {
   const i18n = useI18n()
   const { nameOf } = useUsers()
   const { pipelines, stageOf } = usePipelines()
+  const { can } = useSession()
+  const [creating, setCreating] = useState(false)
   const [params, setParams] = useSearchParams()
   const status = (STATUSES as readonly string[]).includes(params.get('status') ?? '') ? (params.get('status') as StatusFilter) : 'open'
   const pipelineId = params.get('pipeline_id') ?? ALL_PIPELINES
@@ -36,6 +41,11 @@ export function DealsView() {
     <section aria-labelledby="deals-title">
       <div className={ui.toolbar}>
         <h1 id="deals-title">{t('nav.deals')}</h1>
+        {can('crm:deals:write') ? (
+          <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+            {t('deals.create')}
+          </Button>
+        ) : null}
       </div>
       <div className={ui.toolbar}>
         <Select className={ui.field} selectedKey={status} onSelectionChange={(k) => setFilter('status', String(k), 'open')}>
@@ -117,6 +127,7 @@ export function DealsView() {
           {t('common.load_more')}
         </Button>
       ) : null}
+      <CreateDealDialog isOpen={creating} onOpenChange={setCreating} />
     </section>
   )
 }
