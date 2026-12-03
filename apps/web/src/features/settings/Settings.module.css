@@ -123,3 +123,14 @@
   padding: var(--space-3) var(--space-4);
   margin-block-end: var(--space-3);
 }
+
+.translation {
+  display: grid;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--color-surface-sunken);
+}
+.sourceText {
+  margin: 0;
+  white-space: pre-wrap;
+}

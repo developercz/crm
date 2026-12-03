@@ -288,3 +288,47 @@ describe('organizace (UX 12, ADR-58, ADR-70)', () => {
     expect(await within(dialog).findByText('Tým má platné členy')).toBeTruthy()
   })
 })
+
+describe('jazyky a překlady (UX 12, ADR-96, ADR-108)', () => {
+  it('překladatel bez crm:settings:admin vidí jazyky s pokrytím a může překládat, ne upravovat', async () => {
+    const fake = fakeApi({ permissions: ['crm:i18n:translate', 'crm:users:read'] })
+    const { container } = renderApp(fake, '/settings')
+    expect(await screen.findByRole('heading', { name: 'Jazyky', level: 2 })).toBeTruthy()
+    const en = (await screen.findByRole('rowheader', { name: 'English' })).closest('tr')!
+    expect(within(en).getByText('Vypnutý')).toBeTruthy()
+    expect(within(en).getByRole('link', { name: 'Přeložit texty do jazyka English' })).toBeTruthy()
+    expect(within(en).queryByRole('button', { name: /Upravit jazyk/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Nový jazyk' })).toBeNull()
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('editor překladů hlídá proměnné ICU a uloží celý balíček s If-Match', async () => {
+    const fake = fakeApi({ permissions: ['crm:i18n:translate', 'crm:users:read'] })
+    renderApp(fake, '/settings/languages/en')
+    expect(await screen.findByRole('heading', { name: 'Překlad textů UI do jazyka en' })).toBeTruthy()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Hledat podle klíče nebo textu' }), 'accounts.owner_value')
+    const field = await screen.findByRole('textbox', { name: 'Překlad textu accounts.owner_value' })
+    await userEvent.type(field, 'Owner {{user}')
+    expect(await screen.findByText(/Proměnné neodpovídají zdroji. Chybí: name. Navíc: user./)).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Uložit překlady' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.clear(field)
+    await userEvent.type(field, 'Owner {{name}')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit překlady' }))
+    expect(await screen.findByText(/Překlady jsou uložené/)).toBeTruthy()
+    const put = fake.calls.find((c) => c.method === 'PUT')!
+    expect([put.path, (put.opts as { ifMatch: number }).ifMatch]).toEqual(['/v1/i18n/messages/en', 4])
+    expect((put.body as { messages: Record<string, string> }).messages).toEqual({ 'nav.accounts': 'Accounts', 'common.save': 'Save', 'accounts.owner_value': 'Owner {name}' })
+  })
+
+  it('správce přidá jazyk vypnutý se záložním jazykem', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/languages')
+    await userEvent.click(await screen.findByRole('button', { name: 'Nový jazyk' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nový jazyk' })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Kód/ }), 'de-DE')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Název jazyka/ }), 'Deutsch')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(await screen.findByRole('rowheader', { name: 'Deutsch' })).toBeTruthy()
+    expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/settings/locales')!.body).toEqual({ code: 'de-DE', name: 'Deutsch', enabled: false })
+  })
+})

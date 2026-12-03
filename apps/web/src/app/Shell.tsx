@@ -15,7 +15,7 @@ const AREAS = [
   { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'] },
   { path: '/deals', key: 'nav.deals', permissions: ['crm:deals:read'] },
   { path: '/duplicates', key: 'nav.duplicates', permissions: ['crm:dedupe:decide'] },
-  { path: '/settings', key: 'nav.settings', permissions: ['crm:settings:admin', 'crm:privacy:request', 'crm:privacy:approve'] },
+  { path: '/settings', key: 'nav.settings', permissions: ['crm:settings:admin', 'crm:i18n:translate', 'crm:privacy:request', 'crm:privacy:approve'] },
 ]
 
 export function Shell() {

@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -149,6 +149,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: 1, entity_type: 'contact', incoming: { first_name: 'Eva', last_name: 'Malá', email: 'eva.mala@firma.cz' }, record_id: C3, candidate_id: C1, score: 0.92, status: 'open', version: 1 },
     { id: 2, entity_type: 'account', incoming: { name: 'Firma 01 s.r.o.' }, record_id: null, candidate_id: '10000000-0000-4000-8000-000000000001', score: 0.81, status: 'open', version: 1 },
   ]
+  const locales: Locale[] = [
+    { id: '98000000-0000-4000-8000-000000000001', code: 'cs-CZ', name: 'Čeština', enabled: true, fallback: null, coverage: 1, version: 1 },
+    { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
+  ]
+  const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
     { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
@@ -231,7 +236,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if (opts.slowUsers) await new Promise((r) => setTimeout(r, 150))
         return { items: users } as T
       }
-      if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
+      if (path.startsWith('/v1/i18n/messages/')) {
+        const code = path.split('/').pop()!
+        if (code === 'cs-CZ' || query?.resolved !== false) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
+        const b = bundles.get(code) ?? { messages: {}, version: 1 }
+        return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
+      }
+      if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
@@ -350,6 +361,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/settings/locales') {
+        const b = body as Locale
+        const l: Locale = { id: '98000000-0000-4000-8000-000000000099', code: b.code, name: b.name, enabled: b.enabled ?? false, fallback: b.fallback ?? 'cs-CZ', coverage: 0, version: 1 }
+        locales.push(l)
+        return { ...l } as T
       }
       if (path === '/v1/privacy/erasure-requests') {
         const b = body as ErasureRequest & { include_linked_ids?: string[] }
@@ -592,6 +609,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     },
     async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
       calls.push({ method: 'PUT', path, body, opts: o })
+      const lc = locales.find((x) => `/v1/settings/locales/${x.code}` === path)
+      if (lc) {
+        if (o.ifMatch !== lc.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(lc, body, { version: lc.version + 1 })
+        return { ...lc } as T
+      }
       const oa = assignments.find((x) => `/v1/org/assignments/${x.id}` === path)
       if (oa) {
         if (o.ifMatch !== (oa.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
@@ -618,6 +641,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw problem(409, 'conflict', 'Tým má platné členy')
         Object.assign(tm, b, { version: tm.version + 1 })
         return { ...tm } as T
+      }
+      const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)
+      if (bm) {
+        const b = bundles.get(bm[1]!) ?? { messages: {}, version: 1 }
+        if (o.ifMatch !== b.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const next = { messages: { ...(body as { messages: Record<string, string> }).messages }, version: b.version + 1 }
+        bundles.set(bm[1]!, next)
+        return { locale: bm[1], messages: next.messages, missing_keys: [], version: next.version } as T
       }
       const rm = path.match(/^\/v1\/settings\/roles\/(.+)$/)
       if (rm) {
