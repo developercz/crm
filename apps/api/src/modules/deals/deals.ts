@@ -598,10 +598,10 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
 }
 
 // Veřejné API obchodů pro modul podprocesů (ADR-35).
-export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: string; locked: boolean; closed: boolean } | null> {
-  const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 's.is_won', 's.is_lost']).where('d.id', '=', id).executeTakeFirst()
+export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: string; locked: boolean; closed: boolean; name: string } | null> {
+  const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 'd.name', 's.is_won', 's.is_lost']).where('d.id', '=', id).executeTakeFirst()
   if (!d) return null
-  return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost }
+  return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost, name: d.name }
 }
 
 // Dopad zneplatnění schválení podle politiky approval_invalidation_effect (ADR-65, ADR-72, ADR-84).

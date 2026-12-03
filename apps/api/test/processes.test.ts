@@ -107,6 +107,25 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect((await req('GET', `/v1/processes/${inst.id}`, 'owner')).json().status).toBe('rejected')
   })
 
+  it('fronta Ke zpracování: řešitel vidí úkol i u cizího obchodu, s názvem rodiče a fáze (ADR-115)', async () => {
+    const deal = await newDeal()
+    const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    expectSchema('ProcessInstance', inst)
+    expect(inst).toMatchObject({ parent_name: deal.name, stage_name: expect.any(String) })
+    const queue = async (name: string, who = 'engineer') => req('GET', `/v1/processes?queue=${name}&limit=200`, who)
+    const mine = (await queue('mine')).json().items
+    expect(mine.find((p: { id: string }) => p.id === inst.id)).toMatchObject({ parent_name: deal.name, status: 'active' })
+    // Rodič je mimo rozsah dat řešitele, mimo frontu ho seznam nevrátí (ADR-99).
+    expect((await req('GET', `/v1/processes?parent_type=deal&parent_id=${deal.id}`, 'engineer')).json().items).toEqual([])
+    expect((await queue('mine', 'owner')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
+    expect((await queue('unassigned')).statusCode).toBe(403)
+    expect((await queue('unassigned', 'admin')).statusCode).toBe(200)
+    expect((await queue('role')).statusCode).toBe(200)
+    expect((await req('GET', '/v1/processes?queue=all', 'engineer')).statusCode).toBe(422)
+    await req('POST', `/v1/processes/${inst.id}/cancel`, 'owner', { reason: 'nepotřebné' }, '"1"')
+    expect((await queue('mine')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
+  })
+
   it('vlastník může podproces zrušit, ukončený už ne', async () => {
     const deal = await newDeal()
     const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
@@ -141,6 +160,12 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect(ok.statusCode).toBe(200)
     expect(ok.json().version).toBe(def.version + 1)
     expect((await req('GET', `/v1/processes/${running.id}`, 'owner')).json().definition_version).toBe(def.version)
+    // Běžící podproces zobrazí fáze své verze (ADR-115).
+    const old = await req('GET', `/v1/process-definitions/${def.id}?version=${def.version}`, 'owner')
+    expect(old.json().stages.map((x: { name: string }) => x.name)).toEqual(def.stages.map((x: { name: string }) => x.name))
+    expect(old.headers.etag).toBe(`"${def.version + 1}"`)
+    expect((await req('GET', `/v1/process-definitions/${def.id}`, 'owner')).json().stages.map((x: { name: string }) => x.name)).toEqual(['Analýza', 'Technický návrh', 'Dokončeno'])
+    expect((await req('GET', `/v1/process-definitions/${def.id}?version=99`, 'owner')).statusCode).toBe(404)
     const fin = await req('POST', `/v1/processes/${running.id}/transition`, 'engineer', { stage_id: '7d1e0000-0000-4000-8000-000000000102' }, '"1"')
     expect(fin.json().status).toBe('completed')
   })

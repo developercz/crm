@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.10.yaml src/api/schema.d.ts",
+    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.11.yaml src/api/schema.d.ts",
     "dev": "pnpm gen:api && vite",
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "test": "pnpm gen:api && vitest run",

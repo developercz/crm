@@ -14,12 +14,23 @@ import { approvalView, reassignApprover, startApproval } from './discounts.js'
 
 export type Instance = Selectable<Database['processes.instances']>
 type HistoryRow = Selectable<Database['processes.history']>
-type Parent = { ownerId: string | null; locked: boolean; closed: boolean }
+type Parent = { ownerId: string | null; locked: boolean; closed: boolean; name: string | null }
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
-export function toInstance(i: Instance) {
+type Labels = { parent_name: string | null; stage_name: string; stage_name_translations: Record<string, string> }
+
+// Podproces s názvem rodiče a aktuální fáze pro zobrazení (ADR-115).
+export async function presentInstance(db: Db | Tx, i: Instance, parent?: Parent | null) {
+  const p = parent === undefined ? await parentInfo(db, i.parent_type, i.parent_id) : parent
+  const def = await definitionVersion(db, i.definition_id, i.definition_version, i.type as ProcessType)
+  const stage = def.stages.find((s) => s.id === i.stage_id)
+  return toInstance(i, { parent_name: p?.name ?? null, stage_name: stage?.name ?? '', stage_name_translations: stage?.name_translations ?? {} })
+}
+
+export function toInstance(i: Instance, labels: Labels) {
   return {
+    ...labels,
     id: i.id,
     definition_id: i.definition_id,
     definition_version: i.definition_version,
@@ -65,7 +76,7 @@ export async function parentInfo(db: Db | Tx, type: string, id: string): Promise
 }
 
 // Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
-export async function parentVisible(ctx: RequestContext, parent: Parent): Promise<boolean> {
+export async function parentVisible(ctx: RequestContext, parent: Pick<Parent, 'ownerId'>): Promise<boolean> {
   if (parent.ownerId === null) return true
   const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
   return owners === null || owners.includes(parent.ownerId)
@@ -184,6 +195,15 @@ export const instanceOperations: Record<string, OperationHandler> = {
     if (ctx.query.parent_type) q = q.where('parent_type', '=', ctx.query.parent_type)
     if (ctx.query.parent_id) q = q.where('parent_id', '=', ctx.query.parent_id)
     if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+    // Fronta Ke zpracování (ADR-115). Fronta řešitele platí i pro rodiče mimo rozsah dat, stejně jako výjimka pro detail (ADR-99).
+    const queue: string | undefined = ctx.query.queue
+    if (queue === 'role' && !ctx.principal.has('crm:processes:write')) throw problems.forbidden(['crm:processes:write'])
+    if (queue === 'unassigned' && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
+    if (queue) q = q.where('status', '=', 'active')
+    if (queue === 'mine') q = q.where('assignee_id', '=', ctx.principal.id)
+    if (queue === 'role') q = q.where('assignee_id', 'is', null).where('unassigned', '=', false).where('assignee_role', 'in', ctx.principal.roles.length ? ctx.principal.roles : ['-'])
+    if (queue === 'unassigned') q = q.where('unassigned', '=', true)
+    const resolverQueue = queue === 'mine' || queue === 'role'
     if (ctx.query.assignee) {
       // Fronta řešitele: přidělené mně a fronty mých rolí (ADR-76).
       const me = ctx.query.assignee === 'me' ? ctx.principal.id : String(ctx.query.assignee)
@@ -204,7 +224,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
     const items = []
     for (const i of page) {
       const p = await parentInfo(ctx.db, i.parent_type, i.parent_id)
-      if (p && (owners === null || p.ownerId === null || owners.includes(p.ownerId))) items.push(toInstance(i))
+      if (p && (resolverQueue || owners === null || p.ownerId === null || owners.includes(p.ownerId))) items.push(await presentInstance(ctx.db, i, p))
     }
     const last = page.at(-1)
     return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.started_at).toISOString(), id: last.id }) : null } }
@@ -274,12 +294,12 @@ export const instanceOperations: Record<string, OperationHandler> = {
       definition_version: def.version,
     })
     await audit(ctx, 'process.started', id)
-    return { status: 201, body: toInstance(inst), headers: { ETag: etag(1) } }
+    return { status: 201, body: await presentInstance(ctx.db, inst), headers: { ETag: etag(1) } }
   },
 
   async getProcess(ctx) {
     const { inst } = await loadVisible(ctx, ctx.params.id, false)
-    const body = inst.type === 'discount_approval' ? { ...toInstance(inst), approval: await approvalView(ctx, inst) } : toInstance(inst)
+    const body = inst.type === 'discount_approval' ? { ...await presentInstance(ctx.db, inst), approval: await approvalView(ctx, inst) } : await presentInstance(ctx.db, inst)
     return { status: 200, body, headers: { ETag: etag(inst.version) } }
   },
 
@@ -311,7 +331,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
       await history(ctx, inst.id, { change_type: 'rejected', from_stage_id: current.id, comment: b.comment })
       await finished(ctx, updated, 'rejected')
       await audit(ctx, 'process.rejected', inst.id)
-      return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+      return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
     }
     if (current.completion === 'signature') throw problems.invalidTransition(msg('api.processes.fazi_podpisu_posune_jen'))
     const next = stages[idx + 1]
@@ -331,7 +351,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
       await finished(ctx, updated, next.terminal_outcome)
     }
     await audit(ctx, 'process.transitioned', inst.id)
-    return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+    return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
   },
 
   async cancelProcess(ctx) {
@@ -343,7 +363,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
     if (!own && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
     const updated = await cancelInstance(ctx, inst, ctx.body.reason)
     await audit(ctx, 'process.cancelled', inst.id, ctx.body.reason)
-    return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+    return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
   },
 
   async reassignProcess(ctx) {
@@ -367,6 +387,6 @@ export const instanceOperations: Record<string, OperationHandler> = {
       cause: 'reassigned',
     })
     await audit(ctx, 'process.reassigned', inst.id, b.reason)
-    return { status: 200, body: toInstance(updated), headers: { ETag: etag(updated.version) } }
+    return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
   },
 }

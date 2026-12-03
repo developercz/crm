@@ -81,11 +81,13 @@ function assertWritable(row: Row) {
 }
 
 // Veřejné API leadů pro modul podprocesů (ADR-35).
-export type ParentInfo = { ownerId: string | null; locked: boolean; closed: boolean }
+export type ParentInfo = { ownerId: string | null; locked: boolean; closed: boolean; name: string | null }
 export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | null> {
-  const r = await db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status']).where('id', '=', id).executeTakeFirst()
+  const r = await db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status', 'first_name', 'last_name']).where('id', '=', id).executeTakeFirst()
   if (!r) return null
-  return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
+  // Jméno pro zobrazení ve frontě podprocesů. Anonymizovaný lead jméno nemá (ADR-59, ADR-115).
+  const name = r.anonymized_at ? null : [r.first_name, r.last_name].filter(Boolean).join(' ')
+  return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
 }
 
 export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
