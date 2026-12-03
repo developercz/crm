@@ -131,6 +131,16 @@ describe.skipIf(!DATABASE_URL)('politiky, plánovač a úkoly (ADR-61, ADR-62, A
     expect((await req('POST', '/v1/tasks', 'owner', { title: 'X', due_at: '2099-01-01T09:00:00Z', related: { lead_id: lead.id, deal_id: randomUUID() } })).statusCode).toBe(422)
   })
 
+  it('úkoly záznamu: filtr podle leadu vrátí jen jeho úkoly (ADR-118)', async () => {
+    const lead = (await req('POST', '/v1/leads', 'owner', { last_name: 'S úkoly', source: 'web', owner_id: OWNER })).json().lead
+    const mine = (await req('POST', '/v1/tasks', 'owner', { title: 'Zavolat leadu', due_at: '2099-01-02T09:00:00Z', related: { lead_id: lead.id } })).json()
+    await req('POST', '/v1/tasks', 'owner', { title: 'Jiný úkol', due_at: '2099-01-02T09:00:00Z' })
+    const listed = (await req('GET', `/v1/tasks?lead_id=${lead.id}`, 'owner')).json().items
+    expect(listed.map((x: { id: string }) => x.id)).toEqual([mine.id])
+    expect(listed[0].related).toEqual({ lead_id: lead.id })
+    expect((await req('GET', '/v1/tasks?deal_id=neplatne', 'owner')).statusCode).toBe(422)
+  })
+
   it('úklid maže staré klíče idempotence a zpracované události, dead letter ponechá (ADR-61)', async () => {
     await sql`INSERT INTO platform.idempotency_keys (user_id, operation_id, key, request_hash, created_at) VALUES (${OWNER}::uuid, 'x', 'old', 'h', now() - interval '2 days')`.execute(t.db)
     await sql`UPDATE platform.outbox SET published_at = now() - interval '31 days' WHERE event_id IN (SELECT event_id FROM platform.outbox LIMIT 1)`.execute(t.db)
