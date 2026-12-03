@@ -187,3 +187,64 @@
 .rowActions .button {
   padding: var(--space-1) var(--space-2);
 }
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.switchTrack {
+  position: relative;
+  inline-size: 2.25rem;
+  block-size: 1.25rem;
+  border-radius: var(--radius-full);
+  background: var(--color-border);
+  transition: background 120ms;
+}
+.switchTrack::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: calc(1.25rem - 4px);
+  block-size: calc(1.25rem - 4px);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  transition: transform 120ms;
+}
+.switch[data-selected] .switchTrack {
+  background: var(--color-brand);
+}
+.switch[data-selected] .switchTrack::after {
+  transform: translateX(1rem);
+}
+.switch[data-focus-visible] .switchTrack {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  cursor: pointer;
+}
+.checkbox::before {
+  content: '';
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.checkbox[data-selected]::before {
+  background: var(--color-brand);
+  border-color: var(--color-brand);
+  box-shadow: inset 0 0 0 2px var(--color-surface);
+}
+.checkbox[data-focus-visible]::before {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

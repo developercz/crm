@@ -1,0 +1,178 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Button, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Switch, TextArea, TextField } from 'react-aria-components'
+import { useApi } from '../../api/ApiContext'
+import { ApiError } from '../../api/client'
+import type { Policies, PoliciesUpdate } from '../../api/types'
+import { usePolicies, useUsers } from '../../api/hooks'
+import { POLICIES, type PolicyMeta } from '../../api/catalog'
+import { useI18n, useT } from '../../i18n/I18n'
+import { ProblemAlert } from '../../components/ProblemAlert'
+import { Skeleton } from '../../components/Skeleton'
+import { ConflictAlert } from '../../components/ConflictAlert'
+import ui from '../../components/ui.module.css'
+import styles from './Settings.module.css'
+
+type Values = Record<string, unknown>
+
+// Politiky (UX 12, ADR-62, ADR-74): aktuální a výchozí hodnota, popis a způsob vyhodnocení. Změna se ukládá s důvodem
+// do auditu a posílá jen změněné politiky s If-Match. Platí pro akce po změně, nepůsobí zpětně.
+export function PoliciesPage() {
+  const t = useT()
+  const i18n = useI18n()
+  const api = useApi()
+  const queryClient = useQueryClient()
+  const { nameOf } = useUsers()
+  const policies = usePolicies()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<Values>({})
+  const save = useMutation({
+    mutationFn: ({ body, version }: { body: PoliciesUpdate; version: number }) => api.patch<Policies>('/v1/settings/policies', body, { ifMatch: version }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['policies'], updated)
+      setEditing(false)
+      setDraft({})
+    },
+  })
+  if (policies.isPending) return <Skeleton lines={8} label={t('common.loading')} />
+  if (policies.error) return <ProblemAlert error={policies.error} />
+  const data = policies.data
+  const values = data.values as Values
+  const current = (key: string) => (key in draft ? draft[key] : values[key])
+  const changed = Object.keys(draft).filter((k) => draft[k] !== values[k])
+  const conflict = save.error instanceof ApiError && save.error.status === 412
+  const show = (p: PolicyMeta, v: unknown) =>
+    p.type === 'boolean' ? t('policies.bool', { value: String(v) }) : p.enum ? t(`policies.value.${p.key}.${String(v)}`) : String(v ?? '')
+
+  return (
+    <section aria-labelledby="policies-title">
+      <div className={ui.toolbar}>
+        <h2 id="policies-title">{t('settings.policies')}</h2>
+        {!editing ? (
+          <Button className={ui.button} onPress={() => setEditing(true)}>
+            {t('common.edit')}
+          </Button>
+        ) : null}
+      </div>
+      {data.changed_at ? <p className={styles.changed}>{t('settings.changed', { name: nameOf(data.changed_by), date: i18n.dateTime(data.changed_at) })}</p> : null}
+      <p className={ui.hint}>{t('policies.intro')}</p>
+      {conflict ? (
+        <ConflictAlert
+          onReload={() => {
+            save.reset()
+            void queryClient.invalidateQueries({ queryKey: ['policies'] })
+          }}
+        />
+      ) : null}
+      <Form
+        validationErrors={save.error instanceof ApiError && save.error.status === 422 ? save.error.fieldErrors() : {}}
+        onSubmit={(e) => {
+          e.preventDefault()
+          const reason = String(new FormData(e.currentTarget).get('reason') ?? '').trim()
+          if (!changed.length) return setEditing(false)
+          save.mutate({ body: { values: Object.fromEntries(changed.map((k) => [k, draft[k]])) as PoliciesUpdate['values'], reason }, version: data.version })
+        }}
+      >
+        {save.error && !conflict ? <ProblemAlert error={save.error} listErrors /> : null}
+        {POLICIES.map((p) => (
+          <div key={p.key} className={styles.policy}>
+            <div>
+              <h3 id={`policy-${p.key}`}>{t(`policies.${p.key}.label`)}</h3>
+              <p className={ui.hint}>{t(`policies.${p.key}.help`)}</p>
+              <span className={styles.tag}>
+                {p.evaluation.mode === 'snapshot'
+                  ? t('policies.snapshot', { types: (p.evaluation.process_types ?? []).map((x) => t('processes.type', { type: x })).join(', ') })
+                  : t('policies.current')}
+              </span>
+            </div>
+            <div>
+              {editing ? (
+                <PolicyControl meta={p} value={current(p.key)} onChange={(v) => setDraft((d) => ({ ...d, [p.key]: v }))} />
+              ) : (
+                <span className={values[p.key] !== p.default ? styles.modified : undefined}>{show(p, values[p.key])}</span>
+              )}
+            </div>
+            <div className={styles.default}>{t('policies.default', { value: show(p, p.default) })}</div>
+          </div>
+        ))}
+        {editing ? (
+          <>
+            <TextField name="reason" isRequired maxLength={500} className={ui.field}>
+              <Label>{t('settings.reason')}</Label>
+              <TextArea rows={2} />
+              <span className={ui.hint}>{t('settings.reason_hint')}</span>
+              <FieldError className={ui.fieldError} />
+            </TextField>
+            <p className={ui.hint}>{t('policies.changes', { count: changed.length })}</p>
+            <div className={ui.actions}>
+              <Button
+                className={ui.button}
+                onPress={() => {
+                  setEditing(false)
+                  setDraft({})
+                  save.reset()
+                }}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || !changed.length}>
+                {t('common.save')}
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </Form>
+    </section>
+  )
+}
+
+function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unknown; onChange(v: unknown): void }) {
+  const t = useT()
+  const labelledBy = `policy-${meta.key}`
+  if (meta.type === 'boolean') {
+    return (
+      <Switch aria-labelledby={labelledBy} isSelected={value === true} onChange={onChange} className={ui.switch}>
+        <span className={ui.switchTrack} aria-hidden="true" />
+        {t('policies.bool', { value: String(value === true) })}
+      </Switch>
+    )
+  }
+  if (meta.enum) {
+    return (
+      <Select aria-labelledby={labelledBy} selectedKey={String(value)} onSelectionChange={(k) => onChange(String(k))} className={ui.field}>
+        <Button>
+          <SelectValue />
+        </Button>
+        <Popover className={ui.popover}>
+          <ListBox className={ui.listBox}>
+            {meta.enum.map((v) => (
+              <ListBoxItem key={v} id={v} className={ui.option}>
+                {t(`policies.value.${meta.key}.${v}`)}
+              </ListBoxItem>
+            ))}
+          </ListBox>
+        </Popover>
+      </Select>
+    )
+  }
+  if (meta.type === 'integer') {
+    return (
+      <TextField
+        aria-labelledby={labelledBy}
+        value={String(value ?? '')}
+        onChange={(v) => onChange(/^\d+$/.test(v) ? Number(v) : v)}
+        validate={(v) => (!/^\d+$/.test(v) || (meta.minimum !== undefined && Number(v) < meta.minimum) || (meta.maximum !== undefined && Number(v) > meta.maximum) ? t('policies.range', { min: meta.minimum ?? 0, max: meta.maximum ?? 0 }) : null)}
+        className={ui.field}
+      >
+        <Input inputMode="numeric" />
+        <FieldError className={ui.fieldError} />
+      </TextField>
+    )
+  }
+  return (
+    <TextField aria-labelledby={labelledBy} value={String(value ?? '')} onChange={onChange} isRequired className={ui.field}>
+      <Input />
+      <FieldError className={ui.fieldError} />
+    </TextField>
+  )
+}

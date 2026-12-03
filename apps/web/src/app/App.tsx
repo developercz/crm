@@ -28,6 +28,15 @@ export const routes: RouteObject[] = [
       { path: 'tasks', lazy: screen(() => import('../features/tasks/TasksView'), 'TasksView') },
       { path: 'work', lazy: screen(() => import('../features/processes/WorkQueue'), 'WorkQueue') },
       { path: 'processes/:id', lazy: screen(() => import('../features/processes/ProcessPage'), 'ProcessPage') },
+      {
+        path: 'settings',
+        lazy: screen(() => import('../features/settings/SettingsLayout'), 'SettingsLayout'),
+        children: [
+          { index: true, element: <Navigate to="/settings/policies" replace /> },
+          { path: 'policies', lazy: screen(() => import('../features/settings/PoliciesPage'), 'PoliciesPage') },
+          { path: 'reason-codes', lazy: screen(() => import('../features/settings/ReasonCodesPage'), 'ReasonCodesPage') },
+        ],
+      },
       { path: '*', element: <NotFound /> },
     ],
   },

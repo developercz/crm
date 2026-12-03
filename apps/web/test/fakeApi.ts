@@ -2,6 +2,7 @@ import type { Account, Activity, Attachment, Contact, Task, Deal, DealHistoryEnt
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
+import { POLICIES } from '../src/api/catalog'
 
 // Import JSON místo čtení souboru, aby testovací API běželo i v prohlížeči v ukázkovém režimu.
 export const MESSAGES: Record<string, string> = catalog
@@ -103,6 +104,21 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     proc(P(4), definitions[0]!, { assignee_id: null, unassigned: true, parent_name: 'Servis', parent_id: '30000000-0000-4000-8000-000000000002', due_at: null }),
   ]
   const processHistory = new Map<string, ProcessHistoryEntry[]>()
+  const policies = {
+    values: { ...Object.fromEntries(POLICIES.map((p) => [p.key, p.default])), company_timezone: 'Europe/Prague' } as Record<string, unknown>,
+    defaults: Object.fromEntries(POLICIES.map((p) => [p.key, p.default])),
+    changed_by: OTHER as string | null,
+    changed_at: '2026-11-20T08:00:00Z' as string | null,
+    version: 3,
+  }
+  type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
+  const reasonCodes: Code[] = [
+    { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1, version: 1 },
+    { list: 'deal_loss', code: 'out_sold', label: 'Konkurence', active: true, order: 2, version: 1 },
+    { list: 'deal_loss', code: 'no_decision', label: 'Bez rozhodnutí', active: false, order: 3, version: 2 },
+    { list: 'lead_disqualification', code: 'lost', label: 'Ztracený zájem', active: true, order: 1, version: 1 },
+    { list: 'lead_disqualification', code: 'cannot_contact', label: 'Nelze kontaktovat', active: true, order: 2, version: 1 },
+  ]
   const DEAL1 = '30000000-0000-4000-8000-000000000001'
   const activities: Activity[] = [
     { id: '90000000-0000-4000-8000-000000000001', kind: 'call', occurred_at: '2026-12-02T09:30:00Z', subject: 'Úvodní hovor', body_snippet: 'Zájem o licenci na 20 uživatelů', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: ME, source_system: 'crm', duration_seconds: null },
@@ -178,17 +194,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         return { items: users } as T
       }
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
-      if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague', deal_reopen_enabled: true }, defaults: {}, version: 1 } as T
+      if (path === '/v1/settings/policies') return structuredClone(policies) as T
       if (path === '/v1/pipelines') return { items: [pipeline] } as T
-      if (path === '/v1/settings/reason-codes') {
-        const codes = [
-          { list: 'deal_loss', code: 'price', label: 'Cena', active: true, order: 1 },
-          { list: 'deal_loss', code: 'out_sold', label: 'Konkurence', active: true, order: 2 },
-          { list: 'lead_disqualification', code: 'lost', label: 'Ztracený zájem', active: true, order: 1 },
-          { list: 'lead_disqualification', code: 'cannot_contact', label: 'Nelze kontaktovat', active: true, order: 2 },
-        ]
-        return { items: codes.filter((c) => c.list === query?.list) } as T
-      }
+      if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
       if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status)), query) as T
       const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
       if (lm) {
@@ -276,6 +284,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (fail) {
         failNext.delete(`POST ${path}`)
         throw fail
+      }
+      if (path === '/v1/settings/reason-codes') {
+        const b = body as Code
+        if (reasonCodes.some((c) => c.list === b.list && c.code === b.code)) throw problem(409, 'conflict', 'Kód už v číselníku existuje')
+        const c: Code = { ...b, active: b.active ?? true, order: b.order ?? 0, version: 1 }
+        reasonCodes.push(c)
+        return { ...c } as T
       }
       if (path === '/v1/activities') {
         const a = { id: `90000000-0000-4000-8000-0000000000${String(activities.length + 10)}`, actor_id: ME, source_system: 'crm', account_id: null, contact_id: null, deal_id: null, lead_id: null, duration_seconds: null, ...(body as object) } as Activity
@@ -392,6 +407,20 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (fail) {
         failNext.delete(`PATCH ${path}`)
         throw fail
+      }
+      if (path === '/v1/settings/policies') {
+        if (o.ifMatch !== policies.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { values: Record<string, unknown>; reason: string }
+        Object.assign(policies.values, b.values)
+        Object.assign(policies, { changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: policies.version + 1 })
+        return structuredClone(policies) as T
+      }
+      const rc = path.match(/^\/v1\/settings\/reason-codes\/([^/]+)\/([^/]+)$/)
+      if (rc) {
+        const c = reasonCodes.find((x) => x.list === rc[1] && x.code === rc[2])!
+        if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, body, { version: c.version + 1 })
+        return { ...c } as T
       }
       const tk = tasks.find((x) => `/v1/tasks/${x.id}` === path)
       if (tk) {

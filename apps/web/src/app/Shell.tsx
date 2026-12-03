@@ -13,6 +13,7 @@ const AREAS = [
   { path: '/contacts', key: 'nav.contacts', permission: 'crm:contacts:read' },
   { path: '/leads', key: 'nav.leads', permission: 'crm:leads:read' },
   { path: '/deals', key: 'nav.deals', permission: 'crm:deals:read' },
+  { path: '/settings', key: 'nav.settings', permission: 'crm:settings:admin' },
 ]
 
 export function Shell() {
