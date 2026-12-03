@@ -234,6 +234,16 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`POST ${path}`)
         throw fail
       }
+      if (path === '/v1/processes') {
+        const b = body as { type: 'presales' | 'discount_approval'; parent_type: 'deal' | 'lead'; parent_id: string; assignee_id?: string }
+        const parent = deals.find((d) => d.id === b.parent_id)
+        // Obchod bez slevy schválení nepotřebuje (ADR-72).
+        if (b.type === 'discount_approval' && !parent?.list_amount) throw problem(422, 'approval-not-required', 'Schválení není potřeba')
+        const def = definitions.find((d) => d.type === b.type)!
+        const created = proc('70000000-0000-4000-8000-000000000099', def, { parent_type: b.parent_type, parent_id: b.parent_id, parent_name: parent?.name ?? 'Lead', assignee_id: b.assignee_id ?? null, assignee_role: b.assignee_id ? null : 'sales', due_at: null })
+        processes.unshift(created)
+        return structuredClone(created) as T
+      }
       const pa = path.match(/^\/v1\/processes\/(.+)\/(transition|decision|cancel|assignee)$/)
       if (pa) {
         const x = processes.find((y) => y.id === pa[1])!

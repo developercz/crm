@@ -96,3 +96,42 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     expect(await screen.findByText('řeší Petr Svoboda')).toBeTruthy()
   })
 })
+
+describe('spuštění podprocesu z obchodu a leadu', () => {
+  const START = [...RESOLVER, 'crm:deals:write', 'crm:leads:read']
+
+  it('předprodej s vybraným řešitelem, vlastník obchodu se nenabízí', async () => {
+    const fake = fakeApi({ permissions: START })
+    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000001')
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.click(within(dialog).getByRole('button', { name: /Řešitel/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda'])
+    await userEvent.click(screen.getByRole('option', { name: 'Petr Svoboda' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Spustit' }))
+    expect(await screen.findByRole('heading', { name: 'Předprodej', level: 1 })).toBeTruthy()
+    expect(posts(fake, '/v1/processes')[0]!.body).toEqual({ type: 'presales', parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', assignee_id: fake.OTHER })
+  })
+
+  it('schválení slevy, které obchod nepotřebuje, je informace, ne chyba', async () => {
+    const fake = fakeApi({ permissions: START })
+    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000001')
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
+    await userEvent.click(within(dialog).getByRole('button', { name: /Typ/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Schválení slevy' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Spustit' }))
+    expect(await within(dialog).findByText(/schválení nepotřebuje/)).toBeTruthy()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
+  it('lead nabízí jen předprodej a má kartu Podprocesy', async () => {
+    const fake = fakeApi({ permissions: START })
+    renderApp(fake, '/leads/60000000-0000-4000-8000-000000000001')
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
+    await userEvent.click(within(dialog).getByRole('button', { name: /Typ/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Předprodej'])
+  })
+})

@@ -17,6 +17,8 @@ import { contactName } from '../contacts/names'
 import { LeadForm } from './LeadForm'
 import { DisqualifyDialog } from './DisqualifyDialog'
 import { ConvertDialog } from './ConvertDialog'
+import { ProcessList } from '../processes/ProcessList'
+import { StartProcessDialog } from '../processes/StartProcessDialog'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
 import ui from '../../components/ui.module.css'
@@ -66,7 +68,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const policies = usePolicies()
   const location = useLocation()
   const duplicates = (location.state as CreatedLeadState | null)?.duplicates ?? 0
-  const [dialog, setDialog] = useState<'disqualify' | 'convert' | null>(null)
+  const [dialog, setDialog] = useState<'disqualify' | 'convert' | 'start' | null>(null)
   const related = [['leads']]
   const status = useRecordChange<Lead, LeadStatusChange>({
     key: ['lead', lead.id],
@@ -130,6 +132,11 @@ function LeadDetail({ lead }: { lead: Lead }) {
             {t('leads.convert')}
           </Button>
         ) : null}
+        {can('crm:processes:write') && !locked && ['new', 'contacted', 'qualified'].includes(lead.status) ? (
+          <Button className={ui.button} onPress={() => setDialog('start')}>
+            {t('processes.start_action')}
+          </Button>
+        ) : null}
         {actions.includes('disqualified') ? (
           <Button className={ui.button} onPress={() => setDialog('disqualify')}>
             {t('leads.disqualify')}
@@ -161,13 +168,24 @@ function LeadDetail({ lead }: { lead: Lead }) {
         error={status.mutation.error}
         onSubmit={status.submit}
       />
+      <StartProcessDialog parentType="lead" parentId={lead.id} ownerId={lead.owner_id} isOpen={dialog === 'start'} onOpenChange={(o) => setDialog(o ? 'start' : null)} />
       {dialog === 'convert' ? <ConvertDialog lead={lead} policy={String(policies.data?.values.conversion_processes_without_deal ?? 'cancel')} onClose={() => setDialog(null)} /> : null}
       <Tabs className={record.tabs}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}
           </Tab>
+          {can('crm:processes:read') ? (
+            <Tab id="processes" className={record.tab}>
+              {t('processes.list')}
+            </Tab>
+          ) : null}
         </TabList>
+        {can('crm:processes:read') ? (
+          <TabPanel id="processes" className={record.panel}>
+            <ProcessList parentType="lead" parentId={lead.id} />
+          </TabPanel>
+        ) : null}
         <TabPanel id="details" className={record.panel}>
           <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
         </TabPanel>

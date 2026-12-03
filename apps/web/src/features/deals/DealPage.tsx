@@ -19,6 +19,7 @@ import { CloseDialog, ReopenDialog } from './StageDialogs'
 import { HoldDialog } from './HoldDialog'
 import { DealForm } from './DealForm'
 import { ProcessList } from '../processes/ProcessList'
+import { StartProcessDialog } from '../processes/StartProcessDialog'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -99,21 +100,32 @@ function QuickActions({ deal }: { deal: Deal }) {
   const api = useApi()
   const { can } = useSession()
   const [holding, setHolding] = useState(false)
+  const [starting, setStarting] = useState(false)
   const hold = useDealChange<DealHold>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts), () => setHolding(false))
-  if (!can('crm:deals:write') || deal.status !== 'open') return null
+  const canHold = can('crm:deals:write')
+  const canStart = can('crm:processes:write')
+  if (deal.status !== 'open' || (!canHold && !canStart)) return null
   return (
     <>
       <div className={styles.quickActions}>
-        <Button className={ui.button} onPress={() => setHolding(true)}>
-          {deal.on_hold ? t('deals.hold_extend') : t('deals.hold')}
-        </Button>
-        {deal.on_hold ? (
+        {canStart ? (
+          <Button className={ui.button} onPress={() => setStarting(true)}>
+            {t('processes.start_action')}
+          </Button>
+        ) : null}
+        {canHold ? (
+          <Button className={ui.button} onPress={() => setHolding(true)}>
+            {deal.on_hold ? t('deals.hold_extend') : t('deals.hold')}
+          </Button>
+        ) : null}
+        {canHold && deal.on_hold ? (
           <Button className={ui.button} isDisabled={hold.mutation.isPending} onPress={() => hold.submit({ on_hold: false })}>
             {t('deals.resume')}
           </Button>
         ) : null}
       </div>
       {hold.conflict ? <ConflictAlert onReload={() => void hold.reload()} /> : !holding ? <ProblemAlert error={hold.mutation.error} /> : null}
+      <StartProcessDialog parentType="deal" parentId={deal.id} ownerId={deal.owner_id} isOpen={starting} onOpenChange={setStarting} />
       <HoldDialog
         key={`hold-${deal.version}`}
         deal={deal}
