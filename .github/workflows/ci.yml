@@ -1,0 +1,112 @@
+# CI: typy, testy proti Postgresu, kontrakt a události, manifesty Kubernetes a image (ADR-60, ADR-103).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 26.13.1
+  PNPM_VERSION: 12.23.0
+  KUSTOMIZE_IMAGE: registry.k8s.io/kustomize/kustomize:v5.7.1@sha256:937e7832dc0b09288b1398399dadb97382a27bbc35bee8fdcac47c7de4fff14d
+  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+      s3:
+        image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        env:
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+        ports: ["9090:9090"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
+      - run: pnpm -r test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+          TEST_S3_ENDPOINT: http://localhost:9090
+      - run: pnpm -r build
+
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install openapi-spec-validator==0.9.0 check-jsonschema==0.40.0
+      - name: Platný kontrakt
+        run: openapi-spec-validator "$(ls docs/api/crm-openapi-v*.yaml | sort -V | tail -1)"
+      - name: Schémata událostí
+        run: check-jsonschema --check-metaschema docs/events/schemas/*.json
+
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml==6.0.4
+      - name: Vyrenderovat a ověřit každé overlay
+        run: |
+          mkdir -p render
+          for env in $(ls deploy/overlays); do
+            docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/$env" > "render/$env.yaml"
+            docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              - < "render/$env.yaml"
+            python deploy/check-pod-security.py < "render/$env.yaml"
+          done
+      - name: Rozdíl proti cílové větvi
+        if: github.event_name == 'pull_request'
+        run: |
+          git worktree add ../base "origin/${{ github.base_ref }}"
+          for env in $(ls deploy/overlays); do
+            if [ -d "../base/deploy/overlays/$env" ]; then
+              docker run --rm -v "$PWD/../base/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/$env" > "render/$env.base.yaml"
+            else
+              : > "render/$env.base.yaml"
+            fi
+            diff -u "render/$env.base.yaml" "render/$env.yaml" > "render/$env.diff" || true
+            { echo "### Rozdíl manifestů $env"; echo '```diff'; head -c 60000 "render/$env.diff"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifests
+          path: render/
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t crm-api:ci .
+      - name: Image běží bez rootu a načte kontrakt
+        run: |
+          test "$(docker run --rm crm-api:ci id -u)" = "1000"
+          docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/contract.js').then(m => m.loadContract('/app/contract/crm-openapi.yaml'))"

@@ -1,0 +1,269 @@
+import type { Selectable } from 'kysely'
+import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import { msg, problems } from '../../platform/problem.js'
+import { etag, requireVersion } from '../../platform/http.js'
+import { enabledLocales, registeredLocales } from '../i18n/index.js'
+import { isActiveTeam } from '../org/index.js'
+import { writeAudit } from '../../platform/audit.js'
+
+type ReasonCode = Selectable<Database['settings.reason_codes']>
+export type ReasonList = 'lead_disqualification' | 'deal_loss'
+
+function toReasonCode(r: ReasonCode) {
+  return {
+    list: r.list,
+    code: r.code,
+    label: r.label,
+    label_translations: r.label_translations ?? {},
+    active: r.active,
+    order: r.order,
+    version: r.version,
+  }
+}
+
+// Veřejné API modulu pro ostatní moduly. Do schématu settings jiné moduly přímo nepřistupují (ADR-35).
+export async function isActiveReasonCode(db: Db | Tx, list: ReasonList, code: string): Promise<boolean> {
+  const row = await db.selectFrom('settings.reason_codes').select('active').where('list', '=', list).where('code', '=', code).executeTakeFirst()
+  return row?.active === true
+}
+
+// Klíče překladů musí být registrované jazyky, jinak 422 (LocalizedTexts, ADR-96).
+export async function checkTranslations(ctx: RequestContext, field: string, value: Record<string, string> | undefined) {
+  if (!value) return
+  const known = await registeredLocales(ctx.db)
+  const unknown = Object.keys(value).filter((k) => !known.includes(k))
+  if (unknown.length) throw problems.validation(unknown.map((k) => ({ field: `${field}.${k}`, message: msg('api.settings.jazyk_neni_registrovany') })))
+}
+
+// Pevný identifikátor agregátu náhledu e-mailů pro scope company (katalog událostí).
+const MAIL_VISIBILITY_COMPANY = '6f1c2a00-0000-4000-8000-000000000002'
+
+type MailVisibilityRow = Selectable<Database['settings.mail_visibility']>
+
+function toMailVisibility(r: MailVisibilityRow) {
+  return {
+    scope_type: r.scope_type,
+    scope_id: r.scope_id,
+    manager_metadata_visible: r.manager_metadata_visible,
+    ...(r.reason !== null ? { reason: r.reason } : {}),
+    changed_by: r.changed_by,
+    changed_at: new Date(r.changed_at).toISOString(),
+    version: r.version,
+  }
+}
+
+// Vidí manažer metadata e-mailů podřízeného z daného týmu? Nastavení týmu má přednost před firmou,
+// bez nastavení platí vypnuto (ADR-42). Čte se přímo z databáze, změna platí hned.
+export async function mailMetadataVisible(db: Db | Tx, teamIds: (string | null)[]): Promise<Map<string | null, boolean>> {
+  const rows = await db.selectFrom('settings.mail_visibility').select(['scope_type', 'scope_id', 'manager_metadata_visible']).execute()
+  const company = rows.find((r) => r.scope_type === 'company')?.manager_metadata_visible ?? false
+  const teams = new Map(rows.filter((r) => r.scope_type === 'team').map((r) => [r.scope_id, r.manager_metadata_visible]))
+  return new Map(teamIds.map((t) => [t, (t !== null ? teams.get(t) : undefined) ?? company]))
+}
+
+// Pevný identifikátor agregátu politik (ADR-75, katalog událostí).
+const POLICIES_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000001'
+
+async function policiesBody(ctx: RequestContext) {
+  const row = await ctx.db.selectFrom('settings.policies').selectAll().where('id', '=', 1).executeTakeFirstOrThrow()
+  const values: Record<string, unknown> = {}
+  const defaults: Record<string, unknown> = {}
+  for (const key of ctx.policyCatalog.keys) {
+    defaults[key] = ctx.policyCatalog.defaultOf(key)
+    values[key] = key in (row.values as object) ? (row.values as Record<string, unknown>)[key] : defaults[key]
+  }
+  return {
+    row,
+    body: {
+      values,
+      defaults,
+      changed_by: row.changed_by,
+      changed_at: row.changed_at ? new Date(row.changed_at).toISOString() : null,
+      version: row.version,
+    },
+  }
+}
+
+const isTimeZone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const settingsModule: ModuleDefinition = {
+  id: 'settings',
+  category: 'platform',
+  dependsOn: ['platform', 'i18n', 'org'],
+  migrations: 'settings',
+  personalData: false,
+  erasurePhase: null,
+  operations: {
+    async getPolicies(ctx) {
+      const { body } = await policiesBody(ctx)
+      return { status: 200, body, headers: { ETag: etag(body.version) } }
+    },
+
+    // Změna nepůsobí zpětně a projeví se do 60 sekund (ADR-62). Audituje se s důvodem.
+    async updatePolicies(ctx) {
+      const tx = ctx.db as Tx
+      const row = await tx.selectFrom('settings.policies').selectAll().where('id', '=', 1).forUpdate().executeTakeFirstOrThrow()
+      requireVersion(ctx.ifMatch, row.version)
+      const incoming = ctx.body.values as Record<string, unknown>
+      const errors = []
+      if ('company_timezone' in incoming && !isTimeZone(String(incoming.company_timezone))) {
+        errors.push({ field: 'values.company_timezone', message: msg('api.settings.pasmo_neni_v_databazi') })
+      }
+      if ('default_locale' in incoming && !(await enabledLocales(ctx.db)).includes(String(incoming.default_locale))) {
+        errors.push({ field: 'values.default_locale', message: msg('api.settings.jazyk_neni_zapnuty') })
+      }
+      if (errors.length) throw problems.validation(errors)
+      const current = row.values as Record<string, unknown>
+      const effective = (k: string) => (k in current ? current[k] : ctx.policyCatalog.defaultOf(k))
+      const changed = Object.keys(incoming).filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(effective(k)))
+      if (!changed.length) return { status: 200, body: (await policiesBody(ctx)).body, headers: { ETag: etag(row.version) } }
+      const version = row.version + 1
+      await tx
+        .updateTable('settings.policies')
+        .set({ values: JSON.stringify({ ...current, ...incoming }), version, changed_by: ctx.principal.id, changed_at: new Date() })
+        .where('id', '=', 1)
+        .execute()
+      await ctx.events.write(tx, {
+        type: 'settings.policies_changed',
+        aggregateType: 'policies',
+        aggregateId: POLICIES_AGGREGATE,
+        aggregateVersion: version,
+        actor: { type: 'user', id: ctx.principal.id },
+        correlationId: ctx.correlationId,
+        data: { version, changed_keys: changed },
+      })
+      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.policies_changed', entityType: 'policies', entityId: POLICIES_AGGREGATE, changedFields: changed, reason: ctx.body.reason, correlationId: ctx.correlationId })
+      ctx.policies.invalidate()
+      const { body } = await policiesBody(ctx)
+      return { status: 200, body, headers: { ETag: etag(version) } }
+    },
+
+    async listMailVisibilitySettings(ctx) {
+      const rows = await ctx.db.selectFrom('settings.mail_visibility').selectAll().orderBy('scope_type').orderBy('changed_at').execute()
+      return { status: 200, body: { items: rows.map(toMailVisibility) } }
+    },
+
+    // První nastavení scope bez If-Match, změna existujícího s If-Match (ADR-42). Každá změna se audituje.
+    async setMailVisibility(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body as { scope_type: 'company' | 'team'; scope_id: string | null; manager_metadata_visible: boolean; reason?: string }
+      if (b.scope_type === 'company' && b.scope_id !== null) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.scope_company_nema_scope') }])
+      if (b.scope_type === 'team' && (b.scope_id === null || !(await isActiveTeam(tx, b.scope_id)))) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.tym_neexistuje_nebo_neni') }])
+      const key = b.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : b.scope_id!
+      const current = await tx.selectFrom('settings.mail_visibility').selectAll().where('scope_type', '=', b.scope_type).where('scope_key', '=', key).forUpdate().executeTakeFirst()
+      if (current) {
+        if (ctx.ifMatch === null) throw problems.preconditionRequired()
+        requireVersion(ctx.ifMatch, current.version)
+        if (current.manager_metadata_visible === b.manager_metadata_visible) return { status: 200, body: toMailVisibility(current), headers: { ETag: etag(current.version) } }
+      }
+      const version = (current?.version ?? 0) + 1
+      const values = { manager_metadata_visible: b.manager_metadata_visible, reason: b.reason ?? null, changed_by: ctx.principal.id, changed_at: new Date(), version }
+      const row = await tx
+        .insertInto('settings.mail_visibility')
+        .values({ scope_type: b.scope_type, scope_key: key, scope_id: b.scope_id, ...values })
+        .onConflict((oc) => oc.columns(['scope_type', 'scope_key']).doUpdateSet(values))
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await ctx.events.write(tx, {
+        type: 'settings.mail_visibility_changed',
+        aggregateType: 'mail_visibility',
+        aggregateId: key,
+        aggregateVersion: version,
+        actor: { type: 'user', id: ctx.principal.id },
+        correlationId: ctx.correlationId,
+        data: { scope_type: b.scope_type, scope_id: b.scope_id, manager_metadata_visible: b.manager_metadata_visible },
+      })
+      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.mail_visibility_changed', entityType: 'mail_visibility', entityId: key, changedFields: ['manager_metadata_visible'], reason: b.reason ?? null, correlationId: ctx.correlationId })
+      return { status: 200, body: toMailVisibility(row), headers: { ETag: etag(version) } }
+    },
+
+    async listReasonCodes(ctx) {
+      let q = ctx.db.selectFrom('settings.reason_codes').selectAll()
+      if (ctx.query.list) q = q.where('list', '=', ctx.query.list)
+      if (!ctx.query.include_inactive) q = q.where('active', '=', true)
+      const rows = await q.orderBy('list').orderBy('order').orderBy('code').execute()
+      return { status: 200, body: { items: rows.map(toReasonCode) } }
+    },
+
+    async createReasonCode(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body
+      await checkTranslations(ctx, 'label_translations', b.label_translations)
+      const row = await tx
+        .insertInto('settings.reason_codes')
+        .values({
+          list: b.list,
+          code: b.code,
+          label: b.label,
+          label_translations: JSON.stringify(b.label_translations ?? {}),
+          active: b.active ?? true,
+          order: b.order ?? 0,
+          version: 1,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+        .catch((e) => {
+          // Kód je neměnný a nelze ho znovu použít ani po deaktivaci (ADR-47).
+          if (e?.code === '23505') throw problems.conflict(msg('api.settings.kod_v_ciselniku_uz'))
+          throw e
+        })
+      await writeAudit(tx, {
+        actorType: 'user',
+        actorId: ctx.principal.id,
+        action: 'settings.reason_code_created',
+        entityType: 'reason_code',
+        entityId: `${row.list}/${row.code}`,
+        changedFields: Object.keys(b),
+        correlationId: ctx.correlationId,
+      })
+      return { status: 201, body: toReasonCode(row), headers: { ETag: etag(1) } }
+    },
+
+    async updateReasonCode(ctx) {
+      const tx = ctx.db as Tx
+      const row = await tx
+        .selectFrom('settings.reason_codes')
+        .selectAll()
+        .where('list', '=', ctx.params.list)
+        .where('code', '=', ctx.params.code)
+        .forUpdate()
+        .executeTakeFirst()
+      if (!row) throw problems.notFound()
+      requireVersion(ctx.ifMatch, row.version)
+      const b = ctx.body
+      await checkTranslations(ctx, 'label_translations', b.label_translations)
+      const changes: Record<string, unknown> = {}
+      if (b.label !== undefined && b.label !== row.label) changes.label = b.label
+      if (b.active !== undefined && b.active !== row.active) changes.active = b.active
+      if (b.order !== undefined && b.order !== row.order) changes.order = b.order
+      if (b.label_translations !== undefined) changes.label_translations = JSON.stringify(b.label_translations)
+      const changed = Object.keys(changes)
+      if (!changed.length) return { status: 200, body: toReasonCode(row), headers: { ETag: etag(row.version) } }
+      const updated = await tx
+        .updateTable('settings.reason_codes')
+        .set({ ...changes, version: row.version + 1 })
+        .where('list', '=', row.list)
+        .where('code', '=', row.code)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await writeAudit(tx, {
+        actorType: 'user',
+        actorId: ctx.principal.id,
+        action: 'settings.reason_code_updated',
+        entityType: 'reason_code',
+        entityId: `${row.list}/${row.code}`,
+        changedFields: changed,
+        correlationId: ctx.correlationId,
+      })
+      return { status: 200, body: toReasonCode(updated), headers: { ETag: etag(updated.version) } }
+    },
+  },
+}

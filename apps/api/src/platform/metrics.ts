@@ -1,0 +1,68 @@
+import Fastify, { type FastifyInstance } from 'fastify'
+import { sql } from 'kysely'
+import type { Db } from './db.js'
+import type { Gauge } from './modules.js'
+
+const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500]
+
+// Metriky pro Prometheus bez osobních údajů. Štítky jen operationId a stavový kód.
+export class Metrics {
+  private readonly requests = new Map<string, number>()
+  private readonly durations = new Map<string, { buckets: number[]; sum: number; count: number }>()
+
+  observe(operationId: string, status: number, ms: number) {
+    const key = `operation="${operationId}",status="${status}"`
+    this.requests.set(key, (this.requests.get(key) ?? 0) + 1)
+    const d = this.durations.get(operationId) ?? { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }
+    BUCKETS.forEach((b, i) => {
+      if (ms <= b) d.buckets[i]! += 1
+    })
+    d.sum += ms / 1000
+    d.count += 1
+    this.durations.set(operationId, d)
+  }
+
+  render(extra: string[] = []): string {
+    const lines = ['# TYPE crm_http_requests_total counter']
+    for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
+    lines.push('# TYPE crm_http_request_duration_seconds histogram')
+    for (const [op, d] of this.durations) {
+      BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))
+      lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="+Inf"} ${d.count}`)
+      lines.push(`crm_http_request_duration_seconds_sum{operation="${op}"} ${d.sum}`)
+      lines.push(`crm_http_request_duration_seconds_count{operation="${op}"} ${d.count}`)
+    }
+    return [...lines, ...extra, ''].join('\n')
+  }
+}
+
+// Sondy a metriky na odděleném portu mimo API, aby trasy API zůstaly jen z kontraktu (ADR-94, ADR-103).
+export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = []): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false })
+  app.get('/healthz', async () => ({ status: 'ok' }))
+  app.get('/readyz', async (_req, reply) => {
+    try {
+      await sql`SELECT 1`.execute(db)
+      return { status: 'ready' }
+    } catch {
+      return reply.status(503).send({ status: 'not-ready' })
+    }
+  })
+  app.get('/metrics', async (_req, reply) => {
+    const outbox = await sql<{ pending: string; dead: string }>`
+      SELECT (SELECT count(*) FROM platform.outbox WHERE published_at IS NULL) AS pending,
+             (SELECT count(*) FROM platform.inbox WHERE status = 'dead') AS dead`.execute(db)
+    const row = outbox.rows[0]
+    const extra: string[] = []
+    for (const g of gauges) extra.push(`# HELP ${g.name} ${g.help}`, `# TYPE ${g.name} gauge`, `${g.name} ${await g.read(db)}`)
+    reply.type('text/plain; version=0.0.4')
+    return metrics.render([
+      ...extra,
+      '# TYPE crm_outbox_pending gauge',
+      `crm_outbox_pending ${row?.pending ?? 0}`,
+      '# TYPE crm_inbox_dead gauge',
+      `crm_inbox_dead ${row?.dead ?? 0}`,
+    ])
+  })
+  return app
+}

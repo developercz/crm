@@ -1,0 +1,64 @@
+import { loadConfig } from './platform/config.js'
+import { loadContract } from './platform/contract.js'
+import { createDb } from './platform/db.js'
+import { createAuthenticator } from './platform/auth.js'
+import { PermissionService } from './platform/permissions.js'
+import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
+import { eventHandlersOf } from './platform/erasure.js'
+import { Metrics, buildManagement } from './platform/metrics.js'
+import { buildApp } from './app.js'
+import { storedPolicies } from './platform/policies.js'
+import { Scheduler, housekeepingJob } from './platform/scheduler.js'
+import { UserRegistry } from './platform/users.js'
+import { createModules } from './modules/index.js'
+import { createLocalization } from './modules/i18n/index.js'
+import { s3Storage } from './platform/storage.js'
+import { loadShippedMessages } from './platform/messages.js'
+
+const config = loadConfig()
+const contract = loadContract(config.contractPath)
+const messages = loadShippedMessages(config.messagesDir, config.sourceLocale)
+const modules = createModules({ storage: s3Storage(config.s3), messages })
+const { db } = createDb(config.databaseUrl)
+const metrics = new Metrics()
+const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
+const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
+const policies = storedPolicies(contract, db)
+const app = await buildApp({
+  contract,
+  db,
+  authenticate: createAuthenticator({ issuer: config.oidcIssuer, audience: config.oidcAudience, jwksUrl: config.oidcJwksUrl }),
+  permissions,
+  events,
+  policies,
+  users: new UserRegistry(db, contract, events),
+  modules,
+  metrics,
+  localization: createLocalization(db, messages, policies),
+  logLevel: config.logLevel,
+})
+const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))
+const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies)
+
+const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+
+relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))
+scheduler.start((job, e) => app.log.error({ err: e, job }, 'chyba úlohy plánovače'))
+await app.listen({ host: '0.0.0.0', port: config.port })
+await management.listen({ host: '0.0.0.0', port: config.managementPort })
+app.log.info({ contract: contract.version }, 'CRM API běží')
+
+// Řízené ukončení při rolling deploy: nové požadavky odmítnout, rozpracované dokončit.
+let stopping = false
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, async () => {
+    if (stopping) return
+    stopping = true
+    await app.close()
+    await relay.stop()
+    await scheduler.stop()
+    await management.close()
+    await db.destroy()
+    process.exit(0)
+  })
+}

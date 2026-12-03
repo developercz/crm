@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs'
+import { parse } from 'yaml'
+import { Ajv2020, type ValidateFunction, type ErrorObject } from 'ajv/dist/2020.js'
+import addFormats from 'ajv-formats'
+import { msg, type FieldError, type Msg } from './problem.js'
+
+export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
+
+export type Parameter = { name: string; in: 'path' | 'query' | 'header'; required: boolean; schema: unknown }
+
+export type Operation = {
+  operationId: string
+  method: Method
+  path: string
+  routePath: string
+  inbound: boolean
+  requiredPermissions: string[]
+  anyPermissions: string[] | null
+  conditionalPermissions: { permission: string; when: string }[]
+  scopeException: boolean
+  parameters: Parameter[]
+  bodySchema: unknown | null
+}
+
+export type Contract = {
+  version: string
+  operations: Map<string, Operation>
+  permissions: Map<string, { roles: string[]; sensitive: boolean }>
+  authenticatedOnly: Set<string>
+  policyDefault(key: string): unknown
+  snapshotPolicies(processType: string): string[]
+  policyKeys(): string[]
+  validateBody(operationId: string, body: unknown): FieldError[]
+  validateParams(operationId: string, location: 'path' | 'query', values: Record<string, unknown>): FieldError[]
+  validateSchema(ref: string, value: unknown): FieldError[]
+}
+
+const METHODS: Method[] = ['get', 'post', 'put', 'patch', 'delete']
+const KNOWN_PERMISSION_KEYS = new Set([
+  'x-required-permissions',
+  'x-required-permissions-any',
+  'x-conditional-permissions',
+  'x-scope-exception',
+])
+const GUARDED_PREFIXES = ['x-required-permissions', 'x-conditional-permissions', 'x-authenticated-only', 'x-scope-exception']
+
+type Doc = Record<string, any>
+
+function resolveRef(doc: Doc, ref: string): any {
+  if (!ref.startsWith('#/')) throw new Error(`Nepodporovaný odkaz ${ref}`)
+  return ref.slice(2).split('/').reduce((node: any, key) => node?.[key], doc)
+}
+
+function toRoutePath(path: string): string {
+  return path.replace(/\{([^}]+)\}/g, ':$1')
+}
+
+// Chyby validace schématu jako klíče api.schema.<keyword> s parametry z Ajv, aby šly přeložit (ADR-110).
+const SCHEMA_KEYWORDS = new Set(['required', 'type', 'enum', 'const', 'format', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'uniqueItems', 'additionalProperties', 'minProperties', 'maxProperties', 'multipleOf', 'anyOf', 'oneOf'])
+
+function schemaMessage(e: ErrorObject): Msg {
+  if (!SCHEMA_KEYWORDS.has(e.keyword)) return msg('api.schema.invalid')
+  const params: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(e.params as Record<string, unknown>)) params[k] = Array.isArray(v) ? v.map(String).join(', ') : v
+  if (e.keyword === 'const') params.allowedValue = String(params.allowedValue)
+  return msg(`api.schema.${e.keyword.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`, params)
+}
+
+function formatErrors(errors: ErrorObject[] | null | undefined, prefix = ''): FieldError[] {
+  return (errors ?? []).map((e) => {
+    const missing = e.keyword === 'required' ? `/${(e.params as { missingProperty: string }).missingProperty}` : ''
+    const field = (prefix + e.instancePath + missing).replace(/^\//, '').replace(/\//g, '.') || prefix || '(tělo)'
+    return { field, message: schemaMessage(e) }
+  })
+}
+
+// Ověří pravidla vyhodnocení oprávnění z kontraktu (ADR-94). Porušení zastaví start aplikace.
+export function checkPermissionRules(doc: Doc): string[] {
+  const errors: string[] = []
+  const catalog = doc['x-permission-catalog']?.permissions ?? {}
+  const allow = new Set<string>(doc['x-permission-rules']?.['x-authenticated-only'] ?? [])
+  const seen = new Set<string>()
+  for (const [path, item] of Object.entries<Doc>(doc.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const id = op.operationId as string
+      seen.add(id)
+      for (const key of Object.keys(op)) {
+        if (GUARDED_PREFIXES.some((p) => key.startsWith(p)) && !KNOWN_PERMISSION_KEYS.has(key)) {
+          errors.push(`${id}: neznámé rozšíření oprávnění ${key}`)
+        }
+      }
+      const inbound = Array.isArray(op.security) && op.security.length === 0
+      if (inbound) {
+        if (op['x-required-permissions'] !== undefined) errors.push(`${id}: veřejná operace s oprávněními`)
+        continue
+      }
+      const required = op['x-required-permissions']
+      if (!Array.isArray(required)) {
+        errors.push(`${id}: chybí x-required-permissions`)
+        continue
+      }
+      const any = op['x-required-permissions-any']
+      if (required.length === 0 && !allow.has(id) && !(Array.isArray(any) && any.length > 0)) {
+        errors.push(`${id}: prázdná oprávnění mimo x-authenticated-only`)
+      }
+      const all = [
+        ...required,
+        ...(Array.isArray(any) ? any : []),
+        ...((op['x-conditional-permissions'] ?? []) as { permission: string }[]).map((c) => c.permission),
+      ]
+      for (const p of all) if (!(p in catalog)) errors.push(`${id}: oprávnění ${p} není v katalogu`)
+    }
+  }
+  for (const id of allow) if (!seen.has(id)) errors.push(`x-authenticated-only: neznámá operace ${id}`)
+  return errors
+}
+
+// Kopie schématu, ve které required nevyžaduje vlastnosti s readOnly.
+function forRequest<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map(forRequest) as T
+  if (!schema || typeof schema !== 'object') return schema
+  const out: Doc = Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, forRequest(v)]))
+  if (Array.isArray(out.required) && out.properties && typeof out.properties === 'object') {
+    out.required = out.required.filter((k: string) => out.properties[k]?.readOnly !== true)
+  }
+  return out as T
+}
+
+export function loadContract(path: string): Contract {
+  const doc = parse(readFileSync(path, 'utf8')) as Doc
+  const ruleErrors = checkPermissionRules(doc)
+  if (ruleErrors.length) throw new Error(`Kontrakt porušuje pravidla oprávnění (ADR-94):\n${ruleErrors.join('\n')}`)
+
+  // Schémata komponent jako jeden dokument JSON Schema 2020-12, odkazy přesměrované do $defs.
+  const defs = JSON.parse(
+    JSON.stringify(doc.components.schemas).replaceAll('#/components/schemas/', 'contract#/$defs/'),
+  )
+  const makeAjv = (coerce: boolean, schemas: unknown = defs) => {
+    // Výchozí hodnoty se doplňují jen do parametrů. Do těla ne, aby PATCH nepřepsal neuvedená pole (ADR-74).
+    const ajv = new Ajv2020({
+      strict: false,
+      allErrors: true,
+      coerceTypes: coerce ? 'array' : false,
+      useDefaults: coerce,
+    })
+    addFormats.default(ajv)
+    ajv.addSchema({ $id: 'contract', $defs: schemas })
+    return ajv
+  }
+  // V těle požadavku se pole jen pro čtení nevyžadují, required u nich platí jen pro odpovědi (OpenAPI 3.1).
+  const bodyAjv = makeAjv(false, forRequest(defs))
+  const paramAjv = makeAjv(true)
+  const rewrite = (schema: unknown) =>
+    JSON.parse(JSON.stringify(schema).replaceAll('#/components/schemas/', 'contract#/$defs/'))
+
+  const operations = new Map<string, Operation>()
+  const bodyValidators = new Map<string, ValidateFunction>()
+  const paramValidators = new Map<string, ValidateFunction>()
+
+  for (const [path, item] of Object.entries<Doc>(doc.paths)) {
+    const common: Doc[] = item.parameters ?? []
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const params: Parameter[] = [...common, ...(op.parameters ?? [])].map((p: Doc) => {
+        const resolved = p.$ref ? resolveRef(doc, p.$ref) : p
+        return { name: resolved.name, in: resolved.in, required: !!resolved.required, schema: resolved.schema }
+      })
+      const bodySchema = op.requestBody?.content?.['application/json']?.schema ?? null
+      const operation: Operation = {
+        operationId: op.operationId,
+        method,
+        path,
+        routePath: toRoutePath(path),
+        inbound: Array.isArray(op.security) && op.security.length === 0,
+        requiredPermissions: op['x-required-permissions'] ?? [],
+        anyPermissions: op['x-required-permissions-any'] ?? null,
+        conditionalPermissions: op['x-conditional-permissions'] ?? [],
+        scopeException: op['x-scope-exception'] !== undefined,
+        parameters: params,
+        bodySchema,
+      }
+      operations.set(operation.operationId, operation)
+      if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(forRequest(rewrite(bodySchema))))
+      for (const loc of ['path', 'query'] as const) {
+        const ps = params.filter((p) => p.in === loc)
+        paramValidators.set(
+          `${operation.operationId}:${loc}`,
+          paramAjv.compile({
+            type: 'object',
+            properties: Object.fromEntries(ps.map((p) => [p.name, rewrite(p.schema)])),
+            required: ps.filter((p) => p.required).map((p) => p.name),
+          }),
+        )
+      }
+    }
+  }
+
+  const permissions = new Map<string, { roles: string[]; sensitive: boolean }>()
+  for (const [name, v] of Object.entries<Doc>(doc['x-permission-catalog'].permissions)) {
+    permissions.set(name, { roles: v.roles ?? [], sensitive: v.sensitive === true })
+  }
+  const schemaValidators = new Map<string, ValidateFunction>()
+
+  return {
+    version: doc.info.version,
+    operations,
+    permissions,
+    authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
+    // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
+    snapshotPolicies(processType) {
+      return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})
+        .filter(([, p]) => p['x-policy-evaluation']?.mode === 'snapshot' && p['x-policy-evaluation'].process_types?.includes(processType))
+        .map(([k]) => k)
+    },
+    policyKeys() {
+      return Object.keys(doc.components.schemas.PolicySet?.properties ?? {})
+    },
+    policyDefault(key) {
+      const p = doc.components.schemas.PolicySet?.properties?.[key]
+      if (!p || !('x-default' in p)) throw new Error(`Politika ${key} není v kontraktu`)
+      return p['x-default']
+    },
+    validateBody(operationId, body) {
+      const v = bodyValidators.get(operationId)
+      if (!v) return []
+      return v(body) ? [] : formatErrors(v.errors)
+    },
+    validateParams(operationId, location, values) {
+      const v = paramValidators.get(`${operationId}:${location}`)
+      if (!v) return []
+      return v(values) ? [] : formatErrors(v.errors)
+    },
+    validateSchema(ref, value) {
+      let v = schemaValidators.get(ref)
+      if (!v) {
+        v = bodyAjv.compile({ $ref: `contract#/$defs/${ref}` })
+        schemaValidators.set(ref, v)
+      }
+      return v(value) ? [] : formatErrors(v.errors)
+    },
+  }
+}

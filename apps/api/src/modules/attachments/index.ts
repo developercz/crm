@@ -1,0 +1,254 @@
+import { randomUUID } from 'node:crypto'
+import { sql, type Selectable } from 'kysely'
+import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import type { Job } from '../../platform/scheduler.js'
+import type { ObjectStorage } from '../../platform/storage.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { msg, ProblemError, problems, type Msg } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { ANONYMIZED, accountState, contactState } from '../core/index.js'
+import { dealInfo } from '../deals/index.js'
+import { leadInfo } from '../leads/index.js'
+import { activityIdsFor, activityInfo } from '../activities/index.js'
+import { attachmentInUse } from '../processes/index.js'
+
+type Row = Selectable<Database['attachments.attachments']>
+type ParentType = 'account' | 'contact' | 'deal' | 'lead' | 'activity'
+const UPLOAD_SECONDS = 15 * 60
+const DOWNLOAD_SECONDS = 5 * 60
+
+function toAttachment(a: Row) {
+  return {
+    id: a.id,
+    document_id: a.document_id,
+    version: a.version,
+    parent_type: a.parent_type,
+    parent_id: a.parent_id,
+    filename: a.filename,
+    mime: a.mime,
+    size_bytes: Number(a.size_bytes),
+    sha256: a.sha256,
+    status: a.status,
+    source: a.source,
+    uploaded_by: a.uploaded_by,
+    created_at: new Date(a.created_at).toISOString(),
+  }
+}
+
+type Parent = { exists: boolean; ownerId: string | null; locked: boolean }
+
+async function parentOf(db: Db | Tx, type: ParentType, id: string): Promise<Parent> {
+  if (type === 'account') {
+    const a = await accountState(db, id)
+    return { exists: a.exists, ownerId: a.ownerId, locked: false }
+  }
+  if (type === 'contact') {
+    const c = await contactState(db, id)
+    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked }
+  }
+  if (type === 'deal') {
+    const d = await dealInfo(db, id)
+    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false }
+  }
+  if (type === 'lead') {
+    const l = await leadInfo(db, id)
+    return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
+  }
+  const act = await activityInfo(db, id)
+  return { exists: !!act, ownerId: act?.actorId ?? null, locked: false }
+}
+
+async function parentVisible(ctx: RequestContext, p: Parent) {
+  if (!p.exists) return false
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  return owners === null || p.ownerId === null || owners.includes(p.ownerId)
+}
+
+// Příloha je vidět s rodičem, nebo přes výjimku pro posuzovanou smlouvu (ADR-99).
+async function load(ctx: RequestContext, id: string, forUpdate: boolean): Promise<Row> {
+  let q = ctx.db.selectFrom('attachments.attachments').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const a = await q.executeTakeFirst()
+  if (!a) throw problems.notFound()
+  const p = await parentOf(ctx.db, a.parent_type as ParentType, a.parent_id)
+  if (!(await parentVisible(ctx, p)) && !(await ctx.scopeAllowed('attachment', a.id))) throw problems.notFound()
+  return a
+}
+
+// Chyba vrácená bez výjimky, aby se změna stavu zapsala. Aplikace ji přeloží (ADR-110).
+const problem = (status: number, slug: string, detail: Msg) => ({ status, body: new ProblemError(status, slug, detail) })
+
+async function audit(ctx: RequestContext, action: string, id: string, outcome: 'success' | 'failed' = 'success') {
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, outcome, entityType: 'attachment', entityId: id, changedFields: [], correlationId: ctx.correlationId })
+}
+
+async function event(ctx: RequestContext, a: Row, type: string, data: Record<string, unknown>) {
+  await ctx.events.write(ctx.db as Tx, { type, aggregateType: 'attachment', aggregateId: a.id, aggregateVersion: a.revision, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data })
+}
+
+// Přílohy ve verzích v úložišti S3 (ADR-51, ADR-106).
+export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinition {
+  // Nepotvrzená nahrání se po vypršení URL uklidí (ADR-106).
+  const cleanupJob: Job = {
+    name: 'attachments.pending_cleanup',
+    intervalSeconds: 600,
+    async run(job) {
+      const stale = await job.tx
+        .selectFrom('attachments.attachments')
+        .selectAll()
+        .where('status', '=', 'pending')
+        .where('upload_expires_at', '<', sql<Date>`now() - interval '5 minutes'`)
+        .forUpdate()
+        .skipLocked()
+        .execute()
+      for (const a of stale) {
+        await storage.delete(a.storage_key)
+        await job.tx.updateTable('attachments.attachments').set({ status: 'rejected', revision: a.revision + 1 }).where('id', '=', a.id).execute()
+        await job.audit('attachment.upload_expired', 'attachment', a.id)
+      }
+      return stale.length
+    },
+  }
+
+  return {
+    id: 'attachments',
+    category: 'domain',
+    dependsOn: ['platform', 'core', 'deals', 'leads', 'activities', 'processes'],
+    migrations: 'attachments',
+    // Přílohy subjektu se anonymizují ve fázi před vlastníkem subjektu (ADR-59, ADR-67).
+    personalData: true,
+    erasurePhase: 2,
+    // Přílohy zahrnutého kontaktu, leadu a jejich aktivit: soubor se smaže z úložiště, metadata zůstanou bez názvu (ADR-59, ADR-107).
+    // Smazání neexistujícího objektu je v S3 bez chyby, takže opakování je bezpečné.
+    async erase(tx, scope) {
+      const activityIds = await activityIdsFor(tx, scope.contactIds, scope.leadIds)
+      const parents = [['contact', scope.contactIds], ['lead', scope.leadIds], ['activity', activityIds]] as const
+      const rows = await tx
+        .selectFrom('attachments.attachments')
+        .selectAll()
+        .where('anonymized_at', 'is', null)
+        .where((eb) => eb.or(parents.filter(([, ids]) => ids.length).map(([type, ids]) => eb.and([eb('parent_type', '=', type), eb('parent_id', 'in', ids)]))))
+        .forUpdate()
+        .execute()
+      for (const a of rows) {
+        await storage.delete(a.storage_key)
+        await tx.updateTable('attachments.attachments').set({ filename: ANONYMIZED, status: a.status === 'rejected' ? 'rejected' : 'archived', anonymized_at: new Date(), revision: a.revision + 1 }).where('id', '=', a.id).execute()
+        await writeAudit(tx, { actorType: 'system', actorId: null, action: 'attachment.anonymized', entityType: 'attachment', entityId: a.id, changedFields: ['filename', 'file'], correlationId: scope.requestId })
+      }
+      return { attachments: rows.length }
+    },
+    jobs: [cleanupJob],
+    async mergeParticipant(ctx, entity, mergedId, survivorId) {
+      await (ctx.db as Tx).updateTable('attachments.attachments').set({ parent_id: survivorId }).where('parent_type', '=', entity).where('parent_id', '=', mergedId).execute()
+    },
+    operations: {
+      async initAttachmentUpload(ctx) {
+        const tx = ctx.db as Tx
+        const b = ctx.body
+        const parent = await parentOf(tx, b.parent_type, b.parent_id)
+        if (!(await parentVisible(ctx, parent))) throw problems.notFound()
+        // Na zamčený záznam nevznikají nová data (ADR-89).
+        if (parent.locked) throw new ProblemError(409, 'conflict', msg('api.attachments.navazany_zaznam_je_zamceny'))
+        let documentId: string = b.document_id ?? randomUUID()
+        let version = 1
+        if (b.document_id) {
+          const last = await tx.selectFrom('attachments.attachments').select(['version', 'parent_type', 'parent_id']).where('document_id', '=', b.document_id).orderBy('version', 'desc').forUpdate().executeTakeFirst()
+          if (!last) throw problems.validation([{ field: 'document_id', message: msg('api.attachments.dokument_neexistuje') }])
+          if (last.parent_type !== b.parent_type || last.parent_id !== b.parent_id) throw problems.validation([{ field: 'document_id', message: msg('api.attachments.nova_verze_musi_mit') }])
+          version = last.version + 1
+          documentId = b.document_id
+        }
+        const id = randomUUID()
+        const key = `attachments/${documentId}/${version}/${id}`
+        const expires = new Date(Date.now() + UPLOAD_SECONDS * 1000)
+        await tx
+          .insertInto('attachments.attachments')
+          .values({ id, document_id: documentId, version, parent_type: b.parent_type, parent_id: b.parent_id, filename: b.filename, mime: b.mime, size_bytes: b.size_bytes, sha256: b.sha256, status: 'pending', source: 'upload', storage_key: key, uploaded_by: ctx.principal.id, upload_expires_at: expires, revision: 1 })
+          .execute()
+        const upload = await storage.presignPut(key, { sha256Hex: b.sha256, size: b.size_bytes, contentType: b.mime, expiresSeconds: UPLOAD_SECONDS })
+        await audit(ctx, 'attachment.upload_started', id)
+        return {
+          status: 201,
+          body: { id, document_id: documentId, version, upload_url: upload.url, upload_headers: upload.headers, expires_at: expires.toISOString() },
+          headers: { ETag: etag(1) },
+        }
+      },
+
+      // Ověří velikost a SHA-256 uloženého souboru. Při neshodě je verze rejected a soubor se smaže (ADR-106).
+      async completeAttachmentUpload(ctx) {
+        const tx = ctx.db as Tx
+        const a = await load(ctx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, a.revision)
+        if (a.status !== 'pending') throw problems.invalidTransition(msg('api.attachments.nahrani_uz_je_potvrzene'))
+        const stored = await storage.head(a.storage_key)
+        const revision = a.revision + 1
+        if (!stored || stored.size !== Number(a.size_bytes) || (stored.sha256 !== null && stored.sha256 !== a.sha256)) {
+          if (stored) await storage.delete(a.storage_key)
+          await tx.updateTable('attachments.attachments').set({ status: 'rejected', revision }).where('id', '=', a.id).execute()
+          await audit(ctx, 'attachment.upload_rejected', a.id, 'failed')
+          return problem(422, 'upload-mismatch', msg('api.attachments.upload_mismatch'))
+        }
+        const updated = await tx.updateTable('attachments.attachments').set({ status: 'available', upload_expires_at: null, revision }).where('id', '=', a.id).returningAll().executeTakeFirstOrThrow()
+        await event(ctx, updated, 'attachment.available', { attachment_id: a.id, document_id: a.document_id, version: a.version, parent_type: a.parent_type, parent_id: a.parent_id, source: a.source })
+        await audit(ctx, 'attachment.available', a.id)
+        return { status: 200, body: toAttachment(updated), headers: { ETag: etag(revision) } }
+      },
+
+      async getAttachment(ctx) {
+        const a = await load(ctx, ctx.params.id, false)
+        return { status: 200, body: toAttachment(a), headers: { ETag: etag(a.revision) } }
+      },
+
+      // Bez all_versions jen nejnovější dostupná verze každého dokumentu.
+      async listAttachments(ctx) {
+        const q0 = ctx.query
+        if (!q0.document_id && !(q0.parent_type && q0.parent_id)) {
+          return problem(422, 'validation', msg('api.attachments.parent_or_document_required'))
+        }
+        let parentType = q0.parent_type as ParentType | undefined
+        let parentId = q0.parent_id as string | undefined
+        if (q0.document_id) {
+          const doc = await ctx.db.selectFrom('attachments.attachments').select(['parent_type', 'parent_id']).where('document_id', '=', q0.document_id).executeTakeFirst()
+          if (!doc) return { status: 200, body: { items: [], next_cursor: null } }
+          parentType = doc.parent_type as ParentType
+          parentId = doc.parent_id
+        }
+        if (!(await parentVisible(ctx, await parentOf(ctx.db, parentType!, parentId!)))) return { status: 200, body: { items: [], next_cursor: null } }
+        const statuses = q0.include_archived ? ['available', 'archived'] : ['available']
+        let q = ctx.db.selectFrom('attachments.attachments').selectAll().where('parent_type', '=', parentType!).where('parent_id', '=', parentId!).where('status', 'in', statuses)
+        if (q0.document_id) q = q.where('document_id', '=', q0.document_id)
+        const all = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').execute()
+        const rows = q0.all_versions || q0.document_id ? all : all.filter((a, i) => all.findIndex((x) => x.document_id === a.document_id) === i)
+        const cursor = decodeCursor(q0.cursor)
+        const start = cursor ? rows.findIndex((r) => r.id === cursor.id) + 1 : 0
+        const page = rows.slice(start, start + q0.limit)
+        const last = page.at(-1)
+        return { status: 200, body: { items: page.map(toAttachment), next_cursor: start + q0.limit < rows.length && last ? encodeCursor({ t: '', id: last.id }) : null } }
+      },
+
+      // Každé vydání URL ke stažení se audituje (ADR-51, ADR-106).
+      async getAttachmentDownload(ctx) {
+        const a = await load(ctx, ctx.params.id, false)
+        if (a.anonymized_at) throw problems.conflict(msg('api.attachments.priloha_je_anonymizovana_vymazem'))
+        if (a.status !== 'available' && a.status !== 'archived') throw problems.invalidTransition(msg('api.attachments.verze_neni_dostupna_ke'))
+        const url = await storage.presignGet(a.storage_key, { filename: a.filename, expiresSeconds: DOWNLOAD_SECONDS })
+        await audit(ctx, 'attachment.downloaded', a.id)
+        return { status: 200, body: { download_url: url, expires_at: new Date(Date.now() + DOWNLOAD_SECONDS * 1000).toISOString() }, headers: { 'Cache-Control': 'no-store' } }
+      },
+
+      async archiveAttachment(ctx) {
+        const tx = ctx.db as Tx
+        const a = await load(ctx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, a.revision)
+        if (a.status !== 'available') throw problems.invalidTransition(msg('api.attachments.archivovat_lze_jen_dostupnou'))
+        if (await attachmentInUse(tx, a.id)) throw problems.invalidTransition(msg('api.attachments.verzi_posuzuje_bezici_pravni'))
+        const updated = await tx.updateTable('attachments.attachments').set({ status: 'archived', revision: a.revision + 1 }).where('id', '=', a.id).returningAll().executeTakeFirstOrThrow()
+        await event(ctx, updated, 'attachment.archived', { attachment_id: a.id, document_id: a.document_id, version: a.version })
+        await audit(ctx, 'attachment.archived', a.id)
+        return { status: 200, body: toAttachment(updated), headers: { ETag: etag(updated.revision) } }
+      },
+    },
+  }
+}

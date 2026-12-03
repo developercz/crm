@@ -1,0 +1,49 @@
+/* Design tokens (UX 14). Komponenty nepoužívají pevné hodnoty. Paleta je provizorní vlastní, finální navrhne grafik.
+   Kontrast textu na pozadí je aspoň 4,5 : 1. Tmavý režim se doplní přepsáním tokenů. */
+:root {
+  --color-brand: #0f6b5c;
+  --color-brand-strong: #0b4f44;
+  --color-on-brand: #ffffff;
+  --color-on-brand-subtle: rgb(255 255 255 / 0.45);
+  --color-accent: #b4541a;
+
+  --color-text: #1d2422;
+  --color-text-muted: #55605d;
+  --color-surface: #ffffff;
+  --color-surface-sunken: #f3f5f4;
+  --color-surface-hover: #e7ecea;
+  --color-border: #cfd8d5;
+  --color-overlay: rgb(0 0 0 / 0.35);
+  --color-focus: #1a5fd0;
+
+  --color-success: #1d6b2f;
+  --color-warning: #8a5a00;
+  --color-danger: #b3261e;
+  --color-danger-surface: #fdecea;
+  --color-info: #1a5fd0;
+
+  --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --font-size-sm: 0.8125rem;
+  --font-size-md: 0.875rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.5rem;
+  --font-weight-regular: 400;
+  --font-weight-bold: 600;
+  --line-height: 1.45;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-full: 999px;
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 0.12);
+
+  --bar-height: 3.25rem;
+  --nav-width: 13rem;
+  --row-height: 2.25rem;
+}

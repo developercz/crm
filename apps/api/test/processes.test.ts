@@ -1,0 +1,152 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { contract, createTestApp, type TestApp } from './helpers.js'
+
+const DATABASE_URL = process.env.TEST_DATABASE_URL
+const OWNER = randomUUID()
+const ENGINEER = randomUUID()
+const MANAGER = randomUUID()
+const czk = (amount: string) => ({ amount, currency: 'CZK' })
+
+describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, ADR-76, ADR-97, ADR-99)', () => {
+  let t: TestApp
+  const auth: Record<string, string> = {}
+  let accountId: string
+  let pipeline: { id: string; stages: { id: string; name: string }[] }
+  const stage = (name: string) => pipeline.stages.find((s) => s.name === name)!.id
+
+  const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
+    t.app.inject({
+      method: method as 'POST',
+      url,
+      headers: { authorization: auth[who]!, ...(method === 'POST' ? { 'idempotency-key': randomUUID() } : {}), ...(ifMatch ? { 'if-match': ifMatch } : {}) },
+      ...(payload ? { payload } : {}),
+    })
+  const expectSchema = (ref: string, body: unknown) => expect(contract.validateSchema(ref, body)).toEqual([])
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    auth.owner = `Bearer ${await t.token(OWNER, ['sales'])}`
+    auth.engineer = `Bearer ${await t.token(ENGINEER, ['sales'])}`
+    auth.manager = `Bearer ${await t.token(MANAGER, ['manager'])}`
+    auth.admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    // Manažer a vlastník obchodů jsou ve stejném týmu, aby manažer obchody viděl (ADR-104).
+    const team = (await req('POST', '/v1/org/teams', 'admin', { name: 'Prodej' })).json()
+    for (const user of [OWNER, MANAGER]) await req('POST', '/v1/org/assignments', 'admin', { user_id: user, team_id: team.id, valid_from: '2020-01-01', reason: 'nástup' })
+    // Uživatele CRM zná z prvního přihlášení (ADR-90).
+    for (const who of ['owner', 'engineer', 'manager', 'admin']) await req('GET', '/v1/users/me', who)
+    accountId = (await req('POST', '/v1/accounts', 'owner', { name: 'Delta', owner_id: OWNER })).json().id
+    pipeline = (
+      await req('POST', '/v1/pipelines', 'admin', {
+        name: 'S předprodejem',
+        stages: [
+          { name: 'Kvalifikace', probability: 0.1, forecast_category: 'pipeline', order: 10 },
+          { name: 'Jednání', probability: 0.6, forecast_category: 'commit', order: 20, gates: [{ process_type: 'presales', required_outcome: 'completed' }] },
+          { name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 30, is_won: true },
+          { name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 40, is_lost: true },
+        ],
+      })
+    ).json()
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  const newDeal = async () =>
+    (await req('POST', '/v1/deals', 'owner', { name: `D ${randomUUID()}`, account_id: accountId, pipeline_id: pipeline.id, stage_id: stage('Kvalifikace'), amount: czk('1000.00'), owner_id: OWNER })).json()
+  const start = (parentType: string, parentId: string, extra: object = {}, who = 'owner') => req('POST', '/v1/processes', who, { type: 'presales', parent_type: parentType, parent_id: parentId, ...extra })
+
+  it('výchozí definice existují a odpovídají kontraktu', async () => {
+    const defs = (await req('GET', '/v1/process-definitions', 'owner')).json().items
+    expect(defs.map((d: { type: string }) => d.type)).toEqual(['discount_approval', 'legal_review', 'presales'])
+    defs.forEach((d: unknown) => expectSchema('ProcessDefinition', d))
+  })
+
+  it('vlastník nikdy není řešitelem, neznámý uživatel také ne (ADR-76, ADR-97)', async () => {
+    const deal = await newDeal()
+    expect((await start('deal', deal.id, { assignee_id: OWNER })).statusCode).toBe(422)
+    expect((await start('deal', deal.id, { assignee_id: randomUUID() })).statusCode).toBe(422)
+    const res = await start('deal', deal.id)
+    expect(res.statusCode).toBe(201)
+    const inst = res.json()
+    expectSchema('ProcessInstance', inst)
+    expect(inst).toMatchObject({ unassigned: true, assignee_id: null, requested_by: OWNER, policy_snapshot: { process_sla_breach_action: 'notify' } })
+    expect((await start('deal', deal.id, { assignee_id: ENGINEER })).statusCode).toBe(409)
+  })
+
+  it('přeřazení jen s crm:processes:manage, posun jen řešitel, dokončení splní bránu', async () => {
+    const deal = await newDeal()
+    const inst = (await start('deal', deal.id)).json()
+    expect((await req('POST', `/v1/processes/${inst.id}/assignee`, 'owner', { assignee_id: ENGINEER, reason: 'x' }, '"1"')).statusCode).toBe(403)
+    expect((await req('POST', `/v1/processes/${inst.id}/assignee`, 'manager', { assignee_id: OWNER, reason: 'x' }, '"1"')).statusCode).toBe(422)
+    const re = await req('POST', `/v1/processes/${inst.id}/assignee`, 'manager', { assignee_id: ENGINEER, reason: 'předprodejce' }, '"1"')
+    expect(re.statusCode).toBe(200)
+    expect(re.json()).toMatchObject({ assignee_id: ENGINEER, unassigned: false })
+    expect((await req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: stage('Jednání') }, '"1"')).statusCode).toBe(409)
+    const done = pipelineDone()
+    expect((await req('POST', `/v1/processes/${inst.id}/transition`, 'owner', { stage_id: done }, '"2"')).statusCode).toBe(403)
+    const fin = await req('POST', `/v1/processes/${inst.id}/transition`, 'engineer', { stage_id: done }, '"2"')
+    expect(fin.statusCode).toBe(200)
+    expect(fin.json().status).toBe('completed')
+    expect((await req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: stage('Jednání') }, '"1"')).statusCode).toBe(200)
+    const hist = (await req('GET', `/v1/processes/${inst.id}/history`, 'owner')).json().items
+    expect(hist.map((h: { change_type: string }) => h.change_type)).toEqual(['started', 'assigned', 'assigned', 'stage_changed', 'completed'])
+    hist.forEach((h: unknown) => expectSchema('ProcessHistoryEntry', h))
+  })
+
+  it('řešitel vidí cizí obchod jen po dobu přidělení a přístup se audituje (ADR-99)', async () => {
+    const deal = await newDeal()
+    const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    const seen = await req('GET', `/v1/deals/${deal.id}`, 'engineer')
+    expect(seen.statusCode).toBe(200)
+    const audit = await t.db.selectFrom('platform.audit_events').select('actor_id').where('action', '=', 'scope_exception.access').where('entity_id', '=', deal.id).execute()
+    expect(audit.map((a) => a.actor_id)).toContain(ENGINEER)
+    expect((await req('GET', `/v1/deals?limit=200`, 'engineer')).json().items.some((d: { id: string }) => d.id === deal.id)).toBe(false)
+    await req('POST', `/v1/processes/${inst.id}/transition`, 'engineer', { outcome: 'rejected', comment: 'nevhodné řešení' }, '"1"')
+    expect((await req('GET', `/v1/deals/${deal.id}`, 'engineer')).statusCode).toBe(404)
+    expect((await req('GET', `/v1/processes/${inst.id}`, 'owner')).json().status).toBe('rejected')
+  })
+
+  it('vlastník může podproces zrušit, ukončený už ne', async () => {
+    const deal = await newDeal()
+    const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    const c = await req('POST', `/v1/processes/${inst.id}/cancel`, 'owner', { reason: 'zákazník odstoupil' }, '"1"')
+    expect(c.json().status).toBe('cancelled')
+    expect((await req('POST', `/v1/processes/${inst.id}/cancel`, 'owner', { reason: 'znovu' }, '"2"')).statusCode).toBe(409)
+  })
+
+  it('dokončený předprodej z leadu se při konverzi přenese a brána obchodu ho uzná (ADR-73)', async () => {
+    const lead = (await req('POST', '/v1/leads', 'owner', { last_name: 'Lead', company_name: 'Epsilon', source: 'web', owner_id: OWNER })).json().lead
+    const inst = (await start('lead', lead.id, { assignee_id: ENGINEER })).json()
+    await req('POST', `/v1/processes/${inst.id}/transition`, 'engineer', { stage_id: pipelineDone() }, '"1"')
+    await req('POST', `/v1/leads/${lead.id}/status`, 'owner', { status: 'qualified' }, '"1"')
+    const conv = (await req('POST', `/v1/leads/${lead.id}/convert`, 'owner', { deal_amount: czk('5000.00'), pipeline_id: pipeline.id }, '"2"')).json()
+    expect(conv.transferred_process_ids).toEqual([inst.id])
+    const moved = (await req('GET', `/v1/processes/${inst.id}`, 'owner')).json()
+    expect(moved).toMatchObject({ parent_type: 'deal', parent_id: conv.deal_id, status: 'completed' })
+    expect((await req('POST', `/v1/deals/${conv.deal_id}/stage`, 'owner', { stage_id: stage('Jednání') }, '"1"')).statusCode).toBe(200)
+    const ev = await t.db.selectFrom('platform.outbox').select('data').where('type', '=', 'process.transferred').where('aggregate_id', '=', inst.id).executeTakeFirstOrThrow()
+    expect(ev.data).toMatchObject({ from_lead_id: lead.id, to_deal_id: conv.deal_id, status: 'completed' })
+  })
+
+  it('nová verze definice neovlivní běžící podproces a pravidla definice se kontrolují (ADR-54, ADR-63)', async () => {
+    const deal = await newDeal()
+    const running = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    const def = (await req('GET', '/v1/process-definitions', 'owner')).json().items.find((d: { type: string }) => d.type === 'presales')
+    const put = (stages: object[]) => req('PUT', `/v1/process-definitions/${def.id}`, 'admin', { name: 'Předprodej 2', attachable_to: ['lead', 'deal'], stages }, `"${def.version}"`)
+    expect((await put([{ name: 'A', order: 10, terminal_outcome: 'approved' }])).statusCode).toBe(422)
+    expect((await put([{ name: 'P', order: 10, completion: 'signature' }, { name: 'D', order: 20, terminal_outcome: 'completed' }])).statusCode).toBe(422)
+    expect((await put([{ name: 'A', order: 10, assignee_role: 'readonly' }, { name: 'D', order: 20, terminal_outcome: 'completed' }])).statusCode).toBe(422)
+    const ok = await put([{ name: 'Analýza', order: 10, can_reject: true }, { name: 'Technický návrh', order: 15 }, { name: 'Dokončeno', order: 20, terminal_outcome: 'completed' }])
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json().version).toBe(def.version + 1)
+    expect((await req('GET', `/v1/processes/${running.id}`, 'owner')).json().definition_version).toBe(def.version)
+    const fin = await req('POST', `/v1/processes/${running.id}/transition`, 'engineer', { stage_id: '7d1e0000-0000-4000-8000-000000000102' }, '"1"')
+    expect(fin.json().status).toBe('completed')
+  })
+
+  // Koncová fáze výchozí definice předprodeje (seed v migraci).
+  function pipelineDone() {
+    return '7d1e0000-0000-4000-8000-000000000102'
+  }
+})

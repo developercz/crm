@@ -1,0 +1,190 @@
+import type { ModuleDefinition, RequestContext, ScopeExceptionProvider } from '../../platform/modules.js'
+import type { Job } from '../../platform/scheduler.js'
+import type { Db, Tx } from '../../platform/db.js'
+import { clearAuditReasons } from '../../platform/audit.js'
+import { sql } from 'kysely'
+import type { GateEvaluator } from '../deals/gates.js'
+import type { LeadProcesses } from '../leads/processes.js'
+import { definitionOperations } from './definitions.js'
+import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
+import { approvalOperations, dealApprovals, discountGate, ruleOperations } from './discounts.js'
+
+// Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
+// s požadovaným výsledkem, včetně podprocesu přeneseného z leadu (ADR-73). Schválení slevy je splněné,
+// když ho obchod podle pravidel slev nevyžaduje, nebo má platné schválení se shodným snapshotem (ADR-65).
+export const processGates: GateEvaluator = async (ctx, deal, gates) => {
+  const unmet = []
+  for (const g of gates) {
+    if (g.process_type === 'discount_approval') {
+      if (!(await discountGate(ctx, deal.id))) unmet.push(g)
+      continue
+    }
+    const hit = await ctx.db
+      .selectFrom('processes.instances')
+      .select('id')
+      .where('parent_type', '=', 'deal')
+      .where('parent_id', '=', deal.id)
+      .where('type', '=', g.process_type)
+      .where('status', '=', g.required_outcome)
+      .executeTakeFirst()
+    if (!hit) unmet.push(g)
+  }
+  return unmet
+}
+
+async function event(ctx: RequestContext, i: Instance, data: Record<string, unknown>) {
+  await ctx.events.write(ctx.db as Tx, {
+    type: 'process.transferred',
+    aggregateType: 'process',
+    aggregateId: i.id,
+    aggregateVersion: i.version,
+    actor: { type: 'user', id: ctx.principal.id },
+    correlationId: ctx.correlationId,
+    data,
+  })
+}
+
+// Podprocesy leadu při konverzi v téže transakci (ADR-66, ADR-73).
+export const leadProcesses: LeadProcesses = {
+  async active(ctx, leadId) {
+    const rows = await ctx.db.selectFrom('processes.instances').select('id').where('parent_type', '=', 'lead').where('parent_id', '=', leadId).where('status', '=', 'active').execute()
+    return rows.map((r) => r.id)
+  },
+  async transfer(ctx, leadId, dealId) {
+    const tx = ctx.db as Tx
+    const all = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', leadId).forUpdate().execute()
+    for (const i of all) {
+      const moved = await tx
+        .updateTable('processes.instances')
+        .set({ parent_type: 'deal', parent_id: dealId, transferred_from_lead_id: leadId, version: i.version + 1 })
+        .where('id', '=', i.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await tx
+        .insertInto('processes.history')
+        .values({ process_id: i.id, actor_id: ctx.principal.id, change_type: 'transferred', from_parent: JSON.stringify({ parent_type: 'lead', parent_id: leadId }) } as never)
+        .execute()
+      await event(ctx, moved, { process_id: i.id, process_type: i.type, from_lead_id: leadId, to_deal_id: dealId, status: moved.status })
+    }
+    return all.map((i) => i.id)
+  },
+  async cancelActive(ctx, leadId, reason) {
+    const tx = ctx.db as Tx
+    const active = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', leadId).where('status', '=', 'active').forUpdate().execute()
+    for (const i of active) await cancelInstance(ctx, i, reason)
+    return active.map((i) => i.id)
+  },
+}
+
+// Výjimka rozsahu dat pro přiděleného řešitele a frontu role po dobu přidělení (ADR-92, ADR-99).
+const scopeExceptions: ScopeExceptionProvider = async (db: Db | Tx, principal, entityType, id) => {
+  let q = db.selectFrom('processes.instances').select('id').where('status', '=', 'active').where('unassigned', '=', false)
+  if (entityType === 'process') q = q.where('id', '=', id)
+  else if (entityType === 'attachment') q = q.where('subject_attachment_id', '=', id)
+  else if (entityType === 'deal' || entityType === 'lead') q = q.where('parent_type', '=', entityType).where('parent_id', '=', id)
+  else return false
+  q = q.where((eb) =>
+    principal.roles.length && principal.has('crm:processes:write')
+      ? eb.or([eb('assignee_id', '=', principal.id), eb.and([eb('assignee_id', 'is', null), eb('assignee_role', 'in', principal.roles)])])
+      : eb('assignee_id', '=', principal.id),
+  )
+  return !!(await q.executeTakeFirst())
+}
+
+// Uplynutí lhůty fáze nebo úrovně schválení (ADR-65, ADR-93). Upozornění podle process_sla_breach_action
+// ze snapshotu, zatím jen notify, tedy událost process.sla_breached pro modul upozornění.
+const slaJob: Job = {
+  name: 'processes.sla',
+  intervalSeconds: 60,
+  async run(job) {
+    const due = await job.tx
+      .selectFrom('processes.instances')
+      .selectAll()
+      .where('status', '=', 'active')
+      .where('sla_breached_at', 'is', null)
+      .where('due_at', '<', new Date())
+      .forUpdate()
+      .skipLocked()
+      .execute()
+    for (const i of due) {
+      const pending = i.type === 'discount_approval'
+        ? await job.tx.selectFrom('processes.approval_steps').select('level').where('process_id', '=', i.id).where('decision', '=', 'pending').executeTakeFirst()
+        : undefined
+      const version = i.version + 1
+      await job.tx.updateTable('processes.instances').set({ sla_breached_at: new Date(), version }).where('id', '=', i.id).execute()
+      await job.tx.insertInto('processes.history').values({ process_id: i.id, actor_id: null, change_type: 'sla_breached', from_stage_id: i.stage_id, level: pending?.level ?? null } as never).execute()
+      await job.event({
+        type: 'process.sla_breached',
+        aggregateType: 'process',
+        aggregateId: i.id,
+        aggregateVersion: version,
+        data: { process_id: i.id, process_type: i.type, stage_id: i.stage_id, level: pending?.level ?? null, due_at: new Date(i.due_at!).toISOString() },
+      })
+    }
+    return due.length
+  },
+}
+
+export const processesModule: ModuleDefinition = {
+  id: 'processes',
+  category: 'domain',
+  dependsOn: ['platform', 'settings', 'leads', 'deals'],
+  migrations: 'processes',
+  // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
+  personalData: true,
+  erasurePhase: 3,
+  // Komentáře u procesů zahrnutého leadu, procesů přenesených z něj konverzí a procesů s from_parent zahrnutého leadu (ADR-89, ADR-98).
+  async erase(tx, scope) {
+    if (!scope.leadIds.length) return { process_history: 0, approval_steps: 0 }
+    const ids = (
+      await tx
+        .selectFrom('processes.instances')
+        .select('id')
+        .where((eb) =>
+          eb.or([
+            eb.and([eb('parent_type', '=', 'lead'), eb('parent_id', 'in', scope.leadIds)]),
+            eb('transferred_from_lead_id', 'in', scope.leadIds),
+            eb('id', 'in', eb.selectFrom('processes.history').select('process_id').where(sql<string>`from_parent->>'parent_id'`, 'in', scope.leadIds)),
+          ]),
+        )
+        .execute()
+    ).map((r) => r.id)
+    if (!ids.length) return { process_history: 0, approval_steps: 0 }
+    const history = await tx.updateTable('processes.history').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
+    const steps = await tx.updateTable('processes.approval_steps').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
+    await clearAuditReasons(tx, 'process', ids)
+    return { process_history: Number(history.numUpdatedRows), approval_steps: Number(steps.numUpdatedRows) }
+  },
+  operations: { ...definitionOperations, ...instanceOperations, ...ruleOperations, ...approvalOperations },
+  scopeExceptions,
+  jobs: [slaJob],
+  // Podprocesy sloučeného leadu přejdou na přeživší. Aktivní podproces stejného typu jako na přeživším se zruší (ADR-82).
+  async mergeParticipant(ctx, entity, mergedId, survivorId) {
+    if (entity !== 'lead') return
+    const tx = ctx.db as Tx
+    const survivorActive = new Set(
+      (await tx.selectFrom('processes.instances').select('type').where('parent_type', '=', 'lead').where('parent_id', '=', survivorId).where('status', '=', 'active').execute()).map((r) => r.type),
+    )
+    const all = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', mergedId).forUpdate().execute()
+    for (const i of all) {
+      const current = i.status === 'active' && survivorActive.has(i.type) ? await cancelInstance(ctx, i, 'merged') : i
+      await tx.updateTable('processes.instances').set({ parent_id: survivorId, version: current.version + 1 }).where('id', '=', i.id).execute()
+      await tx.insertInto('processes.history').values({ process_id: i.id, actor_id: ctx.principal.id, change_type: 'transferred', from_parent: JSON.stringify({ parent_type: 'lead', parent_id: mergedId }) } as never).execute()
+    }
+  },
+}
+
+export { toInstance, dealApprovals }
+
+// Používá roli aktivní pravidlo slev nebo definice podprocesu jako schvalovatele či řešitele? (ADR-76)
+export async function roleInUse(db: Db | Tx, role: string): Promise<boolean> {
+  const rules = await db.selectFrom('processes.discount_rules').select('approver').where('active', '=', true).execute()
+  if (rules.some((r) => (r.approver as { role?: string }).role === role)) return true
+  const defs = await db.selectFrom('processes.definitions').select('stages').execute()
+  return defs.some((d) => (d.stages as { assignee_role?: string | null }[]).some((s) => s.assignee_role === role))
+}
+
+// Je příloha posuzovanou smlouvou běžící právní kontroly? Taková se nesmí archivovat (ADR-51, ADR-63).
+export async function attachmentInUse(db: Db | Tx, attachmentId: string): Promise<boolean> {
+  return !!(await db.selectFrom('processes.instances').select('id').where('subject_attachment_id', '=', attachmentId).where('status', '=', 'active').executeTakeFirst())
+}

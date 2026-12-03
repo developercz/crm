@@ -1,0 +1,97 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { sql } from 'kysely'
+import { contract, createTestApp, type TestApp } from './helpers.js'
+
+const DATABASE_URL = process.env.TEST_DATABASE_URL
+const S3 = process.env.TEST_S3_ENDPOINT
+const SALES = randomUUID()
+const OTHER = randomUUID()
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+
+describe.skipIf(!DATABASE_URL || !S3)('přílohy (ADR-51, ADR-89, ADR-99, ADR-106)', () => {
+  let t: TestApp
+  const auth: Record<string, string> = {}
+  let contactId: string
+
+  const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
+    t.app.inject({
+      method: method as 'POST',
+      url,
+      headers: { authorization: auth[who]!, ...(method === 'POST' && !url.endsWith('/download') ? { 'idempotency-key': randomUUID() } : {}), ...(ifMatch ? { 'if-match': ifMatch } : {}) },
+      ...(payload ? { payload } : {}),
+    })
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    auth.sales = `Bearer ${await t.token(SALES, ['sales'])}`
+    auth.other = `Bearer ${await t.token(OTHER, ['sales'])}`
+    contactId = (await req('POST', '/v1/contacts', 'sales', { last_name: 'Příloha', owner_id: SALES })).json().id
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  const upload = async (body: Buffer, extra: object = {}, content = body) => {
+    const init = await req('POST', '/v1/attachments', 'sales', { parent_type: 'contact', parent_id: contactId, filename: 'smlouva.pdf', mime: 'application/pdf', size_bytes: body.length, sha256: sha(body), ...extra })
+    expect(init.statusCode).toBe(201)
+    const u = init.json()
+    expect(contract.validateSchema('AttachmentUpload', u)).toEqual([])
+    await fetch(u.upload_url, { method: 'PUT', headers: u.upload_headers, body: new Uint8Array(content) })
+    return { u, complete: () => req('POST', `/v1/attachments/${u.id}/complete`, 'sales', undefined, '"1"') }
+  }
+
+  it('nahrání, potvrzení, událost a stažení s auditem', async () => {
+    const body = Buffer.from('Smlouva verze 1')
+    const { u, complete } = await upload(body)
+    const done = await complete()
+    expect(done.statusCode).toBe(200)
+    expect(contract.validateSchema('Attachment', done.json())).toEqual([])
+    expect(done.json()).toMatchObject({ status: 'available', version: 1, sha256: sha(body) })
+    const ev = await t.db.selectFrom('platform.outbox').select('data').where('aggregate_id', '=', u.id).where('type', '=', 'attachment.available').executeTakeFirstOrThrow()
+    expect(ev.data).toMatchObject({ document_id: u.document_id, version: 1, parent_type: 'contact', source: 'upload' })
+    const dl = await req('POST', `/v1/attachments/${u.id}/download`, 'sales')
+    expect(dl.headers['cache-control']).toBe('no-store')
+    const file = await fetch(dl.json().download_url)
+    expect(Buffer.from(await file.arrayBuffer()).equals(body)).toBe(true)
+    const audit = await t.db.selectFrom('platform.audit_events').select('action').where('entity_id', '=', u.id).execute()
+    expect(audit.map((a) => a.action)).toContain('attachment.downloaded')
+  })
+
+  it('podvržený obsah úložiště odmítne a potvrzení verzi označí jako rejected', async () => {
+    const { u, complete } = await upload(Buffer.from('Původní obsah'), {}, Buffer.from('Podvržený obsah'))
+    const res = await complete()
+    expect(res.statusCode).toBe(422)
+    expect(res.headers['content-type']).toContain('application/problem+json')
+    expect((await req('GET', `/v1/attachments/${u.id}`, 'sales')).json().status).toBe('rejected')
+  })
+
+  it('verze dokumentu: nová verze se stejným rodičem, seznam vrací nejnovější', async () => {
+    const v1 = await upload(Buffer.from('Dokument v1'))
+    await v1.complete()
+    const v2 = await upload(Buffer.from('Dokument v2'), { document_id: v1.u.document_id })
+    expect(v2.u.version).toBe(2)
+    await v2.complete()
+    const latest = (await req('GET', `/v1/attachments?parent_type=contact&parent_id=${contactId}`, 'sales')).json().items.filter((a: { document_id: string }) => a.document_id === v1.u.document_id)
+    expect(latest.map((a: { version: number }) => a.version)).toEqual([2])
+    const all = (await req('GET', `/v1/attachments?document_id=${v1.u.document_id}`, 'sales')).json().items
+    expect(all.map((a: { version: number }) => a.version)).toEqual([2, 1])
+    const account = (await req('POST', '/v1/accounts', 'sales', { name: 'Jiný rodič', owner_id: SALES })).json()
+    const wrong = await req('POST', '/v1/attachments', 'sales', { parent_type: 'account', parent_id: account.id, document_id: v1.u.document_id, filename: 'x.pdf', mime: 'application/pdf', size_bytes: 1, sha256: sha(Buffer.from('x')) })
+    expect(wrong.statusCode).toBe(422)
+    const archived = await req('POST', `/v1/attachments/${v2.u.id}/archive`, 'sales', undefined, '"2"')
+    expect(archived.json().status).toBe('archived')
+    expect((await req('POST', `/v1/attachments/${v2.u.id}/archive`, 'sales', undefined, '"3"')).statusCode).toBe(409)
+  })
+
+  it('cizí příloha 404, zamčený rodič 409 a úklid nepotvrzených nahrání', async () => {
+    const { u } = await upload(Buffer.from('Nedokončeno'))
+    expect((await req('GET', `/v1/attachments/${u.id}`, 'other')).statusCode).toBe(404)
+    await sql`UPDATE attachments.attachments SET upload_expires_at = now() - interval '1 hour' WHERE id = ${u.id}::uuid`.execute(t.db)
+    expect(await t.scheduler.run('attachments.pending_cleanup')).toBe(1)
+    expect((await req('GET', `/v1/attachments/${u.id}`, 'sales')).json().status).toBe('rejected')
+    await t.db.updateTable('core.contacts').set({ erasure_pending: true }).where('id', '=', contactId).execute()
+    const locked = await req('POST', '/v1/attachments', 'sales', { parent_type: 'contact', parent_id: contactId, filename: 'x.pdf', mime: 'application/pdf', size_bytes: 1, sha256: sha(Buffer.from('x')) })
+    expect(locked.statusCode).toBe(409)
+  })
+})

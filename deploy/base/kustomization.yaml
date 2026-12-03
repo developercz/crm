@@ -1,0 +1,27 @@
+# Base manifestů CRM (ADR-60). Overlay určuje namespace, digest image a hodnoty prostředí.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: crm
+    includeSelectors: false
+resources:
+  - serviceaccount.yaml
+  - externalsecret.yaml
+  - migrate-job.yaml
+  - deployment.yaml
+  - service.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: crm-api
+    literals:
+      - LOG_LEVEL=info
+      - PERMISSION_CACHE_SECONDS=60
+      - VALIDATE_EVENTS=false
+      - S3_REGION=eu-central-1
+      - S3_FORCE_PATH_STYLE=true
+images:
+  - name: crm-api
+    newName: ghcr.io/developercz/crm-api

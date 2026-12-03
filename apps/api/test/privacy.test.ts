@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { contract, createTestApp, modules, type TestApp } from './helpers.js'
+
+const DATABASE_URL = process.env.TEST_DATABASE_URL
+const SALES = randomUUID()
+const REQUESTER = randomUUID()
+const APPROVER = randomUUID()
+const TEAM = randomUUID()
+const czk = (amount: string) => ({ amount, currency: 'CZK' })
+
+describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, ADR-67, ADR-83, ADR-89, ADR-98, ADR-107)', () => {
+  let t: TestApp
+  const auth: Record<string, string> = {}
+  let pipeline: { id: string; stages: { id: string; name: string }[] }
+
+  const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
+    t.app.inject({
+      method: method as 'POST',
+      url,
+      headers: { authorization: auth[who]!, ...(method === 'POST' || method === 'PATCH' ? { 'idempotency-key': randomUUID() } : {}), ...(ifMatch ? { 'if-match': ifMatch } : {}) },
+      ...(payload ? { payload } : {}),
+    })
+  const request = (payload: object) => req('POST', '/v1/privacy/erasure-requests', 'requester', payload)
+  const decide = (r: { id: string; version: number }, payload: object, who = 'approver') => req('POST', `/v1/privacy/erasure-requests/${r.id}/decision`, who, payload, `"${r.version}"`)
+  const get = async (id: string) => (await req('GET', `/v1/privacy/erasure-requests/${id}`, 'approver')).json()
+  const eventsOf = async (id: string) => (await t.db.selectFrom('platform.outbox').select(['type', 'data']).where('aggregate_id', '=', id).orderBy('occurred_at').execute()).map((e) => ({ type: e.type, data: e.data as Record<string, unknown> }))
+
+  const contact = async (payload: object = {}) => (await req('POST', '/v1/contacts', 'sales', { last_name: 'Nováková', first_name: 'Jana', email: `${randomUUID()}@x.cz`, owner_id: SALES, ...payload })).json()
+  const convertedLead = async () => {
+    const lead = (await req('POST', '/v1/leads', 'sales', { first_name: 'Eva', last_name: 'Malá', email: `${randomUUID()}@gama.cz`, company_name: `Gama ${randomUUID()}`, source: 'web', owner_id: SALES })).json().lead
+    await req('POST', `/v1/leads/${lead.id}/status`, 'sales', { status: 'qualified' }, '"1"')
+    const res = await req('POST', `/v1/leads/${lead.id}/convert`, 'sales', { deal_amount: czk('1000.00') }, '"2"')
+    expect(res.statusCode).toBe(200)
+    return { leadId: lead.id as string, ...(res.json() as { contact_id: string; deal_id: string; account_id: string }) }
+  }
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    auth.sales = `Bearer ${await t.token(SALES, ['sales'])}`
+    auth.requester = `Bearer ${await t.token(REQUESTER, ['admin'])}`
+    auth.approver = `Bearer ${await t.token(APPROVER, ['admin'])}`
+    for (const who of ['sales', 'requester', 'approver']) await req('GET', '/v1/users/me', who)
+    await t.db.insertInto('org.teams').values({ id: TEAM, name: 'Prodej', status: 'active', version: 1 } as never).execute()
+    await req('POST', '/v1/org/assignments', 'approver', { user_id: SALES, team_id: TEAM, valid_from: '2020-01-01', reason: 'nástup' })
+    pipeline = (
+      await req('POST', '/v1/pipelines', 'approver', {
+        name: 'Výmaz',
+        team_id: TEAM,
+        stages: [
+          { name: 'Kvalifikace', probability: 0.1, forecast_category: 'pipeline', order: 10 },
+          { name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 20, is_won: true },
+          { name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 30, is_lost: true },
+        ],
+      })
+    ).json()
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('registr: každý modul s osobními údaji má obsluhu výmazu a jádro i leady jsou v poslední fázi', () => {
+    const withData = modules.filter((m) => m.personalData)
+    expect(withData.every((m) => typeof m.erase === 'function' && m.erasurePhase !== null)).toBe(true)
+    const last = Math.max(...withData.map((m) => m.erasurePhase!))
+    expect(modules.find((m) => m.id === 'core')!.erasurePhase).toBe(last)
+    expect(modules.find((m) => m.id === 'leads')!.erasurePhase).toBe(last)
+  })
+
+  it('podání: sloučený záznam se přesměruje, rozsah zahrne sloučené a konverzi, záznamy se zamknou', async () => {
+    const conv = await convertedLead()
+    const merged = await contact()
+    // Kontakt z konverze je přeživší, druhý kontakt je do něj sloučený.
+    await t.db.updateTable('core.contacts').set({ status: 'archived', merged_into_id: conv.contact_id }).where('id', '=', merged.id).execute()
+
+    expect((await request({ subject_type: 'contact', subject_id: merged.id, reason_code: 'other' })).statusCode).toBe(422)
+    expect((await request({ subject_type: 'contact', subject_id: randomUUID(), reason_code: 'subject_request' })).statusCode).toBe(404)
+    expect((await request({ subject_type: 'contact', subject_id: merged.id, reason_code: 'subject_request', include_linked_ids: [randomUUID()] })).statusCode).toBe(422)
+
+    const res = await request({ subject_type: 'contact', subject_id: merged.id, reason_code: 'subject_request', ticket_ref: 'GDPR-1' })
+    expect(res.statusCode).toBe(201)
+    const r = res.json()
+    expect(contract.validateSchema('ErasureRequest', r)).toEqual([])
+    expect(r).toMatchObject({ status: 'requested', subject_type: 'contact', subject_id: conv.contact_id, requested_subject_id: merged.id, requested_by: REQUESTER, modules: [] })
+    expect(r.included_records).toEqual(
+      expect.arrayContaining([
+        { record_type: 'contact', record_id: conv.contact_id, inclusion: 'subject' },
+        { record_type: 'contact', record_id: merged.id, inclusion: 'merged' },
+        { record_type: 'lead', record_id: conv.leadId, inclusion: 'converted_from' },
+      ]),
+    )
+    expect(r.included_records).toHaveLength(3)
+    expect(new Date(r.due_at).getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000)
+
+    const c = (await req('GET', `/v1/contacts/${conv.contact_id}`, 'sales')).json()
+    expect(c.erasure_pending).toBe(true)
+    expect((await req('PATCH', `/v1/contacts/${conv.contact_id}`, 'sales', { phone: '+420601000000' }, `"${c.version}"`)).statusCode).toBe(409)
+    expect((await req('GET', `/v1/leads/${conv.leadId}`, 'sales')).json().erasure_pending).toBe(true)
+    expect((await req('POST', '/v1/activities', 'sales', { kind: 'note', occurred_at: '2026-12-01T10:00:00Z', contact_id: conv.contact_id })).statusCode).toBe(409)
+
+    const events = await eventsOf(r.id)
+    expect(events.map((e) => e.type)).toEqual(['privacy.erasure_lock_acquired'])
+    expect(events[0]!.data.records).toHaveLength(3)
+
+    // Záznam smí být jen v jedné neukončené žádosti (ADR-98), i když žádost míří na jiný záznam z rozsahu.
+    expect((await request({ subject_type: 'lead', subject_id: conv.leadId, reason_code: 'subject_request' })).statusCode).toBe(409)
+
+    // Stažení jen žadatelem, s kódem důvodu. Uvolní zámek.
+    expect((await req('POST', `/v1/privacy/erasure-requests/${r.id}/withdraw`, 'approver', { reason_code: 'wrong_subject' }, '"1"')).statusCode).toBe(403)
+    expect((await req('POST', `/v1/privacy/erasure-requests/${r.id}/withdraw`, 'requester', { reason_code: 'other' }, '"1"')).statusCode).toBe(422)
+    const w = await req('POST', `/v1/privacy/erasure-requests/${r.id}/withdraw`, 'requester', { reason_code: 'wrong_subject' }, '"1"')
+    expect(w.statusCode).toBe(200)
+    expect(w.json()).toMatchObject({ status: 'withdrawn', withdrawn_by: REQUESTER, withdrawal: { reason_code: 'wrong_subject' } })
+    expect((await req('GET', `/v1/contacts/${conv.contact_id}`, 'sales')).json().erasure_pending).toBe(false)
+    const released = (await eventsOf(r.id)).find((e) => e.type === 'privacy.erasure_lock_released')!
+    expect(released.data.cause).toBe('withdrawn')
+    expect((await decide(w.json(), { decision: 'approve' })).statusCode).toBe(409)
+
+    // Po stažení lze podat novou žádost na stejné záznamy.
+    expect((await request({ subject_type: 'lead', subject_id: conv.leadId, reason_code: 'subject_request' })).statusCode).toBe(201)
+  })
+
+  it('rozhodnutí: druhá osoba, zamítnutí s komentářem uvolní zámek', async () => {
+    const c = await contact()
+    const r = (await request({ subject_type: 'contact', subject_id: c.id, reason_code: 'objection' })).json()
+    expect((await decide(r, { decision: 'approve' }, 'requester')).statusCode).toBe(403)
+    expect((await decide(r, { decision: 'reject' })).statusCode).toBe(422)
+    expect((await decide({ ...r, version: 9 }, { decision: 'reject', comment: 'x' })).statusCode).toBe(412)
+    const res = await decide(r, { decision: 'reject', comment: 'Subjekt není v CRM' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ status: 'rejected', decided_by: APPROVER, decision_comment: 'Subjekt není v CRM' })
+    expect((await req('GET', `/v1/contacts/${c.id}`, 'sales')).json().erasure_pending).toBe(false)
+  })
+
+  it('schválení: fáze proběhnou v pořadí a anonymizují data všech modulů', async () => {
+    const conv = await convertedLead()
+    const subject = conv.contact_id
+    // Data s osobními údaji v modulech.
+    const activity = (await req('POST', '/v1/activities', 'sales', { kind: 'call', occurred_at: '2026-12-01T10:00:00Z', subject: 'Hovor s Janou', body_snippet: 'tel. 601', contact_id: subject })).json()
+    await t.db.updateTable('deals.deals').set({ hold_reason: 'čeká na paní Malou' }).where('id', '=', conv.deal_id).execute()
+    const other = await contact({ email: 'duplicita@x.cz' })
+    await t.db.insertInto('dedupe.candidates').values({ entity_type: 'contact', incoming: JSON.stringify({ email: 'jana@x.cz' }), record_id: subject, candidate_id: other.id, score: 1, status: 'open', resolution: null, decided_by: null, decided_at: null, version: 1 }).execute()
+    const attachmentId = randomUUID()
+    if (process.env.TEST_S3_ENDPOINT) {
+      await t.db
+        .insertInto('attachments.attachments')
+        .values({ id: attachmentId, document_id: randomUUID(), version: 1, parent_type: 'contact', parent_id: subject, filename: 'Jana-OP.pdf', mime: 'application/pdf', size_bytes: 10, sha256: 'a'.repeat(64), status: 'available', source: 'upload', storage_key: `test/${attachmentId}`, uploaded_by: SALES, upload_expires_at: null, revision: 1, created_at: new Date() } as never)
+        .execute()
+    }
+
+    const r = (await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).json()
+    const approved = await decide(r, { decision: 'approve' })
+    expect(approved.statusCode).toBe(200)
+    const body = approved.json()
+    expect(contract.validateSchema('ErasureRequest', body)).toEqual([])
+    expect(body.status).toBe('processing')
+    const phases = [...new Set(modules.filter((m) => m.erase).map((m) => m.erasurePhase!))].sort()
+    expect(body.modules.filter((m: { status: string }) => m.status === 'processing').map((m: { phase: number }) => m.phase)).toEqual(expect.arrayContaining([phases[0]]))
+
+    await t.deliver()
+    const done = await get(r.id)
+    expect(done.status).toBe('completed')
+    expect(done.completed_at).not.toBeNull()
+    expect(done.modules.every((m: { status: string }) => m.status === 'completed')).toBe(true)
+    const counts = Object.fromEntries(done.modules.map((m: { module_id: string; counts: object }) => [m.module_id, m.counts]))
+    expect(counts.core).toEqual({ contacts: 1 })
+    expect(counts.leads).toEqual({ leads: 1 })
+    expect(counts.activities).toEqual({ activities: 1 })
+    expect(counts.dedupe).toEqual({ candidates: 1 })
+    expect(counts.deals).toMatchObject({ deals: 1 })
+
+    // Pořadí fází podle registru a výsledky modulů.
+    const events = await eventsOf(r.id)
+    const types = events.map((e) => e.type)
+    expect(types[0]).toBe('privacy.erasure_lock_acquired')
+    expect(types).toEqual(expect.arrayContaining(['privacy.erasure_approved', 'privacy.erasure_completed', 'privacy.erasure_lock_released']))
+    expect(events.filter((e) => e.type === 'privacy.erasure_phase_started').map((e) => e.data.phase)).toEqual(phases)
+    expect(events.find((e) => e.type === 'privacy.erasure_lock_released')!.data.cause).toBe('completed')
+
+    const c = (await req('GET', `/v1/contacts/${subject}`, 'sales')).json()
+    expect(c).toMatchObject({ last_name: 'anonymized', email: null, phone: null, erasure_pending: false })
+    expect(c.first_name ?? null).toBeNull()
+    expect(c.anonymized_at).not.toBeNull()
+    const lead = (await req('GET', `/v1/leads/${conv.leadId}`, 'sales')).json()
+    expect(lead).toMatchObject({ last_name: 'anonymized', email: null, erasure_pending: false })
+    expect(lead.company_name).toBeUndefined()
+    const act = (await req('GET', `/v1/activities?contact_id=${subject}`, 'sales')).json().items.find((a: { id: string }) => a.id === activity.id)
+    expect(act.subject).toBeUndefined()
+    expect(act.body_snippet).toBeUndefined()
+    expect((await t.db.selectFrom('deals.deals').select('hold_reason').where('id', '=', conv.deal_id).executeTakeFirstOrThrow()).hold_reason).toBeNull()
+    const cand = await t.db.selectFrom('dedupe.candidates').select(['incoming', 'status']).where('record_id', '=', subject).executeTakeFirstOrThrow()
+    expect(cand).toEqual({ incoming: {}, status: 'rejected' })
+    if (process.env.TEST_S3_ENDPOINT) {
+      expect(counts.attachments).toEqual({ attachments: 1 })
+      const a = await t.db.selectFrom('attachments.attachments').selectAll().where('id', '=', attachmentId).executeTakeFirstOrThrow()
+      expect(a).toMatchObject({ filename: 'anonymized', status: 'archived' })
+      expect(a.anonymized_at).not.toBeNull()
+      expect((await req('POST', `/v1/attachments/${attachmentId}/download`, 'sales')).statusCode).toBe(409)
+    }
+    const audit = await t.db.selectFrom('platform.audit_events').select('action').where('entity_id', 'in', [subject, conv.leadId, r.id]).execute()
+    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(['contact.anonymized', 'lead.anonymized', 'privacy.erasure_requested', 'privacy.erasure_approved', 'privacy.erasure_completed']))
+
+    // Anonymizovaný záznam nelze znovu zahrnout do žádosti.
+    expect((await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).statusCode).toBe(409)
+  })
+
+  it('fáze po lhůtě selže s timeout a opakování pokračuje od nedokončené fáze', async () => {
+    const c = await contact()
+    const r = (await request({ subject_type: 'contact', subject_id: c.id, reason_code: 'retention_expired' })).json()
+    const approved = (await decide(r, { decision: 'approve' })).json()
+    await t.db.updateTable('privacy.module_runs').set({ deadline_at: new Date(Date.now() - 1000) }).where('request_id', '=', r.id).where('status', '=', 'processing').execute()
+    expect(await t.scheduler.run('privacy.phase_timeout')).toBe(1)
+    const failed = await get(r.id)
+    expect(failed.status).toBe('failed')
+    const failedRuns = failed.modules.filter((m: { status: string }) => m.status === 'failed')
+    expect(failedRuns.every((m: { error_code: string }) => m.error_code === 'timeout')).toBe(true)
+    const failure = (await eventsOf(r.id)).find((e) => e.type === 'privacy.erasure_failed')!
+    expect(failure.data).toMatchObject({ phase: failedRuns[0].phase, error_code: 'timeout' })
+    expect((await req('GET', `/v1/contacts/${c.id}`, 'sales')).json().erasure_pending).toBe(true)
+
+    // Pozdní výsledek z původní fáze se po lhůtě ignoruje, takže doručení nic nezmění.
+    await t.deliver()
+    expect((await get(r.id)).status).toBe('failed')
+
+    expect((await req('POST', `/v1/privacy/erasure-requests/${r.id}/retry`, 'approver', undefined, `"${approved.version}"`)).statusCode).toBe(412)
+    const retry = await req('POST', `/v1/privacy/erasure-requests/${r.id}/retry`, 'approver', undefined, `"${failed.version}"`)
+    expect(retry.statusCode).toBe(202)
+    expect(retry.json().status).toBe('processing')
+    await t.deliver()
+    expect((await get(r.id)).status).toBe('completed')
+    expect((await req('GET', `/v1/contacts/${c.id}`, 'sales')).json()).toMatchObject({ last_name: 'anonymized', erasure_pending: false })
+    expect((await req('POST', `/v1/privacy/erasure-requests/${r.id}/retry`, 'approver', undefined, `"${(await get(r.id)).version}"`)).statusCode).toBe(409)
+  })
+
+  it('nerozhodnutá žádost po lhůtě publikuje událost jednou a zůstává requested', async () => {
+    const c = await contact()
+    const r = (await request({ subject_type: 'contact', subject_id: c.id, reason_code: 'consent_withdrawn' })).json()
+    await t.db.updateTable('privacy.erasure_requests').set({ due_at: new Date(Date.now() - 1000) }).where('id', '=', r.id).execute()
+    expect(await t.scheduler.run('privacy.decision_overdue')).toBeGreaterThanOrEqual(1)
+    expect(await t.scheduler.run('privacy.decision_overdue')).toBe(0)
+    expect((await eventsOf(r.id)).filter((e) => e.type === 'privacy.erasure_decision_overdue')).toHaveLength(1)
+    expect((await get(r.id)).status).toBe('requested')
+    const gauge = modules.find((m) => m.id === 'privacy')!.gauges!.find((g) => g.name === 'crm_erasure_requests_overdue')!
+    expect(await gauge.read(t.db)).toBeGreaterThanOrEqual(1)
+  })
+
+  it('seznam vidí držitel crm:privacy:approve, obchodník ne', async () => {
+    const list = await req('GET', '/v1/privacy/erasure-requests?limit=50&status=requested', 'approver')
+    expect(list.statusCode).toBe(200)
+    expect(list.json().items.every((i: { status: string }) => i.status === 'requested')).toBe(true)
+    expect((await req('GET', '/v1/privacy/erasure-requests?limit=50', 'sales')).statusCode).toBe(403)
+  })
+})

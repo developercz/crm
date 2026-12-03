@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto'
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
+import type { Contract, Operation } from './platform/contract.js'
+import type { Db, Tx } from './platform/db.js'
+import type { Authenticator } from './platform/auth.js'
+import type { PermissionService } from './platform/permissions.js'
+import type { EventWriter } from './platform/events.js'
+import type { HandlerResult, ModuleDefinition, RequestContext } from './platform/modules.js'
+import { checkRegistry } from './platform/modules.js'
+import { msg, ProblemError, problems, type Localization } from './platform/problem.js'
+import { parseIfMatch } from './platform/http.js'
+import { requestHash, reserve, store } from './platform/idempotency.js'
+import type { Metrics } from './platform/metrics.js'
+import type { PolicyReader } from './platform/policies.js'
+import { knownUser, type UserRegistry } from './platform/users.js'
+import { writeAudit } from './platform/audit.js'
+
+export type AppDeps = {
+  contract: Contract
+  db: Db
+  authenticate: Authenticator
+  permissions: PermissionService
+  events: EventWriter
+  policies: PolicyReader
+  users?: UserRegistry
+  modules: ModuleDefinition[]
+  metrics?: Metrics
+  logLevel?: string
+  localization: Localization
+}
+
+// Přihlášený uživatel požadavku pro jazyk chybové odpovědi.
+const requestUser = new WeakMap<FastifyRequest, string>()
+
+const header = (req: FastifyRequest, name: string): string | undefined => {
+  const v = req.headers[name.toLowerCase()]
+  return Array.isArray(v) ? v[0] : v
+}
+
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const registryErrors = checkRegistry(deps.modules)
+  if (registryErrors.length) throw new Error(`Registr modulů je neplatný:\n${registryErrors.join('\n')}`)
+
+  const app = Fastify({
+    logger: {
+      level: deps.logLevel ?? 'info',
+      // Logy bez osobních údajů: jen šablona trasy, ne URL s parametry a hledanými výrazy.
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method, route: req.routeOptions?.url }),
+        res: (res) => ({ statusCode: res.statusCode }),
+      },
+    },
+    genReqId: (req) => {
+      const given = req.headers['x-request-id']
+      return typeof given === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(given) ? given : randomUUID()
+    },
+    exposeHeadRoutes: false,
+    bodyLimit: 1024 * 1024,
+  })
+
+  // Každá trasa musí být operací kontraktu, jinak start skončí (ADR-94).
+  const allowed = new Set([...deps.contract.operations.values()].map((o) => `${o.method.toUpperCase()} ${o.routePath}`))
+  app.addHook('onRoute', (route) => {
+    for (const m of [route.method].flat()) {
+      if (!allowed.has(`${m} ${route.url}`)) throw new Error(`Trasa ${m} ${route.url} není v kontraktu`)
+    }
+  })
+
+  const render = async (req: FastifyRequest, problem: ProblemError) => {
+    const locale = await deps.localization.locale(requestUser.get(req) ?? null, header(req, 'accept-language'))
+    return { locale, body: problem.toBody(await deps.localization.translator(locale), String(req.id)) }
+  }
+
+  app.setErrorHandler(async (err, req, reply) => {
+    let problem: ProblemError
+    if (err instanceof ProblemError) problem = err
+    else if ((err as { code?: string }).code === 'FST_ERR_CTP_BODY_TOO_LARGE') problem = new ProblemError(413, 'too-large')
+    else if ((err as { statusCode?: number }).statusCode && (err as { statusCode: number }).statusCode < 500) {
+      problem = problems.validation([{ field: '(tělo)', message: msg('api.platform.neplatny_format_pozadavku') }])
+    } else {
+      req.log.error({ err }, 'neočekávaná chyba')
+      problem = new ProblemError(500, 'internal')
+    }
+    const { locale, body } = await render(req, problem)
+    return reply.status(problem.status).header('Content-Language', locale).type('application/problem+json').send(body)
+  })
+  app.setNotFoundHandler(async (req, reply) => {
+    const { locale, body } = await render(req, problems.notFound())
+    return reply.status(404).header('Content-Language', locale).type('application/problem+json').send(body)
+  })
+
+  const handlers = new Map<string, { module: ModuleDefinition; fn: (ctx: RequestContext) => Promise<HandlerResult> }>()
+  for (const m of deps.modules) {
+    for (const [id, fn] of Object.entries(m.operations)) {
+      if (!deps.contract.operations.has(id)) throw new Error(`Modul ${m.id} implementuje operaci ${id}, která není v kontraktu`)
+      if (handlers.has(id)) throw new Error(`Operaci ${id} implementují dva moduly`)
+      handlers.set(id, { module: m, fn })
+    }
+  }
+
+  for (const [id, { module, fn }] of handlers) {
+    const op = deps.contract.operations.get(id)!
+    app.route({
+      method: op.method.toUpperCase() as 'GET',
+      url: op.routePath,
+      handler: async (req, reply) => {
+        const started = performance.now()
+        const result = await handle(deps, module, op, fn, req)
+        deps.metrics?.observe(op.operationId, result.status, performance.now() - started)
+        for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
+        reply.status(result.status)
+        const type = result.headers?.['Content-Type'] ?? 'application/json'
+        return result.body === undefined ? reply.send() : reply.type(type).send(result.body)
+      },
+    })
+  }
+  return app
+}
+
+async function handle(
+  deps: AppDeps,
+  module: ModuleDefinition,
+  op: Operation,
+  fn: (ctx: RequestContext) => Promise<HandlerResult>,
+  req: FastifyRequest,
+): Promise<HandlerResult> {
+  const user = await deps.authenticate(header(req, 'authorization'))
+  const principal = await deps.permissions.principal(user)
+  requestUser.set(req, principal.id)
+  await deps.users?.touch(principal)
+  deps.permissions.authorize(op, principal)
+
+  const params = { ...(req.params as Record<string, unknown>) }
+  const query = { ...(req.query as Record<string, unknown>) }
+  const errors = [
+    ...deps.contract.validateParams(op.operationId, 'path', params),
+    ...deps.contract.validateParams(op.operationId, 'query', query),
+  ]
+  for (const p of op.parameters.filter((p) => p.in === 'header' && p.required)) {
+    if (!header(req, p.name)) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
+  }
+  if (op.bodySchema) {
+    if (req.body === undefined) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
+    else errors.push(...deps.contract.validateBody(op.operationId, req.body))
+  }
+  if (errors.length) throw problems.validation(errors)
+
+  const base = {
+    op,
+    principal,
+    params,
+    query,
+    body: req.body,
+    ifMatch: parseIfMatch(header(req, 'if-match')),
+    correlationId: String(req.id),
+    events: deps.events,
+    policies: deps.policies,
+    knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
+    roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
+    snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
+    policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key) },
+    permissionCatalog: deps.contract.permissions,
+  }
+  const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
+    for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
+  }
+  const scopeAllowed = (db: Db | Tx) => async (entityType: string, id: string) => {
+    if (!op.scopeException) return false
+    for (const m of deps.modules) {
+      if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
+        await writeAudit(db, {
+          actorType: 'user',
+          actorId: principal.id,
+          action: 'scope_exception.access',
+          entityType,
+          entityId: id,
+          changedFields: [],
+          correlationId: base.correlationId,
+        })
+        return true
+      }
+    }
+    return false
+  }
+  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants'>): RequestContext => {
+    const full = ctx as RequestContext
+    full.mergeParticipants = mergeParticipants(full)
+    return full
+  }
+  if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
+
+  const key = header(req, 'idempotency-key')
+  return deps.db.transaction().execute(async (tx) => {
+    const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
+    if (k) {
+      const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
+      const replay = await reserve(tx, { ...k, hash })
+      if (replay) return { ...replay, headers: { ...replay.headers, 'Idempotent-Replayed': 'true' } }
+    }
+    const result = await localized(deps, req, principal.id, await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) })))
+    if (k) await store(tx, k, { status: result.status, body: result.body ?? null, headers: result.headers ?? {} })
+    return result
+  })
+}
+
+// Odpověď s chybou bez výjimky, například odmítnutá verze přílohy, která se musí zapsat. Přeloží se jako výjimka.
+async function localized(deps: AppDeps, req: FastifyRequest, userId: string, result: HandlerResult): Promise<HandlerResult> {
+  if (!(result.body instanceof ProblemError)) return result
+  const locale = await deps.localization.locale(userId)
+  return {
+    ...result,
+    body: result.body.toBody(await deps.localization.translator(locale), String(req.id)),
+    headers: { ...result.headers, 'Content-Type': 'application/problem+json', 'Content-Language': locale },
+  }
+}

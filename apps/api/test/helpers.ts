@@ -1,0 +1,125 @@
+import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import pg from 'pg'
+import { SignJWT, exportJWK, generateKeyPair, createLocalJWKSet } from 'jose'
+import { loadContract } from '../src/platform/contract.js'
+import { createDb, type Db } from '../src/platform/db.js'
+import { createAuthenticator, type Role } from '../src/platform/auth.js'
+import { PermissionService } from '../src/platform/permissions.js'
+import { EventSchemas, EventWriter, OutboxRelay } from '../src/platform/events.js'
+import { eventHandlersOf } from '../src/platform/erasure.js'
+import { migrate, readMigrations } from '../src/platform/migrate.js'
+import { migrationOrder } from '../src/platform/modules.js'
+import { createModules, noStorage } from '../src/modules/index.js'
+import { createLocalization } from '../src/modules/i18n/index.js'
+import { s3Storage } from '../src/platform/storage.js'
+import { loadShippedMessages } from '../src/platform/messages.js'
+import { buildApp } from '../src/app.js'
+import { storedPolicies, type PolicyReader } from '../src/platform/policies.js'
+import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
+import { UserRegistry } from '../src/platform/users.js'
+
+export const ROOT = resolve(import.meta.dirname, '../../..')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.8.yaml')
+export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
+export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
+
+const ISSUER = 'https://auth.test/realms/crm'
+const AUDIENCE = 'crm-api'
+
+export const contract = loadContract(CONTRACT_PATH)
+
+// Každý běh dostane vlastní databázi, aby testy nesdílely stav.
+export async function createTestDatabase(adminUrl: string) {
+  const name = `crm_test_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+  const admin = new pg.Client({ connectionString: adminUrl })
+  await admin.connect()
+  await admin.query(`CREATE DATABASE ${name}`)
+  await admin.end()
+  const url = new URL(adminUrl)
+  url.pathname = `/${name}`
+  return {
+    url: url.toString(),
+    async dispose() {
+      const c = new pg.Client({ connectionString: adminUrl })
+      await c.connect()
+      await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
+      await c.end()
+    },
+  }
+}
+
+// S3Mock v testech, pokud je k dispozici (ADR-106).
+export const testStorage = process.env.TEST_S3_ENDPOINT
+  ? s3Storage({ endpoint: process.env.TEST_S3_ENDPOINT, region: 'eu-central-1', bucket: 'crm', forcePathStyle: true, accessKeyId: 'test', secretAccessKey: 'test' })
+  : noStorage
+export const MESSAGES_DIR = resolve(ROOT, 'i18n/messages')
+export const MESSAGES = loadShippedMessages(MESSAGES_DIR, 'cs-CZ')
+export const modules = createModules({ storage: testStorage, messages: MESSAGES })
+
+export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
+  const database = await createTestDatabase(adminUrl)
+  await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
+  const { db } = createDb(database.url)
+  const { publicKey, privateKey } = await generateKeyPair('RS256')
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
+  const permissions = new PermissionService(db, contract, 0)
+  const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
+  const policies = withOverrides(storedPolicies(contract, db, 0), opts.policies ?? {})
+  const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+  const app = await buildApp({
+    contract,
+    db,
+    authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
+    permissions,
+    events,
+    policies,
+    users: new UserRegistry(db, contract, events),
+    modules,
+    localization: createLocalization(db, MESSAGES, policies, 0),
+    logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
+  })
+  const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
+    new SignJWT({ realm_access: { roles }, ...claims })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setSubject(sub)
+      .setIssuer(ISSUER)
+      .setAudience(AUDIENCE)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(privateKey)
+  return {
+    app,
+    db,
+    token,
+    scheduler,
+    events,
+    policies,
+    // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
+    async deliver() {
+      const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies)
+      while ((await relay.tick()) > 0) {}
+    },
+    async close() {
+      await app.close()
+      await db.destroy()
+      await database.dispose()
+    },
+  }
+}
+
+export type TestApp = Awaited<ReturnType<typeof createTestApp>>
+export type { Db }
+
+// Přepsání politik v testu, dokud neexistuje modul nastavení politik.
+function withOverrides(base: PolicyReader, overrides: Record<string, unknown>): PolicyReader {
+  const reader: PolicyReader = {
+    ...base,
+    get: async <T,>(key: string) => (key in overrides ? overrides[key] : await base.get(key)) as T,
+    today: async () => {
+      const timeZone = await reader.get<string>('company_timezone')
+      return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    },
+  }
+  return reader
+}

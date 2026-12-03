@@ -1,0 +1,504 @@
+import { Kysely, PostgresDialect, type ColumnType, type Generated, type Transaction } from 'kysely'
+import pg from 'pg'
+
+type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
+type Json = ColumnType<unknown, string, string>
+// numeric se čte jako řetězec, aby se neztratila přesnost.
+type Num = ColumnType<string, string | number, string | number>
+
+export type Database = {
+  'platform.outbox': {
+    event_id: string
+    type: string
+    version: number
+    producer: string
+    aggregate_type: string
+    aggregate_id: string
+    aggregate_version: number
+    occurred_at: Timestamp
+    correlation_id: string
+    causation_id: string | null
+    actor: Json
+    data: Json
+    published_at: Timestamp | null
+    lease_until: Timestamp | null
+    attempts: Generated<number>
+  }
+  'platform.inbox': {
+    handler: string
+    event_id: string
+    status: string
+    attempts: Generated<number>
+    last_error: string | null
+    processed_at: Timestamp | null
+  }
+  'platform.idempotency_keys': {
+    user_id: string
+    operation_id: string
+    key: string
+    request_hash: string
+    status_code: number | null
+    response_body: Json | null
+    response_headers: Json | null
+    created_at: Timestamp
+  }
+  'platform.audit_events': {
+    id: Generated<string>
+    occurred_at: Timestamp
+    actor_type: string
+    actor_id: string | null
+    action: string
+    outcome: string
+    entity_type: string
+    entity_id: string | null
+    changed_fields: string[]
+    reason: string | null
+    correlation_id: string | null
+  }
+  'platform.users': {
+    id: string
+    display_name: string
+    email: string | null
+    roles: string[]
+    sensitive_permissions: string[]
+    active: boolean
+    version: number
+    first_seen_at: Timestamp
+    last_seen_at: Timestamp
+  }
+  'platform.role_permissions': {
+    role: string
+    permissions: string[]
+    version: number
+    changed_by: string | null
+    changed_at: Timestamp
+  }
+  'core.accounts': {
+    id: string
+    name: string
+    ico: string | null
+    dic: string | null
+    erp_id: string | null
+    owner_id: string
+    status: string
+    merged_into_id: string | null
+    custom: Json
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'core.contacts': {
+    id: string
+    account_id: string | null
+    first_name: string | null
+    last_name: string
+    email: string | null
+    phone: string | null
+    owner_id: string
+    master_source: string
+    status: string
+    merged_into_id: string | null
+    anonymized_at: Timestamp | null
+    erasure_pending: boolean
+    custom: Json
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'settings.reason_codes': {
+    list: string
+    code: string
+    label: string
+    label_translations: Json
+    active: boolean
+    order: number
+    version: number
+  }
+  'settings.policies': {
+    id: number
+    values: Json
+    version: number
+    changed_by: string | null
+    changed_at: Timestamp | null
+  }
+  'leads.leads': {
+    id: string
+    first_name: string | null
+    last_name: string
+    company_name: string | null
+    email: string | null
+    phone: string | null
+    source: string
+    status: string
+    owner_id: string | null
+    disqualification_reason_code: string | null
+    disqualification_note: string | null
+    first_response_due_at: Timestamp
+    merged_into_id: string | null
+    anonymized_at: Timestamp | null
+    erasure_pending: boolean
+    converted_account_id: string | null
+    converted_contact_id: string | null
+    converted_deal_id: string | null
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'deals.pipelines': {
+    id: string
+    name: string
+    name_translations: Json
+    team_id: string | null
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'deals.stages': {
+    id: string
+    pipeline_id: string
+    name: string
+    name_translations: Json
+    probability: Num
+    forecast_category: string
+    order: number
+    is_won: boolean
+    is_lost: boolean
+    archived: boolean
+    gates: Json
+  }
+  'deals.deals': {
+    id: string
+    name: string
+    account_id: string
+    primary_contact_id: string | null
+    pipeline_id: string
+    stage_id: string
+    currency: string
+    amount: Num
+    list_amount: Num | null
+    probability: Num
+    forecast_category: string
+    expected_close_date: string | null
+    closed_at: string | null
+    owner_id: string
+    actual_amount: Num | null
+    loss_reason_code: string | null
+    loss_note: string | null
+    reopened_count: number
+    on_hold: boolean
+    on_hold_until: string | null
+    hold_reason: string | null
+    has_line_items: boolean
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'deals.history': {
+    id: Generated<string>
+    deal_id: string
+    occurred_at: Timestamp
+    actor_id: string | null
+    change_type: string
+    cause: string
+    from_stage_id: string | null
+    to_stage_id: string | null
+    from_status: string | null
+    to_status: string | null
+    currency: string
+    amount: Num
+    probability: Num
+    forecast_category: string
+    on_hold: boolean
+    on_hold_until: string | null
+    actual_amount: Num | null
+    closed_at: string | null
+    loss_reason_code: string | null
+    from_account_id: string | null
+    from_pipeline_id: string | null
+    to_pipeline_id: string | null
+    transient: boolean
+    reason: string | null
+  }
+  'processes.definitions': {
+    id: string
+    type: string
+    name: string
+    name_translations: Json
+    attachable_to: string[]
+    stages: Json
+    version: number
+    updated_at: Timestamp
+  }
+  'processes.definition_versions': {
+    definition_id: string
+    version: number
+    name: string
+    attachable_to: string[]
+    stages: Json
+    created_at: Timestamp
+  }
+  'processes.instances': {
+    id: string
+    definition_id: string
+    definition_version: number
+    type: string
+    parent_type: string
+    parent_id: string
+    transferred_from_lead_id: string | null
+    subject_attachment_id: string | null
+    policy_snapshot: Json
+    stage_id: string
+    status: string
+    assignee_id: string | null
+    assignee_role: string | null
+    unassigned: boolean
+    requested_by: string
+    due_at: Timestamp | null
+    started_at: Timestamp
+    finished_at: Timestamp | null
+    version: number
+    approval_snapshot: Json | null
+    approval_rules: Json | null
+    required_level: number | null
+    sla_breached_at: Timestamp | null
+  }
+  'processes.discount_rules': {
+    id: string
+    level: number
+    combine: string
+    min_discount_percent: Num | null
+    min_discount_amounts: Json | null
+    max_margin_percent: Num | null
+    approver: Json
+    sla_hours: number | null
+    active: boolean
+    version: number
+    updated_at: Timestamp
+  }
+  'processes.approval_steps': {
+    process_id: string
+    level: number
+    approver_kind: string
+    manager_level: number | null
+    approver_role: string | null
+    approver_id: string | null
+    assignment_cause: string | null
+    unassigned: boolean
+    triggered_by: string[]
+    sla_hours: number | null
+    assigned_at: Timestamp | null
+    due_at: Timestamp | null
+    decision: string
+    decided_by: string | null
+    decided_at: Timestamp | null
+    comment: string | null
+  }
+  'processes.history': {
+    id: Generated<string>
+    process_id: string
+    occurred_at: Timestamp
+    actor_id: string | null
+    change_type: string
+    from_stage_id: string | null
+    to_stage_id: string | null
+    assignee_id: string | null
+    assignment_cause: string | null
+    attachment_id: string | null
+    level: number | null
+    decision: string | null
+    envelope_status: string | null
+    from_parent: Json | null
+    comment: string | null
+  }
+  'tasks.tasks': {
+    id: string
+    title: string
+    due_at: Timestamp
+    status: string
+    assignee_id: string
+    deal_id: string | null
+    account_id: string | null
+    lead_id: string | null
+    created_by: string | null
+    source_ref: string | null
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'access.role_permission_changes': {
+    id: string
+    role: string
+    added: string[]
+    removed: string[]
+    reason: string
+    status: string
+    requested_by: string
+    requested_at: Timestamp
+    expires_at: Timestamp
+    decided_by: string | null
+    decided_at: Timestamp | null
+    decision_comment: string | null
+    version: number
+  }
+  'activities.activities': {
+    id: string
+    kind: string
+    occurred_at: Timestamp
+    subject: string | null
+    body_snippet: string | null
+    account_id: string | null
+    contact_id: string | null
+    deal_id: string | null
+    lead_id: string | null
+    actor_id: string
+    source_system: string
+    external_id: string | null
+    duration_seconds: number | null
+    created_at: Timestamp
+  }
+  'dedupe.candidates': {
+    id: Generated<string>
+    entity_type: string
+    incoming: Json
+    record_id: string | null
+    candidate_id: string
+    score: Num
+    status: string
+    resolution: Json | null
+    decided_by: string | null
+    decided_at: Timestamp | null
+    version: number
+    created_at: Timestamp
+  }
+  'dedupe.record_links': {
+    id: string
+    entity_type: string
+    record_a: string
+    record_b: string
+    source: string
+    dedupe_candidate_id: string | null
+    status: string
+    removal_cause: string | null
+    created_by: string | null
+    created_at: Timestamp
+    removed_at: Timestamp | null
+    version: number
+  }
+  'attachments.attachments': {
+    id: string
+    document_id: string
+    version: number
+    parent_type: string
+    parent_id: string
+    filename: string
+    mime: string
+    size_bytes: Num
+    sha256: string
+    status: string
+    source: string
+    storage_key: string
+    uploaded_by: string | null
+    upload_expires_at: Timestamp | null
+    revision: number
+    created_at: Timestamp
+    anonymized_at: Timestamp | null
+  }
+  'settings.mail_visibility': {
+    scope_type: 'company' | 'team'
+    scope_key: string
+    scope_id: string | null
+    manager_metadata_visible: boolean
+    reason: string | null
+    changed_by: string
+    changed_at: Timestamp
+    version: number
+  }
+  'platform.user_preferences': {
+    user_id: string
+    locale: string | null
+    version: number
+    updated_at: Timestamp
+  }
+  'i18n.locales': {
+    id: string
+    code: string
+    name: string
+    enabled: boolean
+    fallback: string | null
+    messages: Json
+    messages_version: number
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+  'privacy.erasure_requests': {
+    id: string
+    subject_type: 'contact' | 'lead'
+    subject_id: string
+    requested_subject_id: string
+    status: string
+    included_records: Json
+    reason_code: string
+    ticket_ref: string | null
+    due_at: Timestamp | null
+    overdue_notified_at: Timestamp | null
+    requested_by: string
+    requested_at: Timestamp
+    decided_by: string | null
+    decided_at: Timestamp | null
+    decision_comment: string | null
+    completed_at: Timestamp | null
+    withdrawn_by: string | null
+    withdrawn_at: Timestamp | null
+    withdrawal: Json | null
+    current_phase: number | null
+    version: number
+  }
+  'privacy.locked_records': {
+    record_type: 'contact' | 'lead'
+    record_id: string
+    request_id: string
+  }
+  'privacy.module_runs': {
+    request_id: string
+    module_id: string
+    phase: number
+    status: string
+    counts: Json
+    error_code: string | null
+    deadline_at: Timestamp | null
+    finished_at: Timestamp | null
+    run_id: string | null
+  }
+  'org.assignments': {
+    id: string
+    user_id: string
+    manager_id: string | null
+    team_id: string | null
+    valid_from: string
+    valid_to: string | null
+    reason: string | null
+    created_by: string
+    created_at: Timestamp
+    version: number
+  }
+  'org.teams': {
+    id: string
+    name: string
+    status: string
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
+}
+
+export type Db = Kysely<Database>
+export type Tx = Transaction<Database>
+
+// Typ DATE zůstává řetězcem RRRR-MM-DD. Převod na Date by posouval den podle časového pásma.
+pg.types.setTypeParser(1082, (value) => value)
+
+export function createDb(connectionString: string): { db: Db; pool: pg.Pool } {
+  const pool = new pg.Pool({ connectionString, max: 10 })
+  return { db: new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool }
+}

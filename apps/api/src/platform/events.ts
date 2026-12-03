@@ -1,0 +1,216 @@
+import { randomUUID } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
+import addFormats from 'ajv-formats'
+import { sql } from 'kysely'
+import type { Db, Tx } from './db.js'
+import type { PolicyReader } from './policies.js'
+
+export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
+
+export type EventInput = {
+  type: string
+  version?: number
+  aggregateType: string
+  aggregateId: string
+  aggregateVersion: number
+  actor: Actor
+  correlationId: string
+  causationId?: string | null
+  data: Record<string, unknown>
+}
+
+export type EventEnvelope = {
+  event_id: string
+  type: string
+  version: number
+  occurred_at: string
+  producer: string
+  aggregate_type: string
+  aggregate_id: string
+  aggregate_version: number
+  correlation_id: string
+  causation_id: string | null
+  actor: Actor
+  data: Record<string, unknown>
+}
+
+// Validace událostí proti katalogu docs/events (ADR-61). Zapíná se ve vývoji a v testech.
+export class EventSchemas {
+  private readonly validators = new Map<string, ValidateFunction>()
+
+  constructor(dir: string) {
+    const ajv = new Ajv2020({ strict: false, allErrors: true })
+    addFormats.default(ajv)
+    const schemas = readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => [f, JSON.parse(readFileSync(join(dir, f), 'utf8'))] as const)
+    for (const [, s] of schemas) ajv.addSchema(s)
+    for (const [f, s] of schemas) {
+      const m = /^(.+)\.v(\d+)\.json$/.exec(f)
+      if (m && s.examples) this.validators.set(`${m[1]}@${m[2]}`, ajv.getSchema(s.$id)!)
+    }
+  }
+
+  validate(event: EventEnvelope) {
+    const label = `${event.type} v${event.version}`
+    const v = this.validators.get(`${event.type}@${event.version}`)
+    if (!v) throw new Error(`Událost ${label} není v katalogu`)
+    if (!v(event)) throw new Error(`Událost ${label} neodpovídá schématu: ${JSON.stringify(v.errors)}`)
+  }
+}
+
+export class EventWriter {
+  constructor(
+    private readonly producer: string,
+    private readonly schemas: EventSchemas | null,
+  ) {}
+
+  // Zápis do outboxu ve stejné transakci jako změna agregátu (ADR-36).
+  async write(tx: Tx, input: EventInput): Promise<EventEnvelope> {
+    const event: EventEnvelope = {
+      event_id: randomUUID(),
+      type: input.type,
+      version: input.version ?? 1,
+      occurred_at: new Date().toISOString(),
+      producer: this.producer,
+      aggregate_type: input.aggregateType,
+      aggregate_id: input.aggregateId,
+      aggregate_version: input.aggregateVersion,
+      correlation_id: input.correlationId,
+      causation_id: input.causationId ?? null,
+      actor: input.actor,
+      data: input.data,
+    }
+    this.schemas?.validate(event)
+    await tx
+      .insertInto('platform.outbox')
+      .values({
+        ...event,
+        actor: JSON.stringify(event.actor),
+        data: JSON.stringify(event.data),
+        published_at: null,
+        lease_until: null,
+      })
+      .execute()
+    return event
+  }
+}
+
+// Odběratel události. Zpracování je idempotentní díky záznamu v inboxu (ADR-36).
+export type HandlerTools = { db: Db; events: EventWriter; policies: PolicyReader }
+export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
+
+// Rozesílání z outboxu s leasem přes SKIP LOCKED. Každý odběratel má záznam v inboxu,
+// takže opakované doručení přeskočí. Po maxAttempts neúspěších je položka dead a čeká na replay.
+export class OutboxRelay {
+  private timer: NodeJS.Timeout | null = null
+  private running = false
+
+  constructor(
+    private readonly db: Db,
+    private readonly handlers: Handler[],
+    private readonly events: EventWriter,
+    private readonly policies: PolicyReader,
+    private readonly opts = { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 5 },
+  ) {}
+
+  start(onError: (e: unknown) => void) {
+    this.timer = setInterval(() => {
+      if (this.running) return
+      this.running = true
+      this.tick().catch(onError).finally(() => (this.running = false))
+    }, this.opts.intervalMs)
+  }
+
+  async stop() {
+    if (this.timer) clearInterval(this.timer)
+    while (this.running) await new Promise((r) => setTimeout(r, 20))
+  }
+
+  async tick(): Promise<number> {
+    const leased = await this.db.transaction().execute(async (tx) => {
+      const rows = await sql<{ event_id: string }>`
+        SELECT event_id FROM platform.outbox
+        WHERE published_at IS NULL AND (lease_until IS NULL OR lease_until < now())
+        ORDER BY occurred_at LIMIT ${this.opts.batch} FOR UPDATE SKIP LOCKED`.execute(tx)
+      const ids = rows.rows.map((r) => r.event_id)
+      if (ids.length) {
+        await tx
+          .updateTable('platform.outbox')
+          .set({ lease_until: sql`now() + make_interval(secs => ${this.opts.leaseSeconds})` as never })
+          .where('event_id', 'in', ids)
+          .execute()
+      }
+      return ids
+    })
+    for (const id of leased) await this.deliver(id)
+    return leased.length
+  }
+
+  private async deliver(eventId: string) {
+    const row = await this.db.selectFrom('platform.outbox').selectAll().where('event_id', '=', eventId).executeTakeFirstOrThrow()
+    const event: EventEnvelope = {
+      event_id: row.event_id,
+      type: row.type,
+      version: row.version,
+      occurred_at: new Date(row.occurred_at).toISOString(),
+      producer: row.producer,
+      aggregate_type: row.aggregate_type,
+      aggregate_id: row.aggregate_id,
+      aggregate_version: row.aggregate_version,
+      correlation_id: row.correlation_id,
+      causation_id: row.causation_id,
+      actor: row.actor as Actor,
+      data: row.data as Record<string, unknown>,
+    }
+    let pending = false
+    for (const h of this.handlers.filter((h) => h.types.includes(event.type))) {
+      const state = await this.db
+        .selectFrom('platform.inbox')
+        .select(['status', 'attempts'])
+        .where('handler', '=', h.name)
+        .where('event_id', '=', eventId)
+        .executeTakeFirst()
+      if (state?.status === 'processed' || state?.status === 'dead') continue
+      try {
+        await h.handle(event, { db: this.db, events: this.events, policies: this.policies })
+        await this.recordInbox(h.name, eventId, 'processed', null)
+      } catch (e) {
+        const attempts = (state?.attempts ?? 0) + 1
+        const dead = attempts >= this.opts.maxAttempts
+        await this.recordInbox(h.name, eventId, dead ? 'dead' : 'failed', String(e).slice(0, 1000))
+        if (!dead) pending = true
+      }
+    }
+    await this.db
+      .updateTable('platform.outbox')
+      .set(
+        pending
+          ? {
+              // Další pokus s rostoucím odstupem.
+              lease_until: sql`now() + make_interval(secs => 5 * (attempts + 1))` as never,
+              attempts: sql`attempts + 1` as never,
+            }
+          : { published_at: new Date(), lease_until: null },
+      )
+      .where('event_id', '=', eventId)
+      .execute()
+  }
+
+  private async recordInbox(handler: string, eventId: string, status: string, error: string | null) {
+    await this.db
+      .insertInto('platform.inbox')
+      .values({ handler, event_id: eventId, status, attempts: 1, last_error: error, processed_at: status === 'processed' ? new Date() : null })
+      .onConflict((oc) =>
+        oc.columns(['handler', 'event_id']).doUpdateSet({
+          status,
+          attempts: sql`platform.inbox.attempts + 1` as never,
+          last_error: error,
+          processed_at: status === 'processed' ? new Date() : null,
+        }),
+      )
+      .execute()
+  }
+}

@@ -1,0 +1,168 @@
+import { randomUUID } from 'node:crypto'
+import type { Selectable } from 'kysely'
+import type { OperationHandler, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import { msg, problems, type FieldError } from '../../platform/problem.js'
+import { etag, requireVersion } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { checkTranslations } from '../settings/index.js'
+
+export type ProcessType = 'presales' | 'discount_approval' | 'legal_review'
+export type Outcome = 'none' | 'completed' | 'approved' | 'rejected' | 'cancelled'
+
+export type StageDef = {
+  id: string
+  name: string
+  name_translations?: Record<string, string>
+  order: number
+  completion: 'manual' | 'signature'
+  can_reject: boolean
+  terminal_outcome: Outcome
+  assignee_role: string | null
+  assignee_user_id: string | null
+  sla_hours: number | null
+}
+
+export type DefinitionVersion = { definitionId: string; version: number; type: ProcessType; attachableTo: string[]; stages: StageDef[] }
+
+type DefRow = Selectable<Database['processes.definitions']>
+
+const sorted = (stages: StageDef[]) => [...stages].sort((a, b) => a.order - b.order)
+
+function toDefinition(d: DefRow) {
+  return {
+    id: d.id,
+    type: d.type,
+    name: d.name,
+    name_translations: d.name_translations ?? {},
+    attachable_to: d.attachable_to,
+    stages: sorted(d.stages as StageDef[]).map((s) => ({ ...s, name_translations: s.name_translations ?? {} })),
+    version: d.version,
+  }
+}
+
+export async function currentDefinition(db: Db | Tx, type: ProcessType): Promise<DefinitionVersion | null> {
+  const d = await db.selectFrom('processes.definitions').selectAll().where('type', '=', type).executeTakeFirst()
+  return d ? { definitionId: d.id, version: d.version, type, attachableTo: d.attachable_to, stages: sorted(d.stages as StageDef[]) } : null
+}
+
+export async function definitionVersion(db: Db | Tx, definitionId: string, version: number, type: ProcessType): Promise<DefinitionVersion> {
+  const v = await db
+    .selectFrom('processes.definition_versions')
+    .selectAll()
+    .where('definition_id', '=', definitionId)
+    .where('version', '=', version)
+    .executeTakeFirstOrThrow()
+  return { definitionId, version, type, attachableTo: v.attachable_to, stages: sorted(v.stages as StageDef[]) }
+}
+
+const FINAL: Record<ProcessType, Outcome> = { presales: 'completed', legal_review: 'completed', discount_approval: 'approved' }
+
+// Pravidla ProcessDefinitionWrite a StageCompletion (ADR-54, ADR-63, ADR-72, ADR-74, ADR-76).
+async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_to: string[]; stages: Partial<StageDef>[] }): Promise<FieldError[]> {
+  const errors: FieldError[] = []
+  const stages = [...b.stages].sort((x, y) => x.order! - y.order!)
+  if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: msg('api.processes.poradi_fazi_musi_byt') })
+  const last = stages.at(-1)
+  if (!last || (last.terminal_outcome ?? 'none') === 'none') errors.push({ field: 'stages', message: msg('api.processes.posledni_faze_musi_mit') })
+  else if (last.terminal_outcome !== FINAL[type]) errors.push({ field: 'stages', message: msg('api.processes.posledni_faze_musi_mit_terminal', { type, expected: FINAL[type] }) })
+  stages.slice(0, -1).forEach((s) => {
+    if ((s.terminal_outcome ?? 'none') !== 'none') errors.push({ field: 'stages', message: msg('api.processes.faze_pred_posledni_nesmi', { name: s.name }) })
+  })
+  const signatures = stages.filter((s) => s.completion === 'signature')
+  if (signatures.length && type !== 'legal_review') errors.push({ field: 'stages', message: msg('api.processes.fazi_signature_smi_mit') })
+  if (signatures.length > 1) errors.push({ field: 'stages', message: msg('api.processes.nejvys_jedna_faze_signature') })
+  if (stages[0]?.completion === 'signature') errors.push({ field: 'stages', message: msg('api.processes.faze_signature_nesmi_byt') })
+  if (type === 'discount_approval' && b.attachable_to.some((a) => a !== 'deal')) errors.push({ field: 'attachable_to', message: msg('api.processes.discount_approval_jen_na') })
+  for (const [i, s] of b.stages.entries()) {
+    if (s.assignee_role && !(await ctx.roleHas(s.assignee_role, 'crm:processes:write'))) {
+      errors.push({ field: `stages.${i}.assignee_role`, message: msg('api.processes.role_nema_crm_processes') })
+    }
+    if (s.assignee_user_id) {
+      const u = await ctx.knownUser(s.assignee_user_id)
+      if (!u?.active || !u.permissions.has('crm:processes:write')) errors.push({ field: `stages.${i}.assignee_user_id`, message: msg('api.processes.uzivatel_neni_znam_nebo') })
+    }
+  }
+  return errors
+}
+
+function normalize(b: { stages: Partial<StageDef>[] }, previous: StageDef[]): StageDef[] {
+  const known = new Set(previous.map((s) => s.id))
+  return b.stages.map((s) => ({
+    id: s.id && known.has(s.id) ? s.id : randomUUID(),
+    name: s.name!,
+    name_translations: s.name_translations ?? {},
+    order: s.order!,
+    completion: s.completion ?? 'manual',
+    can_reject: s.can_reject ?? false,
+    terminal_outcome: s.terminal_outcome ?? 'none',
+    assignee_role: s.assignee_role ?? null,
+    assignee_user_id: s.assignee_user_id ?? null,
+    sla_hours: s.sla_hours ?? null,
+  }))
+}
+
+async function audit(ctx: RequestContext, action: string, id: string) {
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process_definition', entityId: id, changedFields: ['name', 'stages'], correlationId: ctx.correlationId })
+}
+
+export const definitionOperations: Record<string, OperationHandler> = {
+  async listProcessDefinitions(ctx) {
+    const rows = await ctx.db.selectFrom('processes.definitions').selectAll().orderBy('type').execute()
+    return { status: 200, body: { items: rows.map(toDefinition) } }
+  },
+
+  async createProcessDefinition(ctx) {
+    const tx = ctx.db as Tx
+    const b = ctx.body
+    if (!b.type) throw problems.validation([{ field: 'type', message: msg('api.processes.povinne_pri_vytvoreni') }])
+    const errors = await validate(ctx, b.type, b)
+    if (errors.length) throw problems.validation(errors)
+    await checkTranslations(ctx, 'name_translations', b.name_translations)
+    const id = randomUUID()
+    const stages = normalize(b, [])
+    const row = await tx
+      .insertInto('processes.definitions')
+      .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version: 1 })
+      .returningAll()
+      .executeTakeFirstOrThrow()
+      .catch((e) => {
+        if (e?.code === '23505') throw problems.conflict(msg('api.processes.definice_tohoto_typu_uz'))
+        throw e
+      })
+    await tx.insertInto('processes.definition_versions').values({ definition_id: id, version: 1, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
+    await audit(ctx, 'process_definition.created', id)
+    return { status: 201, body: toDefinition(row), headers: { ETag: etag(1) } }
+  },
+
+  async getProcessDefinition(ctx) {
+    const row = await ctx.db.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
+    if (!row) throw problems.notFound()
+    return { status: 200, body: toDefinition(row), headers: { ETag: etag(row.version) } }
+  },
+
+  async replaceProcessDefinition(ctx) {
+    const tx = ctx.db as Tx
+    const row = await tx.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
+    if (!row) throw problems.notFound()
+    requireVersion(ctx.ifMatch, row.version)
+    const b = ctx.body
+    if (b.type && b.type !== row.type) throw problems.conflict(msg('api.processes.typ_definice_se_po'))
+    const type = row.type as ProcessType
+    const errors = await validate(ctx, type, b)
+    if (errors.length) throw problems.validation(errors)
+    await checkTranslations(ctx, 'name_translations', b.name_translations)
+    const stages = normalize(b, row.stages as StageDef[])
+    const version = row.version + 1
+    const updated = await tx
+      .updateTable('processes.definitions')
+      .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version, updated_at: new Date() })
+      .where('id', '=', row.id)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    // Běžící instance dobíhají podle verze platné při spuštění (ADR-54).
+    await tx.insertInto('processes.definition_versions').values({ definition_id: row.id, version, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
+    await audit(ctx, 'process_definition.replaced', row.id)
+    return { status: 200, body: toDefinition(updated), headers: { ETag: etag(version) } }
+  },
+}

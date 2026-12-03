@@ -1,0 +1,433 @@
+import { randomUUID } from 'node:crypto'
+import type { Selectable } from 'kysely'
+import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import { visibleOwners } from '../../platform/permissions.js'
+import { msg, problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { recordChange } from '../../platform/change.js'
+import { writeAudit } from '../../platform/audit.js'
+import type { Handler } from '../../platform/events.js'
+import { isActiveReasonCode } from '../settings/index.js'
+import { accountState, contactState, insertAccount, insertContact } from '../core/index.js'
+import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
+import { currentTeam } from '../org/index.js'
+import { noProcesses, type LeadProcesses } from './processes.js'
+import { eraseLeads } from './erasure.js'
+import { leadSearch } from './search.js'
+
+type Row = Selectable<Database['leads.leads']>
+type Status = 'new' | 'contacted' | 'qualified' | 'disqualified' | 'converted'
+
+// Povolené přechody (ADR-31, ADR-44, ADR-69). Do converted vede jen /convert.
+const TRANSITIONS: Record<Status, Status[]> = {
+  new: ['contacted', 'qualified', 'disqualified'],
+  contacted: ['qualified', 'disqualified'],
+  qualified: ['disqualified'],
+  disqualified: ['new'],
+  converted: [],
+}
+
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
+const opt = <K extends string>(key: K, value: string | null) => (value !== null ? { [key]: value } : {})
+
+function toLead(r: Row) {
+  return {
+    id: r.id,
+    ...opt('first_name', r.first_name),
+    last_name: r.last_name,
+    ...opt('company_name', r.company_name),
+    email: r.email,
+    phone: r.phone,
+    source: r.source,
+    status: r.status,
+    owner_id: r.owner_id,
+    disqualification_reason_code: r.disqualification_reason_code,
+    disqualification_note: r.disqualification_note,
+    first_response_due_at: iso(r.first_response_due_at),
+    merged_into_id: r.merged_into_id,
+    anonymized_at: iso(r.anonymized_at),
+    erasure_pending: r.erasure_pending,
+    converted_account_id: r.converted_account_id,
+    converted_contact_id: r.converted_contact_id,
+    converted_deal_id: r.converted_deal_id,
+    version: r.version,
+  }
+}
+
+// Lead bez vlastníka vidí všichni s crm:leads:read, aby si ho mohli převzít (ADR-104).
+async function inScope(ctx: RequestContext, ownerId: string | null) {
+  if (ownerId === null) return true
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  return owners === null || owners.includes(ownerId)
+}
+
+async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean): Promise<Row> {
+  let q = ctx.db.selectFrom('leads.leads').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const row = await q.executeTakeFirst()
+  if (!row) throw problems.notFound()
+  if (!(await inScope(ctx, row.owner_id)) && !(await ctx.scopeAllowed('lead', row.id))) throw problems.notFound()
+  return row
+}
+
+function assertWritable(row: Row) {
+  if (row.erasure_pending) throw problems.conflict(msg('api.leads.na_lead_bezi_zadost'))
+  if (row.anonymized_at) throw problems.conflict(msg('api.leads.lead_je_anonymizovany'))
+  if (row.merged_into_id) throw problems.conflict(msg('api.leads.lead_je_slouceny_do'))
+  if (row.status === 'converted') throw problems.invalidTransition(msg('api.leads.konvertovany_lead_nelze_menit'))
+}
+
+// Veřejné API leadů pro modul podprocesů (ADR-35).
+export type ParentInfo = { ownerId: string | null; locked: boolean; closed: boolean }
+export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | null> {
+  const r = await db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status']).where('id', '=', id).executeTakeFirst()
+  if (!r) return null
+  return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id }
+}
+
+export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
+
+// ---------- vyhledávání pro deduplikaci (ADR-68) ----------
+
+export async function leadSnapshot(db: Db | Tx, id: string) {
+  return db.selectFrom('leads.leads').select(['id', 'first_name', 'last_name', 'company_name', 'email', 'phone', 'owner_id']).where('id', '=', id).executeTakeFirst()
+}
+
+export async function leadMatches(db: Db | Tx, id: string): Promise<{ id: string; score: number }[]> {
+  const l = await leadSnapshot(db, id)
+  if (!l || (!l.email && !l.phone)) return []
+  const rows = await db
+    .selectFrom('leads.leads')
+    .select(['id', 'email', 'phone'])
+    .where('status', '!=', 'converted')
+    .where('merged_into_id', 'is', null)
+    .where('anonymized_at', 'is', null)
+    .where('id', '!=', id)
+    .where((eb) => eb.or([...(l.email ? [eb(eb.fn('lower', ['email']), '=', l.email.toLowerCase())] : []), ...(l.phone ? [eb('phone', '=', l.phone)] : [])]))
+    .execute()
+  return rows.map((r) => ({ id: r.id, score: l.email && r.email?.toLowerCase() === l.email.toLowerCase() ? 1 : 0.9 }))
+}
+
+// Sloučení leadů (ADR-68, ADR-82). Konvertovaný, anonymizovaný, sloučený nebo zamčený lead sloučit nelze.
+// Přeživší si ponechá stav a vlastníka, prázdná pole doplní ze sloučeného.
+export async function mergeLeads(ctx: RequestContext, survivorId: string, mergedId: string) {
+  const tx = ctx.db as Tx
+  const ids = survivorId < mergedId ? [survivorId, mergedId] : [mergedId, survivorId]
+  const rows = []
+  for (const id of ids) rows.push(await tx.selectFrom('leads.leads').selectAll().where('id', '=', id).forUpdate().executeTakeFirst())
+  const s = rows.find((r) => r?.id === survivorId)
+  const m = rows.find((r) => r?.id === mergedId)
+  if (!s || !m) throw problems.notFound()
+  for (const r of [s, m]) {
+    if (r.erasure_pending) throw problems.conflict(msg('api.leads.lead_je_zamceny_zadosti'))
+    if (r.status === 'converted' || r.anonymized_at || r.merged_into_id) throw problems.conflict(msg('api.leads.lead_je_konvertovany_anonymizovany'))
+  }
+  await tx.updateTable('leads.leads').set({ merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
+  const fills: Record<string, unknown> = {}
+  for (const k of ['first_name', 'company_name', 'email', 'phone', 'owner_id'] as const) if (s[k] === null && m[k] !== null) fills[k] = m[k]
+  const version = s.version + 1
+  await tx.updateTable('leads.leads').set({ ...fills, version, updated_at: new Date() }).where('id', '=', s.id).execute()
+  await ctx.events.write(tx, { type: 'lead.merged', aggregateType: 'lead', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
+}
+
+// První zaznamenaný kontakt přepne nový lead do contacted (ADR-44). Poznámka se za kontakt nepočítá.
+const firstContact: Handler = {
+  name: 'leads.first_contact',
+  types: ['activity.created'],
+  async handle(event, { db, events }) {
+    const data = event.data as { lead_id: string | null; kind: string }
+    if (!data.lead_id || !['call', 'email', 'meeting'].includes(data.kind)) return
+    await db.transaction().execute(async (tx) => {
+      const lead = await tx.selectFrom('leads.leads').selectAll().where('id', '=', data.lead_id!).forUpdate().executeTakeFirst()
+      if (!lead || lead.status !== 'new' || lead.erasure_pending || lead.merged_into_id) return
+      const version = lead.version + 1
+      await tx.updateTable('leads.leads').set({ status: 'contacted', version, updated_at: new Date() }).where('id', '=', lead.id).execute()
+      await events.write(tx, {
+        type: 'lead.status_changed',
+        aggregateType: 'lead',
+        aggregateId: lead.id,
+        aggregateVersion: version,
+        actor: { type: 'system', id: null },
+        correlationId: event.correlation_id,
+        causationId: event.event_id,
+        data: { lead_id: lead.id, from_status: 'new', to_status: 'contacted', reason_code: null },
+      })
+      await writeAudit(tx, { actorType: 'system', actorId: null, action: 'lead.status_changed', entityType: 'lead', entityId: lead.id, changedFields: ['status'], reason: 'první kontakt (ADR-44)', correlationId: event.correlation_id })
+    })
+  },
+}
+
+// Kandidáti duplicit v rozsahu dat uživatele, bez příchozích údajů (ADR-83). Dodá modul deduplikace.
+export type DuplicateFinder = (ctx: RequestContext, leadId: string) => Promise<string[]>
+
+export function createLeadsModule(processes: LeadProcesses = noProcesses, duplicates: DuplicateFinder = async () => []): ModuleDefinition {
+  return {
+    id: 'leads',
+    category: 'domain',
+    dependsOn: ['platform', 'org', 'settings', 'core', 'deals'],
+    migrations: 'leads',
+    search: [leadSearch],
+    personalData: true,
+    // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
+    erasurePhase: 4,
+    erase: eraseLeads,
+    eventHandlers: [firstContact],
+    // Odkazy z konverze na sloučenou firmu nebo kontakt se přepojí na přeživší (ADR-82).
+    async mergeParticipant(ctx, entity, mergedId, survivorId) {
+      const tx = ctx.db as Tx
+      if (entity === 'account') await tx.updateTable('leads.leads').set({ converted_account_id: survivorId }).where('converted_account_id', '=', mergedId).execute()
+      if (entity === 'contact') await tx.updateTable('leads.leads').set({ converted_contact_id: survivorId }).where('converted_contact_id', '=', mergedId).execute()
+    },
+    operations: {
+      async listLeads(ctx) {
+        const limit: number = ctx.query.limit
+        const cursor = decodeCursor(ctx.query.cursor)
+        const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+        let q = ctx.db.selectFrom('leads.leads').selectAll()
+        if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
+        if (cursor) {
+          const t = new Date(cursor.t)
+          q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))
+        }
+        const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+        const page = rows.slice(0, limit)
+        const last = page.at(-1)
+        return {
+          status: 200,
+          body: {
+            items: page.map(toLead),
+            next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
+          },
+        }
+      },
+
+      async createLead(ctx) {
+        const tx = ctx.db as Tx
+        const b = ctx.body
+        const hours = await ctx.policies.get<number>('lead_first_response_hours')
+        const now = new Date()
+        const id = randomUUID()
+        const row = await tx
+          .insertInto('leads.leads')
+          .values({
+            id,
+            first_name: b.first_name ?? null,
+            last_name: b.last_name,
+            company_name: b.company_name ?? null,
+            email: b.email ?? null,
+            phone: b.phone ?? null,
+            source: b.source,
+            status: 'new',
+            owner_id: b.owner_id ?? null,
+            disqualification_reason_code: null,
+            disqualification_note: null,
+            first_response_due_at: new Date(now.getTime() + hours * 3_600_000),
+            merged_into_id: null,
+            anonymized_at: null,
+            erasure_pending: false,
+            converted_account_id: null,
+            converted_contact_id: null,
+            converted_deal_id: null,
+            version: 1,
+            created_at: now,
+            updated_at: now,
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await recordChange(ctx, {
+          event: { type: 'lead.created', aggregateType: 'lead', aggregateId: id, aggregateVersion: 1, data: { lead_id: id, source: row.source, owner_id: row.owner_id } },
+          audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: Object.keys(b) },
+        })
+        // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
+        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await duplicates(ctx, id) }, headers: { ETag: etag(1) } }
+      },
+
+      async getLead(ctx) {
+        const row = await loadVisible(ctx, ctx.params.id, false)
+        return { status: 200, body: toLead(row), headers: { ETag: etag(row.version) } }
+      },
+
+      async updateLead(ctx) {
+        const tx = ctx.db as Tx
+        const row = await loadVisible(ctx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, row.version)
+        assertWritable(row)
+        const b = ctx.body
+        if (b.owner_id === null && row.status === 'qualified') {
+          throw problems.invalidTransition(msg('api.leads.kvalifikovany_lead_musi_mit'))
+        }
+        const changes: Record<string, unknown> = {}
+        for (const k of ['first_name', 'last_name', 'company_name', 'email', 'phone', 'owner_id'] as const) {
+          if (b[k] !== undefined && b[k] !== row[k]) changes[k] = b[k]
+        }
+        const changed = Object.keys(changes)
+        if (!changed.length) return { status: 200, body: toLead(row), headers: { ETag: etag(row.version) } }
+        const updated = await tx
+          .updateTable('leads.leads')
+          .set({ ...changes, version: row.version + 1, updated_at: new Date() })
+          .where('id', '=', row.id)
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        // Katalog nemá událost úpravy leadu, změna se jen audituje.
+        await recordChange(ctx, {
+          event: null,
+          audit: { action: 'lead.updated', entityType: 'lead', entityId: row.id, changedFields: changed },
+        })
+        return { status: 200, body: toLead(updated), headers: { ETag: etag(updated.version) } }
+      },
+
+      async changeLeadStatus(ctx) {
+        const tx = ctx.db as Tx
+        const row = await loadVisible(ctx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, row.version)
+        assertWritable(row)
+        const from = row.status as Status
+        const to = ctx.body.status as Status
+        if (!TRANSITIONS[from].includes(to)) throw problems.invalidTransition(msg('api.leads.prechod_neni_povolen', { from, to }))
+        if (from === 'disqualified' && to === 'new' && !ctx.principal.has('crm:leads:reopen')) {
+          throw problems.forbidden(['crm:leads:reopen'])
+        }
+        if (to === 'qualified' && !row.owner_id) throw problems.invalidTransition(msg('api.leads.kvalifikace_vyzaduje_vlastnika_leadu'))
+        let reasonCode: string | null = null
+        if (to === 'disqualified') {
+          reasonCode = ctx.body.reason_code ?? null
+          if (!reasonCode) throw problems.validation([{ field: 'reason_code', message: msg('api.leads.povinne_pro_disqualified') }])
+          if (!(await isActiveReasonCode(tx, 'lead_disqualification', reasonCode))) {
+            throw problems.validation([{ field: 'reason_code', message: msg('api.leads.neznamy_nebo_neaktivni_kod') }])
+          }
+        }
+        const version = row.version + 1
+        const updated = await tx
+          .updateTable('leads.leads')
+          .set({
+            status: to,
+            disqualification_reason_code: to === 'disqualified' ? reasonCode : null,
+            disqualification_note: to === 'disqualified' ? (ctx.body.reason ?? null) : null,
+            version,
+            updated_at: new Date(),
+          })
+          .where('id', '=', row.id)
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await recordChange(ctx, {
+          event: {
+            type: 'lead.status_changed',
+            aggregateType: 'lead',
+            aggregateId: row.id,
+            aggregateVersion: version,
+            data: { lead_id: row.id, from_status: from, to_status: to, reason_code: reasonCode },
+          },
+          audit: { action: 'lead.status_changed', entityType: 'lead', entityId: row.id, changedFields: ['status'], reason: ctx.body.reason ?? null },
+        })
+        return { status: 200, body: toLead(updated), headers: { ETag: etag(version) } }
+      },
+
+      async convertLead(ctx) {
+        const tx = ctx.db as Tx
+        const lead = await loadVisible(ctx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, lead.version)
+        assertWritable(lead)
+        if (lead.status !== 'qualified') throw problems.invalidTransition(msg('api.leads.konvertovat_lze_jen_kvalifikovany'))
+        const b = ctx.body
+        const createDeal: boolean = b.create_deal ?? true
+        const missing = [
+          ...(!b.account_id && !ctx.principal.has('crm:accounts:write') ? ['crm:accounts:write'] : []),
+          ...(!b.contact_id && !ctx.principal.has('crm:contacts:write') ? ['crm:contacts:write'] : []),
+          ...(createDeal && !ctx.principal.has('crm:deals:write') ? ['crm:deals:write'] : []),
+        ]
+        if (missing.length) throw problems.forbidden(missing)
+        const today = await ctx.policies.today()
+        const owners = await visibleOwners(tx, ctx.principal, today)
+        const visible = (ownerId: string | null) => owners === null || (ownerId !== null && owners.includes(ownerId))
+
+        let accountId: string = b.account_id
+        if (accountId) {
+          const a = await accountState(tx, accountId)
+          if (!a.active || !visible(a.ownerId)) throw problems.validation([{ field: 'account_id', message: msg('api.leads.firma_neexistuje_nebo_neni') }])
+        }
+        if (b.contact_id) {
+          const c = await contactState(tx, b.contact_id)
+          if (!c.active || !visible(c.ownerId)) throw problems.validation([{ field: 'contact_id', message: msg('api.leads.kontakt_neexistuje_nebo_neni') }])
+          if (c.locked) throw problems.conflict(msg('api.leads.kontakt_je_zamceny_zadosti'))
+        }
+        if (!accountId && !lead.company_name) throw problems.validation([{ field: 'account_id', message: msg('api.leads.lead_nema_nazev_firmy') }])
+
+        let pipelineId: string | null = null
+        let stageId: string | null = null
+        if (createDeal) {
+          if (!b.deal_amount) throw problems.validation([{ field: 'deal_amount', message: msg('api.leads.povinne_pri_create_deal') }])
+          pipelineId = b.pipeline_id ?? (await teamPipeline(tx, await currentTeam(tx, lead.owner_id!, today)))
+          if (!pipelineId) throw problems.validation([{ field: 'pipeline_id', message: msg('api.leads.zadejte_pipeline_tym_vlastnika') }])
+          stageId = await firstOpenStage(tx, pipelineId)
+          if (!stageId) throw problems.validation([{ field: 'pipeline_id', message: msg('api.leads.pipeline_nema_otevrenou_fazi') }])
+        }
+
+        // Aktivní podprocesy při konverzi bez obchodu řídí politika conversion_processes_without_deal (ADR-66).
+        let cancelled: string[] = []
+        if (!createDeal) {
+          const active = await processes.active(ctx, lead.id)
+          if (active.length) {
+            if ((await ctx.policies.get<string>('conversion_processes_without_deal')) === 'block') {
+              throw problems.invalidTransition(msg('api.leads.lead_ma_aktivni_podprocesy'))
+            }
+            cancelled = await processes.cancelActive(ctx, lead.id, 'lead_converted_without_deal')
+          }
+        }
+
+        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id! })).id
+        const contactId: string =
+          b.contact_id ??
+          (
+            await insertContact(ctx, {
+              account_id: accountId,
+              first_name: lead.first_name,
+              last_name: lead.last_name,
+              email: lead.email,
+              phone: lead.phone,
+              owner_id: lead.owner_id!,
+            })
+          ).id
+        let dealId: string | null = null
+        let transferred: string[] = []
+        if (createDeal) {
+          const { deal } = await insertDeal(ctx, {
+            name: b.deal_name ?? lead.company_name ?? lead.last_name,
+            account_id: accountId,
+            primary_contact_id: contactId,
+            pipeline_id: pipelineId!,
+            stage_id: stageId!,
+            amount: b.deal_amount,
+            owner_id: lead.owner_id!,
+          })
+          dealId = deal.id
+          // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).
+          transferred = await processes.transfer(ctx, lead.id, deal.id)
+        }
+
+        const version = lead.version + 1
+        const updated = await tx
+          .updateTable('leads.leads')
+          .set({ status: 'converted', converted_account_id: accountId, converted_contact_id: contactId, converted_deal_id: dealId, version, updated_at: new Date() })
+          .where('id', '=', lead.id)
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await recordChange(ctx, {
+          event: {
+            type: 'lead.converted',
+            aggregateType: 'lead',
+            aggregateId: lead.id,
+            aggregateVersion: version,
+            data: { lead_id: lead.id, account_id: accountId, contact_id: contactId, deal_id: dealId },
+          },
+          audit: { action: 'lead.converted', entityType: 'lead', entityId: lead.id, changedFields: ['status'] },
+        })
+        return {
+          status: 200,
+          body: { lead: toLead(updated), account_id: accountId, contact_id: contactId, deal_id: dealId, transferred_process_ids: transferred, cancelled_process_ids: cancelled },
+          headers: { ETag: etag(version) },
+        }
+      },
+    },
+  }
+}

@@ -1,0 +1,12 @@
+# Lokální Postgres pro vývoj a integrační testy. Heslo je jen pro lokální kontejner.
+services:
+  postgres:
+    image: postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["5432:5432"]
+  s3:
+    image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+    ports: ["9090:9090"]

@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: crm-staging
+resources:
+  - ../../base
+configMapGenerator:
+  - name: crm-api
+    behavior: merge
+    literals:
+      - OIDC_ISSUER=https://auth.staging.example.cz/realms/crm
+      - OIDC_AUDIENCE=crm-api
+      - S3_BUCKET=crm-staging
+      # Adresa úložiště musí být dostupná i z prohlížečů kvůli předpodepsaným URL (ADR-106).
+      - S3_ENDPOINT=https://storage.staging.example.cz
+      - VALIDATE_EVENTS=true
+# Digest nastavuje release pipeline přes kustomize edit set image (ADR-60).
+images:
+  - name: crm-api
+    newName: ghcr.io/developercz/crm-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  - target: { kind: HorizontalPodAutoscaler, name: crm-api }
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3

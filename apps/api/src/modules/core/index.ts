@@ -1,0 +1,101 @@
+import type { ModuleDefinition } from '../../platform/modules.js'
+import type { Db, Tx } from '../../platform/db.js'
+import { accountOperations } from './accounts.js'
+import { contactOperations } from './contacts.js'
+import { eraseContacts } from './erasure.js'
+import { accountSearch, contactSearch } from './search.js'
+
+// Fáze výmazu: moduly, které subjekt dohledávají podle údajů, mají nižší číslo,
+// modul vlastnící subjekt je poslední (ADR-67). Jádro vlastní kontakty.
+export const CORE_ERASURE_PHASE = 4
+
+export const coreModule: ModuleDefinition = {
+  id: 'core',
+  category: 'domain',
+  dependsOn: ['platform', 'org'],
+  migrations: 'core',
+  personalData: true,
+  erasurePhase: CORE_ERASURE_PHASE,
+  erase: eraseContacts,
+  search: [accountSearch, contactSearch],
+  operations: { ...accountOperations, ...contactOperations },
+}
+
+// Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.
+export type RecordState = { exists: boolean; active: boolean; locked: boolean; ownerId: string | null }
+
+export async function accountState(db: Db | Tx, id: string): Promise<RecordState> {
+  const r = await db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', id).executeTakeFirst()
+  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, ownerId: r?.owner_id ?? null }
+}
+
+export async function contactState(db: Db | Tx, id: string): Promise<RecordState> {
+  const r = await db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at', 'owner_id']).where('id', '=', id).executeTakeFirst()
+  return {
+    ownerId: r?.owner_id ?? null,
+    exists: !!r,
+    active: !!r && r.status === 'active' && !r.merged_into_id && !r.anonymized_at,
+    locked: !!r?.erasure_pending,
+  }
+}
+
+export { insertAccount } from './accounts.js'
+export { insertContact } from './contacts.js'
+export { mergeAccounts, mergeContacts } from './merge.js'
+export { contactNode, contactsMergedInto, setContactsErasurePending, ANONYMIZED, type ContactNode } from './erasure.js'
+
+// ---------- vyhledávání pro deduplikaci (ADR-68) ----------
+
+export type Match = { id: string; score: number }
+
+// Název firmy bez právní formy, interpunkce a rozdílů velikosti písmen.
+export function normalizeCompanyName(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\b(spol\.?\s*s\s*r\.?\s*o\.?|s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|v\.?\s*o\.?\s*s\.?|k\.?\s*s\.?|z\.?\s*s\.?|o\.?\s*p\.?\s*s\.?|se)\b\.?/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+export async function accountSnapshot(db: Db | Tx, id: string) {
+  return db.selectFrom('core.accounts').select(['id', 'name', 'ico', 'owner_id', 'status', 'merged_into_id']).where('id', '=', id).executeTakeFirst()
+}
+
+export async function accountMatches(db: Db | Tx, id: string): Promise<Match[]> {
+  const a = await accountSnapshot(db, id)
+  if (!a) return []
+  const key = normalizeCompanyName(a.name)
+  if (!key) return []
+  const others = await db.selectFrom('core.accounts').select(['id', 'name']).where('status', '=', 'active').where('merged_into_id', 'is', null).where('id', '!=', id).execute()
+  return others.filter((o) => normalizeCompanyName(o.name) === key).map((o) => ({ id: o.id, score: 0.8 }))
+}
+
+export async function contactSnapshot(db: Db | Tx, id: string) {
+  return db.selectFrom('core.contacts').select(['id', 'first_name', 'last_name', 'email', 'phone', 'owner_id']).where('id', '=', id).executeTakeFirst()
+}
+
+export async function contactMatches(db: Db | Tx, id: string): Promise<Match[]> {
+  const c = await contactSnapshot(db, id)
+  if (!c || (!c.email && !c.phone)) return []
+  const rows = await db
+    .selectFrom('core.contacts')
+    .select(['id', 'email', 'phone'])
+    .where('status', '=', 'active')
+    .where('merged_into_id', 'is', null)
+    .where('anonymized_at', 'is', null)
+    .where('id', '!=', id)
+    .where((eb) => eb.or([...(c.email ? [eb(eb.fn('lower', ['email']), '=', c.email.toLowerCase())] : []), ...(c.phone ? [eb('phone', '=', c.phone)] : [])]))
+    .execute()
+  return rows.map((r) => ({ id: r.id, score: c.email && r.email?.toLowerCase() === c.email.toLowerCase() ? 1 : 0.9 }))
+}
+
+// Názvy firem pro zobrazení u záznamů jiných modulů, například ve výsledcích hledání (ADR-112).
+export async function accountNames(db: Db | Tx, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await db.selectFrom('core.accounts').select(['id', 'name']).where('id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.id, r.name]))
+}
+
+export { accountSearch, contactSearch } from './search.js'

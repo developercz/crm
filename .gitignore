@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+*.log
+apps/web/src/api/schema.d.ts

@@ -1,0 +1,441 @@
+import { randomUUID } from 'node:crypto'
+import { sql, type Selectable } from 'kysely'
+import type { Gauge, ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
+import type { Actor, EventInput, Handler } from '../../platform/events.js'
+import type { Job } from '../../platform/scheduler.js'
+import type { PolicyReader } from '../../platform/policies.js'
+import { msg, problems } from '../../platform/problem.js'
+import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { writeAudit } from '../../platform/audit.js'
+import { contactNode, contactsMergedInto, setContactsErasurePending } from '../core/index.js'
+import { leadNode, leadsConvertedTo, leadsMergedInto, setLeadsErasurePending } from '../leads/index.js'
+import { activeLinkedIds } from '../dedupe/index.js'
+
+type Row = Selectable<Database['privacy.erasure_requests']>
+type Run = Selectable<Database['privacy.module_runs']>
+type RecordType = 'contact' | 'lead'
+type Inclusion = 'subject' | 'merged' | 'converted_from' | 'converted_to' | 'linked'
+type Included = { record_type: RecordType; record_id: string; inclusion: Inclusion }
+export type ErasurePlan = { phase: number; modules: string[] }[]
+
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
+
+function toRequest(r: Row, runs: Run[]) {
+  return {
+    id: r.id,
+    subject_type: r.subject_type,
+    subject_id: r.subject_id,
+    requested_subject_id: r.requested_subject_id,
+    status: r.status,
+    included_records: r.included_records as Included[],
+    due_at: iso(r.due_at),
+    reason_code: r.reason_code,
+    ticket_ref: r.ticket_ref,
+    requested_by: r.requested_by,
+    requested_at: iso(r.requested_at),
+    decided_by: r.decided_by,
+    decided_at: iso(r.decided_at),
+    decision_comment: r.decision_comment,
+    completed_at: iso(r.completed_at),
+    withdrawn_by: r.withdrawn_by,
+    withdrawn_at: iso(r.withdrawn_at),
+    withdrawal: r.withdrawal ?? null,
+    modules: runs
+      .sort((a, b) => a.phase - b.phase || a.module_id.localeCompare(b.module_id))
+      .map((m) => ({ module_id: m.module_id, phase: m.phase, status: m.status, counts: m.counts, error_code: m.error_code, deadline_at: iso(m.deadline_at), finished_at: iso(m.finished_at) })),
+    version: r.version,
+  }
+}
+
+async function runsOf(db: Db | Tx, ids: string[]): Promise<Map<string, Run[]>> {
+  const out = new Map<string, Run[]>(ids.map((id) => [id, []]))
+  if (!ids.length) return out
+  for (const r of await db.selectFrom('privacy.module_runs').selectAll().where('request_id', 'in', ids).execute()) out.get(r.request_id)!.push(r)
+  return out
+}
+
+async function respond(db: Db | Tx, r: Row, status = 200) {
+  const runs = (await runsOf(db, [r.id])).get(r.id)!
+  return { status, body: toRequest(r, runs), headers: { ETag: etag(r.version) } }
+}
+
+async function load(db: Db | Tx, id: string, forUpdate: boolean): Promise<Row> {
+  let q = db.selectFrom('privacy.erasure_requests').selectAll().where('id', '=', id)
+  if (forUpdate) q = q.forUpdate()
+  const r = await q.executeTakeFirst()
+  if (!r) throw problems.notFound()
+  return r
+}
+
+const records = (r: Row) => (r.included_records as Included[]).map(({ record_type, record_id }) => ({ record_type, record_id }))
+
+// ---------- rozsah výmazu (ADR-83, ADR-89, ADR-98) ----------
+
+type Node = { type: RecordType; id: string; mergedIntoId: string | null; anonymized: boolean }
+
+async function node(db: Db | Tx, type: RecordType, id: string): Promise<Node | null> {
+  if (type === 'contact') {
+    const c = await contactNode(db, id)
+    return c && { type, id, mergedIntoId: c.mergedIntoId, anonymized: c.anonymized }
+  }
+  const l = await leadNode(db, id)
+  return l && { type, id, mergedIntoId: l.mergedIntoId, anonymized: l.anonymized }
+}
+
+// Subjektem je vždy přeživší záznam (ADR-83).
+async function survivor(db: Db | Tx, n: Node): Promise<Node> {
+  const seen = new Set<string>()
+  let current = n
+  while (current.mergedIntoId && !seen.has(current.id)) {
+    seen.add(current.id)
+    const next = await node(db, current.type, current.mergedIntoId)
+    if (!next) break
+    current = next
+  }
+  return current
+}
+
+// Uzávěr přes sloučení a konverze, dokud nepřibývá záznam. Vazby RecordLink se nepočítají, jen výslovně vybrané záznamy.
+async function closure(db: Db | Tx, seeds: Included[]): Promise<Included[]> {
+  const found = new Map<string, Included>()
+  const queue: Included[] = []
+  const add = (record_type: RecordType, record_id: string, inclusion: Inclusion) => {
+    const key = `${record_type}:${record_id}`
+    if (found.has(key)) return
+    const item = { record_type, record_id, inclusion }
+    found.set(key, item)
+    queue.push(item)
+  }
+  for (const s of seeds) add(s.record_type, s.record_id, s.inclusion)
+  while (queue.length) {
+    const r = queue.shift()!
+    if (r.record_type === 'contact') {
+      const c = await contactNode(db, r.record_id)
+      if (c?.mergedIntoId) add('contact', c.mergedIntoId, 'merged')
+      for (const id of await contactsMergedInto(db, r.record_id)) add('contact', id, 'merged')
+      for (const id of await leadsConvertedTo(db, r.record_id)) add('lead', id, 'converted_from')
+    } else {
+      const l = await leadNode(db, r.record_id)
+      if (l?.mergedIntoId) add('lead', l.mergedIntoId, 'merged')
+      if (l?.convertedContactId) add('contact', l.convertedContactId, 'converted_to')
+      for (const id of await leadsMergedInto(db, r.record_id)) add('lead', id, 'merged')
+    }
+  }
+  return [...found.values()]
+}
+
+// ---------- zámek a průběh ----------
+
+// Kdo změnu dělá a jak zapíše událost: uživatel v požadavku, odběratel události nebo úloha plánovače.
+type Tools = { actor: Actor; correlationId: string; write(tx: Tx, input: Omit<EventInput, 'actor' | 'correlationId'>): Promise<unknown> }
+
+async function emit(tx: Tx, t: Tools, r: Row, type: string, data: Record<string, unknown>) {
+  await t.write(tx, { type, aggregateType: 'erasure_request', aggregateId: r.id, aggregateVersion: r.version, data: { erasure_request_id: r.id, ...data } })
+}
+
+async function setPending(tx: Tx, rs: { record_type: RecordType; record_id: string }[], pending: boolean) {
+  await setContactsErasurePending(tx, rs.filter((r) => r.record_type === 'contact').map((r) => r.record_id), pending)
+  await setLeadsErasurePending(tx, rs.filter((r) => r.record_type === 'lead').map((r) => r.record_id), pending)
+}
+
+async function releaseLock(tx: Tx, t: Tools, r: Row, cause: 'completed' | 'rejected' | 'withdrawn') {
+  await tx.deleteFrom('privacy.locked_records').where('request_id', '=', r.id).execute()
+  await setPending(tx, records(r), false)
+  await emit(tx, t, r, 'privacy.erasure_lock_released', { records: records(r), cause })
+}
+
+async function update(tx: Tx, r: Row, set: Partial<Row>): Promise<Row> {
+  return tx
+    .updateTable('privacy.erasure_requests')
+    .set({ ...set, version: r.version + 1 } as never)
+    .where('id', '=', r.id)
+    .returningAll()
+    .executeTakeFirstOrThrow()
+}
+
+// Začátek fáze. Lhůta fáze se čte při jejím začátku (ADR-83). Bez další fáze je výmaz dokončený.
+async function startPhase(tx: Tx, t: Tools, policies: PolicyReader, r: Row, phase: number | null): Promise<Row> {
+  if (phase === null) {
+    const done = await update(tx, r, { status: 'completed', completed_at: new Date(), current_phase: null })
+    await emit(tx, t, done, 'privacy.erasure_completed', { subject_type: done.subject_type, subject_id: done.subject_id })
+    await releaseLock(tx, t, done, 'completed')
+    await writeAudit(tx, { actorType: t.actor.type, actorId: t.actor.id, action: 'privacy.erasure_completed', entityType: 'erasure_request', entityId: r.id, changedFields: ['status'], correlationId: t.correlationId })
+    return done
+  }
+  const hours = await policies.get<number>('erasure_phase_timeout_hours')
+  await tx
+    .updateTable('privacy.module_runs')
+    .set({ status: 'processing', error_code: null, finished_at: null, deadline_at: sql<Date>`now() + make_interval(hours => ${hours})` as never })
+    .where('request_id', '=', r.id)
+    .where('phase', '=', phase)
+    .where('status', '!=', 'completed')
+    .execute()
+  const next = await update(tx, r, { status: 'processing', current_phase: phase })
+  await emit(tx, t, next, 'privacy.erasure_phase_started', { subject_type: next.subject_type, subject_id: next.subject_id, records: records(next), phase })
+  return next
+}
+
+// Nejnižší fáze s nedokončeným modulem, null pokud jsou hotové všechny.
+async function nextPhase(tx: Tx, requestId: string): Promise<number | null> {
+  const r = await tx.selectFrom('privacy.module_runs').select((eb) => eb.fn.min<number>('phase').as('phase')).where('request_id', '=', requestId).where('status', '!=', 'completed').executeTakeFirst()
+  return r?.phase ?? null
+}
+
+// Vyhodnocení fáze po výsledku modulu nebo po lhůtě. Fáze končí, až žádný modul neběží.
+// Selhání přepne žádost do failed, jinak začne další fáze (ADR-67, ADR-83).
+async function advance(tx: Tx, t: Tools, policies: PolicyReader, r: Row) {
+  if (r.status !== 'processing' || r.current_phase === null) return
+  const runs = await tx.selectFrom('privacy.module_runs').selectAll().where('request_id', '=', r.id).where('phase', '=', r.current_phase).execute()
+  if (runs.some((m) => m.status === 'processing' || m.status === 'waiting')) return
+  const failed = runs.filter((m) => m.status === 'failed')
+  if (failed.length) {
+    const next = await update(tx, r, { status: 'failed' })
+    const code = failed.every((m) => m.error_code === 'timeout') ? 'timeout' : (failed.find((m) => m.error_code !== 'timeout')?.error_code ?? 'module_error')
+    await emit(tx, t, next, 'privacy.erasure_failed', { phase: r.current_phase, failed_modules: failed.map((m) => m.module_id).sort(), error_code: code })
+    await writeAudit(tx, { actorType: t.actor.type, actorId: t.actor.id, action: 'privacy.erasure_failed', outcome: 'failed', entityType: 'erasure_request', entityId: r.id, changedFields: ['status'], correlationId: t.correlationId })
+    return
+  }
+  await startPhase(tx, t, policies, r, await nextPhase(tx, r.id))
+}
+
+// ---------- odběr výsledků modulů ----------
+
+const moduleFinished: Handler = {
+  name: 'privacy.module_finished',
+  types: ['privacy.erasure_module_finished'],
+  async handle(event, { db, events, policies }) {
+    const d = event.data as { run_id: string; erasure_request_id: string; module_id: string; phase: number; outcome: 'completed' | 'failed'; error_code: string | null; counts?: Record<string, number> }
+    await db.transaction().execute(async (tx) => {
+      const r = await tx.selectFrom('privacy.erasure_requests').selectAll().where('id', '=', d.erasure_request_id).forUpdate().executeTakeFirst()
+      if (!r || r.status !== 'processing' || r.current_phase !== d.phase) return
+      // Výsledek se zapíše jen běžícímu modulu. Pozdní výsledek po lhůtě nebo opakované doručení se ignoruje.
+      const updated = await tx
+        .updateTable('privacy.module_runs')
+        .set({ status: d.outcome, error_code: d.error_code, counts: JSON.stringify(d.counts ?? {}), finished_at: new Date(), run_id: d.run_id })
+        .where('request_id', '=', r.id)
+        .where('module_id', '=', d.module_id)
+        .where('phase', '=', d.phase)
+        .where('status', '=', 'processing')
+        .executeTakeFirst()
+      if (!Number(updated.numUpdatedRows)) return
+      const actor: Actor = { type: 'system', id: null }
+      const tools: Tools = { actor, correlationId: event.correlation_id, write: (t, i) => events.write(t, { ...i, actor, correlationId: event.correlation_id, causationId: event.event_id }) }
+      await advance(tx, tools, policies, r)
+    })
+  },
+}
+
+// ---------- úlohy a metriky ----------
+
+// Fáze, která nedoběhne do lhůty, přepne nedokončené moduly do failed s kódem timeout (ADR-83).
+const phaseTimeoutJob: Job = {
+  name: 'privacy.phase_timeout',
+  intervalSeconds: 60,
+  async run(job) {
+    const late = await job.tx
+      .updateTable('privacy.module_runs')
+      .set({ status: 'failed', error_code: 'timeout', finished_at: new Date() })
+      .where('status', '=', 'processing')
+      .where('deadline_at', '<', new Date())
+      .returning('request_id')
+      .execute()
+    const ids = [...new Set(late.map((l) => l.request_id))]
+    for (const id of ids) {
+      const r = await load(job.tx, id, true)
+      await advance(job.tx, { actor: { type: 'system', id: null }, correlationId: job.correlationId, write: (_t, i) => job.event(i) }, job.policies, r)
+    }
+    return ids.length
+  },
+}
+
+// Nerozhodnutá žádost po lhůtě publikuje událost jednou, žádost zůstává (ADR-95).
+// Upozornění držitelů crm:privacy:approve doručí odběratel události, alert stojí na metrice.
+const decisionOverdueJob: Job = {
+  name: 'privacy.decision_overdue',
+  intervalSeconds: 300,
+  async run(job) {
+    const due = await job.tx
+      .updateTable('privacy.erasure_requests')
+      .set({ overdue_notified_at: new Date() })
+      .where('status', '=', 'requested')
+      .where('due_at', '<', new Date())
+      .where('overdue_notified_at', 'is', null)
+      .returningAll()
+      .execute()
+    for (const r of due) {
+      await job.event({ type: 'privacy.erasure_decision_overdue', aggregateType: 'erasure_request', aggregateId: r.id, aggregateVersion: r.version, data: { erasure_request_id: r.id, due_at: iso(r.due_at) } })
+    }
+    return due.length
+  },
+}
+
+const overdueGauge: Gauge = {
+  name: 'crm_erasure_requests_overdue',
+  help: 'Počet žádostí o výmaz ve stavu requested po lhůtě rozhodnutí (ADR-95)',
+  async read(db) {
+    const r = await db.selectFrom('privacy.erasure_requests').select((eb) => eb.fn.countAll<string>().as('n')).where('status', '=', 'requested').where('due_at', '<', new Date()).executeTakeFirst()
+    return Number(r?.n ?? 0)
+  },
+}
+
+// ---------- operace ----------
+
+const userTools = (ctx: RequestContext): Tools => {
+  const actor: Actor = { type: 'user', id: ctx.principal.id }
+  return { actor, correlationId: ctx.correlationId, write: (tx, i) => ctx.events.write(tx, { ...i, actor, correlationId: ctx.correlationId }) }
+}
+
+async function audit(ctx: RequestContext, action: string, id: string, changedFields: string[]) {
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'erasure_request', entityId: id, changedFields, correlationId: ctx.correlationId })
+}
+
+const ticketRequired = (field: string) => problems.validation([{ field, message: msg('api.privacy.duvod_other_vyzaduje_ticket') }])
+
+// Modul soukromí (ADR-59, ADR-67). Plán fází se bere z registru modulů a zachytí se při schválení.
+export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
+  const firstPhase = plan[0]?.phase ?? null
+
+  return {
+    id: 'privacy',
+    category: 'domain',
+    dependsOn: ['platform', 'core', 'leads', 'dedupe'],
+    migrations: 'privacy',
+    // Žádosti nesou jen identifikátory a kódy, osobní údaje nedrží (ADR-59).
+    personalData: false,
+    erasurePhase: null,
+    eventHandlers: [moduleFinished],
+    jobs: [phaseTimeoutJob, decisionOverdueJob],
+    gauges: [overdueGauge],
+    operations: {
+      async listErasureRequests(ctx) {
+        const limit: number = ctx.query.limit
+        const cursor = decodeCursor(ctx.query.cursor)
+        let q = ctx.db.selectFrom('privacy.erasure_requests').selectAll()
+        if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+        if (cursor) {
+          const t = new Date(cursor.t)
+          q = q.where((eb) => eb.or([eb('requested_at', '<', t), eb.and([eb('requested_at', '=', t), eb('id', '<', cursor.id)])]))
+        }
+        const rows = await q.orderBy('requested_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
+        const page = rows.slice(0, limit)
+        const runs = await runsOf(ctx.db, page.map((r) => r.id))
+        const last = page.at(-1)
+        return {
+          status: 200,
+          body: {
+            items: page.map((r) => toRequest(r, runs.get(r.id)!)),
+            next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.requested_at).toISOString(), id: last.id }) : null,
+          },
+        }
+      },
+
+      async getErasureRequest(ctx) {
+        return respond(ctx.db, await load(ctx.db, ctx.params.id, false))
+      },
+
+      async createErasureRequest(ctx) {
+        const tx = ctx.db as Tx
+        const b = ctx.body as { subject_type: RecordType; subject_id: string; reason_code: string; ticket_ref?: string; include_linked_ids?: string[] }
+        if (b.reason_code === 'other' && !b.ticket_ref) throw ticketRequired('ticket_ref')
+        const requested = await node(tx, b.subject_type, b.subject_id)
+        if (!requested) throw problems.notFound()
+        const subject = await survivor(tx, requested)
+        if (subject.anonymized) throw problems.conflict(msg('api.privacy.zaznam_je_uz_anonymizovany'))
+        const linked = b.include_linked_ids ?? []
+        if (linked.length) {
+          const allowed = new Set(await activeLinkedIds(tx, subject.type, subject.id))
+          const wrong = linked.filter((id) => !allowed.has(id))
+          if (wrong.length) throw problems.validation(wrong.map(() => ({ field: 'include_linked_ids', message: msg('api.privacy.zaznam_neni_se_subjektem') })))
+        }
+        const included = await closure(tx, [{ record_type: subject.type, record_id: subject.id, inclusion: 'subject' }, ...linked.map((id) => ({ record_type: subject.type, record_id: id, inclusion: 'linked' as const }))])
+        const id = randomUUID()
+        const days = await ctx.policies.get<number>('erasure_decision_due_days')
+        const row = await tx
+          .insertInto('privacy.erasure_requests')
+          .values({
+            id,
+            subject_type: subject.type,
+            subject_id: subject.id,
+            requested_subject_id: requested.id,
+            status: 'requested',
+            included_records: JSON.stringify(included),
+            reason_code: b.reason_code,
+            ticket_ref: b.ticket_ref ?? null,
+            due_at: new Date(Date.now() + days * 86_400_000),
+            requested_by: ctx.principal.id,
+            version: 1,
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        // Záznam smí být jen v jedné neukončené žádosti (ADR-98). Primární klíč zámku to zajistí i při souběhu.
+        const locked = await tx
+          .insertInto('privacy.locked_records')
+          .values(included.map((r) => ({ record_type: r.record_type, record_id: r.record_id, request_id: id })))
+          .onConflict((oc) => oc.columns(['record_type', 'record_id']).doNothing())
+          .returning('record_id')
+          .execute()
+        if (locked.length !== included.length) throw problems.conflict(msg('api.privacy.zaznam_z_rozsahu_vymazu'))
+        await setPending(tx, included, true)
+        await emit(tx, userTools(ctx), row, 'privacy.erasure_lock_acquired', { records: records(row) })
+        await audit(ctx, 'privacy.erasure_requested', id, Object.keys(b))
+        return respond(tx, row, 201)
+      },
+
+      async decideErasureRequest(ctx) {
+        const tx = ctx.db as Tx
+        const r = await load(tx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, r.version)
+        if (r.status !== 'requested') throw problems.invalidTransition(msg('api.privacy.o_zadosti_uz_bylo'))
+        // Schválení druhou osobou (ADR-59).
+        if (r.requested_by === ctx.principal.id) throw problems.notAllowed(msg('api.privacy.o_vlastni_zadosti_o'))
+        const b = ctx.body as { decision: 'approve' | 'reject'; comment?: string }
+        if (b.decision === 'reject' && !b.comment) throw problems.validation([{ field: 'comment', message: msg('api.privacy.zamitnuti_vyzaduje_komentar') }])
+        const decided = { decided_by: ctx.principal.id, decided_at: new Date(), decision_comment: b.comment ?? null }
+        const t = userTools(ctx)
+        if (b.decision === 'reject') {
+          const next = await update(tx, r, { ...decided, status: 'rejected' })
+          await releaseLock(tx, t, next, 'rejected')
+          await audit(ctx, 'privacy.erasure_rejected', r.id, ['status'])
+          return respond(tx, next)
+        }
+        const approved = await update(tx, r, { ...decided, status: 'approved' })
+        if (plan.length) {
+          await tx
+            .insertInto('privacy.module_runs')
+            .values(plan.flatMap((p) => p.modules.map((m) => ({ request_id: r.id, module_id: m, phase: p.phase, status: 'waiting', counts: '{}' }))))
+            .execute()
+        }
+        await emit(tx, t, approved, 'privacy.erasure_approved', { subject_type: approved.subject_type, subject_id: approved.subject_id })
+        await audit(ctx, 'privacy.erasure_approved', r.id, ['status'])
+        // Anonymizace běží asynchronně v modulech, žádost hned přejde do processing.
+        return respond(tx, await startPhase(tx, t, ctx.policies, approved, firstPhase))
+      },
+
+      async withdrawErasureRequest(ctx) {
+        const tx = ctx.db as Tx
+        const r = await load(tx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, r.version)
+        if (r.requested_by !== ctx.principal.id) throw problems.notAllowed(msg('api.privacy.zadost_muze_stahnout_jen'))
+        if (r.status !== 'requested') throw problems.invalidTransition(msg('api.privacy.stahnout_lze_jen_zadost'))
+        const b = ctx.body as { reason_code: string; ticket_ref?: string }
+        if (b.reason_code === 'other' && !b.ticket_ref) throw ticketRequired('ticket_ref')
+        const next = await update(tx, r, { status: 'withdrawn', withdrawn_by: ctx.principal.id, withdrawn_at: new Date(), withdrawal: JSON.stringify({ reason_code: b.reason_code, ...(b.ticket_ref ? { ticket_ref: b.ticket_ref } : {}) }) as never })
+        await releaseLock(tx, userTools(ctx), next, 'withdrawn')
+        await audit(ctx, 'privacy.erasure_withdrawn', r.id, ['status'])
+        return respond(tx, next)
+      },
+
+      // Pokračuje od fáze s nedokončenými moduly, dokončené moduly se neopakují (ADR-67).
+      async retryErasureRequest(ctx) {
+        const tx = ctx.db as Tx
+        const r = await load(tx, ctx.params.id, true)
+        requireVersion(ctx.ifMatch, r.version)
+        if (r.status !== 'failed') throw problems.invalidTransition(msg('api.privacy.opakovat_lze_jen_zadost'))
+        const next = await startPhase(tx, userTools(ctx), ctx.policies, r, await nextPhase(tx, r.id))
+        await audit(ctx, 'privacy.erasure_retried', r.id, ['status'])
+        return respond(tx, next, 202)
+      },
+    },
+  }
+}
