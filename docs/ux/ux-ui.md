@@ -144,6 +144,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 **Pruh fází**
 - Ukazuje fáze pipeline v pořadí. Dokončené mají ✓, aktuální ●, budoucí ○.
 - Fáze, na kterou se vztahuje nesplněná brána, má 🔒. Tooltip uvádí, co chybí, například „Chybí schválení slevy“.
+  Zatím pruh označuje fáze, které mají bránu podle konfigurace pipeline, a nesplněné brány ukáže až odpověď 409 (ADR-113).
 - Kliknutí na fázi nabídne přechod.
   - **Výhra** otevře dialog s datem uzavření. Skutečnou částku převezme z částky obchodu a ukáže ji jen pro kontrolu (ADR-91).
   - **Prohra** otevře dialog s povinným důvodem a datem.
@@ -297,6 +298,7 @@ Vizuální styl je vlastní a navrhne ho grafik. Tato pravidla platí pro návrh
 
 ## 16. Otevřené otázky
 
+- Operace pro vyhodnocení bran obchodu bez pokusu o přechod, aby pruh fází mohl označit jen nesplněné brány (kapitola 6.4, ADR-113).
 - Vizuální návrh a logo od grafika.
 - Rozsah mobilního použití po F1.
 - Zda sdílené pohledy pro tým smí vytvářet i manažer, nebo jen admin.
