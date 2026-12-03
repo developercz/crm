@@ -23,7 +23,10 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
   }
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
   const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
-  const contacts: Contact[] = [{ id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, status: 'active', version: 1 }]
+  const contacts: Contact[] = [
+    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
+  ]
   const S = (n: number) => `40000000-0000-4000-8000-00000000000${n}`
   const pipeline: Pipeline = {
     id: '50000000-0000-4000-8000-000000000001',
@@ -113,7 +116,16 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         ].filter((g) => !query?.type || g.type === query.type)
         return { groups } as T
       }
-      if (path === '/v1/contacts') return page(contacts.filter((c) => c.account_id === query?.account_id), query) as T
+      if (path === '/v1/contacts') {
+        const q = String(query?.q ?? '').toLowerCase()
+        return page(contacts.filter((c) => (!query?.account_id || c.account_id === query.account_id) && (!q || (c.last_name ?? '').toLowerCase().startsWith(q) || c.email === q)), query) as T
+      }
+      const cm = path.match(/^\/v1\/contacts\/([^/]+)$/)
+      if (cm) {
+        const c = contacts.find((x) => x.id === cm[1])
+        if (!c) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        return { ...c } as T
+      }
       if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.status || d.status === query.status)), query) as T
       const h = path.match(/^\/v1\/deals\/(.+)\/history$/)
       if (h) return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
@@ -137,6 +149,18 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       if (fail) {
         failNext.delete(`POST ${path}`)
         throw fail
+      }
+      if (path === '/v1/contacts') {
+        const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, ...(body as object) }
+        contacts.unshift(c)
+        return { ...c } as T
+      }
+      const am = path.match(/^\/v1\/contacts\/(.+)\/archive$/)
+      if (am) {
+        const c = contacts.find((x) => x.id === am[1])!
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, { status: 'archived', version: c.version + 1 })
+        return { ...c } as T
       }
       if (path === '/v1/deals') {
         const b = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string }
@@ -169,6 +193,12 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      const c = contacts.find((x) => `/v1/contacts/${x.id}` === path)
+      if (c) {
+        if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(c, body, { version: c.version + 1 })
+        return { ...c } as T
+      }
       const d = deals.find((x) => `/v1/deals/${x.id}` === path)
       if (d) {
         if (o.ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
@@ -184,5 +214,5 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
       throw new Error('fakeApi: PUT')
     },
   }
-  return { api, calls, accounts, deals, failNext, problem, ME, OTHER }
+  return { api, calls, accounts, contacts, deals, failNext, problem, ME, OTHER }
 }

@@ -14,6 +14,8 @@ import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
 import { CreateDealDialog } from '../deals/CreateDealDialog'
+import { CreateContactDialog } from '../contacts/CreateContactDialog'
+import { contactName } from '../contacts/names'
 import ui from '../../components/ui.module.css'
 import styles from '../../components/record.module.css'
 
@@ -155,11 +157,20 @@ function Related({ accountId }: { accountId: string }) {
   const contacts = usePaged<Contact>(['contacts', 'account'], '/v1/contacts', { account_id: accountId }, can('crm:contacts:read'))
   const deals = usePaged<Deal>(['deals', 'account'], '/v1/deals', { account_id: accountId }, can('crm:deals:read'))
   const [creatingDeal, setCreatingDeal] = useState(false)
+  const [creatingContact, setCreatingContact] = useState(false)
   return (
     <div className={styles.related}>
       {can('crm:contacts:read') ? (
         <section aria-labelledby="related-contacts">
-          <h2 id="related-contacts">{t('nav.contacts')}</h2>
+          <div className={ui.toolbar}>
+            <h2 id="related-contacts">{t('nav.contacts')}</h2>
+            {can('crm:contacts:write') ? (
+              <Button className={ui.button} onPress={() => setCreatingContact(true)}>
+                {t('contacts.create')}
+              </Button>
+            ) : null}
+          </div>
+          <CreateContactDialog isOpen={creatingContact} onOpenChange={setCreatingContact} accountId={accountId} />
           <ProblemAlert error={contacts.error} />
           {contacts.isPending ? (
             <Skeleton label={t('common.loading')} />
@@ -174,8 +185,8 @@ function Related({ accountId }: { accountId: string }) {
               </TableHeader>
               <TableBody items={contacts.items}>
                 {(c) => (
-                  <Row id={c.id}>
-                    <Cell>{c.anonymized_at ? t('common.anonymized') : [c.first_name, c.last_name].filter(Boolean).join(' ')}</Cell>
+                  <Row id={c.id} href={`/contacts/${c.id}`}>
+                    <Cell>{contactName(c, t)}</Cell>
                     <Cell>{c.email ?? ''}</Cell>
                     <Cell>{c.phone ?? ''}</Cell>
                   </Row>

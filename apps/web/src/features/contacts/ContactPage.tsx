@@ -1,0 +1,186 @@
+import { useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
+import { useApi } from '../../api/ApiContext'
+import { ApiError } from '../../api/client'
+import type { Account, Contact, ContactUpdate } from '../../api/types'
+import { useUsers } from '../../api/hooks'
+import { useRecordChange } from '../../api/useRecordChange'
+import { useT } from '../../i18n/I18n'
+import { useSession } from '../../app/Session'
+import { NotFound } from '../../components/NotFound'
+import { ProblemAlert } from '../../components/ProblemAlert'
+import { Skeleton } from '../../components/Skeleton'
+import { ConflictAlert } from '../../components/ConflictAlert'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { ContactForm } from './ContactForm'
+import { contactName } from './names'
+import ui from '../../components/ui.module.css'
+import record from '../../components/record.module.css'
+
+// Stránka kontaktu (UX 6.2). Kontakt s běžící žádostí o výmaz je zamčený a nenabízí žádné akce (ADR-83, ADR-89).
+export function ContactPage() {
+  const { id } = useParams<{ id: string }>()
+  const t = useT()
+  const api = useApi()
+  const contact = useQuery({ queryKey: ['contact', id], queryFn: () => api.get<Contact>(`/v1/contacts/${id}`) })
+  if (contact.isPending) return <Skeleton lines={6} label={t('common.loading')} />
+  if (contact.error instanceof ApiError && contact.error.status === 404) return <NotFound />
+  if (contact.error) return <ProblemAlert error={contact.error} />
+  return <ContactDetail contact={contact.data} />
+}
+
+// Název firmy kontaktu. Firma mimo rozsah dat vrací 404 a souhrn ji pak neukáže (ADR-28).
+function useAccountName(accountId: string | null | undefined) {
+  const api = useApi()
+  const { can } = useSession()
+  const q = useQuery({
+    queryKey: ['account', accountId],
+    enabled: !!accountId && can('crm:accounts:read'),
+    queryFn: () => api.get<Account>(`/v1/accounts/${accountId}`),
+  })
+  return q.data?.name
+}
+
+function ContactDetail({ contact }: { contact: Contact }) {
+  const t = useT()
+  const api = useApi()
+  const { can } = useSession()
+  const { nameOf } = useUsers()
+  const queryClient = useQueryClient()
+  const accountName = useAccountName(contact.account_id)
+  const [editing, setEditing] = useState(false)
+  const [archiving, setArchiving] = useState(false)
+  const [pending, setPending] = useState<ContactUpdate | null>(null)
+  const related = [['contacts']]
+  const save = useRecordChange<Contact, ContactUpdate>({
+    key: ['contact', contact.id],
+    version: contact.version,
+    send: (body, o) => api.patch<Contact>(`/v1/contacts/${contact.id}`, body, { ifMatch: o.ifMatch }),
+    related,
+    onDone: () => {
+      setEditing(false)
+      setPending(null)
+    },
+  })
+  const archive = useRecordChange<Contact, Record<string, never>>({
+    key: ['contact', contact.id],
+    version: contact.version,
+    send: (body, o) => api.post<Contact>(`/v1/contacts/${contact.id}/archive`, body, o),
+    related,
+    onDone: () => setArchiving(false),
+  })
+  const overwrite = async () => {
+    const latest = await api.get<Contact>(`/v1/contacts/${contact.id}`)
+    queryClient.setQueryData(['contact', contact.id], latest)
+    save.mutation.mutate({ body: pending!, version: latest.version })
+  }
+  const locked = contact.erasure_pending === true
+  const writable = can('crm:contacts:write') && contact.status === 'active' && !locked && !contact.anonymized_at && !contact.merged_into_id
+
+  return (
+    <article aria-labelledby="contact-title">
+      <header className={record.summary}>
+        <p className={record.kind}>{t('contacts.kind')}</p>
+        <h1 id="contact-title">{contactName(contact, t)}</h1>
+        <p className={record.facts}>
+          {contact.account_id && accountName ? <Link to={`/accounts/${contact.account_id}`}>{accountName}</Link> : null}
+          {contact.email ? <a href={`mailto:${contact.email}`}>{contact.email}</a> : null}
+          {contact.phone ? <a href={`tel:${contact.phone}`}>{contact.phone}</a> : null}
+          <span>{t('accounts.owner_value', { name: nameOf(contact.owner_id) })}</span>
+          {contact.status === 'archived' ? <span className={ui.badge}>{t('contacts.status_archived')}</span> : null}
+        </p>
+        {locked ? (
+          <p className={record.lock} role="status">
+            <span aria-hidden="true">🔒 </span>
+            {t('contacts.erasure_locked')}
+          </p>
+        ) : null}
+        {writable && !editing ? (
+          <div className={record.actions}>
+            <Button className={ui.button} onPress={() => setArchiving(true)}>
+              {t('contacts.archive')}
+            </Button>
+          </div>
+        ) : null}
+      </header>
+      {archive.conflict ? <ConflictAlert onReload={() => void archive.reload()} /> : null}
+      <ConfirmDialog
+        isOpen={archiving && !archive.conflict}
+        onOpenChange={(o) => {
+          setArchiving(o)
+          archive.mutation.reset()
+        }}
+        title={t('contacts.archive_title')}
+        text={t('contacts.archive_text')}
+        action={t('contacts.archive')}
+        pending={archive.mutation.isPending}
+        error={archive.mutation.error}
+        onConfirm={() => archive.submit({})}
+      />
+      <Tabs className={record.tabs}>
+        <TabList aria-label={t('record.tabs')} className={record.tabList}>
+          <Tab id="details" className={record.tab}>
+            {t('record.tab_details')}
+          </Tab>
+        </TabList>
+        <TabPanel id="details" className={record.panel}>
+          {editing ? (
+            <>
+              {save.conflict ? (
+                <ConflictAlert
+                  onReload={() => {
+                    setEditing(false)
+                    void save.reload()
+                  }}
+                  onOverwrite={() => void overwrite()}
+                />
+              ) : null}
+              <ContactForm
+                contact={contact}
+                {...(accountName ? { accountName } : {})}
+                pending={save.mutation.isPending}
+                error={save.conflict ? null : save.mutation.error}
+                submitLabel={t('common.save')}
+                onCancel={() => {
+                  setEditing(false)
+                  save.mutation.reset()
+                }}
+                onUpdate={(changes) => {
+                  if (!Object.keys(changes).length) return setEditing(false)
+                  setPending(changes)
+                  save.submit(changes)
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <dl className={record.fields}>
+                <dt>{t('contacts.field_first_name')}</dt>
+                <dd>{contact.anonymized_at ? '—' : (contact.first_name ?? '—')}</dd>
+                <dt>{t('contacts.field_last_name')}</dt>
+                <dd>{contact.anonymized_at ? t('common.anonymized') : (contact.last_name ?? '—')}</dd>
+                <dt>{t('contacts.field_email')}</dt>
+                <dd>{contact.email ?? '—'}</dd>
+                <dt>{t('contacts.field_phone')}</dt>
+                <dd>{contact.phone ?? '—'}</dd>
+                <dt>{t('deals.field_account')}</dt>
+                <dd>{accountName ?? '—'}</dd>
+                <dt>{t('contacts.field_source')}</dt>
+                <dd>{t('contacts.source', { source: contact.master_source ?? 'crm' })}</dd>
+                <dt>{t('common.owner')}</dt>
+                <dd>{nameOf(contact.owner_id)}</dd>
+              </dl>
+              {writable ? (
+                <Button className={ui.button} onPress={() => setEditing(true)}>
+                  {t('common.edit')}
+                </Button>
+              ) : null}
+            </>
+          )}
+        </TabPanel>
+      </Tabs>
+    </article>
+  )
+}

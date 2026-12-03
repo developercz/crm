@@ -10,7 +10,7 @@ import styles from './GlobalSearch.module.css'
 // Typy výsledků a stránka záznamu, kterou otevírají. Typ se v nabídce ukáže, až má UI jeho stránku.
 const TYPES: Record<SearchType, { key: string; path?: (id: string) => string }> = {
   account: { key: 'search.type_account', path: (id) => `/accounts/${id}` },
-  contact: { key: 'search.type_contact' },
+  contact: { key: 'search.type_contact', path: (id) => `/contacts/${id}` },
   lead: { key: 'search.type_lead' },
   deal: { key: 'search.type_deal', path: (id) => `/deals/${id}` },
 }

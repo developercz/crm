@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
@@ -10,6 +10,8 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { NotFound } from '../../components/NotFound'
 import { ProblemAlert } from '../../components/ProblemAlert'
+import { ConflictAlert } from '../../components/ConflictAlert'
+import { useRecordChange, type ChangeOpts } from '../../api/useRecordChange'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { StageBar, type StageTarget } from './StageBar'
@@ -74,48 +76,9 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   )
 }
 
-// Změna obchodu s If-Match a jedním Idempotency-Key na pokus (UX 9). Odpověď nahradí obchod v cache.
-function useDealChange<B>(deal: Deal, send: (body: B, opts: { idempotencyKey: string; ifMatch: number }) => Promise<Deal>, onDone: () => void) {
-  const queryClient = useQueryClient()
-  const idempotencyKey = useRef(crypto.randomUUID())
-  const mutation = useMutation({
-    mutationFn: ({ body, version }: { body: B; version: number }) => send(body, { idempotencyKey: idempotencyKey.current, ifMatch: version }),
-    onSuccess: async (updated) => {
-      idempotencyKey.current = crypto.randomUUID()
-      queryClient.setQueryData(['deal', deal.id], updated)
-      onDone()
-      await queryClient.invalidateQueries({ queryKey: ['deals'] })
-      await queryClient.invalidateQueries({ queryKey: ['deal-history', deal.id] })
-    },
-    onError: () => {
-      idempotencyKey.current = crypto.randomUUID()
-    },
-  })
-  const conflict = mutation.error instanceof ApiError && mutation.error.status === 412
-  const reload = async () => {
-    mutation.reset()
-    await queryClient.invalidateQueries({ queryKey: ['deal', deal.id] })
-  }
-  return { mutation, conflict, reload, submit: (body: B) => mutation.mutate({ body, version: deal.version }) }
-}
-
-function ConflictAlert({ onReload, onOverwrite }: { onReload(): void; onOverwrite?: () => void }) {
-  const t = useT()
-  return (
-    <div role="alert" className={ui.alert}>
-      <strong>{t('error.conflict')}</strong>
-      <div className={ui.actions}>
-        <Button className={ui.button} onPress={onReload}>
-          {t('record.conflict_reload')}
-        </Button>
-        {onOverwrite ? (
-          <Button className={`${ui.button} ${ui.primary}`} onPress={onOverwrite}>
-            {t('record.conflict_overwrite')}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  )
+// Změna obchodu obnoví i seznamy obchodů a historii obchodu.
+function useDealChange<B>(deal: Deal, send: (body: B, opts: ChangeOpts) => Promise<Deal>, onDone: () => void) {
+  return useRecordChange<Deal, B>({ key: ['deal', deal.id], version: deal.version, send, onDone, related: [['deals'], ['deal-history', deal.id]] })
 }
 
 // Rychlé akce v souhrnu: pozastavení, prodloužení a obnovení otevřeného obchodu (UX 6.4, ADR-48, ADR-84).

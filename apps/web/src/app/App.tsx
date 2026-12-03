@@ -19,6 +19,8 @@ export const routes: RouteObject[] = [
       { index: true, element: <Navigate to="/accounts" replace /> },
       { path: 'accounts', lazy: screen(() => import('../features/accounts/AccountsView'), 'AccountsView') },
       { path: 'accounts/:id', lazy: screen(() => import('../features/accounts/AccountPage'), 'AccountPage') },
+      { path: 'contacts', lazy: screen(() => import('../features/contacts/ContactsView'), 'ContactsView') },
+      { path: 'contacts/:id', lazy: screen(() => import('../features/contacts/ContactPage'), 'ContactPage') },
       { path: 'deals', lazy: screen(() => import('../features/deals/DealsView'), 'DealsView') },
       { path: 'deals/:id', lazy: screen(() => import('../features/deals/DealPage'), 'DealPage') },
       { path: '*', element: <NotFound /> },

@@ -28,6 +28,8 @@ const TRANSITIONS: Record<Status, Status[]> = {
   converted: [],
 }
 
+const OPEN_STATUSES: Status[] = ['new', 'contacted', 'qualified']
+
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 const opt = <K extends string>(key: K, value: string | null) => (value !== null ? { [key]: value } : {})
 
@@ -186,6 +188,9 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
         let q = ctx.db.selectFrom('leads.leads').selectAll()
         if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
+        // Filtry pohledu Leady (ADR-114). Otevřený lead je ve stavu, ze kterého může ještě přejít dál.
+        if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+        if (ctx.query.active !== undefined) q = q.where('status', ctx.query.active ? 'in' : 'not in', OPEN_STATUSES)
         if (cursor) {
           const t = new Date(cursor.t)
           q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))
