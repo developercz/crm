@@ -21,7 +21,7 @@ export function LeadsView() {
   const t = useT()
   const i18n = useI18n()
   const { can } = useSession()
-  const { nameOf } = useUsers()
+  const { nameOf, users } = useUsers()
   const [params, setParams] = useSearchParams()
   const [creating, setCreating] = useState(false)
   const filter: Filter = (FILTERS as readonly string[]).includes(params.get('filter') ?? '') ? (params.get('filter') as Filter) : 'active'
@@ -66,7 +66,7 @@ export function LeadsView() {
             <Column>{t('leads.field_first_response')}</Column>
             <Column>{t('common.owner')}</Column>
           </TableHeader>
-          <TableBody items={list.items}>
+          <TableBody items={list.items} dependencies={[users]}>
             {(l) => (
               <Row id={l.id} href={`/leads/${l.id}`}>
                 <Cell>{contactName(l, t)}</Cell>

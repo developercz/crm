@@ -12,7 +12,7 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 export type Call = { method: string; path: string; query?: Query; body?: unknown; opts?: unknown }
 
 // API v paměti pro testy obrazovek. Odpovídá tvarem kontraktu, chyby jsou problem+json jako z API.
-export function fakeApi(opts: { permissions?: string[] } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -50,6 +50,9 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
   const deals: Deal[] = [
     deal('30000000-0000-4000-8000-000000000001', 'Licence'),
     deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
+    deal('30000000-0000-4000-8000-000000000003', 'Školení obchodníků', { account_id: accounts[5]!.id, account_name: 'Firma 05', stage_id: S(2), amount: { amount: '48000.00', currency: 'CZK' }, expected_close_date: '2027-01-20', owner_id: OTHER }),
+    deal('30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště', { account_id: accounts[6]!.id, account_name: 'Firma 06', stage_id: S(3), amount: { amount: '9800.00', currency: 'EUR' }, expected_close_date: '2027-02-10' }),
+    deal('30000000-0000-4000-8000-000000000005', 'Servisní smlouva 2027', { account_id: accounts[7]!.id, account_name: 'Firma 07', stage_id: S(3), amount: { amount: '210000.00', currency: 'CZK' }, expected_close_date: '2027-01-31', on_hold: true, on_hold_until: '2027-01-15' }),
   ]
   const history = new Map<string, DealHistoryEntry[]>()
   const L = (n: number) => `60000000-0000-4000-8000-00000000000${n}`
@@ -169,7 +172,11 @@ export function fakeApi(opts: { permissions?: string[] } = {}) {
         throw fail
       }
       if (path === '/v1/users/me') return user as T
-      if (path === '/v1/users') return { items: users } as T
+      if (path === '/v1/users') {
+        // Uživatelé se mohou načíst až po záznamech. UI musí jména doplnit i potom.
+        if (opts.slowUsers) await new Promise((r) => setTimeout(r, 150))
+        return { items: users } as T
+      }
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages: MESSAGES, missing_keys: [], version: 0 } as T
       if (path === '/v1/settings/policies') return { values: { company_timezone: 'Europe/Prague', deal_reopen_enabled: true }, defaults: {}, version: 1 } as T
       if (path === '/v1/pipelines') return { items: [pipeline] } as T

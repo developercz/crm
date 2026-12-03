@@ -22,7 +22,7 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
   const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
-  const { nameOf } = useUsers()
+  const { nameOf, users } = useUsers()
   const queryClient = useQueryClient()
   const list = usePaged<Attachment>(['attachments', parentType, parentId], '/v1/attachments', { parent_type: parentType, parent_id: parentId })
   const [tooLarge, setTooLarge] = useState(false)
@@ -83,7 +83,7 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
             <Column>{t('attachments.field_uploaded')}</Column>
             <Column>{t('attachments.field_actions')}</Column>
           </TableHeader>
-          <TableBody items={list.items}>
+          <TableBody items={list.items} dependencies={[users, canWrite, upload.isPending]}>
             {(a) => (
               <Row id={a.id}>
                 <Cell>

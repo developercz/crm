@@ -246,7 +246,7 @@ function ApprovalLevels({ process }: { process: ProcessInstance }) {
 function History({ process, stages }: { process: ProcessInstance; stages: Stage[] }) {
   const t = useT()
   const i18n = useI18n()
-  const { nameOf } = useUsers()
+  const { nameOf, users } = useUsers()
   const history = usePaged<ProcessHistoryEntry>(['process-history', process.id], `/v1/processes/${process.id}/history`)
   const stageName = (id: string | null | undefined) => {
     const s = stages.find((x) => x.id === id)
@@ -262,7 +262,7 @@ function History({ process, stages }: { process: ProcessInstance; stages: Stage[
         <Column>{t('processes.history_detail')}</Column>
         <Column>{t('deals.history_who')}</Column>
       </TableHeader>
-      <TableBody items={history.items}>
+      <TableBody items={history.items} dependencies={[users, stages]}>
         {(h) => (
           <Row id={h.id}>
             <Cell>{i18n.dateTime(h.occurred_at)}</Cell>

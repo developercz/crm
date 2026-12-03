@@ -384,8 +384,8 @@ function DealFields({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
 function History({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const i18n = useI18n()
-  const { nameOf } = useUsers()
-  const { stageOf } = usePipelines()
+  const { nameOf, users } = useUsers()
+  const { stageOf, pipelines } = usePipelines()
   const history = usePaged<DealHistoryEntry>(['deal-history', deal.id], `/v1/deals/${deal.id}/history`)
   const stageName = (id: string | null | undefined) => {
     const s = stageOf(id) ?? pipeline.stages.find((x) => x.id === id)
@@ -403,7 +403,7 @@ function History({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           <Column>{t('deals.field_stage')}</Column>
           <Column>{t('deals.history_who')}</Column>
         </TableHeader>
-        <TableBody items={history.items}>
+        <TableBody items={history.items} dependencies={[users, pipelines]}>
           {(h) => (
             <Row id={h.id}>
               <Cell>{i18n.dateTime(h.occurred_at)}</Cell>

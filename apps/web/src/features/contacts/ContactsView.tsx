@@ -16,7 +16,7 @@ import ui from '../../components/ui.module.css'
 export function ContactsView() {
   const t = useT()
   const { can } = useSession()
-  const { nameOf } = useUsers()
+  const { nameOf, users } = useUsers()
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
@@ -49,7 +49,7 @@ export function ContactsView() {
             <Column>{t('contacts.field_phone')}</Column>
             <Column>{t('common.owner')}</Column>
           </TableHeader>
-          <TableBody items={list.items}>
+          <TableBody items={list.items} dependencies={[users]}>
             {(c) => (
               <Row id={c.id} href={`/contacts/${c.id}`}>
                 <Cell>{contactName(c, t)}</Cell>

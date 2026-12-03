@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { Button, Cell, Column, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader } from 'react-aria-components'
+import type { Query } from '../../api/client'
 import type { Deal } from '../../api/types'
 import { usePaged, usePipelines, useUsers } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
@@ -9,60 +10,80 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { useSession } from '../../app/Session'
 import { CreateDealDialog } from './CreateDealDialog'
+import { DealsBoard } from './DealsBoard'
 import ui from '../../components/ui.module.css'
+import board from './Board.module.css'
 
 const STATUSES = ['open', 'won', 'lost', 'all'] as const
 type StatusFilter = (typeof STATUSES)[number]
 const ALL_PIPELINES = 'all'
 
-// Pohled Obchody (UX 5). Filtr stavu a pipeline je v URL, aby šel pohled sdílet odkazem. Výchozí jsou otevřené obchody.
+// Pohled Obchody (UX 5). Seznam nebo tabule, filtr stavu a pipeline jsou v URL, aby šel pohled sdílet odkazem.
+// Výchozí jsou otevřené obchody v seznamu. Tabule ukazuje otevřené obchody jedné pipeline.
 export function DealsView() {
   const t = useT()
   const i18n = useI18n()
-  const { nameOf } = useUsers()
-  const { pipelines, stageOf } = usePipelines()
+  const { pipelines } = usePipelines()
   const { can } = useSession()
   const [creating, setCreating] = useState(false)
   const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'board' ? 'board' : 'list'
   const status = (STATUSES as readonly string[]).includes(params.get('status') ?? '') ? (params.get('status') as StatusFilter) : 'open'
-  const pipelineId = params.get('pipeline_id') ?? ALL_PIPELINES
-  const list = usePaged<Deal>(['deals'], '/v1/deals', {
-    status: status === 'all' ? undefined : status,
-    pipeline_id: pipelineId === ALL_PIPELINES ? undefined : pipelineId,
-  })
+  const selectedPipeline = params.get('pipeline_id') ?? ALL_PIPELINES
+  const boardPipeline = pipelines.find((p) => p.id === selectedPipeline) ?? pipelines[0]
+  const pipelineId = view === 'board' ? (boardPipeline?.id ?? ALL_PIPELINES) : selectedPipeline
   const setFilter = (key: string, value: string, fallback: string) => {
     const next = new URLSearchParams(params)
     if (value === fallback) next.delete(key)
     else next.set(key, value)
     setParams(next)
   }
+  const viewHref = (v: 'list' | 'board') => {
+    const next = new URLSearchParams(params)
+    if (v === 'list') next.delete('view')
+    else next.set('view', 'board')
+    const qs = next.toString()
+    return qs ? `?${qs}` : '?'
+  }
 
   return (
     <section aria-labelledby="deals-title">
       <div className={ui.toolbar}>
         <h1 id="deals-title">{t('nav.deals')}</h1>
-        {can('crm:deals:write') ? (
-          <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
-            {t('deals.create')}
-          </Button>
-        ) : null}
+        <div className={ui.rowActions}>
+          <nav className={board.viewSwitch} aria-label={t('deals.view_switch')}>
+            <Link to={viewHref('list')} aria-current={view === 'list' ? 'page' : undefined}>
+              {t('deals.view_list')}
+            </Link>
+            <Link to={viewHref('board')} aria-current={view === 'board' ? 'page' : undefined}>
+              {t('deals.view_board')}
+            </Link>
+          </nav>
+          {can('crm:deals:write') ? (
+            <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+              {t('deals.create')}
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div className={ui.toolbar}>
-        <Select className={ui.field} selectedKey={status} onSelectionChange={(k) => setFilter('status', String(k), 'open')}>
-          <Label>{t('common.status')}</Label>
-          <Button>
-            <SelectValue />
-          </Button>
-          <Popover className={ui.popover}>
-            <ListBox className={ui.listBox}>
-              {STATUSES.map((s) => (
-                <ListBoxItem key={s} id={s} className={ui.option}>
-                  {t('deals.filter_status', { status: s })}
-                </ListBoxItem>
-              ))}
-            </ListBox>
-          </Popover>
-        </Select>
+        {view === 'list' ? (
+          <Select className={ui.field} selectedKey={status} onSelectionChange={(k) => setFilter('status', String(k), 'open')}>
+            <Label>{t('common.status')}</Label>
+            <Button>
+              <SelectValue />
+            </Button>
+            <Popover className={ui.popover}>
+              <ListBox className={ui.listBox}>
+                {STATUSES.map((s) => (
+                  <ListBoxItem key={s} id={s} className={ui.option}>
+                    {t('deals.filter_status', { status: s })}
+                  </ListBoxItem>
+                ))}
+              </ListBox>
+            </Popover>
+          </Select>
+        ) : null}
         <Select className={ui.field} selectedKey={pipelineId} onSelectionChange={(k) => setFilter('pipeline_id', String(k), ALL_PIPELINES)}>
           <Label>{t('deals.field_pipeline')}</Label>
           <Button>
@@ -70,9 +91,11 @@ export function DealsView() {
           </Button>
           <Popover className={ui.popover}>
             <ListBox className={ui.listBox}>
-              <ListBoxItem id={ALL_PIPELINES} className={ui.option}>
-                {t('deals.all_pipelines')}
-              </ListBoxItem>
+              {view === 'list' ? (
+                <ListBoxItem id={ALL_PIPELINES} className={ui.option}>
+                  {t('deals.all_pipelines')}
+                </ListBoxItem>
+              ) : null}
               {pipelines.map((p) => (
                 <ListBoxItem key={p.id} id={p.id} className={ui.option}>
                   {localized(p.name, p.name_translations, i18n.locale)}
@@ -82,6 +105,28 @@ export function DealsView() {
           </Popover>
         </Select>
       </div>
+      {view === 'board' ? (
+        boardPipeline ? (
+          <DealsBoard key={boardPipeline.id} pipeline={boardPipeline} />
+        ) : (
+          <Skeleton lines={5} label={t('common.loading')} />
+        )
+      ) : (
+        <DealsTable query={{ status: status === 'all' ? undefined : status, pipeline_id: pipelineId === ALL_PIPELINES ? undefined : pipelineId }} />
+      )}
+      <CreateDealDialog isOpen={creating} onOpenChange={setCreating} />
+    </section>
+  )
+}
+
+function DealsTable({ query }: { query: Query }) {
+  const t = useT()
+  const i18n = useI18n()
+  const { nameOf, users } = useUsers()
+  const { stageOf, pipelines } = usePipelines()
+  const list = usePaged<Deal>(['deals'], '/v1/deals', query)
+  return (
+    <>
       <ProblemAlert error={list.error} />
       {list.isPending ? (
         <Skeleton lines={5} label={t('common.loading')} />
@@ -97,7 +142,7 @@ export function DealsView() {
             <Column>{t('deals.field_expected_close')}</Column>
             <Column>{t('common.owner')}</Column>
           </TableHeader>
-          <TableBody items={list.items}>
+          <TableBody items={list.items} dependencies={[users, pipelines]}>
             {(d) => {
               const stage = stageOf(d.stage_id)
               return (
@@ -127,7 +172,6 @@ export function DealsView() {
           {t('common.load_more')}
         </Button>
       ) : null}
-      <CreateDealDialog isOpen={creating} onOpenChange={setCreating} />
-    </section>
+    </>
   )
 }

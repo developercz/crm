@@ -193,3 +193,58 @@ describe('založení, úprava a pozastavení obchodu', () => {
     expect((within(bar).getByRole('button', { name: /Jednání/ }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
+
+describe('tabule pipeline (UX 5, 6.4)', () => {
+  it('sloupce podle otevřených fází s počtem a součtem, přepínač v URL', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    const { container } = renderApp(fake, '/deals?view=board')
+    const column = await screen.findByRole('region', { name: /Kvalifikace/ })
+    expect(within(column).getByText('Licence')).toBeTruthy()
+    expect(within(column).getByText(/1 obchod · 125\s000,00\sKč/)).toBeTruthy()
+    expect(screen.getByRole('region', { name: /Nabídka/ })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: /Vyhráno/ })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Tabule' }).getAttribute('aria-current')).toBe('page')
+    expect(fake.calls.find((c) => c.path === '/v1/deals')!.query).toMatchObject({ status: 'open', pipeline_id: '50000000-0000-4000-8000-000000000001' })
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('přesun tlačítkem pošle přechod s If-Match a karta se přesune', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, '/deals?view=board')
+    await screen.findByRole('region', { name: /Kvalifikace/ })
+    await userEvent.click(screen.getByRole('button', { name: 'Přesunout obchod Licence' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Jednání' }))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: /Jednání/ })).getByText('Licence')).toBeTruthy())
+    expect(stageCalls(fake).map((c) => [c.body, (c.opts as { ifMatch: number }).ifMatch])).toEqual([[{ stage_id: '40000000-0000-4000-8000-000000000003' }, 1]])
+  })
+
+  it('odmítnutý přesun přes bránu nechá kartu na místě a ukáže důvod', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, '/deals?view=board')
+    await screen.findByRole('region', { name: /Kvalifikace/ })
+    await userEvent.click(screen.getByRole('button', { name: 'Přesunout obchod Licence' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Nabídka' }))
+    expect(await screen.findByText('Obchod Licence zůstal ve své fázi.')).toBeTruthy()
+    expect(within(screen.getByRole('alert')).getByRole('listitem').textContent).toBe('Chybí schválení slevy')
+    expect(within(screen.getByRole('region', { name: /Kvalifikace/ })).getByText('Licence')).toBeTruthy()
+  })
+
+  it('bez oprávnění k zápisu karty nejdou přesunout', async () => {
+    renderApp(fakeApi({ permissions: ['crm:deals:read', 'crm:users:read'] }), '/deals?view=board')
+    await screen.findByRole('region', { name: /Kvalifikace/ })
+    expect(screen.queryByRole('button', { name: /Přesunout obchod/ })).toBeNull()
+  })
+})
+
+describe('pozdě načtení uživatelé', () => {
+  it('tabule i seznam doplní jméno vlastníka, i když uživatelé přijdou až po obchodech', async () => {
+    const board = fakeApi({ permissions: WRITER, slowUsers: true })
+    const { unmount } = renderApp(board, '/deals?view=board')
+    const card = await screen.findByRole('row', { name: /Licence/ })
+    await waitFor(() => expect(card.textContent).toContain('Jana Nováková'))
+    unmount()
+    renderApp(fakeApi({ permissions: WRITER, slowUsers: true }), '/deals')
+    const row = (await screen.findByRole('rowheader', { name: 'Licence' })).closest('tr')!
+    await waitFor(() => expect(row.textContent).toContain('Jana Nováková'))
+  })
+})
