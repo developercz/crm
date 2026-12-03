@@ -1,0 +1,167 @@
+# Release: image do registru s SBOM a provenancí, podpis cosignem bez klíče, digest do overlay přes PR (ADR-60, ADR-117).
+# Push do main sestaví oba image a otevře PR s digesty pro dev. Ruční spuštění povýší ověřené digesty z dev do staging nebo prod.
+# Nasazení dělá ArgoCD po sloučení PR, workflow do clusteru nesahá.
+name: release
+
+on:
+  push:
+    branches: [main]
+    # PR s digesty mění jen overlay. Bez výjimky by jeho sloučení spustilo další release a další PR.
+    paths-ignore: ['deploy/overlays/**']
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: Prostředí, do kterého se povýší digesty z dev
+        type: choice
+        options: [staging, prod]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/developercz
+  KUSTOMIZE_IMAGE: registry.k8s.io/kustomize/kustomize:v5.7.1@sha256:937e7832dc0b09288b1398399dadb97382a27bbc35bee8fdcac47c7de4fff14d
+  COSIGN_VERSION: v3.1.6
+  # Podpis platí jen z tohoto workflow na hlavní větvi. Povýšení ho ověřuje.
+  SIGNER: https://github.com/developercz/crm/.github/workflows/release.yml@refs/heads/main
+  OIDC_ISSUER: https://token.actions.githubusercontent.com
+
+jobs:
+  images:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      # Token OIDC pro podpis bez klíče, žádné tajemství k podpisu (ADR-30).
+      id-token: write
+    outputs:
+      api: ${{ steps.api.outputs.digest }}
+      web: ${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Image API
+        id: api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/crm-api:${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - name: Image webu
+        id: web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.web
+          push: true
+          tags: ${{ env.REGISTRY }}/crm-web:${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - name: Podpis podle digestu
+        env:
+          API: ${{ env.REGISTRY }}/crm-api@${{ steps.api.outputs.digest }}
+          WEB: ${{ env.REGISTRY }}/crm-web@${{ steps.web.outputs.digest }}
+        run: cosign sign --yes "$API" "$WEB"
+
+  dev:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Digesty do overlay dev
+        run: |
+          python3 deploy/set-image-digest.py deploy/overlays/dev crm-api "${{ needs.images.outputs.api }}"
+          python3 deploy/set-image-digest.py deploy/overlays/dev crm-web "${{ needs.images.outputs.web }}"
+      - name: Overlay se vyrenderuje a projde kontrolou
+        # PR otevřený tokenem workflow nespustí CI, proto se kontroluje tady (ADR-117).
+        run: |
+          pip install pyyaml==6.0.4
+          docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build /deploy/overlays/dev > dev.yaml
+          python3 deploy/check-pod-security.py < dev.yaml
+      - name: PR s digesty
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: release/dev-${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -am "release: dev na ${GITHUB_SHA::7}"
+          git push origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" --title "release: dev na ${GITHUB_SHA::7}" \
+            --body "Digesty image podepsané v běhu ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (ADR-117)."
+
+  promote:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ inputs.promote }}
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Ověřit podpis digestů z dev a zapsat je do cílového prostředí
+        env:
+          TARGET: ${{ inputs.promote }}
+        run: |
+          for image in crm-api crm-web; do
+            digest=$(python3 deploy/set-image-digest.py deploy/overlays/dev "$image")
+            cosign verify --certificate-identity "$SIGNER" --certificate-oidc-issuer "$OIDC_ISSUER" "$REGISTRY/$image@$digest" > /dev/null
+            python3 deploy/set-image-digest.py "deploy/overlays/$TARGET" "$image" "$digest"
+          done
+      - name: Overlay se vyrenderuje a projde kontrolou
+        run: |
+          pip install pyyaml==6.0.4
+          docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/${{ inputs.promote }}" > target.yaml
+          python3 deploy/check-pod-security.py < target.yaml
+      - name: PR s povýšením
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.promote }}
+        run: |
+          branch="release/$TARGET-${GITHUB_SHA::7}-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "release: $TARGET z dev"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "release: $TARGET z dev" \
+            --body "Digesty z overlay dev, podpis ověřený proti release.yml na main (ADR-117)."

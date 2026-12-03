@@ -71,10 +71,13 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pyyaml==6.0.4
+      - name: Testy nástrojů nasazení
+        run: python -m unittest discover -s deploy -p 'test_*.py'
       - name: Vyrenderovat a ověřit každé overlay
         run: |
           mkdir -p render
-          for env in $(ls deploy/overlays); do
+          for dir in deploy/overlays/*/; do
+            env=$(basename "$dir")
             docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/$env" > "render/$env.yaml"
             docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
               -schema-location default \
@@ -86,7 +89,8 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git worktree add ../base "origin/${{ github.base_ref }}"
-          for env in $(ls deploy/overlays); do
+          for dir in deploy/overlays/*/; do
+            env=$(basename "$dir")
             if [ -d "../base/deploy/overlays/$env" ]; then
               docker run --rm -v "$PWD/../base/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/$env" > "render/$env.base.yaml"
             else
@@ -115,7 +119,7 @@ jobs:
         run: |
           test "$(docker run --rm --entrypoint id crm-web:ci -u)" = "101"
           docker run -d --name crm-web --read-only --tmpfs /tmp -p 8080:8080 crm-web:ci
-          for i in $(seq 1 30); do curl -fs http://localhost:8080/healthz && break; sleep 1; done
+          for _ in $(seq 1 30); do curl -fs http://localhost:8080/healthz && break; sleep 1; done
           curl -fs http://localhost:8080/deals | grep -q '<div id="root">'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/v1/accounts)" = "404"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/config.json)" = "404"
