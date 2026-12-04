@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Account, AccountUpdate, Contact, Deal } from '../../api/types'
+import type { Account, AccountUpdate, Contact } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -14,6 +14,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
 import { CreateDealDialog } from '../deals/CreateDealDialog'
+import { RelatedDeals } from '../deals/RelatedDeals'
 import { Attachments } from '../attachments/Attachments'
 import { CreateContactDialog } from '../contacts/CreateContactDialog'
 import { contactName } from '../contacts/names'
@@ -170,7 +171,6 @@ function Related({ accountId }: { accountId: string }) {
   const i18n = useI18n()
   const { can } = useSession()
   const contacts = usePaged<Contact>(['contacts', 'account'], '/v1/contacts', { account_id: accountId }, can('crm:contacts:read'))
-  const deals = usePaged<Deal>(['deals', 'account'], '/v1/deals', { account_id: accountId }, can('crm:deals:read'))
   const [creatingDeal, setCreatingDeal] = useState(false)
   const [creatingContact, setCreatingContact] = useState(false)
   return (
@@ -227,36 +227,7 @@ function Related({ accountId }: { accountId: string }) {
             ) : null}
           </div>
           <CreateDealDialog isOpen={creatingDeal} onOpenChange={setCreatingDeal} accountId={accountId} />
-          <ProblemAlert error={deals.error} />
-          {deals.isPending ? (
-            <Skeleton label={t('common.loading')} />
-          ) : deals.items.length === 0 ? (
-            <EmptyState text={t('accounts.no_deals')} />
-          ) : (
-            <Table aria-labelledby="related-deals" className={ui.table}>
-              <TableHeader>
-                <Column isRowHeader>{t('deals.field_name')}</Column>
-                <Column>{t('deals.field_amount')}</Column>
-                <Column>{t('common.status')}</Column>
-                <Column>{t('deals.field_expected_close')}</Column>
-              </TableHeader>
-              <TableBody items={deals.items}>
-                {(d) => (
-                  <Row id={d.id} href={`/deals/${d.id}`}>
-                    <Cell>{d.name}</Cell>
-                    <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
-                    <Cell>{t(`deals.status_${d.status}`)}</Cell>
-                    <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
-                  </Row>
-                )}
-              </TableBody>
-            </Table>
-          )}
-          {deals.hasNextPage ? (
-            <Button className={ui.button} onPress={() => void deals.fetchNextPage()}>
-              {t('common.load_more')}
-            </Button>
-          ) : null}
+          <RelatedDeals scope="account" query={{ account_id: accountId }} labelledBy="related-deals" emptyText={t('accounts.no_deals')} />
         </section>
       ) : null}
       {can('crm:attachments:read') ? <Attachments parentType="account" parentId={accountId} /> : null}

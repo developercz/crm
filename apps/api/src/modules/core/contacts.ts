@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
-import type { Database, Tx } from '../../platform/db.js'
+import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
@@ -11,10 +11,11 @@ type Row = Selectable<Database['core.contacts']>
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
-function toContact(r: Row) {
+function toContact(r: Row, accounts: Map<string, string>) {
   return {
     id: r.id,
     account_id: r.account_id,
+    account_name: r.account_id ? (accounts.get(r.account_id) ?? null) : null,
     ...(r.first_name !== null ? { first_name: r.first_name } : {}),
     last_name: r.last_name,
     email: r.email,
@@ -29,6 +30,16 @@ function toContact(r: Row) {
     version: r.version,
   }
 }
+
+// Název firmy se vrací i pro firmu mimo rozsah dat uživatele, patří ke kontextu kontaktu (ADR-120).
+async function present(db: Db | Tx, rows: Row[]) {
+  const ids = [...new Set(rows.map((r) => r.account_id).filter((id): id is string => !!id))]
+  const names = ids.length ? await db.selectFrom('core.accounts').select(['id', 'name']).where('id', 'in', ids).execute() : []
+  const accounts = new Map(names.map((a) => [a.id, a.name]))
+  return rows.map((r) => toContact(r, accounts))
+}
+
+const presentOne = async (db: Db | Tx, r: Row) => (await present(db, [r]))[0]!
 
 async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean): Promise<Row> {
   let q = ctx.db.selectFrom('core.contacts').selectAll().where('id', '=', id)
@@ -126,7 +137,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     return {
       status: 200,
       body: {
-        items: page.map(toContact),
+        items: await present(ctx.db, page),
         next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
       },
     }
@@ -134,12 +145,12 @@ export const contactOperations: Record<string, OperationHandler> = {
 
   async createContact(ctx) {
     const row = await insertContact(ctx, ctx.body)
-    return { status: 201, body: toContact(row), headers: { ETag: etag(1) } }
+    return { status: 201, body: await presentOne(ctx.db, row), headers: { ETag: etag(1) } }
   },
 
   async getContact(ctx) {
     const row = await loadVisible(ctx, ctx.params.id, false)
-    return { status: 200, body: toContact(row), headers: { ETag: etag(row.version) } }
+    return { status: 200, body: await presentOne(ctx.db, row), headers: { ETag: etag(row.version) } }
   },
 
   async updateContact(ctx) {
@@ -155,7 +166,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     }
     if (b.custom !== undefined && JSON.stringify(b.custom) !== JSON.stringify(row.custom)) changes.custom = JSON.stringify(b.custom)
     const changed = Object.keys(changes)
-    if (!changed.length) return { status: 200, body: toContact(row), headers: { ETag: etag(row.version) } }
+    if (!changed.length) return { status: 200, body: await presentOne(ctx.db, row), headers: { ETag: etag(row.version) } }
     const version = row.version + 1
     const updated = await tx
       .updateTable('core.contacts')
@@ -168,7 +179,7 @@ export const contactOperations: Record<string, OperationHandler> = {
       event: { type: 'contact.updated', aggregateType: 'contact', aggregateId: row.id, aggregateVersion: version, data: { contact_id: row.id, changed_fields: changed } },
       audit: { action: 'contact.updated', entityType: 'contact', entityId: row.id, changedFields: changed },
     })
-    return { status: 200, body: toContact(updated), headers: { ETag: etag(version) } }
+    return { status: 200, body: await presentOne(ctx.db, updated), headers: { ETag: etag(version) } }
   },
 
   async archiveContact(ctx) {
@@ -188,6 +199,6 @@ export const contactOperations: Record<string, OperationHandler> = {
       event: { type: 'contact.archived', aggregateType: 'contact', aggregateId: row.id, aggregateVersion: version, data: { contact_id: row.id } },
       audit: { action: 'contact.archived', entityType: 'contact', entityId: row.id, changedFields: ['status'] },
     })
-    return { status: 200, body: toContact(updated), headers: { ETag: etag(version) } }
+    return { status: 200, body: await presentOne(ctx.db, updated), headers: { ETag: etag(version) } }
   },
 }

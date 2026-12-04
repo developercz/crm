@@ -31,8 +31,8 @@ export function ContactsView() {
     label: (c) => contactName(c, t),
     csv: {
       filename: 'kontakty.csv',
-      header: [t('contacts.field_name'), t('contacts.field_email'), t('contacts.field_phone'), t('common.owner')],
-      row: (c) => [contactName(c, t), c.email ?? '', c.phone ?? '', nameOf(c.owner_id)],
+      header: [t('contacts.field_name'), t('deals.field_account'), t('contacts.field_email'), t('contacts.field_phone'), t('common.owner')],
+      row: (c) => [contactName(c, t), c.account_name ?? '', c.email ?? '', c.phone ?? '', nameOf(c.owner_id)],
     },
   })
   const createButton = can('crm:contacts:write') ? (
@@ -62,7 +62,8 @@ export function ContactsView() {
             <TableHeader>
               <SelectAllColumn />
               <Column isRowHeader>{t('contacts.field_name')}</Column>
-              <Column>{t('contacts.field_email')}</Column>
+              <Column>{t('deals.field_account')}</Column>
+            <Column>{t('contacts.field_email')}</Column>
               <Column>{t('contacts.field_phone')}</Column>
               <Column>{t('common.owner')}</Column>
             </TableHeader>
@@ -71,7 +72,8 @@ export function ContactsView() {
                 <Row id={c.id} href={`/contacts/${c.id}`}>
                   <SelectCell />
                   <Cell>{contactName(c, t)}</Cell>
-                  <Cell>{c.email ?? ''}</Cell>
+                  <Cell>{c.account_name ?? ''}</Cell>
+                <Cell>{c.email ?? ''}</Cell>
                   <Cell>{c.phone ?? ''}</Cell>
                   <Cell>{nameOf(c.owner_id)}</Cell>
                 </Row>

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.13.yaml src/api/schema.d.ts src/api/contract-catalog.json",
+    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.14.yaml src/api/schema.d.ts src/api/contract-catalog.json",
     "dev": "pnpm gen:api && vite",
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "test": "pnpm gen:api && vitest run",

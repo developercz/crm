@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Account, Contact, ContactUpdate } from '../../api/types'
+import type { Contact, ContactUpdate } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useRecordChange } from '../../api/useRecordChange'
 import { useT } from '../../i18n/I18n'
@@ -20,6 +20,7 @@ import { contactName } from './names'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { RelatedDeals } from '../deals/RelatedDeals'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -36,16 +37,6 @@ export function ContactPage() {
 }
 
 // Název firmy kontaktu. Firma mimo rozsah dat vrací 404 a souhrn ji pak neukáže (ADR-28).
-function useAccountName(accountId: string | null | undefined) {
-  const api = useApi()
-  const { can } = useSession()
-  const q = useQuery({
-    queryKey: ['account', accountId],
-    enabled: !!accountId && can('crm:accounts:read'),
-    queryFn: () => api.get<Account>(`/v1/accounts/${accountId}`),
-  })
-  return q.data?.name
-}
 
 function ContactDetail({ contact }: { contact: Contact }) {
   const t = useT()
@@ -53,7 +44,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
   const { can } = useSession()
   const { nameOf } = useUsers()
   const queryClient = useQueryClient()
-  const accountName = useAccountName(contact.account_id)
+  const accountName = contact.account_name ?? undefined
   const [editing, setEditing] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [erasing, setErasing] = useState(false)
@@ -199,6 +190,12 @@ function ContactDetail({ contact }: { contact: Contact }) {
                 <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
                   {t('common.edit')}
                 </Button>
+              ) : null}
+              {can('crm:deals:read') ? (
+                <section aria-labelledby="contact-deals">
+                  <h2 id="contact-deals">{t('nav.deals')}</h2>
+                  <RelatedDeals scope="contact" query={{ contact_id: contact.id }} labelledBy="contact-deals" emptyText={t('contacts.no_deals')} />
+                </section>
               ) : null}
             </>
           )}

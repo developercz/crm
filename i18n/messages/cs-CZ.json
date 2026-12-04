@@ -356,6 +356,7 @@
   "contacts.field_phone": "Telefon",
   "contacts.field_source": "Zdroj",
   "contacts.kind": "Kontakt",
+  "contacts.no_deals": "Kontakt není hlavním kontaktem žádného obchodu.",
   "contacts.phone_hint": "S předvolbou, například +420 602 123 456",
   "contacts.phone_invalid": "Zadejte telefon s předvolbou, například +420 602 123 456",
   "contacts.search": "Hledat podle příjmení, e-mailu nebo telefonu",

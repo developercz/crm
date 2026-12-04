@@ -1,6 +1,6 @@
 # UX a UI – CRM
 
-Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.13.yaml`. Rozsah je F1 (ADR-52).
+Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.14.yaml`. Rozsah je F1 (ADR-52).
 
 Dokument popisuje, jak se CRM ovládá a jak vypadá. Technologii frontendu určuje ADR-111.
 
@@ -123,6 +123,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 ### 6.2 Kontakt
 
 - **Souhrn:** jméno, firma, e-mail, telefon, zdroj.
+- **Související:** obchody, kde je kontakt hlavním kontaktem, v rozsahu dat uživatele (ADR-120). Pohled Kontakty ukazuje firmu kontaktu ve sloupci.
 - **Průběh** ukazuje metadata a úryvky e-mailů z M365. Plné tělo e-mailu se otevře jen s `crm:mail:body` a otevření se zapíše do auditu (ADR-27).
 - **Zámek výmazu:** kontakt s běžící žádostí o výmaz má v souhrnu pruh se zámkem a všechny akce jsou neaktivní (ADR-83, ADR-89).
 

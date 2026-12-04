@@ -65,3 +65,19 @@ describe('kontakty (UX 6.2)', () => {
     expect(screen.queryByRole('button', { name: 'Archivovat' })).toBeNull()
   })
 })
+
+describe('firma a obchody kontaktu (ADR-120)', () => {
+  it('seznam ukazuje firmu z account_name, stránka kontaktu obchody, kde je hlavním kontaktem', async () => {
+    const fake = fakeApi({ permissions: ['crm:contacts:read', 'crm:deals:read', 'crm:accounts:read', 'crm:users:read'] })
+    renderApp(fake, '/contacts')
+    const row = (await screen.findByRole('rowheader', { name: 'Eva Malá' })).closest('tr')!
+    expect(within(row).getByText('Firma 00')).toBeTruthy()
+    // Firma se nečte po řádcích.
+    expect(fake.calls.some((c) => c.path.startsWith('/v1/accounts/'))).toBe(false)
+    await userEvent.click(within(row).getByRole('rowheader', { name: 'Eva Malá' }))
+    const deals = await screen.findByRole('region', { name: 'Obchody' })
+    expect(await within(deals).findByRole('rowheader', { name: 'Licence' })).toBeTruthy()
+    expect(within(deals).getAllByRole('row')).toHaveLength(2)
+    expect(fake.calls.find((c) => c.path === '/v1/deals')!.query).toMatchObject({ contact_id: '20000000-0000-4000-8000-000000000001' })
+  })
+})

@@ -26,7 +26,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
   const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [
-    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000003', account_id: null, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
   ]
@@ -63,7 +63,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     list_amount: null, discount_percent: null, version: 1, ...extra,
   })
   const deals: Deal[] = [
-    deal('30000000-0000-4000-8000-000000000001', 'Licence'),
+    deal('30000000-0000-4000-8000-000000000001', 'Licence', { primary_contact_id: '20000000-0000-4000-8000-000000000001' }),
     deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
     deal('30000000-0000-4000-8000-000000000003', 'Školení obchodníků', { account_id: accounts[5]!.id, account_name: 'Firma 05', stage_id: S(2), amount: { amount: '48000.00', currency: 'CZK' }, expected_close_date: '2027-01-20', owner_id: OTHER }),
     deal('30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště', { account_id: accounts[6]!.id, account_name: 'Firma 06', stage_id: S(3), amount: { amount: '9800.00', currency: 'EUR' }, expected_close_date: '2027-02-10' }),
@@ -348,7 +348,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if (!c) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
         return { ...c } as T
       }
-      if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.status || d.status === query.status)), query) as T
+      if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.contact_id || d.primary_contact_id === query.contact_id) && (!query?.status || d.status === query.status)), query) as T
       const gm = path.match(/^\/v1\/deals\/(.+)\/gates$/)
       if (gm) {
         // Zjednodušené vyhodnocení: brána platí pro svou fázi i pozdější, výhra kontroluje všechny (ADR-72).
