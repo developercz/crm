@@ -205,6 +205,25 @@ describe('založení, úprava a pozastavení obchodu', () => {
     expect([patch.body, (patch.opts as { ifMatch: number }).ifMatch]).toEqual([{ amount: { amount: '130000.00', currency: 'CZK' } }, 1])
   })
 
+  it('konflikt při úpravě porovná moje hodnoty s aktuálními a označí změnu jiného uživatele (UX 9)', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit' }))
+    Object.assign(fake.deals[0]!, { amount: { amount: '140000.00', currency: 'CZK' }, version: 2 })
+    const amount = screen.getByRole('textbox', { name: /Částka/ })
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '130000')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    const alert = await screen.findByRole('alert')
+    const row = (await within(alert).findByRole('rowheader', { name: 'Částka' })).closest('tr')!
+    expect(within(row).getByText('130000.00 CZK')).toBeTruthy()
+    expect(within(row).getByText('140000.00 CZK')).toBeTruthy()
+    expect(within(row).getByText(/změnil někdo jiný/)).toBeTruthy()
+    await userEvent.click(within(alert).getByRole('button', { name: /Přepsat/ }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(fake.calls.filter((c) => c.method === 'PATCH').map((c) => (c.opts as { ifMatch: number }).ifMatch)).toEqual([1, 2])
+  })
+
   it('pozastavení s datem a důvodem zamkne pruh fází, obnovení ho odemkne', async () => {
     const fake = fakeApi({ permissions: WRITER })
     renderApp(fake, LICENCE)

@@ -269,6 +269,13 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
               void save.reload()
             }}
             onOverwrite={() => void overwrite()}
+            compare={{
+              queryKey: ['lead', lead.id, 'conflict', lead.version],
+              load: () => api.get<Lead>(`/v1/leads/${lead.id}`) as Promise<Record<string, unknown>>,
+              base: lead as unknown as Record<string, unknown>,
+              mine: pending ?? {},
+              format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+            }}
           />
         ) : null}
         <LeadForm

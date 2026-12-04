@@ -152,6 +152,13 @@ function ContactDetail({ contact }: { contact: Contact }) {
                     void save.reload()
                   }}
                   onOverwrite={() => void overwrite()}
+                  compare={{
+                    queryKey: ['contact', contact.id, 'conflict', contact.version],
+                    load: () => api.get<Contact>(`/v1/contacts/${contact.id}`) as Promise<Record<string, unknown>>,
+                    base: contact as unknown as Record<string, unknown>,
+                    mine: pending ?? {},
+                    format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+                  }}
                 />
               ) : null}
               <ContactForm

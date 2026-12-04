@@ -332,6 +332,7 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const api = useApi()
   const { can } = useSession()
+  const { nameOf } = useUsers()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState<DealUpdate | null>(null)
@@ -354,6 +355,13 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
               void save.reload()
             }}
             onOverwrite={() => void overwrite()}
+            compare={{
+              queryKey: ['deal', deal.id, 'conflict', deal.version],
+              load: () => api.get<Deal>(`/v1/deals/${deal.id}`) as Promise<Record<string, unknown>>,
+              base: deal as unknown as Record<string, unknown>,
+              mine: pending ?? {},
+              format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+            }}
           />
         ) : null}
         <DealForm
