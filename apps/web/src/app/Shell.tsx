@@ -3,6 +3,8 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover, RouterProvider as AriaRou
 import { useT } from '../i18n/I18n'
 import { useSession } from './Session'
 import { GlobalSearch } from '../features/search/GlobalSearch'
+import { LanguageDialog } from '../features/profile/LanguageDialog'
+import { useState } from 'react'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
@@ -22,6 +24,7 @@ export function Shell() {
   const t = useT()
   const { user, can, logout } = useSession()
   const navigate = useNavigate()
+  const [language, setLanguage] = useState(false)
   // Odkazy v komponentách React Aria (řádky tabulek) navigují přes router bez načtení stránky.
   return (
     <AriaRouter navigate={(to) => void navigate(to)} useHref={useHref}>
@@ -37,7 +40,10 @@ export function Shell() {
             {user.display_name}
           </Button>
           <Popover className={styles.popover}>
-            <Menu className={styles.menu} onAction={(key) => key === 'logout' && logout()}>
+            <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : setLanguage(true))}>
+              <MenuItem id="language" className={styles.menuItem}>
+                {t('profile.language')}
+              </MenuItem>
               <MenuItem id="logout" className={styles.menuItem}>
                 {t('shell.logout')}
               </MenuItem>
@@ -56,6 +62,7 @@ export function Shell() {
           ))}
         </ul>
       </nav>
+      {language ? <LanguageDialog onClose={() => setLanguage(false)} /> : null}
       <main id="content" className={styles.content} tabIndex={-1}>
         <Outlet />
       </main>

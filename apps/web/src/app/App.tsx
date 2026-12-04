@@ -57,6 +57,7 @@ export const routes: RouteObject[] = [
 function Bootstrap({ logout, children }: { logout(): void; children: (s: { session: Session; i18n: I18n }) => ReactNode }) {
   const api = useApi()
   const [state, setState] = useState<{ session: Session; i18n: I18n } | { error: unknown } | null>(null)
+  const [generation, setGeneration] = useState(0)
   useEffect(() => {
     let alive = true
     ;(async () => {
@@ -67,7 +68,7 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
         api.get<{ values: Record<string, unknown> }>('/v1/settings/policies'),
       ])
       const permissions = new Set(user.permissions ?? [])
-      const session: Session = { user, can: (p) => permissions.has(p), logout }
+      const session: Session = { user, can: (p) => permissions.has(p), logout, refresh: () => setGeneration((g) => g + 1) }
       const i18n = createI18n(locale, String(policies.values.company_timezone ?? 'Europe/Prague'), bundle.messages)
       document.documentElement.lang = locale
       if (alive) setState({ session, i18n })
@@ -75,7 +76,7 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
     return () => {
       alive = false
     }
-  }, [api, logout])
+  }, [api, logout, generation])
   if (!state) return <div className="boot" aria-busy="true" />
   if ('error' in state) {
     // Bez textů z API nelze zobrazit přeložené hlášení. API ale vrací přeložený titulek chyby.

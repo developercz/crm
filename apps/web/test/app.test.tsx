@@ -111,3 +111,22 @@ describe('stránka firmy', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 })
+
+describe('profil uživatele', () => {
+  it('volba jazyka nabídne zapnuté jazyky, uloží s If-Match a znovu načte texty', async () => {
+    const fake = fakeApi()
+    renderApp(fake)
+    await screen.findByRole('heading', { name: 'Firmy', level: 1 })
+    await userEvent.click(screen.getByRole('button', { name: 'Profil uživatele' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Jazyk' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Jazyk aplikace' })
+    await userEvent.click(await within(dialog).findByRole('button', { name: /Jazyk/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Výchozí jazyk firmy', 'Čeština'])
+    await userEvent.click(screen.getByRole('option', { name: 'Výchozí jazyk firmy' }))
+    const before = fake.calls.filter((c) => c.path === '/v1/users/me').length
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(fake.calls.filter((c) => c.path === '/v1/users/me').length).toBe(before + 1))
+    const put = fake.calls.find((c) => c.method === 'PUT')!
+    expect([put.path, put.body, (put.opts as { ifMatch: number }).ifMatch]).toEqual(['/v1/users/me/preferences', { locale: null }, 2])
+  })
+})

@@ -165,6 +165,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '98000000-0000-4000-8000-000000000001', code: 'cs-CZ', name: 'Čeština', enabled: true, fallback: null, coverage: 1, version: 1 },
     { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
   ]
+  const preferences = { locale: 'cs-CZ' as string | null, version: 2 }
   const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
@@ -254,6 +255,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = bundles.get(code) ?? { messages: {}, version: 1 }
         return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
       }
+      if (path === '/v1/users/me/preferences') return { ...preferences } as T
       if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
@@ -679,6 +681,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw problem(409, 'conflict', 'Tým má platné členy')
         Object.assign(tm, b, { version: tm.version + 1 })
         return { ...tm } as T
+      }
+      if (path === '/v1/users/me/preferences') {
+        if (o.ifMatch !== preferences.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(preferences, { locale: (body as { locale: string | null }).locale, version: preferences.version + 1 })
+        return { ...preferences } as T
       }
       const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)
       if (bm) {
