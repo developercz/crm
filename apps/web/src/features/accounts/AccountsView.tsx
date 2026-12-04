@@ -22,7 +22,7 @@ export function AccountsView() {
   const list = usePaged<Account>(['accounts'], '/v1/accounts', { q })
   const canCreate = can('crm:accounts:write')
   const createButton = canCreate ? (
-    <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+    <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
       {t('accounts.create')}
     </Button>
   ) : null
@@ -40,7 +40,7 @@ export function AccountsView() {
         onClear={() => setParams({})}
       >
         <Label>{t('accounts.search')}</Label>
-        <Input />
+        <Input data-shortcut="search" />
       </SearchField>
       <ProblemAlert error={list.error} />
       {list.isPending ? (

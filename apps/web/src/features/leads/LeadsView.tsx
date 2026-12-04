@@ -32,7 +32,7 @@ export function LeadsView() {
       <div className={ui.toolbar}>
         <h1 id="leads-title">{t('nav.leads')}</h1>
         {can('crm:leads:write') ? (
-          <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+          <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
             {t('leads.create')}
           </Button>
         ) : null}

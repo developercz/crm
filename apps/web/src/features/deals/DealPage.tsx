@@ -375,7 +375,7 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
     <>
       <DealFields deal={deal} pipeline={pipeline} />
       {can('crm:deals:write') ? (
-        <Button className={ui.button} onPress={() => setEditing(true)}>
+        <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}
         </Button>
       ) : null}

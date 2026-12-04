@@ -4,6 +4,9 @@ import { useT } from '../i18n/I18n'
 import { useSession } from './Session'
 import { GlobalSearch } from '../features/search/GlobalSearch'
 import { LanguageDialog } from '../features/profile/LanguageDialog'
+import { ShortcutsDialog } from '../features/shortcuts/ShortcutsDialog'
+import { useShortcuts } from '../features/shortcuts/useShortcuts'
+import { useCallback } from 'react'
 import { useState } from 'react'
 import styles from './Shell.module.css'
 
@@ -25,6 +28,8 @@ export function Shell() {
   const { user, can, logout } = useSession()
   const navigate = useNavigate()
   const [language, setLanguage] = useState(false)
+  const [help, setHelp] = useState(false)
+  useShortcuts(useCallback(() => setHelp(true), []))
   // Odkazy v komponentách React Aria (řádky tabulek) navigují přes router bez načtení stránky.
   return (
     <AriaRouter navigate={(to) => void navigate(to)} useHref={useHref}>
@@ -40,9 +45,12 @@ export function Shell() {
             {user.display_name}
           </Button>
           <Popover className={styles.popover}>
-            <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : setLanguage(true))}>
+            <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : key === 'shortcuts' ? setHelp(true) : setLanguage(true))}>
               <MenuItem id="language" className={styles.menuItem}>
                 {t('profile.language')}
+              </MenuItem>
+              <MenuItem id="shortcuts" className={styles.menuItem}>
+                {t('shortcuts.title')}
               </MenuItem>
               <MenuItem id="logout" className={styles.menuItem}>
                 {t('shell.logout')}
@@ -63,6 +71,7 @@ export function Shell() {
         </ul>
       </nav>
       {language ? <LanguageDialog onClose={() => setLanguage(false)} /> : null}
+      {help ? <ShortcutsDialog onClose={() => setHelp(false)} /> : null}
       <main id="content" className={styles.content} tabIndex={-1}>
         <Outlet />
       </main>

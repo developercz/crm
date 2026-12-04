@@ -22,7 +22,7 @@ export function ContactsView() {
   const [creating, setCreating] = useState(false)
   const list = usePaged<Contact>(['contacts'], '/v1/contacts', { q })
   const createButton = can('crm:contacts:write') ? (
-    <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+    <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
       {t('contacts.create')}
     </Button>
   ) : null
@@ -34,7 +34,7 @@ export function ContactsView() {
       </div>
       <SearchField className={ui.field} defaultValue={q} onSubmit={(value) => setParams(value ? { q: value } : {})} onClear={() => setParams({})}>
         <Label>{t('contacts.search')}</Label>
-        <Input />
+        <Input data-shortcut="search" />
       </SearchField>
       <ProblemAlert error={list.error} />
       {list.isPending ? (

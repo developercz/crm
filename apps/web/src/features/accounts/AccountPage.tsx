@@ -157,7 +157,7 @@ function Details({ account }: { account: Account }) {
         <dd>{nameOf(account.owner_id)}</dd>
       </dl>
       {writable ? (
-        <Button className={ui.button} onPress={() => setEditing(true)}>
+        <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}
         </Button>
       ) : null}

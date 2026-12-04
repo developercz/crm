@@ -196,7 +196,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
                 <dd>{nameOf(contact.owner_id)}</dd>
               </dl>
               {writable ? (
-                <Button className={ui.button} onPress={() => setEditing(true)}>
+                <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
                   {t('common.edit')}
                 </Button>
               ) : null}

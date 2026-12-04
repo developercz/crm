@@ -60,7 +60,7 @@ export function DealsView() {
             </Link>
           </nav>
           {can('crm:deals:write') ? (
-            <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+            <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
               {t('deals.create')}
             </Button>
           ) : null}
