@@ -5,10 +5,12 @@ import { useSession } from './Session'
 import { GlobalSearch } from '../features/search/GlobalSearch'
 import { NotificationBell } from '../features/notifications/NotificationBell'
 import { LanguageDialog } from '../features/profile/LanguageDialog'
+import { DensityDialog } from '../features/profile/DensityDialog'
+import { applyDensity, storedDensity } from '../features/profile/density'
 import { ShortcutsDialog } from '../features/shortcuts/ShortcutsDialog'
 import { useShortcuts } from '../features/shortcuts/useShortcuts'
 import { useWorkCount } from '../features/processes/useWorkCount'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { CreateRequestState } from './useCreateRequest'
 import styles from './Shell.module.css'
 
@@ -40,6 +42,8 @@ export function Shell() {
   const navigate = useNavigate()
   const [language, setLanguage] = useState(false)
   const [help, setHelp] = useState(false)
+  const [density, setDensity] = useState(false)
+  useEffect(() => applyDensity(storedDensity()), [])
   const work = useWorkCount()
   // Sbalení navigace na širokém displeji se pamatuje v prohlížeči, nabídka na úzkém se zavře výběrem oblasti.
   const [collapsed, setCollapsed] = useState(() => window.localStorage.getItem(COLLAPSED_KEY) === 'true')
@@ -84,11 +88,14 @@ export function Shell() {
                 {user.display_name}
               </Button>
               <Popover className={styles.popover}>
-                <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : key === 'shortcuts' ? setHelp(true) : setLanguage(true))}>
+                <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : key === 'shortcuts' ? setHelp(true) : key === 'density' ? setDensity(true) : setLanguage(true))}>
                   <MenuItem id="language" className={styles.menuItem}>
                     {t('profile.language')}
                   </MenuItem>
-                  <MenuItem id="shortcuts" className={styles.menuItem}>
+                  <MenuItem id="density" className={styles.menuItem}>
+                {t('profile.density')}
+              </MenuItem>
+              <MenuItem id="shortcuts" className={styles.menuItem}>
                     {t('shortcuts.title')}
                   </MenuItem>
                   <MenuItem id="logout" className={styles.menuItem}>
@@ -130,6 +137,7 @@ export function Shell() {
         </nav>
         {language ? <LanguageDialog onClose={() => setLanguage(false)} /> : null}
         {help ? <ShortcutsDialog onClose={() => setHelp(false)} /> : null}
+      {density ? <DensityDialog onClose={() => setDensity(false)} /> : null}
         <main id="content" className={styles.content} tabIndex={-1}>
           <Outlet />
         </main>

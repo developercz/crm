@@ -183,3 +183,16 @@ describe('hlášení chyb (UX 9)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('crm:accounts:read')
   })
 })
+
+describe('hustota zobrazení (UX 14)', () => {
+  it('volba v profilu přepne pohodlnou hustotu a zapamatuje si ji', async () => {
+    renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] }))
+    await screen.findByRole('heading', { name: 'Firmy', level: 1 })
+    expect(document.documentElement.dataset.density).toBe('compact')
+    await userEvent.click(screen.getByRole('button', { name: 'Profil uživatele' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Hustota zobrazení' }))
+    await userEvent.click(await screen.findByRole('radio', { name: /Pohodlná/ }))
+    expect(document.documentElement.dataset.density).toBe('comfortable')
+    expect(window.localStorage.getItem('crm.density')).toBe('comfortable')
+  })
+})
