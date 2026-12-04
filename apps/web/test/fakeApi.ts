@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -166,6 +166,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
   ]
   const mailSettings: MailVisibilitySetting[] = [{ scope_type: 'company', scope_id: null, manager_metadata_visible: false, changed_by: OTHER, changed_at: '2026-11-01T09:00:00Z', version: 1 }]
+  const links: RecordLink[] = [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }]
   const views: SavedView[] = [
     { id: '97000000-0000-4000-8000-000000000001', entity_type: 'deal', name: 'Velké obchody týmu', visibility: 'team', team_id: '94000000-0000-4000-8000-000000000001', filters: { status: 'open', pipeline_id: '50000000-0000-4000-8000-000000000001' }, columns: [], created_by: OTHER, status: 'active', version: 1 },
   ]
@@ -275,7 +276,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
       if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
       if (path === '/v1/privacy/erasure-requests') return { items: erasures.filter((r) => !query?.status || r.status === query.status).map((r) => structuredClone(r)), next_cursor: null } as T
-      if (path === '/v1/record-links') return { items: query?.record_id === C1 ? [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }] : [] } as T
+      if (path === '/v1/record-links') return { items: links.filter((l) => l.entity_type === query?.entity_type && l.record_ids.includes(String(query?.record_id)) && l.status === 'active').map((l) => structuredClone(l)) } as T
       if (path === '/v1/dedupe/candidates') return { items: dedupe.filter((c) => c.status === (query?.status ?? 'open')).map((c) => structuredClone(c)), next_cursor: null } as T
       if (path === '/v1/org/teams') return { items: structuredClone(teams) } as T
       if (path === '/v1/org/assignments') {
@@ -405,6 +406,19 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/record-links') {
+        const b = body as RecordLink
+        const l: RecordLink = { id: `98000000-0000-4000-8000-00000000000${links.length + 1}`, entity_type: b.entity_type, record_ids: b.record_ids, source: 'manual', status: 'active', created_by: ME, created_at: '2026-12-04T09:00:00Z', version: 1 }
+        links.push(l)
+        return structuredClone(l) as T
+      }
+      const rlm = path.match(/^\/v1\/record-links\/(.+)\/remove$/)
+      if (rlm) {
+        const l = links.find((x) => x.id === rlm[1])!
+        if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(l, { status: 'removed', removal_cause: 'manual', version: l.version + 1 })
+        return structuredClone(l) as T
       }
       if (path === '/v1/views') {
         const v = { ...(body as SavedView), id: `97000000-0000-4000-8000-00000000000${views.length + 1}`, team_id: (body as SavedView).team_id ?? null, created_by: ME, status: 'active' as const, version: 1 }

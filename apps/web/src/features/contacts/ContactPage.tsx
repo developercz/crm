@@ -21,6 +21,7 @@ import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
 import { RelatedDeals } from '../deals/RelatedDeals'
+import { RecordLinks } from '../links/RecordLinks'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -197,6 +198,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
                   <RelatedDeals scope="contact" query={{ contact_id: contact.id }} labelledBy="contact-deals" emptyText={t('contacts.no_deals')} />
                 </section>
               ) : null}
+              <RecordLinks entity="contact" recordId={contact.id} writable={!locked && !contact.anonymized_at} />
             </>
           )}
         </TabPanel>

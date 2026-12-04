@@ -15,6 +15,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
 import { CreateDealDialog } from '../deals/CreateDealDialog'
 import { RelatedDeals } from '../deals/RelatedDeals'
+import { RecordLinks } from '../links/RecordLinks'
 import { Attachments } from '../attachments/Attachments'
 import { CreateContactDialog } from '../contacts/CreateContactDialog'
 import { contactName } from '../contacts/names'
@@ -230,6 +231,7 @@ function Related({ accountId }: { accountId: string }) {
           <RelatedDeals scope="account" query={{ account_id: accountId }} labelledBy="related-deals" emptyText={t('accounts.no_deals')} />
         </section>
       ) : null}
+      <RecordLinks entity="account" recordId={accountId} />
       {can('crm:attachments:read') ? <Attachments parentType="account" parentId={accountId} /> : null}
     </div>
   )

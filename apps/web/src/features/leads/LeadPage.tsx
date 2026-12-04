@@ -23,6 +23,7 @@ import { ErasureRequestDialog } from '../privacy/ErasureRequestDialog'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { RecordLinks } from '../links/RecordLinks'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
 import ui from '../../components/ui.module.css'
@@ -215,6 +216,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
         ) : null}
         <TabPanel id="details" className={record.panel}>
           <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
+          <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} />
         </TabPanel>
         {can('crm:attachments:read') ? (
           <TabPanel id="attachments" className={record.panel}>
