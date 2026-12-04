@@ -14,6 +14,7 @@ import { ViewPicker, type Filters } from '../views/ViewPicker'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { CreateDealDialog } from './CreateDealDialog'
 import { DealsBoard } from './DealsBoard'
+import { useCreateRequest } from '../../app/useCreateRequest'
 import ui from '../../components/ui.module.css'
 import board from './Board.module.css'
 
@@ -31,6 +32,7 @@ export function DealsView() {
   const { can, user } = useSession()
   const { nameOf } = useUsers()
   const [creating, setCreating] = useState(false)
+  useCreateRequest(() => setCreating(true))
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'board' ? 'board' : 'list'
   const status = (STATUSES as readonly string[]).includes(params.get('status') ?? '') ? (params.get('status') as StatusFilter) : 'open'

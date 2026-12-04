@@ -141,3 +141,25 @@ describe('zapamatovaná karta stránky záznamu (UX 6)', () => {
     expect((await screen.findByRole('tab', { name: 'Související' })).getAttribute('aria-selected')).toBe('true')
   })
 })
+
+describe('lišta a navigace (UX 3)', () => {
+  it('+ Nový nabídne typy podle oprávnění a otevře dialog založení', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:deals:read', 'crm:deals:write', 'crm:users:read'] })
+    renderApp(fake, '/accounts')
+    await screen.findByRole('heading', { name: 'Firmy', level: 1 })
+    await userEvent.click(screen.getByRole('button', { name: '+ Nový' }))
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Obchod'])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Obchod' }))
+    expect(await screen.findByRole('dialog', { name: 'Nový obchod' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Obchody', level: 1, hidden: true })).toBeTruthy()
+  })
+
+  it('navigaci jde sbalit, názvy oblastí zůstanou přístupné', async () => {
+    renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] }), '/accounts')
+    const toggle = await screen.findByRole('button', { name: 'Sbalit navigaci' })
+    await userEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('link', { name: 'Firmy' })).toBeTruthy()
+    expect(window.localStorage.getItem('crm.nav.collapsed')).toBe('true')
+  })
+})

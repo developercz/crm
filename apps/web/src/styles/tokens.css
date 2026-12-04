@@ -45,5 +45,6 @@
 
   --bar-height: 3.25rem;
   --nav-width: 13rem;
+  --nav-width-collapsed: 4rem;
   --row-height: 2.25rem;
 }

@@ -12,6 +12,7 @@ import { CreateContactDialog } from './CreateContactDialog'
 import { useBulkActions } from '../../components/BulkActions'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { contactName } from './names'
+import { useCreateRequest } from '../../app/useCreateRequest'
 import ui from '../../components/ui.module.css'
 
 // Pohled Kontakty (UX 5). Hledání podle příjmení, e-mailu a telefonu je v URL.
@@ -22,6 +23,7 @@ export function ContactsView() {
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
+  useCreateRequest(() => setCreating(true))
   const list = usePaged<Contact>(['contacts'], '/v1/contacts', { q })
   const bulk = useBulkActions({
     items: list.items,

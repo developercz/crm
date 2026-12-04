@@ -11,6 +11,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { CreateAccountDialog } from './CreateAccountDialog'
 import { useBulkActions } from '../../components/BulkActions'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
+import { useCreateRequest } from '../../app/useCreateRequest'
 import ui from '../../components/ui.module.css'
 
 // Pohled Firmy (UX 5). Hledání podle názvu a IČO je v URL, aby šlo pohled sdílet odkazem.
@@ -21,6 +22,7 @@ export function AccountsView() {
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
+  useCreateRequest(() => setCreating(true))
   const list = usePaged<Account>(['accounts'], '/v1/accounts', { q })
   const bulk = useBulkActions({
     items: list.items,

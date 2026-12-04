@@ -14,6 +14,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { contactName } from '../contacts/names'
 import { CreateLeadDialog } from './CreateLeadDialog'
 import { responseOverdue } from './status'
+import { useCreateRequest } from '../../app/useCreateRequest'
 import ui from '../../components/ui.module.css'
 
 const FILTERS = ['active', 'new', 'contacted', 'qualified', 'disqualified', 'converted', 'all'] as const
@@ -27,6 +28,7 @@ export function LeadsView() {
   const { nameOf, users } = useUsers()
   const [params, setParams] = useSearchParams()
   const [creating, setCreating] = useState(false)
+  useCreateRequest(() => setCreating(true))
   const filter: Filter = (FILTERS as readonly string[]).includes(params.get('filter') ?? '') ? (params.get('filter') as Filter) : 'active'
   const query: Filters = filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }
   // Pohled nastaví filtr zpět do URL. Stav má přednost před příznakem otevřených (ADR-114, ADR-121).
