@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -165,6 +165,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '98000000-0000-4000-8000-000000000001', code: 'cs-CZ', name: 'Čeština', enabled: true, fallback: null, coverage: 1, version: 1 },
     { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
   ]
+  const mailSettings: MailVisibilitySetting[] = [{ scope_type: 'company', scope_id: null, manager_metadata_visible: false, changed_by: OTHER, changed_at: '2026-11-01T09:00:00Z', version: 1 }]
   const preferences = { locale: 'cs-CZ' as string | null, version: 2 }
   const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
@@ -255,6 +256,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = bundles.get(code) ?? { messages: {}, version: 1 }
         return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
       }
+      if (path === '/v1/settings/mail-visibility') return { items: mailSettings.map((x) => ({ ...x })) } as T
       if (path === '/v1/users/me/preferences') return { ...preferences } as T
       if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
@@ -392,6 +394,16 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/settings/mail-visibility') {
+        const b = body as MailVisibilitySetting
+        const existing = mailSettings.find((x) => x.scope_type === b.scope_type && x.scope_id === b.scope_id)
+        if (existing && (o as { ifMatch?: number }).ifMatch === undefined) throw problem(428, 'precondition-required', 'Chybí If-Match')
+        if (existing && (o as { ifMatch: number }).ifMatch !== existing.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const next = { ...b, changed_by: ME, changed_at: '2026-12-04T09:00:00Z', version: (existing?.version ?? 0) + 1 }
+        if (existing) Object.assign(existing, next)
+        else mailSettings.push(next)
+        return { ...next } as T
       }
       if (path === '/v1/settings/locales') {
         const b = body as Locale

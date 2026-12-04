@@ -13,6 +13,7 @@ const SECTIONS = [
   { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin' },
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
   { path: 'org', key: 'settings.org', permission: 'crm:settings:admin' },
+  { path: 'mail', key: 'settings.mail', permission: 'crm:settings:admin' },
   { path: 'languages', key: 'settings.languages', permission: ['crm:settings:admin', 'crm:i18n:translate'] },
 ]
 

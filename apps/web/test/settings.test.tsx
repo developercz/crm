@@ -332,3 +332,25 @@ describe('jazyky a překlady (UX 12, ADR-96, ADR-108)', () => {
     expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/settings/locales')!.body).toEqual({ code: 'de-DE', name: 'Deutsch', enabled: false })
   })
 })
+
+describe('náhled e-mailů podřízených (ADR-42, ADR-109)', () => {
+  it('tým bez vlastního nastavení dědí firmu, zapnutí pro tým vyžaduje důvod a pošle se bez If-Match', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/mail')
+    const praha = (await screen.findByRole('rowheader', { name: 'Prodej Praha' })).closest('tr')!
+    expect(within(praha).getByText('nastavení firmy')).toBeTruthy()
+    expect(screen.getByRole('note').textContent).toContain('stanovisko interního právníka')
+    expect(await axeViolations(container)).toEqual([])
+    await userEvent.click(within(praha).getByRole('button', { name: 'Upravit náhled e-mailů pro Prodej Praha' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Náhled e-mailů: Prodej Praha' })
+    await userEvent.click(within(dialog).getByRole('switch'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/v1/settings/mail-visibility')).toBe(false)
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Stanovisko PR-12')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(within(screen.getByRole('rowheader', { name: 'Prodej Praha' }).closest('tr')!).getByText('Zapnutý')).toBeTruthy())
+    const post = fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/settings/mail-visibility')!
+    expect(post.body).toEqual({ scope_type: 'team', scope_id: '94000000-0000-4000-8000-000000000001', manager_metadata_visible: true, reason: 'Stanovisko PR-12' })
+    expect((post.opts as { ifMatch?: number }).ifMatch).toBeUndefined()
+  })
+})

@@ -43,6 +43,7 @@ export const routes: RouteObject[] = [
           { path: 'privacy', lazy: screen(() => import('../features/settings/PrivacyPage'), 'PrivacyPage') },
           { path: 'languages', lazy: screen(() => import('../features/settings/LanguagesPage'), 'LanguagesPage') },
           { path: 'languages/:code', lazy: screen(() => import('../features/settings/LanguagesPage'), 'TranslationEditorPage') },
+          { path: 'mail', lazy: screen(() => import('../features/settings/MailVisibilityPage'), 'MailVisibilityPage') },
           { path: 'org', lazy: screen(() => import('../features/settings/OrgPage'), 'OrgPage') },
           { path: 'roles', lazy: screen(() => import('../features/settings/RolesPage'), 'RolesPage') },
           { path: 'pipelines/:id', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelineEditorPage') },
