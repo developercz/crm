@@ -26,7 +26,16 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Moje role' }))
     const legal = (await screen.findByRole('rowheader', { name: 'Právní kontrola' })).closest('tr')!
     expect(within(legal).getByText('zbývá 5 hodin')).toBeTruthy()
-    expect(fake.calls.filter((c) => c.path === '/v1/processes').map((c) => c.query?.queue)).toEqual(['mine', 'role'])
+    // Fronty načítá pohled i počítadlo v navigaci, ověřuje se, které fronty se načetly.
+    expect([...new Set(fake.calls.filter((c) => c.path === '/v1/processes').map((c) => c.query?.queue))].sort()).toEqual(['mine', 'role'])
+  })
+
+  it('navigace ukazuje počet čekajících úkolů ze všech front podle oprávnění (UX 3)', async () => {
+    renderApp(fakeApi({ permissions: RESOLVER }), '/accounts')
+    const link = await screen.findByRole('link', { name: /Ke zpracování/ })
+    // Moje dva úkoly a jeden ve frontě role, fronta bez řešitele vyžaduje crm:processes:manage.
+    await waitFor(() => expect(link.textContent).toContain('3'))
+    expect(link.textContent).toContain('3 úkoly čekají')
   })
 
   it('správce vidí i podprocesy bez řešitele', async () => {

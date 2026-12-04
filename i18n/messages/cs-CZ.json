@@ -931,6 +931,7 @@
   "tasks.related": "{type, select, deal {Obchod} lead {Lead} account {Firma} other {Záznam}}",
   "tasks.title": "Úkoly",
   "user.greeting": "Dobrý den, {name}",
+  "work.count": "{more, select, true {více než {count} úkolů čeká} other {{count, plural, one {# úkol čeká} few {# úkoly čekají} other {# úkolů čeká}}}}",
   "work.empty": "{queue, select, mine {Nemáte žádné přidělené úkoly.} role {Ve frontě vašich rolí nic nečeká.} unassigned {Všechny podprocesy mají řešitele.} other {Nic nečeká.}}",
   "work.field_due": "Lhůta",
   "work.field_record": "Záznam",

@@ -6,6 +6,7 @@ import { GlobalSearch } from '../features/search/GlobalSearch'
 import { LanguageDialog } from '../features/profile/LanguageDialog'
 import { ShortcutsDialog } from '../features/shortcuts/ShortcutsDialog'
 import { useShortcuts } from '../features/shortcuts/useShortcuts'
+import { useWorkCount } from '../features/processes/useWorkCount'
 import { useCallback } from 'react'
 import { useState } from 'react'
 import styles from './Shell.module.css'
@@ -29,6 +30,7 @@ export function Shell() {
   const navigate = useNavigate()
   const [language, setLanguage] = useState(false)
   const [help, setHelp] = useState(false)
+  const work = useWorkCount()
   useShortcuts(useCallback(() => setHelp(true), []))
   // Odkazy v komponentách React Aria (řádky tabulek) navigují přes router bez načtení stránky.
   return (
@@ -65,6 +67,12 @@ export function Shell() {
             <li key={a.path}>
               <NavLink to={a.path} className={({ isActive }) => (isActive ? `${styles.navLink} ${styles.active}` : styles.navLink)}>
                 {t(a.key)}
+                {a.path === '/work' && work && work.count > 0 ? (
+                  <span className={styles.count}>
+                    <span aria-hidden="true">{work.more ? `${work.count}+` : work.count}</span>
+                    <span className="visually-hidden">, {t('work.count', { count: work.count, more: String(work.more) })}</span>
+                  </span>
+                ) : null}
               </NavLink>
             </li>
           ))}
