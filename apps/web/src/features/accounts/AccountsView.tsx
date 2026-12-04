@@ -9,9 +9,8 @@ import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { CreateAccountDialog } from './CreateAccountDialog'
-import { BulkBar, BulkOwnerDialog } from '../../components/BulkActions'
-import { SelectAllColumn, SelectCell, useBulkSelection } from '../../components/BulkSelect'
-import { downloadCsv, toCsv } from '../../components/csv'
+import { useBulkActions } from '../../components/BulkActions'
+import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import ui from '../../components/ui.module.css'
 
 // Pohled Firmy (UX 5). Hledání podle názvu a IČO je v URL, aby šlo pohled sdílet odkazem.
@@ -23,16 +22,18 @@ export function AccountsView() {
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
   const list = usePaged<Account>(['accounts'], '/v1/accounts', { q })
-  const bulk = useBulkSelection(list.items)
-  const [bulkOwner, setBulkOwner] = useState(false)
-  const exportCsv = () =>
-    downloadCsv(
-      'firmy.csv',
-      toCsv(
-        [t('accounts.field_name'), t('accounts.field_ico'), t('common.owner'), t('common.status')],
-        bulk.chosen.map((r) => [r.name, r.ico ?? '', nameOf(r.owner_id), t(`accounts.status_${r.status}`)]),
-      ),
-    )
+  const bulk = useBulkActions({
+    items: list.items,
+    path: '/v1/accounts',
+    invalidate: [['accounts']],
+    canWrite: can('crm:accounts:write'),
+    label: (r) => r.name,
+    csv: {
+      filename: 'firmy.csv',
+      header: [t('accounts.field_name'), t('accounts.field_ico'), t('common.owner'), t('common.status')],
+      row: (r) => [r.name, r.ico ?? '', nameOf(r.owner_id), t(`accounts.status_${r.status}`)],
+    },
+  })
   const canCreate = can('crm:accounts:write')
   const createButton = canCreate ? (
     <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
@@ -62,35 +63,8 @@ export function AccountsView() {
         <EmptyState text={q ? t('accounts.empty_search') : t('accounts.empty')} action={q ? null : createButton} />
       ) : (
         <>
-          <BulkBar
-            count={bulk.chosen.length}
-            canWrite={can('crm:accounts:write')}
-            onOwner={() => setBulkOwner(true)}
-            onExport={exportCsv}
-            onClear={bulk.clear}
-          />
-          {bulkOwner ? (
-            <BulkOwnerDialog
-              items={bulk.chosen.map((r) => ({
-                id: r.id,
-                version: r.version ?? 1,
-                label: r.name,
-              }))}
-              path="/v1/accounts"
-              invalidate={[['accounts']]}
-              onClose={(done) => {
-                setBulkOwner(false)
-                if (done) bulk.clear()
-              }}
-            />
-          ) : null}
-          <Table
-            aria-labelledby="accounts-title"
-            className={ui.table}
-            selectionMode="multiple"
-            selectedKeys={bulk.selected}
-            onSelectionChange={bulk.setSelected}
-          >
+          {bulk.toolbar}
+          <Table aria-labelledby="accounts-title" className={ui.table} {...bulk.tableProps}>
             <TableHeader>
               <SelectAllColumn />
               <Column isRowHeader>{t('accounts.field_name')}</Column>

@@ -33,3 +33,27 @@ describe('hromadné akce (UX 5)', () => {
     expect(patches.map((c) => (c.opts as { ifMatch: number }).ifMatch)).toEqual([1, 1])
   })
 })
+
+describe('hromadné akce v dalších pohledech', () => {
+  it('obchody: odmítnutý záznam se vypíše s důvodem, ostatní se změní', async () => {
+    const fake = fakeApi({ permissions: ['crm:deals:read', 'crm:deals:write', 'crm:users:read'] })
+    renderApp(fake, '/deals')
+    await userEvent.click(await screen.findByRole('checkbox', { name: /^Vybrat Licence/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Vybrat Školení obchodníků/ }))
+    fake.failNext.set(`PATCH /v1/deals/${fake.deals[0]!.id}`, fake.problem(412, 'precondition-failed', 'Záznam mezitím změnil někdo jiný'))
+    await userEvent.click(within(screen.getByRole('toolbar', { name: 'Hromadné akce' })).getByRole('button', { name: 'Změnit vlastníka' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Změnit vlastníka 2 záznamů' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Změnit vlastníka' }))
+    expect(await within(dialog).findByText('Změněn 1 záznam.')).toBeTruthy()
+    expect(within(dialog).getByText(/^Licence: Záznam mezitím změnil někdo jiný/)).toBeTruthy()
+  })
+
+  it('kontakty a leady mají výběr, bez oprávnění k zápisu jen export', async () => {
+    renderApp(fakeApi({ permissions: ['crm:contacts:read', 'crm:leads:read', 'crm:users:read'] }), '/contacts')
+    const boxes = await screen.findAllByRole('checkbox')
+    await userEvent.click(boxes[1]!.closest('label')!)
+    const bar = screen.getByRole('toolbar', { name: 'Hromadné akce' })
+    expect(within(bar).queryByRole('button', { name: 'Změnit vlastníka' })).toBeNull()
+    expect(within(bar).getByRole('button', { name: 'Exportovat do CSV' })).toBeTruthy()
+  })
+})

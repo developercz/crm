@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button, Dialog, Form, Heading, Modal, ModalOverlay } from 'react-aria-components'
 import { useApi } from '../api/ApiContext'
@@ -6,13 +6,63 @@ import { ApiError } from '../api/client'
 import { useSession } from '../app/Session'
 import { useT } from '../i18n/I18n'
 import { OwnerField } from './fields'
+import { useBulkSelection } from './BulkSelect'
+import { downloadCsv, toCsv } from './csv'
 import ui from './ui.module.css'
 
 export type BulkItem = { id: string; version: number; label: string }
 
+type BulkOptions<T> = {
+  items: T[]
+  // Cesta API záznamů, změna vlastníka jde na PATCH {path}/{id}.
+  path: string
+  invalidate: unknown[][]
+  canWrite: boolean
+  label(item: T): string
+  csv: { filename: string; header: string[]; row(item: T): string[] }
+}
+
+// Hromadné akce pohledu (UX 5). Vrací lištu akcí a vlastnosti tabulky pro výběr řádků.
+export function useBulkActions<T extends { id: string; version?: number }>(
+  o: BulkOptions<T>,
+): {
+  toolbar: ReactNode
+  tableProps: {
+    selectionMode: 'multiple'
+    selectedKeys: ReturnType<typeof useBulkSelection>['selected']
+    onSelectionChange: ReturnType<typeof useBulkSelection>['setSelected']
+  }
+} {
+  const bulk = useBulkSelection(o.items)
+  const [owner, setOwner] = useState(false)
+  const toolbar = (
+    <>
+      <BulkBar
+        count={bulk.chosen.length}
+        canWrite={o.canWrite}
+        onOwner={() => setOwner(true)}
+        onExport={() => downloadCsv(o.csv.filename, toCsv(o.csv.header, bulk.chosen.map(o.csv.row)))}
+        onClear={bulk.clear}
+      />
+      {owner ? (
+        <BulkOwnerDialog
+          items={bulk.chosen.map((r) => ({ id: r.id, version: r.version ?? 1, label: o.label(r) }))}
+          path={o.path}
+          invalidate={o.invalidate}
+          onClose={(done) => {
+            setOwner(false)
+            if (done) bulk.clear()
+          }}
+        />
+      ) : null}
+    </>
+  )
+  return { toolbar, tableProps: { selectionMode: 'multiple', selectedKeys: bulk.selected, onSelectionChange: bulk.setSelected } }
+}
+
 // Lišta hromadných akcí pohledu (UX 5): změna vlastníka vybraných záznamů a export do CSV.
 // Hromadná změna fáze v F1 není, protože každý přechod kontroluje brány.
-export function BulkBar({
+function BulkBar({
   count,
   canWrite,
   onOwner,
@@ -50,7 +100,7 @@ export function BulkBar({
 type Failure = { label: string; message: string }
 
 // Změna vlastníka po jednom záznamu s jeho verzí v If-Match. Odmítnuté záznamy se vypíšou s důvodem, ostatní se změní.
-export function BulkOwnerDialog({
+function BulkOwnerDialog({
   items,
   path,
   invalidate,

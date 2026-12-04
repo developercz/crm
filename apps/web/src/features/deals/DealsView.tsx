@@ -9,6 +9,8 @@ import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { useSession } from '../../app/Session'
+import { useBulkActions } from '../../components/BulkActions'
+import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { CreateDealDialog } from './CreateDealDialog'
 import { DealsBoard } from './DealsBoard'
 import ui from '../../components/ui.module.css'
@@ -125,6 +127,39 @@ function DealsTable({ query }: { query: Query }) {
   const { nameOf, users } = useUsers()
   const { stageOf, pipelines } = usePipelines()
   const list = usePaged<Deal>(['deals'], '/v1/deals', query)
+  const { can } = useSession()
+  const bulk = useBulkActions({
+    items: list.items,
+    path: '/v1/deals',
+    invalidate: [['deals']],
+    canWrite: can('crm:deals:write'),
+    label: (d) => d.name,
+    csv: {
+      filename: 'obchody.csv',
+      header: [
+        t('deals.field_name'),
+        t('deals.field_account'),
+        t('deals.field_stage'),
+        t('deals.field_amount'),
+        t('deals.field_currency'),
+        t('deals.field_expected_close'),
+        t('common.owner'),
+      ],
+      row: (d) => {
+        const stage = stageOf(d.stage_id)
+        // Částka bez formátování, aby s ní tabulkový procesor počítal.
+        return [
+          d.name,
+          d.account_name ?? '',
+          stage ? localized(stage.name, stage.name_translations, i18n.locale) : '',
+          d.amount.amount,
+          d.amount.currency,
+          d.expected_close_date ?? '',
+          nameOf(d.owner_id),
+        ]
+      },
+    },
+  })
   return (
     <>
       <ProblemAlert error={list.error} />
@@ -133,39 +168,44 @@ function DealsTable({ query }: { query: Query }) {
       ) : list.items.length === 0 && !list.error ? (
         <EmptyState text={t('deals.empty')} />
       ) : (
-        <Table aria-labelledby="deals-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('deals.field_name')}</Column>
-            <Column>{t('deals.field_account')}</Column>
-            <Column>{t('deals.field_stage')}</Column>
-            <Column>{t('deals.field_amount')}</Column>
-            <Column>{t('deals.field_expected_close')}</Column>
-            <Column>{t('common.owner')}</Column>
-          </TableHeader>
-          <TableBody items={list.items} dependencies={[users, pipelines]}>
-            {(d) => {
-              const stage = stageOf(d.stage_id)
-              return (
-                <Row id={d.id} href={`/deals/${d.id}`}>
-                  <Cell>
-                    {d.on_hold ? (
-                      <span title={t('deals.on_hold')}>
-                        <span aria-hidden="true">⏸ </span>
-                        <span className="visually-hidden">{t('deals.on_hold')}: </span>
-                      </span>
-                    ) : null}
-                    {d.name}
-                  </Cell>
-                  <Cell>{d.account_name ?? ''}</Cell>
-                  <Cell>{stage ? localized(stage.name, stage.name_translations, i18n.locale) : ''}</Cell>
-                  <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
-                  <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
-                  <Cell>{nameOf(d.owner_id)}</Cell>
-                </Row>
-              )
-            }}
-          </TableBody>
-        </Table>
+        <>
+          {bulk.toolbar}
+          <Table aria-labelledby="deals-title" className={ui.table} {...bulk.tableProps}>
+            <TableHeader>
+              <SelectAllColumn />
+              <Column isRowHeader>{t('deals.field_name')}</Column>
+              <Column>{t('deals.field_account')}</Column>
+              <Column>{t('deals.field_stage')}</Column>
+              <Column>{t('deals.field_amount')}</Column>
+              <Column>{t('deals.field_expected_close')}</Column>
+              <Column>{t('common.owner')}</Column>
+            </TableHeader>
+            <TableBody items={list.items} dependencies={[users, pipelines]}>
+              {(d) => {
+                const stage = stageOf(d.stage_id)
+                return (
+                  <Row id={d.id} href={`/deals/${d.id}`}>
+                    <SelectCell />
+                    <Cell>
+                      {d.on_hold ? (
+                        <span title={t('deals.on_hold')}>
+                          <span aria-hidden="true">⏸ </span>
+                          <span className="visually-hidden">{t('deals.on_hold')}: </span>
+                        </span>
+                      ) : null}
+                      {d.name}
+                    </Cell>
+                    <Cell>{d.account_name ?? ''}</Cell>
+                    <Cell>{stage ? localized(stage.name, stage.name_translations, i18n.locale) : ''}</Cell>
+                    <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
+                    <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
+                    <Cell>{nameOf(d.owner_id)}</Cell>
+                  </Row>
+                )
+              }}
+            </TableBody>
+          </Table>
+        </>
       )}
       {list.hasNextPage ? (
         <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>

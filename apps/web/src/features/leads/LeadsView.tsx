@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router'
 import { Button, Cell, Column, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader } from 'react-aria-components'
 import type { Lead } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
+import { useBulkActions } from '../../components/BulkActions'
+import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { EmptyState } from '../../components/EmptyState'
@@ -27,6 +29,18 @@ export function LeadsView() {
   const filter: Filter = (FILTERS as readonly string[]).includes(params.get('filter') ?? '') ? (params.get('filter') as Filter) : 'active'
   const query = filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }
   const list = usePaged<Lead>(['leads'], '/v1/leads', query)
+  const bulk = useBulkActions({
+    items: list.items,
+    path: '/v1/leads',
+    invalidate: [['leads']],
+    canWrite: can('crm:leads:write'),
+    label: (l) => contactName(l, t),
+    csv: {
+      filename: 'leady.csv',
+      header: [t('contacts.field_name'), t('leads.field_company'), t('common.status'), t('common.owner')],
+      row: (l) => [contactName(l, t), l.company_name ?? '', t('leads.status', { status: l.status }), l.owner_id ? nameOf(l.owner_id) : ''],
+    },
+  })
   return (
     <section aria-labelledby="leads-title">
       <div className={ui.toolbar}>
@@ -58,36 +72,41 @@ export function LeadsView() {
       ) : list.items.length === 0 && !list.error ? (
         <EmptyState text={t('leads.empty')} />
       ) : (
-        <Table aria-labelledby="leads-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('contacts.field_name')}</Column>
-            <Column>{t('leads.field_company')}</Column>
-            <Column>{t('common.status')}</Column>
-            <Column>{t('leads.field_first_response')}</Column>
-            <Column>{t('common.owner')}</Column>
-          </TableHeader>
-          <TableBody items={list.items} dependencies={[users]}>
-            {(l) => (
-              <Row id={l.id} href={`/leads/${l.id}`}>
-                <Cell>{contactName(l, t)}</Cell>
-                <Cell>{l.company_name ?? ''}</Cell>
-                <Cell>{t('leads.status', { status: l.status })}</Cell>
-                <Cell>
-                  {l.status === 'new' && l.first_response_due_at ? (
-                    <>
-                      {responseOverdue(l) ? <span aria-hidden="true">⚠ </span> : null}
-                      {i18n.dateTime(l.first_response_due_at)}
-                      {responseOverdue(l) ? <span className="visually-hidden">, {t('leads.response_overdue')}</span> : null}
-                    </>
-                  ) : (
-                    ''
-                  )}
-                </Cell>
-                <Cell>{l.owner_id ? nameOf(l.owner_id) : t('leads.unassigned')}</Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <>
+          {bulk.toolbar}
+          <Table aria-labelledby="leads-title" className={ui.table} {...bulk.tableProps}>
+            <TableHeader>
+              <SelectAllColumn />
+              <Column isRowHeader>{t('contacts.field_name')}</Column>
+              <Column>{t('leads.field_company')}</Column>
+              <Column>{t('common.status')}</Column>
+              <Column>{t('leads.field_first_response')}</Column>
+              <Column>{t('common.owner')}</Column>
+            </TableHeader>
+            <TableBody items={list.items} dependencies={[users]}>
+              {(l) => (
+                <Row id={l.id} href={`/leads/${l.id}`}>
+                  <SelectCell />
+                  <Cell>{contactName(l, t)}</Cell>
+                  <Cell>{l.company_name ?? ''}</Cell>
+                  <Cell>{t('leads.status', { status: l.status })}</Cell>
+                  <Cell>
+                    {l.status === 'new' && l.first_response_due_at ? (
+                      <>
+                        {responseOverdue(l) ? <span aria-hidden="true">⚠ </span> : null}
+                        {i18n.dateTime(l.first_response_due_at)}
+                        {responseOverdue(l) ? <span className="visually-hidden">, {t('leads.response_overdue')}</span> : null}
+                      </>
+                    ) : (
+                      ''
+                    )}
+                  </Cell>
+                  <Cell>{l.owner_id ? nameOf(l.owner_id) : t('leads.unassigned')}</Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </>
       )}
       {list.hasNextPage ? (
         <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>
