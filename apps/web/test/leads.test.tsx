@@ -32,7 +32,8 @@ describe('leady (UX 6.3)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Nový lead' })
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Příjmení/ }), 'Nový')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Založit lead' }))
-    expect(await screen.findByText(/Našli jsme 1 možnou duplicitu/)).toBeTruthy()
+    const notice = (await screen.findByText(/Našli jsme 1 možnou duplicitu/)).closest('[role="status"]') as HTMLElement
+    expect((await within(notice).findByRole('link', { name: 'Petra Kvalitní, Omega a.s.' })).getAttribute('href')).toBe('/leads/60000000-0000-4000-8000-000000000002')
     expect(posts(fake, '/v1/leads')[0]!.body).toEqual({ last_name: 'Nový', source: 'manual', owner_id: fake.ME })
   })
 

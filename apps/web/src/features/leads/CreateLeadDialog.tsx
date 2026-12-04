@@ -8,7 +8,8 @@ import { useT } from '../../i18n/I18n'
 import { LeadForm } from './LeadForm'
 import ui from '../../components/ui.module.css'
 
-export type CreatedLeadState = { duplicates: number }
+// Možné duplicity jsou leady v rozsahu dat uživatele, shody mimo rozsah jdou jen do fronty deduplikace (ADR-83).
+export type CreatedLeadState = { duplicateIds: string[] }
 
 // Založení leadu. Možné duplicity v rozsahu dat uživatele ukáže stránka leadu hned po založení (UX 6.3, ADR-83).
 export function CreateLeadDialog({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange(open: boolean): void }) {
@@ -23,7 +24,7 @@ export function CreateLeadDialog({ isOpen, onOpenChange }: { isOpen: boolean; on
       idempotencyKey.current = crypto.randomUUID()
       await queryClient.invalidateQueries({ queryKey: ['leads'] })
       onOpenChange(false)
-      const state: CreatedLeadState = { duplicates: duplicate_candidate_ids?.length ?? 0 }
+      const state: CreatedLeadState = { duplicateIds: duplicate_candidate_ids ?? [] }
       navigate(`/leads/${lead.id}`, { state })
     },
   })

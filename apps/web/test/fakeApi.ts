@@ -527,7 +527,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const { company_name: _company, first_name: _first, ...base } = lead(L(9), { email: null })
         const created: Lead = { ...base, ...b }
         leads.unshift(created)
-        return { lead: { ...created }, duplicate_candidate_ids: ['60000000-0000-4000-8000-000000000001'] } as T
+        return { lead: { ...created }, duplicate_candidate_ids: [L(2)] } as T
       }
       const ls = path.match(/^\/v1\/leads\/(.+)\/(status|convert)$/)
       if (ls) {

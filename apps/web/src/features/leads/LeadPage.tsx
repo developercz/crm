@@ -71,7 +71,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const { nameOf } = useUsers()
   const policies = usePolicies()
   const location = useLocation()
-  const duplicates = (location.state as CreatedLeadState | null)?.duplicates ?? 0
+  const duplicates = (location.state as CreatedLeadState | null)?.duplicateIds ?? []
   const [dialog, setDialog] = useState<'disqualify' | 'convert' | 'start' | 'erase' | null>(null)
   const related = [['leads']]
   const status = useRecordChange<Lead, LeadStatusChange>({
@@ -101,10 +101,17 @@ function LeadDetail({ lead }: { lead: Lead }) {
           <span>{lead.owner_id ? t('accounts.owner_value', { name: nameOf(lead.owner_id) }) : t('leads.unassigned')}</span>
           {lead.status === 'disqualified' ? <span className={ui.badge}>{t('leads.status', { status: 'disqualified' })}</span> : null}
         </p>
-        {duplicates > 0 ? (
-          <p className={record.lock} role="status">
-            {t('leads.duplicates_found', { count: duplicates })}
-          </p>
+        {duplicates.length ? (
+          <div className={record.lock} role="status">
+            <p>{t('leads.duplicates_found', { count: duplicates.length })}</p>
+            <ul>
+              {duplicates.map((id) => (
+                <li key={id}>
+                  <DuplicateLink id={id} />
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         {responseOverdue(lead) ? (
           <p className={record.lock} role="status">
@@ -312,5 +319,19 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
         </Button>
       ) : null}
     </>
+  )
+}
+
+// Odkaz na možnou duplicitu. Lead je v rozsahu dat uživatele, jinak by ho API nevrátilo (ADR-83).
+function DuplicateLink({ id }: { id: string }) {
+  const t = useT()
+  const api = useApi()
+  const lead = useQuery({ queryKey: ['lead', id], queryFn: () => api.get<Lead>(`/v1/leads/${id}`), retry: false })
+  const name = lead.data ? contactName(lead.data, t) : t('leads.duplicate_unnamed')
+  return (
+    <Link to={`/leads/${id}`}>
+      {name}
+      {lead.data?.company_name ? `, ${lead.data.company_name}` : ''}
+    </Link>
   )
 }
