@@ -1,0 +1,64 @@
+.bell {
+  position: relative;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--color-on-brand-subtle);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.badge {
+  margin-inline-start: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-brand-strong);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+}
+
+.popover {
+  inline-size: min(26rem, 90vw);
+  max-block-size: 70vh;
+  overflow: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.dialog {
+  padding: var(--space-3);
+  outline: none;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  inline-size: 100%;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  text-align: start;
+  cursor: pointer;
+}
+.item[data-hovered],
+.item[data-focus-visible] {
+  background: var(--color-surface-hover);
+}
+
+.unread {
+  font-weight: var(--font-weight-bold);
+  border-inline-start: 3px solid var(--color-brand);
+}

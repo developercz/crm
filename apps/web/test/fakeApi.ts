@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -26,7 +26,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
   const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [
-    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000003', account_id: null, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
   ]
@@ -43,7 +43,19 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       { id: S(5), name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
     ],
   }
-  const pipelines: Pipeline[] = [pipeline]
+  const projects: Pipeline = {
+    id: '50000000-0000-4000-8000-000000000002',
+    name: 'Projekty',
+    version: 1,
+    stages: [
+      { id: '41000000-0000-4000-8000-000000000001', name: 'Poptávka', probability: 0.2, forecast_category: 'pipeline', order: 10, gates: [] },
+      { id: '41000000-0000-4000-8000-000000000002', name: 'Analýza', probability: 0.3, forecast_category: 'pipeline', order: 20, gates: [] },
+      { id: '41000000-0000-4000-8000-000000000003', name: 'Návrh řešení', probability: 0.5, forecast_category: 'best_case', order: 30, gates: [{ process_type: 'presales', required_outcome: 'completed' }] },
+      { id: '41000000-0000-4000-8000-000000000004', name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 40, is_won: true },
+      { id: '41000000-0000-4000-8000-000000000005', name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
+    ],
+  }
+  const pipelines: Pipeline[] = [pipeline, projects]
   const deal = (id: string, name: string, extra: Partial<Deal> = {}): Deal => ({
     id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
     amount: { amount: '125000.00', currency: 'CZK' }, probability: 0.1, forecast_category: 'pipeline', expected_close_date: '2026-12-15',
@@ -51,7 +63,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     list_amount: null, discount_percent: null, version: 1, ...extra,
   })
   const deals: Deal[] = [
-    deal('30000000-0000-4000-8000-000000000001', 'Licence'),
+    deal('30000000-0000-4000-8000-000000000001', 'Licence', { primary_contact_id: '20000000-0000-4000-8000-000000000001' }),
     deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
     deal('30000000-0000-4000-8000-000000000003', 'Školení obchodníků', { account_id: accounts[5]!.id, account_name: 'Firma 05', stage_id: S(2), amount: { amount: '48000.00', currency: 'CZK' }, expected_close_date: '2027-01-20', owner_id: OTHER }),
     deal('30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště', { account_id: accounts[6]!.id, account_name: 'Firma 06', stage_id: S(3), amount: { amount: '9800.00', currency: 'EUR' }, expected_close_date: '2027-02-10' }),
@@ -153,6 +165,16 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '98000000-0000-4000-8000-000000000001', code: 'cs-CZ', name: 'Čeština', enabled: true, fallback: null, coverage: 1, version: 1 },
     { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
   ]
+  const mailSettings: MailVisibilitySetting[] = [{ scope_type: 'company', scope_id: null, manager_metadata_visible: false, changed_by: OTHER, changed_at: '2026-11-01T09:00:00Z', version: 1 }]
+  const notifications: Notification[] = [
+    { id: '99000000-0000-4000-8000-000000000001', kind: 'approval_assigned', entity_type: 'process', entity_id: '70000000-0000-4000-8000-000000000001', details: { process_type: 'discount_approval', level: 2 }, created_at: '2026-12-04T08:00:00Z', read_at: null },
+    { id: '99000000-0000-4000-8000-000000000002', kind: 'approval_invalidated', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000001', details: { cause: 'amount_changed' }, created_at: '2026-12-03T08:00:00Z', read_at: '2026-12-03T09:00:00Z' },
+  ]
+  const links: RecordLink[] = [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }]
+  const views: SavedView[] = [
+    { id: '97000000-0000-4000-8000-000000000001', entity_type: 'deal', name: 'Velké obchody týmu', visibility: 'team', team_id: '94000000-0000-4000-8000-000000000001', filters: { status: 'open', pipeline_id: '50000000-0000-4000-8000-000000000001' }, columns: [], created_by: OTHER, status: 'active', version: 1 },
+  ]
+  const preferences = { locale: 'cs-CZ' as string | null, version: 2 }
   const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
@@ -242,13 +264,24 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = bundles.get(code) ?? { messages: {}, version: 1 }
         return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
       }
+      if (path === '/v1/notifications') return { items: structuredClone(notifications), next_cursor: null, unread_count: notifications.filter((n) => !n.read_at).length } as T
+      if (path === '/v1/views') return { items: views.filter((v) => v.entity_type === query?.entity_type && v.status === 'active' && (v.visibility === 'team' || v.created_by === ME)).map((v) => structuredClone(v)) } as T
+      if (path === '/v1/audit') {
+        const events = [
+          { id: 2, occurred_at: '2026-12-03T10:00:00Z', actor_type: 'user', actor_id: OTHER, action: 'deal.reopened', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000002', changed_fields: ['stage_id'], reason: 'Zákazník se vrátil' },
+          { id: 1, occurred_at: '2026-12-02T09:00:00Z', actor_type: 'system', actor_id: null, action: 'deal.hold_expired', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000001', changed_fields: ['on_hold'], reason: null },
+        ]
+        return { items: events.filter((e) => (!query?.action || e.action === query.action) && (!query?.actor_id || e.actor_id === query.actor_id)), next_cursor: null } as T
+      }
+      if (path === '/v1/settings/mail-visibility') return { items: mailSettings.map((x) => ({ ...x })) } as T
+      if (path === '/v1/users/me/preferences') return { ...preferences } as T
       if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
       if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
       if (path === '/v1/privacy/erasure-requests') return { items: erasures.filter((r) => !query?.status || r.status === query.status).map((r) => structuredClone(r)), next_cursor: null } as T
-      if (path === '/v1/record-links') return { items: query?.record_id === C1 ? [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }] : [] } as T
+      if (path === '/v1/record-links') return { items: links.filter((l) => l.entity_type === query?.entity_type && l.record_ids.includes(String(query?.record_id)) && l.status === 'active').map((l) => structuredClone(l)) } as T
       if (path === '/v1/dedupe/candidates') return { items: dedupe.filter((c) => c.status === (query?.status ?? 'open')).map((c) => structuredClone(c)), next_cursor: null } as T
       if (path === '/v1/org/teams') return { items: structuredClone(teams) } as T
       if (path === '/v1/org/assignments') {
@@ -325,7 +358,24 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if (!c) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
         return { ...c } as T
       }
-      if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.status || d.status === query.status)), query) as T
+      if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.contact_id || d.primary_contact_id === query.contact_id) && (!query?.status || d.status === query.status)), query) as T
+      const gm = path.match(/^\/v1\/deals\/(.+)\/gates$/)
+      if (gm) {
+        // Zjednodušené vyhodnocení: brána platí pro svou fázi i pozdější, výhra kontroluje všechny (ADR-72).
+        // Schválení slevy obchodu Licence běží jako podproces P(2).
+        const d = deals.find((x) => x.id === gm[1])!
+        const current = pipeline.stages.find((x) => x.id === d.stage_id)!
+        const open = pipeline.stages.filter((x) => !x.is_won && !x.is_lost).sort((a, b) => a.order - b.order)
+        const status = (g: { process_type: string; required_outcome: string }) => {
+          const running = processes.find((p) => p.parent_id === d.id && p.type === g.process_type && p.status === 'active')
+          return { ...g, satisfied: false, reason: running ? 'in_progress' : 'missing', process_id: running?.id ?? null }
+        }
+        const stages = pipeline.stages
+          .filter((x) => !x.is_lost && x.id !== d.stage_id && (x.is_won || x.order > current.order))
+          .map((x) => ({ stage_id: x.id, gates: open.filter((o) => x.is_won || o.order <= x.order).flatMap((o) => o.gates ?? []).map(status) }))
+          .filter((x) => x.gates.length)
+        return { stages } as T
+      }
       const h = path.match(/^\/v1\/deals\/(.+)\/history$/)
       if (h) return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
       const dm = path.match(/^\/v1\/deals\/([^/]+)$/)
@@ -361,6 +411,52 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      const nrm = path.match(/^\/v1\/notifications\/(.+)\/read$/)
+      if (nrm) {
+        const n = notifications.find((x) => x.id === nrm[1])!
+        n.read_at ??= '2026-12-04T10:00:00Z'
+        return structuredClone(n) as T
+      }
+      if (path === '/v1/notifications/read-all') {
+        const unread = notifications.filter((n) => !n.read_at)
+        for (const n of unread) n.read_at = '2026-12-04T10:00:00Z'
+        return { updated: unread.length } as T
+      }
+      if (path === '/v1/record-links') {
+        const b = body as RecordLink
+        const l: RecordLink = { id: `98000000-0000-4000-8000-00000000000${links.length + 1}`, entity_type: b.entity_type, record_ids: b.record_ids, source: 'manual', status: 'active', created_by: ME, created_at: '2026-12-04T09:00:00Z', version: 1 }
+        links.push(l)
+        return structuredClone(l) as T
+      }
+      const rlm = path.match(/^\/v1\/record-links\/(.+)\/remove$/)
+      if (rlm) {
+        const l = links.find((x) => x.id === rlm[1])!
+        if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(l, { status: 'removed', removal_cause: 'manual', version: l.version + 1 })
+        return structuredClone(l) as T
+      }
+      if (path === '/v1/views') {
+        const v = { ...(body as SavedView), id: `97000000-0000-4000-8000-00000000000${views.length + 1}`, team_id: (body as SavedView).team_id ?? null, created_by: ME, status: 'active' as const, version: 1 }
+        views.push(v)
+        return structuredClone(v) as T
+      }
+      const vam = path.match(/^\/v1\/views\/(.+)\/archive$/)
+      if (vam) {
+        const v = views.find((x) => x.id === vam[1])!
+        if ((o as { ifMatch: number }).ifMatch !== v.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(v, { status: 'archived', version: v.version + 1 })
+        return structuredClone(v) as T
+      }
+      if (path === '/v1/settings/mail-visibility') {
+        const b = body as MailVisibilitySetting
+        const existing = mailSettings.find((x) => x.scope_type === b.scope_type && x.scope_id === b.scope_id)
+        if (existing && (o as { ifMatch?: number }).ifMatch === undefined) throw problem(428, 'precondition-required', 'Chybí If-Match')
+        if (existing && (o as { ifMatch: number }).ifMatch !== existing.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const next = { ...b, changed_by: ME, changed_at: '2026-12-04T09:00:00Z', version: (existing?.version ?? 0) + 1 }
+        if (existing) Object.assign(existing, next)
+        else mailSettings.push(next)
+        return { ...next } as T
       }
       if (path === '/v1/settings/locales') {
         const b = body as Locale
@@ -477,7 +573,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const { company_name: _company, first_name: _first, ...base } = lead(L(9), { email: null })
         const created: Lead = { ...base, ...b }
         leads.unshift(created)
-        return { lead: { ...created }, duplicate_candidate_ids: ['60000000-0000-4000-8000-000000000001'] } as T
+        return { lead: { ...created }, duplicate_candidate_ids: [L(2)] } as T
       }
       const ls = path.match(/^\/v1\/leads\/(.+)\/(status|convert)$/)
       if (ls) {
@@ -518,6 +614,15 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
         const b = body as { on_hold: boolean; on_hold_until?: string }
         Object.assign(d, { on_hold: b.on_hold, on_hold_until: b.on_hold ? b.on_hold_until : null, version: d.version + 1 })
+        return { ...d } as T
+      }
+      const pcm = path.match(/^\/v1\/deals\/(.+)\/pipeline$/)
+      if (pcm) {
+        const d = deals.find((x) => x.id === pcm[1])!
+        if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { pipeline_id: string; stage_id: string }
+        const to = pipelines.find((p) => p.id === b.pipeline_id)!.stages.find((s) => s.id === b.stage_id)!
+        Object.assign(d, { pipeline_id: b.pipeline_id, stage_id: to.id, probability: to.probability, forecast_category: to.forecast_category, version: d.version + 1 })
         return { ...d } as T
       }
       const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
@@ -641,6 +746,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw problem(409, 'conflict', 'Tým má platné členy')
         Object.assign(tm, b, { version: tm.version + 1 })
         return { ...tm } as T
+      }
+      if (path === '/v1/users/me/preferences') {
+        if (o.ifMatch !== preferences.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(preferences, { locale: (body as { locale: string | null }).locale, version: preferences.version + 1 })
+        return { ...preferences } as T
       }
       const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)
       if (bm) {

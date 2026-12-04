@@ -9,14 +9,19 @@ import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { useSession } from '../../app/Session'
+import { useBulkActions } from '../../components/BulkActions'
+import { ViewPicker, type Filters } from '../views/ViewPicker'
+import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { CreateDealDialog } from './CreateDealDialog'
 import { DealsBoard } from './DealsBoard'
+import { useCreateRequest } from '../../app/useCreateRequest'
 import ui from '../../components/ui.module.css'
 import board from './Board.module.css'
 
 const STATUSES = ['open', 'won', 'lost', 'all'] as const
 type StatusFilter = (typeof STATUSES)[number]
 const ALL_PIPELINES = 'all'
+const ALL_OWNERS = 'all'
 
 // Pohled Obchody (UX 5). Seznam nebo tabule, filtr stavu a pipeline jsou v URL, aby šel pohled sdílet odkazem.
 // Výchozí jsou otevřené obchody v seznamu. Tabule ukazuje otevřené obchody jedné pipeline.
@@ -24,14 +29,30 @@ export function DealsView() {
   const t = useT()
   const i18n = useI18n()
   const { pipelines } = usePipelines()
-  const { can } = useSession()
+  const { can, user } = useSession()
+  const { nameOf } = useUsers()
   const [creating, setCreating] = useState(false)
+  useCreateRequest(() => setCreating(true))
   const [params, setParams] = useSearchParams()
   const view = params.get('view') === 'board' ? 'board' : 'list'
   const status = (STATUSES as readonly string[]).includes(params.get('status') ?? '') ? (params.get('status') as StatusFilter) : 'open'
   const selectedPipeline = params.get('pipeline_id') ?? ALL_PIPELINES
   const boardPipeline = pipelines.find((p) => p.id === selectedPipeline) ?? pipelines[0]
   const pipelineId = view === 'board' ? (boardPipeline?.id ?? ALL_PIPELINES) : selectedPipeline
+  const ownerId = params.get('owner_id') ?? ALL_OWNERS
+  // Filtry seznamu ve tvaru parametrů API. Z nich se pozná vybraný pohled a uloží nový (ADR-121).
+  const filters: Filters = {
+    ...(status === 'all' ? {} : { status }),
+    ...(selectedPipeline === ALL_PIPELINES ? {} : { pipeline_id: selectedPipeline }),
+    ...(ownerId === ALL_OWNERS ? {} : { owner_id: ownerId }),
+  }
+  const applyFilters = (f: Filters) => {
+    const next = new URLSearchParams()
+    if (f.status !== 'open') next.set('status', String(f.status ?? 'all'))
+    if (f.pipeline_id) next.set('pipeline_id', String(f.pipeline_id))
+    if (f.owner_id) next.set('owner_id', String(f.owner_id))
+    setParams(next)
+  }
   const setFilter = (key: string, value: string, fallback: string) => {
     const next = new URLSearchParams(params)
     if (value === fallback) next.delete(key)
@@ -60,12 +81,25 @@ export function DealsView() {
             </Link>
           </nav>
           {can('crm:deals:write') ? (
-            <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+            <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
               {t('deals.create')}
             </Button>
           ) : null}
         </div>
       </div>
+      {view === 'list' ? (
+        <ViewPicker
+          entity="deal"
+          filters={filters}
+          builtins={[
+            { id: 'open', label: t('views.deals_open'), filters: { status: 'open' } },
+            { id: 'mine_open', label: t('views.deals_mine_open'), filters: { status: 'open', owner_id: user.id } },
+            { id: 'won', label: t('views.deals_won'), filters: { status: 'won' } },
+            { id: 'all', label: t('views.deals_all'), filters: {} },
+          ]}
+          onApply={applyFilters}
+        />
+      ) : null}
       <div className={ui.toolbar}>
         {view === 'list' ? (
           <Select className={ui.field} selectedKey={status} onSelectionChange={(k) => setFilter('status', String(k), 'open')}>
@@ -104,6 +138,29 @@ export function DealsView() {
             </ListBox>
           </Popover>
         </Select>
+        {view === 'list' ? (
+          <Select className={ui.field} selectedKey={ownerId} onSelectionChange={(k) => setFilter('owner_id', String(k), ALL_OWNERS)}>
+            <Label>{t('common.owner')}</Label>
+            <Button>
+              <SelectValue />
+            </Button>
+            <Popover className={ui.popover}>
+              <ListBox className={ui.listBox}>
+                <ListBoxItem id={ALL_OWNERS} className={ui.option}>
+                  {t('deals.owner_anyone')}
+                </ListBoxItem>
+                <ListBoxItem id={user.id} className={ui.option}>
+                  {t('deals.owner_me')}
+                </ListBoxItem>
+                {ownerId !== ALL_OWNERS && ownerId !== user.id ? (
+                  <ListBoxItem id={ownerId} className={ui.option}>
+                    {nameOf(ownerId)}
+                  </ListBoxItem>
+                ) : null}
+              </ListBox>
+            </Popover>
+          </Select>
+        ) : null}
       </div>
       {view === 'board' ? (
         boardPipeline ? (
@@ -112,7 +169,9 @@ export function DealsView() {
           <Skeleton lines={5} label={t('common.loading')} />
         )
       ) : (
-        <DealsTable query={{ status: status === 'all' ? undefined : status, pipeline_id: pipelineId === ALL_PIPELINES ? undefined : pipelineId }} />
+        <DealsTable
+          query={{ status: status === 'all' ? undefined : status, pipeline_id: pipelineId === ALL_PIPELINES ? undefined : pipelineId, owner_id: ownerId === ALL_OWNERS ? undefined : ownerId }}
+        />
       )}
       <CreateDealDialog isOpen={creating} onOpenChange={setCreating} />
     </section>
@@ -125,6 +184,39 @@ function DealsTable({ query }: { query: Query }) {
   const { nameOf, users } = useUsers()
   const { stageOf, pipelines } = usePipelines()
   const list = usePaged<Deal>(['deals'], '/v1/deals', query)
+  const { can } = useSession()
+  const bulk = useBulkActions({
+    items: list.items,
+    path: '/v1/deals',
+    invalidate: [['deals']],
+    canWrite: can('crm:deals:write'),
+    label: (d) => d.name,
+    csv: {
+      filename: 'obchody.csv',
+      header: [
+        t('deals.field_name'),
+        t('deals.field_account'),
+        t('deals.field_stage'),
+        t('deals.field_amount'),
+        t('deals.field_currency'),
+        t('deals.field_expected_close'),
+        t('common.owner'),
+      ],
+      row: (d) => {
+        const stage = stageOf(d.stage_id)
+        // Částka bez formátování, aby s ní tabulkový procesor počítal.
+        return [
+          d.name,
+          d.account_name ?? '',
+          stage ? localized(stage.name, stage.name_translations, i18n.locale) : '',
+          d.amount.amount,
+          d.amount.currency,
+          d.expected_close_date ?? '',
+          nameOf(d.owner_id),
+        ]
+      },
+    },
+  })
   return (
     <>
       <ProblemAlert error={list.error} />
@@ -133,39 +225,44 @@ function DealsTable({ query }: { query: Query }) {
       ) : list.items.length === 0 && !list.error ? (
         <EmptyState text={t('deals.empty')} />
       ) : (
-        <Table aria-labelledby="deals-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('deals.field_name')}</Column>
-            <Column>{t('deals.field_account')}</Column>
-            <Column>{t('deals.field_stage')}</Column>
-            <Column>{t('deals.field_amount')}</Column>
-            <Column>{t('deals.field_expected_close')}</Column>
-            <Column>{t('common.owner')}</Column>
-          </TableHeader>
-          <TableBody items={list.items} dependencies={[users, pipelines]}>
-            {(d) => {
-              const stage = stageOf(d.stage_id)
-              return (
-                <Row id={d.id} href={`/deals/${d.id}`}>
-                  <Cell>
-                    {d.on_hold ? (
-                      <span title={t('deals.on_hold')}>
-                        <span aria-hidden="true">⏸ </span>
-                        <span className="visually-hidden">{t('deals.on_hold')}: </span>
-                      </span>
-                    ) : null}
-                    {d.name}
-                  </Cell>
-                  <Cell>{d.account_name ?? ''}</Cell>
-                  <Cell>{stage ? localized(stage.name, stage.name_translations, i18n.locale) : ''}</Cell>
-                  <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
-                  <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
-                  <Cell>{nameOf(d.owner_id)}</Cell>
-                </Row>
-              )
-            }}
-          </TableBody>
-        </Table>
+        <>
+          {bulk.toolbar}
+          <Table aria-labelledby="deals-title" className={ui.table} {...bulk.tableProps}>
+            <TableHeader>
+              <SelectAllColumn />
+              <Column isRowHeader>{t('deals.field_name')}</Column>
+              <Column>{t('deals.field_account')}</Column>
+              <Column>{t('deals.field_stage')}</Column>
+              <Column>{t('deals.field_amount')}</Column>
+              <Column>{t('deals.field_expected_close')}</Column>
+              <Column>{t('common.owner')}</Column>
+            </TableHeader>
+            <TableBody items={list.items} dependencies={[users, pipelines]}>
+              {(d) => {
+                const stage = stageOf(d.stage_id)
+                return (
+                  <Row id={d.id} href={`/deals/${d.id}`}>
+                    <SelectCell />
+                    <Cell>
+                      {d.on_hold ? (
+                        <span title={t('deals.on_hold')}>
+                          <span aria-hidden="true">⏸ </span>
+                          <span className="visually-hidden">{t('deals.on_hold')}: </span>
+                        </span>
+                      ) : null}
+                      {d.name}
+                    </Cell>
+                    <Cell>{d.account_name ?? ''}</Cell>
+                    <Cell>{stage ? localized(stage.name, stage.name_translations, i18n.locale) : ''}</Cell>
+                    <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
+                    <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
+                    <Cell>{nameOf(d.owner_id)}</Cell>
+                  </Row>
+                )
+              }}
+            </TableBody>
+          </Table>
+        </>
       )}
       {list.hasNextPage ? (
         <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>

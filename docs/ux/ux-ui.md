@@ -1,6 +1,6 @@
 # UX a UI – CRM
 
-Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.12.yaml`. Rozsah je F1 (ADR-52).
+Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.16.yaml`. Rozsah je F1 (ADR-52).
 
 Dokument popisuje, jak se CRM ovládá a jak vypadá. Technologii frontendu určuje ADR-111.
 
@@ -78,6 +78,7 @@ Pohled je seznam záznamů jednoho typu s filtrem, řazením a sloupci.
 ```
 
 - Každá oblast má výchozí pohledy, například Moje otevřené, Moje tým a Nedávno zobrazené. Uživatel si může uložit vlastní pohled, sdílený pohled pro tým spravuje admin.
+- Pohled ukládá filtry seznamu a vybraný pohled se pozná podle shody filtrů, takže odkaz s filtry v URL ukáže stejný pohled. Neuložený filtr jde uložit jako nový pohled. V F1 jsou výchozí pohledy u Obchodů a Leadů, řazení podle sloupce a Nedávno zobrazené zatím nejsou (ADR-121).
 - Sloupce lze přidat, odebrat, přesunout a měnit jejich šířku. Řazení kliknutím na záhlaví.
 - Hromadné akce v F1: změna vlastníka a export do CSV. Hromadná změna fáze v F1 není, protože každý přechod kontroluje brány.
 - Stránkování je kurzorové podle API. Seznam načítá další stránku při posunu na konec.
@@ -123,6 +124,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 ### 6.2 Kontakt
 
 - **Souhrn:** jméno, firma, e-mail, telefon, zdroj.
+- **Související:** obchody, kde je kontakt hlavním kontaktem, v rozsahu dat uživatele (ADR-120). Pohled Kontakty ukazuje firmu kontaktu ve sloupci.
 - **Průběh** ukazuje metadata a úryvky e-mailů z M365. Plné tělo e-mailu se otevře jen s `crm:mail:body` a otevření se zapíše do auditu (ADR-27).
 - **Zámek výmazu:** kontakt s běžící žádostí o výmaz má v souhrnu pruh se zámkem a všechny akce jsou neaktivní (ADR-83, ADR-89).
 
@@ -144,7 +146,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 **Pruh fází**
 - Ukazuje fáze pipeline v pořadí. Dokončené mají ✓, aktuální ●, budoucí ○.
 - Fáze, na kterou se vztahuje nesplněná brána, má 🔒. Tooltip uvádí, co chybí, například „Chybí schválení slevy“.
-  Zatím pruh označuje fáze, které mají bránu podle konfigurace pipeline, a nesplněné brány ukáže až odpověď 409 (ADR-113).
+  Stav bran dává operace getDealGates bez vedlejších účinků (ADR-119). Bez přístupu k ní pruh označí fáze s branou podle konfigurace pipeline.
 - Kliknutí na fázi nabídne přechod.
   - **Výhra** otevře dialog s datem uzavření. Skutečnou částku převezme z částky obchodu a ukáže ji jen pro kontrolu (ADR-91).
   - **Prohra** otevře dialog s povinným důvodem a datem.
@@ -223,6 +225,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 - **Odkaz:** každé upozornění vede na záznam, kterého se týká.
 - **Přečtení:** upozornění se označí jako přečtené otevřením. Všechna najednou lze označit jedním tlačítkem.
 - **E-mailové kopie** upozornění se v F1 posílají jen u SLA a schvalování. Píšou se v jazyce příjemce.
+- **Zdroj:** upozornění vznikají z událostí podprocesů, schvalování, výmazu a změn rolí. Počet nepřečtených se obnovuje jednou za minutu. E-mailové kopie navážou na odesílání pošty přes M365 (ADR-57, ADR-122).
 
 ## 11. Klávesové zkratky
 
@@ -299,7 +302,6 @@ Vizuální styl je vlastní a navrhne ho grafik. Tato pravidla platí pro návrh
 
 ## 16. Otevřené otázky
 
-- Operace pro vyhodnocení bran obchodu bez pokusu o přechod, aby pruh fází mohl označit jen nesplněné brány (kapitola 6.4, ADR-113).
 - Vizuální návrh a logo od grafika.
 - Rozsah mobilního použití po F1.
 - Zda sdílené pohledy pro tým smí vytvářet i manažer, nebo jen admin.

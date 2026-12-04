@@ -413,6 +413,32 @@ export type Database = {
     changed_at: Timestamp
     version: number
   }
+  'notifications.notifications': {
+    id: string
+    recipient_id: string
+    kind: string
+    entity_type: string
+    entity_id: string
+    details: Json
+    source_event_id: string
+    created_at: Timestamp
+    read_at: Timestamp | null
+  }
+  'views.views': {
+    id: string
+    entity_type: 'account' | 'contact' | 'lead' | 'deal'
+    name: string
+    name_translations: Json
+    visibility: 'private' | 'team'
+    team_id: string | null
+    filters: Json
+    columns: Json
+    created_by: string
+    status: 'active' | 'archived'
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'platform.user_preferences': {
     user_id: string
     locale: string | null

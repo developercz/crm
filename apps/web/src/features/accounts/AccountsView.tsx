@@ -9,6 +9,9 @@ import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { CreateAccountDialog } from './CreateAccountDialog'
+import { useBulkActions } from '../../components/BulkActions'
+import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
+import { useCreateRequest } from '../../app/useCreateRequest'
 import ui from '../../components/ui.module.css'
 
 // Pohled Firmy (UX 5). Hledání podle názvu a IČO je v URL, aby šlo pohled sdílet odkazem.
@@ -19,10 +22,23 @@ export function AccountsView() {
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
+  useCreateRequest(() => setCreating(true))
   const list = usePaged<Account>(['accounts'], '/v1/accounts', { q })
+  const bulk = useBulkActions({
+    items: list.items,
+    path: '/v1/accounts',
+    invalidate: [['accounts']],
+    canWrite: can('crm:accounts:write'),
+    label: (r) => r.name,
+    csv: {
+      filename: 'firmy.csv',
+      header: [t('accounts.field_name'), t('accounts.field_ico'), t('common.owner'), t('common.status')],
+      row: (r) => [r.name, r.ico ?? '', nameOf(r.owner_id), t(`accounts.status_${r.status}`)],
+    },
+  })
   const canCreate = can('crm:accounts:write')
   const createButton = canCreate ? (
-    <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)}>
+    <Button className={`${ui.button} ${ui.primary}`} onPress={() => setCreating(true)} data-shortcut="new">
       {t('accounts.create')}
     </Button>
   ) : null
@@ -40,7 +56,7 @@ export function AccountsView() {
         onClear={() => setParams({})}
       >
         <Label>{t('accounts.search')}</Label>
-        <Input />
+        <Input data-shortcut="search" />
       </SearchField>
       <ProblemAlert error={list.error} />
       {list.isPending ? (
@@ -48,24 +64,29 @@ export function AccountsView() {
       ) : list.items.length === 0 && !list.error ? (
         <EmptyState text={q ? t('accounts.empty_search') : t('accounts.empty')} action={q ? null : createButton} />
       ) : (
-        <Table aria-labelledby="accounts-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('accounts.field_name')}</Column>
-            <Column>{t('accounts.field_ico')}</Column>
-            <Column>{t('common.owner')}</Column>
-            <Column>{t('common.status')}</Column>
-          </TableHeader>
-          <TableBody items={list.items} dependencies={[users]}>
-            {(a) => (
-              <Row id={a.id} href={`/accounts/${a.id}`}>
-                <Cell>{a.name}</Cell>
-                <Cell>{a.ico ?? ''}</Cell>
-                <Cell>{nameOf(a.owner_id)}</Cell>
-                <Cell>{t(`accounts.status_${a.status}`)}</Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <>
+          {bulk.toolbar}
+          <Table aria-labelledby="accounts-title" className={ui.table} {...bulk.tableProps}>
+            <TableHeader>
+              <SelectAllColumn />
+              <Column isRowHeader>{t('accounts.field_name')}</Column>
+              <Column>{t('accounts.field_ico')}</Column>
+              <Column>{t('common.owner')}</Column>
+              <Column>{t('common.status')}</Column>
+            </TableHeader>
+            <TableBody items={list.items} dependencies={[users]}>
+              {(a) => (
+                <Row id={a.id} href={`/accounts/${a.id}`}>
+                  <SelectCell />
+                  <Cell>{a.name}</Cell>
+                  <Cell>{a.ico ?? ''}</Cell>
+                  <Cell>{nameOf(a.owner_id)}</Cell>
+                  <Cell>{t(`accounts.status_${a.status}`)}</Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </>
       )}
       {list.hasNextPage ? (
         <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>

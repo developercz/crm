@@ -10,7 +10,7 @@ import { discountPercent, fromCents, toCents, type Money } from '../../platform/
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountNames, accountState, contactState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { applicableGates, gatesForCreation, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
+import { applicableGates, gatesForCreation, withoutProcessesStatus, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
 import { loadStages, toStageInfo } from './pipelines.js'
 
 type DealRow = Selectable<Database['deals.deals']>
@@ -261,6 +261,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
       if (ctx.query.owner_id) q = q.where('d.owner_id', '=', ctx.query.owner_id)
       if (ctx.query.account_id) q = q.where('d.account_id', '=', ctx.query.account_id)
+      if (ctx.query.contact_id) q = q.where('d.primary_contact_id', '=', ctx.query.contact_id)
       if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
       if (ctx.query.status === 'lost') q = q.where('s.is_lost', '=', true)
       if (ctx.query.status === 'open') q = q.where('s.is_won', '=', false).where('s.is_lost', '=', false)
@@ -286,6 +287,20 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
     async createDeal(ctx) {
       const { deal, stage } = await insertDeal(ctx, ctx.body)
       return { status: 201, body: await present(ctx.db, deal, stage), headers: { ETag: etag(1) } }
+    },
+
+    // Stav bran pro pruh fází (ADR-119). Fáze, do kterých by přechod brány kontroloval, v pořadí pipeline.
+    async getDealGates(ctx) {
+      const { deal, stages, stage } = await loadDeal(ctx, ctx.params.id, false)
+      const read = hooks.gateStatus ?? withoutProcessesStatus
+      const infos = stages.map(toStageInfo)
+      const result = []
+      for (const target of [...infos].sort((a, b) => a.order - b.order)) {
+        if (target.archived || target.id === stage.id) continue
+        const required = applicableGates(infos, toStageInfo(stage), target)
+        if (required.length) result.push({ stage_id: target.id, gates: await read(ctx.db, deal.id, required) })
+      }
+      return { status: 200, body: { stages: result } }
     },
 
     async getDeal(ctx) {
@@ -457,7 +472,9 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
 
       const required = applicableGates(stages.map(toStageInfo), toStageInfo(from), toStageInfo(to))
       const unmet = required.length ? await hooks.gates(ctx, deal, required) : []
-      if (unmet.length) throw gatesProblem(unmet)
+      // Odpověď 409 bez výjimky: vyhodnocení brány mohlo zneplatnit neshodné schválení slevy a to se musí uložit (ADR-65).
+      // Výjimka by transakci vrátila i se zneplatněním. Do tohoto místa přechod nic jiného nezapsal.
+      if (unmet.length) return { status: 409, body: gatesProblem(unmet) }
 
       const closing = toStatus !== 'open'
       const next: Partial<DealRow> = {

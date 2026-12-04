@@ -23,8 +23,10 @@ import { ErasureRequestDialog } from '../privacy/ErasureRequestDialog'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { RecordLinks } from '../links/RecordLinks'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import steps from '../../components/steps.module.css'
@@ -68,10 +70,11 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
+  const tab = useRememberedTab('lead', ['details', can('crm:processes:read') && 'processes', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
   const { nameOf } = useUsers()
   const policies = usePolicies()
   const location = useLocation()
-  const duplicates = (location.state as CreatedLeadState | null)?.duplicates ?? 0
+  const duplicates = (location.state as CreatedLeadState | null)?.duplicateIds ?? []
   const [dialog, setDialog] = useState<'disqualify' | 'convert' | 'start' | 'erase' | null>(null)
   const related = [['leads']]
   const status = useRecordChange<Lead, LeadStatusChange>({
@@ -101,10 +104,17 @@ function LeadDetail({ lead }: { lead: Lead }) {
           <span>{lead.owner_id ? t('accounts.owner_value', { name: nameOf(lead.owner_id) }) : t('leads.unassigned')}</span>
           {lead.status === 'disqualified' ? <span className={ui.badge}>{t('leads.status', { status: 'disqualified' })}</span> : null}
         </p>
-        {duplicates > 0 ? (
-          <p className={record.lock} role="status">
-            {t('leads.duplicates_found', { count: duplicates })}
-          </p>
+        {duplicates.length ? (
+          <div className={record.lock} role="status">
+            <p>{t('leads.duplicates_found', { count: duplicates.length })}</p>
+            <ul>
+              {duplicates.map((id) => (
+                <li key={id}>
+                  <DuplicateLink id={id} />
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         {responseOverdue(lead) ? (
           <p className={record.lock} role="status">
@@ -180,7 +190,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
       <StartProcessDialog parentType="lead" parentId={lead.id} ownerId={lead.owner_id} isOpen={dialog === 'start'} onOpenChange={(o) => setDialog(o ? 'start' : null)} />
       {dialog === 'erase' ? <ErasureRequestDialog subjectType="lead" subjectId={lead.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'convert' ? <ConvertDialog lead={lead} policy={String(policies.data?.values.conversion_processes_without_deal ?? 'cancel')} onClose={() => setDialog(null)} /> : null}
-      <Tabs className={record.tabs}>
+      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}
@@ -208,6 +218,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
         ) : null}
         <TabPanel id="details" className={record.panel}>
           <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
+          <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} />
         </TabPanel>
         {can('crm:attachments:read') ? (
           <TabPanel id="attachments" className={record.panel}>
@@ -258,6 +269,13 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
               void save.reload()
             }}
             onOverwrite={() => void overwrite()}
+            compare={{
+              queryKey: ['lead', lead.id, 'conflict', lead.version],
+              load: () => api.get<Lead>(`/v1/leads/${lead.id}`) as Promise<Record<string, unknown>>,
+              base: lead as unknown as Record<string, unknown>,
+              mine: pending ?? {},
+              format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+            }}
           />
         ) : null}
         <LeadForm
@@ -307,10 +325,24 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
         ) : null}
       </dl>
       {writable ? (
-        <Button className={ui.button} onPress={() => setEditing(true)}>
+        <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}
         </Button>
       ) : null}
     </>
+  )
+}
+
+// Odkaz na možnou duplicitu. Lead je v rozsahu dat uživatele, jinak by ho API nevrátilo (ADR-83).
+function DuplicateLink({ id }: { id: string }) {
+  const t = useT()
+  const api = useApi()
+  const lead = useQuery({ queryKey: ['lead', id], queryFn: () => api.get<Lead>(`/v1/leads/${id}`), retry: false })
+  const name = lead.data ? contactName(lead.data, t) : t('leads.duplicate_unnamed')
+  return (
+    <Link to={`/leads/${id}`}>
+      {name}
+      {lead.data?.company_name ? `, ${lead.data.company_name}` : ''}
+    </Link>
   )
 }

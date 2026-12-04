@@ -130,6 +130,18 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect((await queue('mine')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
   })
 
+  it('stav brány předprodeje: chybí, běží, splněno (ADR-119)', async () => {
+    const deal = await newDeal()
+    const gate = async () => (await req('GET', `/v1/deals/${deal.id}/gates`, 'owner')).json().stages.find((x: { stage_id: string }) => x.stage_id === stage('Jednání')).gates[0]
+    expect(await gate()).toMatchObject({ process_type: 'presales', reason: 'missing', satisfied: false })
+    const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    expect(await gate()).toMatchObject({ reason: 'in_progress', process_id: inst.id })
+    await req('POST', `/v1/processes/${inst.id}/transition`, 'engineer', { stage_id: pipelineDone() }, '"1"')
+    expect(await gate()).toMatchObject({ reason: 'satisfied', satisfied: true, process_id: inst.id })
+    // Stav bran patří k obchodu, výjimka rozsahu dat pro řešitele se na něj nevztahuje (ADR-99).
+    expect((await req('GET', `/v1/deals/${deal.id}/gates`, 'engineer')).statusCode).toBe(404)
+  })
+
   it('vlastník může podproces zrušit, ukončený už ne', async () => {
     const deal = await newDeal()
     const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Account, Contact, ContactUpdate } from '../../api/types'
+import type { Contact, ContactUpdate } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useRecordChange } from '../../api/useRecordChange'
 import { useT } from '../../i18n/I18n'
@@ -20,6 +20,9 @@ import { contactName } from './names'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { RelatedDeals } from '../deals/RelatedDeals'
+import { RecordLinks } from '../links/RecordLinks'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -36,24 +39,15 @@ export function ContactPage() {
 }
 
 // Název firmy kontaktu. Firma mimo rozsah dat vrací 404 a souhrn ji pak neukáže (ADR-28).
-function useAccountName(accountId: string | null | undefined) {
-  const api = useApi()
-  const { can } = useSession()
-  const q = useQuery({
-    queryKey: ['account', accountId],
-    enabled: !!accountId && can('crm:accounts:read'),
-    queryFn: () => api.get<Account>(`/v1/accounts/${accountId}`),
-  })
-  return q.data?.name
-}
 
 function ContactDetail({ contact }: { contact: Contact }) {
   const t = useT()
   const api = useApi()
   const { can } = useSession()
+  const tab = useRememberedTab('contact', ['details', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
   const { nameOf } = useUsers()
   const queryClient = useQueryClient()
-  const accountName = useAccountName(contact.account_id)
+  const accountName = contact.account_name ?? undefined
   const [editing, setEditing] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [erasing, setErasing] = useState(false)
@@ -132,7 +126,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
         error={archive.mutation.error}
         onConfirm={() => archive.submit({})}
       />
-      <Tabs className={record.tabs}>
+      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}
@@ -158,6 +152,13 @@ function ContactDetail({ contact }: { contact: Contact }) {
                     void save.reload()
                   }}
                   onOverwrite={() => void overwrite()}
+                  compare={{
+                    queryKey: ['contact', contact.id, 'conflict', contact.version],
+                    load: () => api.get<Contact>(`/v1/contacts/${contact.id}`) as Promise<Record<string, unknown>>,
+                    base: contact as unknown as Record<string, unknown>,
+                    mine: pending ?? {},
+                    format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+                  }}
                 />
               ) : null}
               <ContactForm
@@ -196,10 +197,17 @@ function ContactDetail({ contact }: { contact: Contact }) {
                 <dd>{nameOf(contact.owner_id)}</dd>
               </dl>
               {writable ? (
-                <Button className={ui.button} onPress={() => setEditing(true)}>
+                <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
                   {t('common.edit')}
                 </Button>
               ) : null}
+              {can('crm:deals:read') ? (
+                <section aria-labelledby="contact-deals">
+                  <h2 id="contact-deals">{t('nav.deals')}</h2>
+                  <RelatedDeals scope="contact" query={{ contact_id: contact.id }} labelledBy="contact-deals" emptyText={t('contacts.no_deals')} />
+                </section>
+              ) : null}
+              <RecordLinks entity="contact" recordId={contact.id} writable={!locked && !contact.anonymized_at} />
             </>
           )}
         </TabPanel>
