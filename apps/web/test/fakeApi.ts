@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -166,6 +166,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
   ]
   const mailSettings: MailVisibilitySetting[] = [{ scope_type: 'company', scope_id: null, manager_metadata_visible: false, changed_by: OTHER, changed_at: '2026-11-01T09:00:00Z', version: 1 }]
+  const views: SavedView[] = [
+    { id: '97000000-0000-4000-8000-000000000001', entity_type: 'deal', name: 'Velké obchody týmu', visibility: 'team', team_id: '94000000-0000-4000-8000-000000000001', filters: { status: 'open', pipeline_id: '50000000-0000-4000-8000-000000000001' }, columns: [], created_by: OTHER, status: 'active', version: 1 },
+  ]
   const preferences = { locale: 'cs-CZ' as string | null, version: 2 }
   const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
@@ -256,6 +259,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = bundles.get(code) ?? { messages: {}, version: 1 }
         return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
       }
+      if (path === '/v1/views') return { items: views.filter((v) => v.entity_type === query?.entity_type && v.status === 'active' && (v.visibility === 'team' || v.created_by === ME)).map((v) => structuredClone(v)) } as T
       if (path === '/v1/audit') {
         const events = [
           { id: 2, occurred_at: '2026-12-03T10:00:00Z', actor_type: 'user', actor_id: OTHER, action: 'deal.reopened', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000002', changed_fields: ['stage_id'], reason: 'Zákazník se vrátil' },
@@ -401,6 +405,18 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      if (path === '/v1/views') {
+        const v = { ...(body as SavedView), id: `97000000-0000-4000-8000-00000000000${views.length + 1}`, team_id: (body as SavedView).team_id ?? null, created_by: ME, status: 'active' as const, version: 1 }
+        views.push(v)
+        return structuredClone(v) as T
+      }
+      const vam = path.match(/^\/v1\/views\/(.+)\/archive$/)
+      if (vam) {
+        const v = views.find((x) => x.id === vam[1])!
+        if ((o as { ifMatch: number }).ifMatch !== v.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(v, { status: 'archived', version: v.version + 1 })
+        return structuredClone(v) as T
       }
       if (path === '/v1/settings/mail-visibility') {
         const b = body as MailVisibilitySetting

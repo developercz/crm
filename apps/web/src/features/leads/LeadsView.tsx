@@ -4,6 +4,7 @@ import { Button, Cell, Column, Label, ListBox, ListBoxItem, Popover, Row, Select
 import type { Lead } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
 import { useBulkActions } from '../../components/BulkActions'
+import { ViewPicker, type Filters } from '../views/ViewPicker'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -27,7 +28,12 @@ export function LeadsView() {
   const [params, setParams] = useSearchParams()
   const [creating, setCreating] = useState(false)
   const filter: Filter = (FILTERS as readonly string[]).includes(params.get('filter') ?? '') ? (params.get('filter') as Filter) : 'active'
-  const query = filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }
+  const query: Filters = filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }
+  // Pohled nastaví filtr zpět do URL. Stav má přednost před příznakem otevřených (ADR-114, ADR-121).
+  const applyFilters = (f: Filters) => {
+    const next: Filter = typeof f.status === 'string' && (FILTERS as readonly string[]).includes(f.status) ? (f.status as Filter) : f.active === true ? 'active' : 'all'
+    setParams(next === 'active' ? {} : { filter: next })
+  }
   const list = usePaged<Lead>(['leads'], '/v1/leads', query)
   const bulk = useBulkActions({
     items: list.items,
@@ -51,6 +57,15 @@ export function LeadsView() {
           </Button>
         ) : null}
       </div>
+      <ViewPicker
+        entity="lead"
+        filters={query}
+        builtins={[
+          { id: 'open', label: t('views.leads_open'), filters: { active: true } },
+          { id: 'all', label: t('views.leads_all'), filters: {} },
+        ]}
+        onApply={applyFilters}
+      />
       <Select className={ui.field} selectedKey={filter} onSelectionChange={(k) => setParams(k === 'active' ? {} : { filter: String(k) })}>
         <Label>{t('common.status')}</Label>
         <Button>

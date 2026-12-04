@@ -78,6 +78,7 @@ Pohled je seznam záznamů jednoho typu s filtrem, řazením a sloupci.
 ```
 
 - Každá oblast má výchozí pohledy, například Moje otevřené, Moje tým a Nedávno zobrazené. Uživatel si může uložit vlastní pohled, sdílený pohled pro tým spravuje admin.
+- Pohled ukládá filtry seznamu a vybraný pohled se pozná podle shody filtrů, takže odkaz s filtry v URL ukáže stejný pohled. Neuložený filtr jde uložit jako nový pohled. V F1 jsou výchozí pohledy u Obchodů a Leadů, řazení podle sloupce a Nedávno zobrazené zatím nejsou (ADR-121).
 - Sloupce lze přidat, odebrat, přesunout a měnit jejich šířku. Řazení kliknutím na záhlaví.
 - Hromadné akce v F1: změna vlastníka a export do CSV. Hromadná změna fáze v F1 není, protože každý přechod kontroluje brány.
 - Stránkování je kurzorové podle API. Seznam načítá další stránku při posunu na konec.
