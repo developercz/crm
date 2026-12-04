@@ -56,6 +56,14 @@ export class PermissionService {
     return (await this.byRole()).get(role)?.has(permission) ?? false
   }
 
+  // Aktivní uživatelé, jejichž role z posledního přihlášení mají oprávnění (ADR-90), například příjemci upozornění (ADR-122).
+  async usersWith(permission: string): Promise<string[]> {
+    const roles = [...(await this.byRole())].filter(([, perms]) => perms.has(permission)).map(([role]) => role)
+    if (!roles.length) return []
+    const rows = await this.db.selectFrom('platform.users').select('id').where('active', '=', true).where(sql<boolean>`roles && ${roles}::text[]`).execute()
+    return rows.map((r) => r.id)
+  }
+
   invalidate() {
     this.cache = null
   }

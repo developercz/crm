@@ -54,7 +54,7 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
       },
     }
     const res = await createAccount()
-    const relay = new OutboxRelay(t.db, [failing], t.events, t.policies, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 3 })
+    const relay = new OutboxRelay(t.db, [failing], t.events, t.policies, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 3 })
     for (let i = 0; i < 3; i++) {
       await expireLeases()
       await relay.tick()

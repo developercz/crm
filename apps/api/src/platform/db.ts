@@ -413,6 +413,17 @@ export type Database = {
     changed_at: Timestamp
     version: number
   }
+  'notifications.notifications': {
+    id: string
+    recipient_id: string
+    kind: string
+    entity_type: string
+    entity_id: string
+    details: Json
+    source_event_id: string
+    created_at: Timestamp
+    read_at: Timestamp | null
+  }
   'views.views': {
     id: string
     entity_type: 'account' | 'contact' | 'lead' | 'deal'

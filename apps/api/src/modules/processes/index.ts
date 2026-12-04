@@ -210,3 +210,14 @@ export async function roleInUse(db: Db | Tx, role: string): Promise<boolean> {
 export async function attachmentInUse(db: Db | Tx, attachmentId: string): Promise<boolean> {
   return !!(await db.selectFrom('processes.instances').select('id').where('subject_attachment_id', '=', attachmentId).where('status', '=', 'active').executeTakeFirst())
 }
+
+// Kdo má vyřešit podproces po překročení lhůty: schvalovatel úrovně u schválení slevy, jinak řešitel.
+// Prázdný výsledek znamená, že úroveň nebo podproces nemá řešitele (ADR-122).
+export async function slaRecipients(db: Db | Tx, processId: string, level: number | null): Promise<string[]> {
+  if (level !== null) {
+    const step = await db.selectFrom('processes.approval_steps').select('approver_id').where('process_id', '=', processId).where('level', '=', level).executeTakeFirst()
+    return step?.approver_id ? [step.approver_id] : []
+  }
+  const inst = await db.selectFrom('processes.instances').select('assignee_id').where('id', '=', processId).executeTakeFirst()
+  return inst?.assignee_id ? [inst.assignee_id] : []
+}
