@@ -23,14 +23,16 @@ export function findMarked(name: string): HTMLElement | null {
   return all.find((el) => !el.closest('[aria-hidden="true"]') && (!dialog || dialog.contains(el)) && !(el as HTMLButtonElement).disabled) ?? null
 }
 
-// Pohyb o řádek v tabulce nebo seznamu: zkratka pošle šipku prvku s fokusem, bez fokusu zaměří první řádek.
+// Pohyb o řádek v tabulce hlavního obsahu. Zaměří přímo sousední řádek, tabulka React Aria si podle fokusu
+// sama nastaví aktuální řádek, takže pak funguje Enter i šipky. Bez fokusu v tabulce zaměří první řádek.
 export function moveRow(direction: 1 | -1) {
   const active = document.activeElement as HTMLElement | null
-  const grid = active?.closest('[role="grid"]')
-  if (grid && active) {
-    active.dispatchEvent(new KeyboardEvent('keydown', { key: direction === 1 ? 'ArrowDown' : 'ArrowUp', bubbles: true, cancelable: true }))
-    return
-  }
-  // Tabulka React Aria po zaměření předá fokus prvnímu řádku.
-  document.querySelector<HTMLElement>('main [role="grid"]')?.focus()
+  const grid = active?.closest<HTMLElement>('[role="grid"]') ?? document.querySelector<HTMLElement>('main [role="grid"]')
+  if (!grid) return
+  // Řádek záhlaví nemá buňky dat, jen záhlaví sloupců.
+  const rows = [...grid.querySelectorAll<HTMLElement>('[role="row"]')].filter((r) => r.querySelector('[role="rowheader"], [role="gridcell"]'))
+  if (!rows.length) return
+  const current = active ? rows.findIndex((r) => r.contains(active)) : -1
+  const target = current < 0 ? rows[0]! : rows[Math.min(rows.length - 1, Math.max(0, current + direction))]!
+  target.focus()
 }
