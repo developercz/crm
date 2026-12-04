@@ -225,6 +225,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 - **Odkaz:** každé upozornění vede na záznam, kterého se týká.
 - **Přečtení:** upozornění se označí jako přečtené otevřením. Všechna najednou lze označit jedním tlačítkem.
 - **E-mailové kopie** upozornění se v F1 posílají jen u SLA a schvalování. Píšou se v jazyce příjemce.
+- **Zdroj:** upozornění vznikají z událostí podprocesů, schvalování, výmazu a změn rolí. Počet nepřečtených se obnovuje jednou za minutu. E-mailové kopie navážou na odesílání pošty přes M365 (ADR-57, ADR-122).
 
 ## 11. Klávesové zkratky
 

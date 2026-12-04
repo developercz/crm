@@ -3,6 +3,7 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover, RouterProvider as AriaRou
 import { useT } from '../i18n/I18n'
 import { useSession } from './Session'
 import { GlobalSearch } from '../features/search/GlobalSearch'
+import { NotificationBell } from '../features/notifications/NotificationBell'
 import { LanguageDialog } from '../features/profile/LanguageDialog'
 import { ShortcutsDialog } from '../features/shortcuts/ShortcutsDialog'
 import { useShortcuts } from '../features/shortcuts/useShortcuts'
@@ -77,6 +78,7 @@ export function Shell() {
                 </Popover>
               </MenuTrigger>
             ) : null}
+            <NotificationBell />
             <MenuTrigger>
               <Button className={styles.profile} aria-label={t('shell.profile_menu')}>
                 {user.display_name}

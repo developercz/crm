@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -166,6 +166,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     { id: '98000000-0000-4000-8000-000000000002', code: 'en', name: 'English', enabled: false, fallback: 'cs-CZ', coverage: 0.01, version: 2 },
   ]
   const mailSettings: MailVisibilitySetting[] = [{ scope_type: 'company', scope_id: null, manager_metadata_visible: false, changed_by: OTHER, changed_at: '2026-11-01T09:00:00Z', version: 1 }]
+  const notifications: Notification[] = [
+    { id: '99000000-0000-4000-8000-000000000001', kind: 'approval_assigned', entity_type: 'process', entity_id: '70000000-0000-4000-8000-000000000001', details: { process_type: 'discount_approval', level: 2 }, created_at: '2026-12-04T08:00:00Z', read_at: null },
+    { id: '99000000-0000-4000-8000-000000000002', kind: 'approval_invalidated', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000001', details: { cause: 'amount_changed' }, created_at: '2026-12-03T08:00:00Z', read_at: '2026-12-03T09:00:00Z' },
+  ]
   const links: RecordLink[] = [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }]
   const views: SavedView[] = [
     { id: '97000000-0000-4000-8000-000000000001', entity_type: 'deal', name: 'Velké obchody týmu', visibility: 'team', team_id: '94000000-0000-4000-8000-000000000001', filters: { status: 'open', pipeline_id: '50000000-0000-4000-8000-000000000001' }, columns: [], created_by: OTHER, status: 'active', version: 1 },
@@ -260,6 +264,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = bundles.get(code) ?? { messages: {}, version: 1 }
         return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
       }
+      if (path === '/v1/notifications') return { items: structuredClone(notifications), next_cursor: null, unread_count: notifications.filter((n) => !n.read_at).length } as T
       if (path === '/v1/views') return { items: views.filter((v) => v.entity_type === query?.entity_type && v.status === 'active' && (v.visibility === 'team' || v.created_by === ME)).map((v) => structuredClone(v)) } as T
       if (path === '/v1/audit') {
         const events = [
@@ -406,6 +411,17 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
           r.permissions = [...new Set([...r.permissions, ...c.added])].filter((p) => !c.removed.includes(p))
         }
         return { ...c } as T
+      }
+      const nrm = path.match(/^\/v1\/notifications\/(.+)\/read$/)
+      if (nrm) {
+        const n = notifications.find((x) => x.id === nrm[1])!
+        n.read_at ??= '2026-12-04T10:00:00Z'
+        return structuredClone(n) as T
+      }
+      if (path === '/v1/notifications/read-all') {
+        const unread = notifications.filter((n) => !n.read_at)
+        for (const n of unread) n.read_at = '2026-12-04T10:00:00Z'
+        return { updated: unread.length } as T
       }
       if (path === '/v1/record-links') {
         const b = body as RecordLink
