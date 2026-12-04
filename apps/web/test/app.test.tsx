@@ -130,3 +130,14 @@ describe('profil uživatele', () => {
     expect([put.path, put.body, (put.opts as { ifMatch: number }).ifMatch]).toEqual(['/v1/users/me/preferences', { locale: null }, 2])
   })
 })
+
+describe('zapamatovaná karta stránky záznamu (UX 6)', () => {
+  it('po návratu na firmu je otevřená poslední karta', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
+    const first = renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
+    first.unmount()
+    renderApp(fake, `/accounts/${fake.accounts[1]!.id}`)
+    expect((await screen.findByRole('tab', { name: 'Související' })).getAttribute('aria-selected')).toBe('true')
+  })
+})

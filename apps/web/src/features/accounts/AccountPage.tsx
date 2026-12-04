@@ -21,6 +21,7 @@ import { CreateContactDialog } from '../contacts/CreateContactDialog'
 import { contactName } from '../contacts/names'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import styles from '../../components/record.module.css'
 
@@ -40,6 +41,7 @@ function AccountDetail({ account }: { account: Account }) {
   const t = useT()
   const { nameOf } = useUsers()
   const { can } = useSession()
+  const tab = useRememberedTab('account', ['details', 'related', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
   return (
     <article aria-labelledby="account-title">
       <header className={styles.summary}>
@@ -52,7 +54,7 @@ function AccountDetail({ account }: { account: Account }) {
           {account.status === 'archived' ? <span className={ui.badge}>{t('accounts.status_archived')}</span> : null}
         </p>
       </header>
-      <Tabs className={styles.tabs}>
+      <Tabs className={styles.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
         <TabList aria-label={t('record.tabs')} className={styles.tabList}>
           <Tab id="details" className={styles.tab}>
             {t('record.tab_details')}

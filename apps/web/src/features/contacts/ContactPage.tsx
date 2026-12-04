@@ -22,6 +22,7 @@ import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
 import { RelatedDeals } from '../deals/RelatedDeals'
 import { RecordLinks } from '../links/RecordLinks'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -43,6 +44,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
   const t = useT()
   const api = useApi()
   const { can } = useSession()
+  const tab = useRememberedTab('contact', ['details', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
   const { nameOf } = useUsers()
   const queryClient = useQueryClient()
   const accountName = contact.account_name ?? undefined
@@ -124,7 +126,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
         error={archive.mutation.error}
         onConfirm={() => archive.submit({})}
       />
-      <Tabs className={record.tabs}>
+      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}

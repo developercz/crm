@@ -26,6 +26,7 @@ import { TaskList } from '../tasks/TaskList'
 import { RecordLinks } from '../links/RecordLinks'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import steps from '../../components/steps.module.css'
@@ -69,6 +70,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
+  const tab = useRememberedTab('lead', ['details', can('crm:processes:read') && 'processes', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
   const { nameOf } = useUsers()
   const policies = usePolicies()
   const location = useLocation()
@@ -188,7 +190,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
       <StartProcessDialog parentType="lead" parentId={lead.id} ownerId={lead.owner_id} isOpen={dialog === 'start'} onOpenChange={(o) => setDialog(o ? 'start' : null)} />
       {dialog === 'erase' ? <ErasureRequestDialog subjectType="lead" subjectId={lead.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'convert' ? <ConvertDialog lead={lead} policy={String(policies.data?.values.conversion_processes_without_deal ?? 'cancel')} onClose={() => setDialog(null)} /> : null}
-      <Tabs className={record.tabs}>
+      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}

@@ -24,6 +24,7 @@ import { StartProcessDialog } from '../processes/StartProcessDialog'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -48,6 +49,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const i18n = useI18n()
   const { nameOf } = useUsers()
   const { can } = useSession()
+  const tab = useRememberedTab('deal', ['details', can('crm:processes:read') && 'processes', 'history', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
   return (
     <article aria-labelledby="deal-title">
       <header className={record.summary}>
@@ -63,7 +65,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         <QuickActions deal={deal} />
       </header>
       <StageSection deal={deal} pipeline={pipeline} />
-      <Tabs className={record.tabs}>
+      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
         <TabList aria-label={t('record.tabs')} className={record.tabList}>
           <Tab id="details" className={record.tab}>
             {t('record.tab_details')}
