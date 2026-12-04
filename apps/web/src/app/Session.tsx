@@ -16,3 +16,8 @@ export function useSession(): Session {
   if (!s) throw new Error('useSession mimo SessionProvider')
   return s
 }
+
+// Session tam, kde komponenta může běžet i mimo přihlášení, například hlášení chyby.
+export function useOptionalSession(): Session | null {
+  return useContext(SessionContext)
+}

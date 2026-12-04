@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
+import { ApiError } from '../src/api/client'
 import { axeViolations } from './axe'
 
 const renderApp = (fake: ReturnType<typeof fakeApi>, path = '/accounts') => render(<App api={fake.api} logout={() => {}} initialPath={path} />)
@@ -161,5 +162,24 @@ describe('lišta a navigace (UX 3)', () => {
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('link', { name: 'Firmy' })).toBeTruthy()
     expect(window.localStorage.getItem('crm.nav.collapsed')).toBe('true')
+  })
+})
+
+describe('hlášení chyb (UX 9)', () => {
+  const forbidden = (fake: ReturnType<typeof fakeApi>) =>
+    fake.failNext.set('GET /v1/accounts', new ApiError(403, { type: 'https://crm.example.cz/problems/forbidden', title: 'Zakázáno', status: 403, detail: 'Chybí oprávnění: crm:accounts:read' }))
+
+  it('403 řekne, že akce není povolená, název oprávnění vidí jen správce', async () => {
+    const user = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
+    forbidden(user)
+    const first = renderApp(user)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Na tuto akci nemáte oprávnění.')
+    expect(alert.textContent).not.toContain('crm:accounts:read')
+    first.unmount()
+    const admin = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read', 'crm:settings:admin'] })
+    forbidden(admin)
+    renderApp(admin)
+    expect((await screen.findByRole('alert')).textContent).toContain('crm:accounts:read')
   })
 })
