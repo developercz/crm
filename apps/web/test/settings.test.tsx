@@ -354,3 +354,20 @@ describe('náhled e-mailů podřízených (ADR-42, ADR-109)', () => {
     expect((post.opts as { ifMatch?: number }).ifMatch).toBeUndefined()
   })
 })
+
+describe('audit (crm:audit:read)', () => {
+  it('auditor bez crm:settings:admin vidí jen audit, filtry jdou na API', async () => {
+    const fake = fakeApi({ permissions: ['crm:audit:read', 'crm:users:read'] })
+    const { container } = renderApp(fake, '/settings')
+    expect(await screen.findByRole('heading', { name: 'Audit', level: 2 })).toBeTruthy()
+    const row = (await screen.findByText('deal.reopened')).closest('tr')!
+    await waitFor(() => expect(within(row).getByText('Petr Svoboda')).toBeTruthy())
+    expect(within(row).getByText('Zákazník se vrátil')).toBeTruthy()
+    expect(screen.getByText('Systém')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+    await userEvent.type(screen.getByRole('textbox', { name: 'Akce' }), 'deal.hold_expired')
+    await userEvent.click(screen.getByRole('button', { name: 'Hledat v auditu' }))
+    await waitFor(() => expect(screen.queryByText('deal.reopened')).toBeNull())
+    expect(fake.calls.filter((c) => c.path === '/v1/audit').at(-1)!.query).toMatchObject({ action: 'deal.hold_expired' })
+  })
+})

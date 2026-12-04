@@ -256,6 +256,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         const b = bundles.get(code) ?? { messages: {}, version: 1 }
         return { locale: code, messages: { ...b.messages }, missing_keys: Object.keys(MESSAGES).filter((k) => !(k in b.messages)), version: b.version } as T
       }
+      if (path === '/v1/audit') {
+        const events = [
+          { id: 2, occurred_at: '2026-12-03T10:00:00Z', actor_type: 'user', actor_id: OTHER, action: 'deal.reopened', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000002', changed_fields: ['stage_id'], reason: 'Zákazník se vrátil' },
+          { id: 1, occurred_at: '2026-12-02T09:00:00Z', actor_type: 'system', actor_id: null, action: 'deal.hold_expired', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000001', changed_fields: ['on_hold'], reason: null },
+        ]
+        return { items: events.filter((e) => (!query?.action || e.action === query.action) && (!query?.actor_id || e.actor_id === query.actor_id)), next_cursor: null } as T
+      }
       if (path === '/v1/settings/mail-visibility') return { items: mailSettings.map((x) => ({ ...x })) } as T
       if (path === '/v1/users/me/preferences') return { ...preferences } as T
       if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
