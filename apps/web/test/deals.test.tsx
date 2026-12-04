@@ -134,6 +134,23 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
 })
 
 describe('založení, úprava a pozastavení obchodu', () => {
+  it('změna pipeline nabídne jen fáze bez bran a pošle důvod s If-Match (ADR-87)', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    await userEvent.click(await screen.findByRole('button', { name: 'Změnit pipeline' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Změnit pipeline obchodu' })
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.click(within(dialog).getByRole('button', { name: /Fáze/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Poptávka', 'Analýza'])
+    await userEvent.click(screen.getByRole('option', { name: 'Analýza' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Projektový prodej')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Změnit pipeline' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const post = fake.calls.find((c) => c.path.endsWith('/pipeline'))!
+    expect([post.body, (post.opts as { ifMatch: number }).ifMatch]).toEqual([{ pipeline_id: '50000000-0000-4000-8000-000000000002', stage_id: '41000000-0000-4000-8000-000000000002', reason: 'Projektový prodej' }, 1])
+    expect(await screen.findByRole('button', { name: /Analýza, aktuální fáze/ })).toBeTruthy()
+  })
+
   it('nový obchod ze stránky firmy: fáze jen před první branou, částka s desetinnou čárkou', async () => {
     const fake = fakeApi({ permissions: WRITER })
     renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)

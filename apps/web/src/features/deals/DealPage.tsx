@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Deal, DealGates, DealHistoryEntry, DealHold, DealStageChange, DealUpdate, GateStatus, Pipeline } from '../../api/types'
+import type { Deal, DealGates, DealHistoryEntry, DealHold, DealPipelineChange, DealStageChange, DealUpdate, GateStatus, Pipeline } from '../../api/types'
 import { usePaged, usePipelines, usePolicies, useReasonCodes, useUsers } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -17,6 +17,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { StageBar, type StageTarget } from './StageBar'
 import { CloseDialog, ReopenDialog } from './StageDialogs'
 import { HoldDialog } from './HoldDialog'
+import { PipelineChangeDialog } from './PipelineChangeDialog'
 import { DealForm } from './DealForm'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
@@ -125,6 +126,8 @@ function QuickActions({ deal }: { deal: Deal }) {
   const { can } = useSession()
   const [holding, setHolding] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [moving, setMoving] = useState(false)
+  const pipelineChange = useDealChange<DealPipelineChange>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/pipeline`, body, opts), () => setMoving(false))
   const hold = useDealChange<DealHold>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts), () => setHolding(false))
   const canHold = can('crm:deals:write')
   const canStart = can('crm:processes:write')
@@ -142,6 +145,11 @@ function QuickActions({ deal }: { deal: Deal }) {
             {deal.on_hold ? t('deals.hold_extend') : t('deals.hold')}
           </Button>
         ) : null}
+        {canHold && !deal.on_hold ? (
+          <Button className={ui.button} onPress={() => setMoving(true)}>
+            {t('deals.pipeline_change')}
+          </Button>
+        ) : null}
         {canHold && deal.on_hold ? (
           <Button className={ui.button} isDisabled={hold.mutation.isPending} onPress={() => hold.submit({ on_hold: false })}>
             {t('deals.resume')}
@@ -149,6 +157,19 @@ function QuickActions({ deal }: { deal: Deal }) {
         ) : null}
       </div>
       {hold.conflict ? <ConflictAlert onReload={() => void hold.reload()} /> : !holding ? <ProblemAlert error={hold.mutation.error} /> : null}
+      {pipelineChange.conflict ? <ConflictAlert onReload={() => void pipelineChange.reload()} /> : null}
+      <PipelineChangeDialog
+        key={`pipeline-${deal.version}`}
+        deal={deal}
+        isOpen={moving && !pipelineChange.conflict}
+        onOpenChange={(o) => {
+          setMoving(o)
+          pipelineChange.mutation.reset()
+        }}
+        pending={pipelineChange.mutation.isPending}
+        error={pipelineChange.mutation.error}
+        onSubmit={pipelineChange.submit}
+      />
       <StartProcessDialog parentType="deal" parentId={deal.id} ownerId={deal.owner_id} isOpen={starting} onOpenChange={setStarting} />
       <HoldDialog
         key={`hold-${deal.version}`}

@@ -43,7 +43,19 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       { id: S(5), name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
     ],
   }
-  const pipelines: Pipeline[] = [pipeline]
+  const projects: Pipeline = {
+    id: '50000000-0000-4000-8000-000000000002',
+    name: 'Projekty',
+    version: 1,
+    stages: [
+      { id: '41000000-0000-4000-8000-000000000001', name: 'Poptávka', probability: 0.2, forecast_category: 'pipeline', order: 10, gates: [] },
+      { id: '41000000-0000-4000-8000-000000000002', name: 'Analýza', probability: 0.3, forecast_category: 'pipeline', order: 20, gates: [] },
+      { id: '41000000-0000-4000-8000-000000000003', name: 'Návrh řešení', probability: 0.5, forecast_category: 'best_case', order: 30, gates: [{ process_type: 'presales', required_outcome: 'completed' }] },
+      { id: '41000000-0000-4000-8000-000000000004', name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 40, is_won: true },
+      { id: '41000000-0000-4000-8000-000000000005', name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 50, is_lost: true },
+    ],
+  }
+  const pipelines: Pipeline[] = [pipeline, projects]
   const deal = (id: string, name: string, extra: Partial<Deal> = {}): Deal => ({
     id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
     amount: { amount: '125000.00', currency: 'CZK' }, probability: 0.1, forecast_category: 'pipeline', expected_close_date: '2026-12-15',
@@ -535,6 +547,15 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
         const b = body as { on_hold: boolean; on_hold_until?: string }
         Object.assign(d, { on_hold: b.on_hold, on_hold_until: b.on_hold ? b.on_hold_until : null, version: d.version + 1 })
+        return { ...d } as T
+      }
+      const pcm = path.match(/^\/v1\/deals\/(.+)\/pipeline$/)
+      if (pcm) {
+        const d = deals.find((x) => x.id === pcm[1])!
+        if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        const b = body as { pipeline_id: string; stage_id: string }
+        const to = pipelines.find((p) => p.id === b.pipeline_id)!.stages.find((s) => s.id === b.stage_id)!
+        Object.assign(d, { pipeline_id: b.pipeline_id, stage_id: to.id, probability: to.probability, forecast_category: to.forecast_category, version: d.version + 1 })
         return { ...d } as T
       }
       const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
