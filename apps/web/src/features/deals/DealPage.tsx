@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Deal, DealHistoryEntry, DealHold, DealStageChange, DealUpdate, Pipeline } from '../../api/types'
+import type { Deal, DealGates, DealHistoryEntry, DealHold, DealStageChange, DealUpdate, GateStatus, Pipeline } from '../../api/types'
 import { usePaged, usePipelines, usePolicies, useReasonCodes, useUsers } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -115,7 +115,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
 
 // Změna obchodu obnoví i seznamy obchodů a historii obchodu.
 function useDealChange<B>(deal: Deal, send: (body: B, opts: ChangeOpts) => Promise<Deal>, onDone: () => void) {
-  return useRecordChange<Deal, B>({ key: ['deal', deal.id], version: deal.version, send, onDone, related: [['deals'], ['deal-history', deal.id]] })
+  return useRecordChange<Deal, B>({ key: ['deal', deal.id], version: deal.version, send, onDone, related: [['deals'], ['deal-history', deal.id], ['deal-gates', deal.id]] })
 }
 
 // Rychlé akce v souhrnu: pozastavení, prodloužení a obnovení otevřeného obchodu (UX 6.4, ADR-48, ADR-84).
@@ -197,7 +197,17 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
     change.reset()
     setSelected(target)
   }
+  // Stav bran z API bez vedlejších účinků (ADR-119). Bez přístupu, například pro řešitele mimo rozsah dat, ho pruh nepoužije.
+  const gates = useQuery({
+    queryKey: ['deal-gates', deal.id, deal.version],
+    retry: false,
+    queryFn: () => api.get<DealGates>(`/v1/deals/${deal.id}/gates`),
+  })
+  const gateStatus = gates.data ? new Map(gates.data.stages.map((s) => [s.stage_id, s.gates])) : undefined
   const targetStage = selected?.kind === 'stage' ? pipeline.stages.find((s) => s.id === selected.stageId) : undefined
+  const wonStageId = pipeline.stages.find((s) => s.is_won && !s.archived)?.id
+  const targetId = selected?.kind === 'close' ? wonStageId : targetStage?.id
+  const unmet = (targetId && gateStatus?.get(targetId)?.filter((g) => !g.satisfied)) || []
   const stageName = targetStage ? localized(targetStage.name, targetStage.name_translations, i18n.locale) : ''
 
   let action = null
@@ -230,7 +240,8 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           {deal.on_hold_until ? t('deals.on_hold_until', { date: i18n.date(deal.on_hold_until) }) : t('deals.on_hold')}
         </p>
       ) : null}
-      <StageBar deal={deal} pipeline={pipeline} selected={selected} onSelect={select} interactive={writable} />
+      <StageBar deal={deal} pipeline={pipeline} selected={selected} onSelect={select} interactive={writable} {...(gateStatus ? { gateStatus } : {})} />
+      {unmet.length ? <UnmetGates gates={unmet} /> : null}
       <div className={styles.stageActions}>{action}</div>
       {conflict ? (
         <ConflictAlert onReload={() => void reload()} />
@@ -271,6 +282,29 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
 }
 
 // Podrobnosti s úpravou. Souběžná změna nabídne načtení nebo přepsání rozepsanými hodnotami (UX 9).
+// Nesplněné brány vybrané fáze s odkazem na podproces, který je může splnit (UX 6.4).
+function UnmetGates({ gates }: { gates: GateStatus[] }) {
+  const t = useT()
+  return (
+    <div className={record.lock} role="status">
+      <p>{t('deals.gates_unmet_intro')}</p>
+      <ul>
+        {gates.map((g) => (
+          <li key={g.process_type}>
+            {t('deals.gate_unmet_item', { type: g.process_type, reason: g.reason })}
+            {g.process_id ? (
+              <>
+                {' · '}
+                <Link to={`/processes/${g.process_id}`}>{t('deals.gate_open_process')}</Link>
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const api = useApi()

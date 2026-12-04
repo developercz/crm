@@ -47,7 +47,17 @@ export type DealApprovals = {
 }
 
 // convertedDeals dodá modul leadů: obchody z konverze zahrnutých leadů pro výmaz (ADR-89, ADR-98).
-export type DealHooks = { gates: GateEvaluator; approvals: DealApprovals; convertedDeals?: (db: Db | Tx, leadIds: string[]) => Promise<string[]> }
+// Stav brány pro pruh fází (ADR-119). Čtení bez vedlejších účinků: nic nezamyká a neshodné schválení nezneplatní.
+export type GateReason = 'satisfied' | 'not_required' | 'in_progress' | 'missing' | 'approval_mismatch'
+export type GateStatus = Gate & { satisfied: boolean; reason: GateReason; process_id: string | null }
+export type GateStatusReader = (db: Db | Tx, dealId: string, gates: Gate[]) => Promise<GateStatus[]>
+
+export type DealHooks = {
+  gates: GateEvaluator
+  gateStatus?: GateStatusReader
+  approvals: DealApprovals
+  convertedDeals?: (db: Db | Tx, leadIds: string[]) => Promise<string[]>
+}
 
 export const noApprovals: DealApprovals = {
   async hasActive() {
@@ -64,3 +74,7 @@ export const noApprovals: DealApprovals = {
 // Bez modulu podprocesů nemůže existovat předprodej ani právní kontrola, takže tyto brány splněné nejsou.
 // Schválení slevy splněné je, protože bez pravidel slev ho žádný obchod nevyžaduje (ADR-72).
 export const withoutProcesses: GateEvaluator = async (_db, _deal, gates) => gates.filter((g) => g.process_type !== 'discount_approval')
+
+// Totéž pravidlo pro čtení stavu bran bez modulu podprocesů.
+export const withoutProcessesStatus: GateStatusReader = async (_db, _dealId, gates) =>
+  gates.map((g) => (g.process_type === 'discount_approval' ? { ...g, satisfied: true, reason: 'not_required', process_id: null } : { ...g, satisfied: false, reason: 'missing', process_id: null }))

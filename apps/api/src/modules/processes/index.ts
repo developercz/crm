@@ -3,11 +3,11 @@ import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons } from '../../platform/audit.js'
 import { sql } from 'kysely'
-import type { GateEvaluator } from '../deals/gates.js'
+import type { GateEvaluator, GateStatusReader } from '../deals/gates.js'
 import type { LeadProcesses } from '../leads/processes.js'
 import { definitionOperations } from './definitions.js'
 import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
-import { approvalOperations, dealApprovals, discountGate, ruleOperations } from './discounts.js'
+import { approvalOperations, dealApprovals, discountGate, discountGateStatus, ruleOperations } from './discounts.js'
 
 // Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
 // s požadovaným výsledkem, včetně podprocesu přeneseného z leadu (ADR-73). Schválení slevy je splněné,
@@ -30,6 +30,28 @@ export const processGates: GateEvaluator = async (ctx, deal, gates) => {
     if (!hit) unmet.push(g)
   }
   return unmet
+}
+
+// Stav bran pro pruh fází bez vedlejších účinků (ADR-119). Pravidlo splnění je stejné jako v processGates.
+export const processGateStatus: GateStatusReader = async (db, dealId, gates) => {
+  const out = []
+  for (const g of gates) {
+    if (g.process_type === 'discount_approval') {
+      out.push({ ...g, ...(await discountGateStatus(db, dealId)) })
+      continue
+    }
+    const rows = await db.selectFrom('processes.instances').select(['id', 'status']).where('parent_type', '=', 'deal').where('parent_id', '=', dealId).where('type', '=', g.process_type).where('status', 'in', [g.required_outcome, 'active']).execute()
+    const done = rows.find((r) => r.status === g.required_outcome)
+    const running = rows.find((r) => r.status === 'active')
+    out.push(
+      done
+        ? { ...g, satisfied: true, reason: 'satisfied' as const, process_id: done.id }
+        : running
+          ? { ...g, satisfied: false, reason: 'in_progress' as const, process_id: running.id }
+          : { ...g, satisfied: false, reason: 'missing' as const, process_id: null },
+    )
+  }
+  return out
 }
 
 async function event(ctx: RequestContext, i: Instance, data: Record<string, unknown>) {

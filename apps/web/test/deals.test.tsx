@@ -36,7 +36,9 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
     expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
     const bar = screen.getByRole('navigation', { name: 'Pruh fází' })
     expect(within(bar).getByRole('button', { name: /Kvalifikace, aktuální fáze/ }).getAttribute('aria-current')).toBe('step')
-    expect(within(bar).getByRole('button', { name: /Nabídka, budoucí fáze, Vyžaduje: schválení slevy/ })).toBeTruthy()
+    // Stav bran z API: zámek má jen fáze s nesplněnou branou a popis říká, co chybí (ADR-119).
+    expect(await within(bar).findByRole('button', { name: /Nabídka, budoucí fáze, Chybí: schválení slevy běží/ })).toBeTruthy()
+    expect(within(bar).getByRole('button', { name: /Kvalifikace/ }).textContent).not.toContain('Chybí')
     expect(await axeViolations(container)).toEqual([])
 
     await userEvent.click(within(bar).getByRole('button', { name: /Jednání/ }))
@@ -46,6 +48,17 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
 
     await userEvent.click(screen.getByRole('tab', { name: 'Historie' }))
     expect(await screen.findByText('Kvalifikace → Jednání')).toBeTruthy()
+  })
+
+  it('výběr fáze s nesplněnou branou ukáže, co chybí, s odkazem na podproces', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    const bar = await screen.findByRole('navigation', { name: 'Pruh fází' })
+    await userEvent.click(await within(bar).findByRole('button', { name: /Jednání.*Chybí/ }))
+    const status = await screen.findByText('Do vybrané fáze teď obchod nepustí brány:')
+    const box = status.closest('[role="status"]')!
+    expect(within(box as HTMLElement).getByText(/schválení slevy běží/)).toBeTruthy()
+    expect(within(box as HTMLElement).getByRole('link', { name: 'otevřít podproces' }).getAttribute('href')).toBe('/processes/70000000-0000-4000-8000-000000000012')
   })
 
   it('nesplněná brána: 409 ukáže seznam bran z odpovědi', async () => {

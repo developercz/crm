@@ -9,7 +9,7 @@ import { orgModule } from './org/index.js'
 import { settingsModule } from './settings/index.js'
 import { convertedDealIds, createLeadsModule } from './leads/index.js'
 import { createDealsModule } from './deals/index.js'
-import { dealApprovals, leadProcesses, processGates, processesModule } from './processes/index.js'
+import { dealApprovals, leadProcesses, processGates, processGateStatus, processesModule } from './processes/index.js'
 import { tasksModule } from './tasks/index.js'
 import { accessModule } from './access/index.js'
 import { activitiesModule } from './activities/index.js'
@@ -39,7 +39,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     settingsModule,
     orgModule,
     coreModule,
-    createDealsModule({ gates: processGates, approvals: dealApprovals, convertedDeals: convertedDealIds }),
+    createDealsModule({ gates: processGates, gateStatus: processGateStatus, approvals: dealApprovals, convertedDeals: convertedDealIds }),
     createLeadsModule(leadProcesses, leadDuplicates),
     processesModule,
     tasksModule,

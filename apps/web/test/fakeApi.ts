@@ -326,6 +326,23 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         return { ...c } as T
       }
       if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.status || d.status === query.status)), query) as T
+      const gm = path.match(/^\/v1\/deals\/(.+)\/gates$/)
+      if (gm) {
+        // Zjednodušené vyhodnocení: brána platí pro svou fázi i pozdější, výhra kontroluje všechny (ADR-72).
+        // Schválení slevy obchodu Licence běží jako podproces P(2).
+        const d = deals.find((x) => x.id === gm[1])!
+        const current = pipeline.stages.find((x) => x.id === d.stage_id)!
+        const open = pipeline.stages.filter((x) => !x.is_won && !x.is_lost).sort((a, b) => a.order - b.order)
+        const status = (g: { process_type: string; required_outcome: string }) => {
+          const running = processes.find((p) => p.parent_id === d.id && p.type === g.process_type && p.status === 'active')
+          return { ...g, satisfied: false, reason: running ? 'in_progress' : 'missing', process_id: running?.id ?? null }
+        }
+        const stages = pipeline.stages
+          .filter((x) => !x.is_lost && x.id !== d.stage_id && (x.is_won || x.order > current.order))
+          .map((x) => ({ stage_id: x.id, gates: open.filter((o) => x.is_won || o.order <= x.order).flatMap((o) => o.gates ?? []).map(status) }))
+          .filter((x) => x.gates.length)
+        return { stages } as T
+      }
       const h = path.match(/^\/v1\/deals\/(.+)\/history$/)
       if (h) return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
       const dm = path.match(/^\/v1\/deals\/([^/]+)$/)
