@@ -82,6 +82,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     lead(L(1), {}),
     lead(L(2), { first_name: 'Petra', last_name: 'Kvalitní', company_name: 'Omega a.s.', status: 'qualified', first_response_due_at: '2099-01-01T09:00:00Z' }),
     lead(L(3), { first_name: 'Ota', last_name: 'Odmítnutý', status: 'disqualified', disqualification_reason_code: 'lost' }),
+    lead(L(4), { first_name: 'Rudolf', last_name: 'Převedený', company_name: 'Firma 00', status: 'converted', converted_account_id: accounts[0]!.id }),
   ]
   const OPEN = ['new', 'contacted', 'qualified']
   const P = (n: number) => `70000000-0000-4000-8000-00000000001${n}`
@@ -296,7 +297,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path === '/v1/settings/roles') return { items: structuredClone(roles) } as T
       if (path === '/v1/settings/role-changes') return { items: roleChanges.filter((c) => !query?.status || c.status === query.status).map((c) => ({ ...c })), next_cursor: null } as T
       if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
-      if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status)), query) as T
+      if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status) && (!query?.converted_account_id || l.converted_account_id === query.converted_account_id)), query) as T
       const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
       if (lm) {
         const l = leads.find((x) => x.id === lm[1])

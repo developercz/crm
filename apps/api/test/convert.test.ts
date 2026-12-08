@@ -67,6 +67,9 @@ describe.skipIf(!DATABASE_URL)('konverze leadu (ADR-31, ADR-66, ADR-72)', () => 
     expect(deal).toMatchObject({ name: 'Gama s.r.o.', pipeline_id: pipeline.id, stage_id: pipeline.stages.find((s) => s.name === 'Kvalifikace')!.id, primary_contact_id: body.contact_id, owner_id: SALES })
     const contact = (await req('GET', `/v1/contacts/${body.contact_id}`, sales)).json()
     expect(contact).toMatchObject({ last_name: 'Malá', email: 'eva@gama.cz', account_id: body.account_id })
+    // Leady z konverze pro stránku firmy (ADR-124).
+    const fromAccount = (await req('GET', `/v1/leads?converted_account_id=${body.account_id}`, sales)).json().items
+    expect(fromAccount.map((l: { id: string }) => l.id)).toEqual([lead.id])
     const events = (await t.db.selectFrom('platform.outbox').select(['type', 'aggregate_id']).where('aggregate_id', 'in', [lead.id, body.account_id, body.contact_id, body.deal_id]).execute()).map((e) => e.type)
     expect(events).toEqual(expect.arrayContaining(['lead.converted', 'account.created', 'contact.created', 'deal.created']))
     expect((await convert(lead.id, { deal_amount: czk('1.00') }, sales, 3)).statusCode).toBe(409)

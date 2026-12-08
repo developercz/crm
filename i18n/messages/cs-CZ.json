@@ -1,4 +1,5 @@
 {
+  "accounts.converted_leads": "Leady z konverze",
   "accounts.create": "Nová firma",
   "accounts.create_submit": "Založit firmu",
   "accounts.create_title": "Nová firma",
@@ -14,6 +15,7 @@
   "accounts.ico_value": "IČO {ico}",
   "accounts.kind": "Firma",
   "accounts.no_contacts": "Firma zatím nemá kontakty.",
+  "accounts.no_converted_leads": "Firma nevznikla z žádného leadu.",
   "accounts.no_deals": "Firma zatím nemá obchody.",
   "accounts.owner_value": "Vlastník {name}",
   "accounts.search": "Hledat podle názvu nebo IČO",

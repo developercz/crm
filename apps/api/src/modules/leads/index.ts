@@ -192,6 +192,8 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
         // Filtry pohledu Leady (ADR-114). Otevřený lead je ve stavu, ze kterého může ještě přejít dál.
         if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
+        // Leady z konverze pro stránku firmy (ADR-124).
+        if (ctx.query.converted_account_id) q = q.where('converted_account_id', '=', ctx.query.converted_account_id)
         if (ctx.query.active !== undefined) q = q.where('status', ctx.query.active ? 'in' : 'not in', OPEN_STATUSES)
         if (cursor) {
           const t = new Date(cursor.t)

@@ -196,3 +196,13 @@ describe('hustota zobrazení (UX 14)', () => {
     expect(window.localStorage.getItem('crm.density')).toBe('comfortable')
   })
 })
+
+describe('leady z konverze na stránce firmy (UX 6.1, ADR-124)', () => {
+  it('související ukazují leady, ze kterých firma vznikla', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:leads:read', 'crm:users:read'] })
+    renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
+    const section = await screen.findByRole('region', { name: 'Leady z konverze' })
+    expect((await within(section).findByRole('link', { name: 'Rudolf Převedený' })).getAttribute('href')).toBe('/leads/60000000-0000-4000-8000-000000000004')
+  })
+})

@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Account, AccountUpdate, Contact } from '../../api/types'
+import type { Account, AccountUpdate, Contact, Lead } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -16,9 +16,9 @@ import { AccountForm } from './AccountForm'
 import { CreateDealDialog } from '../deals/CreateDealDialog'
 import { RelatedDeals } from '../deals/RelatedDeals'
 import { RecordLinks } from '../links/RecordLinks'
+import { contactName } from '../contacts/names'
 import { Attachments } from '../attachments/Attachments'
 import { CreateContactDialog } from '../contacts/CreateContactDialog'
-import { contactName } from '../contacts/names'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
 import { useRememberedTab } from '../../components/useRememberedTab'
@@ -233,8 +233,35 @@ function Related({ accountId }: { accountId: string }) {
           <RelatedDeals scope="account" query={{ account_id: accountId }} labelledBy="related-deals" emptyText={t('accounts.no_deals')} />
         </section>
       ) : null}
+      {can('crm:leads:read') ? <ConvertedLeads accountId={accountId} /> : null}
       <RecordLinks entity="account" recordId={accountId} />
       {can('crm:attachments:read') ? <Attachments parentType="account" parentId={accountId} /> : null}
     </div>
+  )
+}
+
+// Leady, ze kterých firma vznikla nebo ke kterým se při konverzi použila (UX 6.1, ADR-124).
+function ConvertedLeads({ accountId }: { accountId: string }) {
+  const t = useT()
+  const leads = usePaged<Lead>(['leads', 'converted', accountId], '/v1/leads', { converted_account_id: accountId })
+  return (
+    <section aria-labelledby="related-leads">
+      <h2 id="related-leads">{t('accounts.converted_leads')}</h2>
+      <ProblemAlert error={leads.error} />
+      {leads.isPending ? (
+        <Skeleton label={t('common.loading')} />
+      ) : !leads.items.length ? (
+        <EmptyState text={t('accounts.no_converted_leads')} />
+      ) : (
+        <ul>
+          {leads.items.map((l) => (
+            <li key={l.id}>
+              <Link to={`/leads/${l.id}`}>{contactName(l, t)}</Link>
+              {l.company_name ? <span className={ui.hint}> · {l.company_name}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
