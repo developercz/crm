@@ -15,7 +15,8 @@ import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { CreateDealDialog } from './CreateDealDialog'
 import { DealsBoard } from './DealsBoard'
 import { useCreateRequest } from '../../app/useCreateRequest'
-import { SortColumn, useListSort } from '../../components/ListSort'
+import { useListSort } from '../../components/ListSort'
+import { ColumnChooser, ListTable, useListColumns, type ListColumn, type ListColumns } from '../../components/ListColumns'
 import ui from '../../components/ui.module.css'
 import board from './Board.module.css'
 
@@ -29,9 +30,53 @@ const ALL_OWNERS = 'all'
 export function DealsView() {
   const t = useT()
   const i18n = useI18n()
-  const { pipelines } = usePipelines()
+  const { pipelines, stageOf } = usePipelines()
   const { can, user } = useSession()
   const { nameOf } = useUsers()
+  const pipelineName = (id: string) => {
+    const p = pipelines.find((x) => x.id === id)
+    return p ? localized(p.name, p.name_translations, i18n.locale) : ''
+  }
+  const columns = useListColumns<Deal>(
+    'deals',
+    [
+      {
+        id: 'name',
+        label: t('deals.field_name'),
+        sortable: true,
+        required: true,
+        cell: (d) => (
+          <>
+            {d.on_hold ? (
+              <span title={t('deals.on_hold')}>
+                <span aria-hidden="true">⏸ </span>
+                <span className="visually-hidden">{t('deals.on_hold')}: </span>
+              </span>
+            ) : null}
+            {d.name}
+          </>
+        ),
+      },
+      { id: 'account_name', label: t('deals.field_account'), cell: (d) => d.account_name ?? '' },
+      {
+        id: 'stage_id',
+        label: t('deals.field_stage'),
+        cell: (d) => {
+          const stage = stageOf(d.stage_id)
+          return stage ? localized(stage.name, stage.name_translations, i18n.locale) : ''
+        },
+      },
+      { id: 'amount', label: t('deals.field_amount'), cell: (d) => i18n.money(d.amount.amount, d.amount.currency), sortable: true },
+      { id: 'expected_close_date', label: t('deals.field_expected_close'), cell: (d) => (d.expected_close_date ? i18n.date(d.expected_close_date) : ''), sortable: true },
+      { id: 'owner_id', label: t('common.owner'), cell: (d) => nameOf(d.owner_id) },
+      { id: 'pipeline_id', label: t('deals.field_pipeline'), cell: (d) => pipelineName(d.pipeline_id ?? '') },
+      { id: 'probability', label: t('deals.field_probability'), cell: (d) => t('deals.percent', { value: d.probability ?? 0 }) },
+      { id: 'forecast_category', label: t('deals.field_forecast'), cell: (d) => t('deals.forecast', { category: d.forecast_category ?? '' }) },
+      { id: 'status', label: t('common.status'), cell: (d) => t(`deals.status_${d.status}`) },
+      { id: 'closed_at', label: t('deals.field_closed_at'), cell: (d) => (d.closed_at ? i18n.date(d.closed_at) : '') },
+    ] satisfies ListColumn<Deal>[],
+    ['name', 'account_name', 'stage_id', 'amount', 'expected_close_date', 'owner_id'],
+  )
   const [creating, setCreating] = useState(false)
   useCreateRequest(() => setCreating(true))
   const [params, setParams] = useSearchParams()
@@ -101,6 +146,7 @@ export function DealsView() {
             { id: 'all', label: t('views.deals_all'), filters: {} },
           ]}
           onApply={applyFilters}
+          columns={columns}
         />
       ) : null}
       <div className={ui.toolbar}>
@@ -164,6 +210,7 @@ export function DealsView() {
             </Popover>
           </Select>
         ) : null}
+        {view === 'list' ? <ColumnChooser columns={columns} /> : null}
       </div>
       {view === 'board' ? (
         boardPipeline ? (
@@ -173,6 +220,7 @@ export function DealsView() {
         )
       ) : (
         <DealsTable
+          columns={columns}
           query={{ status: status === 'all' ? undefined : status, pipeline_id: pipelineId === ALL_PIPELINES ? undefined : pipelineId, owner_id: ownerId === ALL_OWNERS ? undefined : ownerId }}
         />
       )}
@@ -181,7 +229,7 @@ export function DealsView() {
   )
 }
 
-function DealsTable({ query }: { query: Query }) {
+function DealsTable({ query, columns }: { query: Query; columns: ListColumns<Deal> }) {
   const t = useT()
   const i18n = useI18n()
   const { nameOf, users } = useUsers()
@@ -231,43 +279,14 @@ function DealsTable({ query }: { query: Query }) {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="deals-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
-            <TableHeader>
-              <SelectAllColumn />
-              <SortColumn id="name" isRowHeader>
-                {t('deals.field_name')}
-              </SortColumn>
-              <Column>{t('deals.field_account')}</Column>
-              <Column>{t('deals.field_stage')}</Column>
-              <SortColumn id="amount">{t('deals.field_amount')}</SortColumn>
-              <SortColumn id="expected_close_date">{t('deals.field_expected_close')}</SortColumn>
-              <Column>{t('common.owner')}</Column>
-            </TableHeader>
-            <TableBody items={list.items} dependencies={[users, pipelines]}>
-              {(d) => {
-                const stage = stageOf(d.stage_id)
-                return (
-                  <Row id={d.id} href={`/deals/${d.id}`}>
-                    <SelectCell />
-                    <Cell>
-                      {d.on_hold ? (
-                        <span title={t('deals.on_hold')}>
-                          <span aria-hidden="true">⏸ </span>
-                          <span className="visually-hidden">{t('deals.on_hold')}: </span>
-                        </span>
-                      ) : null}
-                      {d.name}
-                    </Cell>
-                    <Cell>{d.account_name ?? ''}</Cell>
-                    <Cell>{stage ? localized(stage.name, stage.name_translations, i18n.locale) : ''}</Cell>
-                    <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
-                    <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
-                    <Cell>{nameOf(d.owner_id)}</Cell>
-                  </Row>
-                )
-              }}
-            </TableBody>
-          </Table>
+          <ListTable
+            labelledBy="deals-title"
+            items={list.items}
+            columns={columns}
+            href={(d) => `/deals/${d.id}`}
+            tableProps={{ ...bulk.tableProps, ...sorting.tableProps }}
+            dependencies={[users, pipelines]}
+          />
         </>
       )}
       {list.hasNextPage ? (

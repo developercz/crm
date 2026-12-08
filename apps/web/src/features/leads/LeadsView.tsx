@@ -15,7 +15,8 @@ import { contactName } from '../contacts/names'
 import { CreateLeadDialog } from './CreateLeadDialog'
 import { responseOverdue } from './status'
 import { useCreateRequest } from '../../app/useCreateRequest'
-import { SortColumn, useListSort } from '../../components/ListSort'
+import { useListSort } from '../../components/ListSort'
+import { ColumnChooser, ListTable, useListColumns, type ListColumn } from '../../components/ListColumns'
 import ui from '../../components/ui.module.css'
 
 const FILTERS = ['active', 'new', 'contacted', 'qualified', 'disqualified', 'converted', 'all'] as const
@@ -40,6 +41,34 @@ export function LeadsView() {
     setParams(withSort(next === 'active' ? {} : { filter: next }, typeof f.sort === 'string' ? f.sort : undefined))
   }
   const list = usePaged<Lead>(['leads'], '/v1/leads', query)
+  const columns = useListColumns<Lead>(
+    'leads',
+    [
+      { id: 'last_name', label: t('contacts.field_name'), cell: (l) => contactName(l, t), sortable: true, required: true },
+      { id: 'company_name', label: t('leads.field_company'), cell: (l) => l.company_name ?? '', sortable: true },
+      { id: 'status', label: t('common.status'), cell: (l) => t('leads.status', { status: l.status }) },
+      {
+        id: 'first_response_due_at',
+        label: t('leads.field_first_response'),
+        sortable: true,
+        cell: (l) =>
+          l.status === 'new' && l.first_response_due_at ? (
+            <>
+              {responseOverdue(l) ? <span aria-hidden="true">⚠ </span> : null}
+              {i18n.dateTime(l.first_response_due_at)}
+              {responseOverdue(l) ? <span className="visually-hidden">, {t('leads.response_overdue')}</span> : null}
+            </>
+          ) : (
+            ''
+          ),
+      },
+      { id: 'owner_id', label: t('common.owner'), cell: (l) => (l.owner_id ? nameOf(l.owner_id) : t('leads.unassigned')) },
+      { id: 'email', label: t('contacts.field_email'), cell: (l) => l.email ?? '' },
+      { id: 'phone', label: t('contacts.field_phone'), cell: (l) => l.phone ?? '' },
+      { id: 'source', label: t('leads.field_source'), cell: (l) => t('leads.source', { source: l.source ?? '' }) },
+    ] satisfies ListColumn<Lead>[],
+    ['last_name', 'company_name', 'status', 'first_response_due_at', 'owner_id'],
+  )
   const bulk = useBulkActions({
     items: list.items,
     path: '/v1/leads',
@@ -70,22 +99,26 @@ export function LeadsView() {
           { id: 'all', label: t('views.leads_all'), filters: {} },
         ]}
         onApply={applyFilters}
+        columns={columns}
       />
-      <Select className={ui.field} selectedKey={filter} onSelectionChange={(k) => setParams(withSort(k === 'active' ? {} : { filter: String(k) }))}>
-        <Label>{t('common.status')}</Label>
-        <Button>
-          <SelectValue />
-        </Button>
-        <Popover className={ui.popover}>
-          <ListBox className={ui.listBox}>
-            {FILTERS.map((f) => (
-              <ListBoxItem key={f} id={f} className={ui.option}>
-                {t('leads.filter', { filter: f })}
-              </ListBoxItem>
-            ))}
-          </ListBox>
-        </Popover>
-      </Select>
+      <div className={ui.toolbar}>
+        <Select className={ui.field} selectedKey={filter} onSelectionChange={(k) => setParams(withSort(k === 'active' ? {} : { filter: String(k) }))}>
+          <Label>{t('common.status')}</Label>
+          <Button>
+            <SelectValue />
+          </Button>
+          <Popover className={ui.popover}>
+            <ListBox className={ui.listBox}>
+              {FILTERS.map((f) => (
+                <ListBoxItem key={f} id={f} className={ui.option}>
+                  {t('leads.filter', { filter: f })}
+                </ListBoxItem>
+              ))}
+            </ListBox>
+          </Popover>
+        </Select>
+        <ColumnChooser columns={columns} />
+      </div>
       <ProblemAlert error={list.error} />
       {list.isPending ? (
         <Skeleton lines={5} label={t('common.loading')} />
@@ -94,40 +127,7 @@ export function LeadsView() {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="leads-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
-            <TableHeader>
-              <SelectAllColumn />
-              <SortColumn id="last_name" isRowHeader>
-                {t('contacts.field_name')}
-              </SortColumn>
-              <SortColumn id="company_name">{t('leads.field_company')}</SortColumn>
-              <Column>{t('common.status')}</Column>
-              <SortColumn id="first_response_due_at">{t('leads.field_first_response')}</SortColumn>
-              <Column>{t('common.owner')}</Column>
-            </TableHeader>
-            <TableBody items={list.items} dependencies={[users]}>
-              {(l) => (
-                <Row id={l.id} href={`/leads/${l.id}`}>
-                  <SelectCell />
-                  <Cell>{contactName(l, t)}</Cell>
-                  <Cell>{l.company_name ?? ''}</Cell>
-                  <Cell>{t('leads.status', { status: l.status })}</Cell>
-                  <Cell>
-                    {l.status === 'new' && l.first_response_due_at ? (
-                      <>
-                        {responseOverdue(l) ? <span aria-hidden="true">⚠ </span> : null}
-                        {i18n.dateTime(l.first_response_due_at)}
-                        {responseOverdue(l) ? <span className="visually-hidden">, {t('leads.response_overdue')}</span> : null}
-                      </>
-                    ) : (
-                      ''
-                    )}
-                  </Cell>
-                  <Cell>{l.owner_id ? nameOf(l.owner_id) : t('leads.unassigned')}</Cell>
-                </Row>
-              )}
-            </TableBody>
-          </Table>
+          <ListTable labelledBy="leads-title" items={list.items} columns={columns} href={(l) => `/leads/${l.id}`} tableProps={{ ...bulk.tableProps, ...sorting.tableProps }} dependencies={[users]} />
         </>
       )}
       {list.hasNextPage ? (

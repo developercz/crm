@@ -15,15 +15,15 @@ describe('řazení seznamů podle sloupce (UX 5, ADR-125)', () => {
     const fake = fakeApi({ permissions: READER })
     const { container } = renderApp(fake, '/deals')
     await screen.findByRole('rowheader', { name: /Licence/ })
-    const amount = screen.getByRole('columnheader', { name: 'Částka' })
+    const amount = screen.getByRole('columnheader', { name: /^Částka/ })
     expect(amount.getAttribute('aria-sort')).toBe('none')
     // Sloupce mimo tabulku obchodu řadit nejde.
-    expect(screen.getByRole('columnheader', { name: 'Firma' }).getAttribute('aria-sort')).toBeNull()
+    expect(screen.getByRole('columnheader', { name: /^Firma/ }).getAttribute('aria-sort')).toBeNull()
     await userEvent.click(amount)
     await waitFor(() => expect(lastQuery(fake, '/v1/deals')).toMatchObject({ status: 'open', sort: 'amount' }))
     await waitFor(() => expect(rowNames()[0]).toContain('Rozšíření úložiště'))
-    expect(screen.getByRole('columnheader', { name: 'Částka' }).getAttribute('aria-sort')).toBe('ascending')
-    await userEvent.click(screen.getByRole('columnheader', { name: 'Částka' }))
+    expect(screen.getByRole('columnheader', { name: /^Částka/ }).getAttribute('aria-sort')).toBe('ascending')
+    await userEvent.click(screen.getByRole('columnheader', { name: /^Částka/ }))
     await waitFor(() => expect(lastQuery(fake, '/v1/deals')).toMatchObject({ sort: '-amount' }))
     await waitFor(() => expect(rowNames()[0]).toContain('Servisní smlouva 2027'))
     expect(await axeViolations(container)).toEqual([])
@@ -45,8 +45,8 @@ describe('řazení seznamů podle sloupce (UX 5, ADR-125)', () => {
     const fake = fakeApi({ permissions: READER })
     renderApp(fake, '/accounts')
     await screen.findByRole('rowheader', { name: 'Firma 00' })
-    await userEvent.click(screen.getByRole('columnheader', { name: 'Název' }))
-    await userEvent.click(screen.getByRole('columnheader', { name: 'Název' }))
+    await userEvent.click(screen.getByRole('columnheader', { name: /^Název/ }))
+    await userEvent.click(screen.getByRole('columnheader', { name: /^Název/ }))
     await waitFor(() => expect(rowNames()[0]).toBe('Firma 59'))
     await userEvent.type(screen.getByRole('searchbox', { name: 'Hledat podle názvu nebo IČO' }), 'Firma 1{Enter}')
     await waitFor(() => expect(lastQuery(fake, '/v1/accounts')).toMatchObject({ q: 'Firma 1', sort: '-name' }))
@@ -80,5 +80,45 @@ describe('nedávno zobrazené (UX 5, ADR-125)', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Odhlásit' }))
     expect(loggedOut).toBe(true)
     expect(Object.keys(localStorage).filter((k) => k.startsWith('crm.recent.'))).toEqual([])
+  })
+})
+
+describe('sloupce seznamu (UX 5, ADR-121)', () => {
+  it('volba přidá sloupec, změní pořadí, uloží se s pohledem a pohled je zase nastaví', async () => {
+    const fake = fakeApi({ permissions: READER })
+    const { container } = renderApp(fake, '/deals')
+    await screen.findByRole('rowheader', { name: /Licence/ })
+    const headers = () =>
+      screen
+        .getAllByRole('columnheader', { hidden: true })
+        .slice(1)
+        .map((h) => h.textContent?.replace(/[▲▼↕]/g, '').trim())
+    expect(headers()).toEqual(['Název', 'Firma', 'Fáze', 'Částka', 'Předpokládané uzavření', 'Vlastník'])
+    await userEvent.click(screen.getByRole('button', { name: 'Sloupce' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Sloupce seznamu' })
+    expect(within(dialog).getByRole('checkbox', { name: 'Název' }).hasAttribute('disabled')).toBe(true)
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Pipeline' }))
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Firma' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Posunout sloupec Pipeline výš' }))
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.keyboard('{Escape}')
+    expect(headers()).toEqual(['Název', 'Fáze', 'Částka', 'Předpokládané uzavření', 'Pipeline', 'Vlastník'])
+    expect(within(screen.getByRole('rowheader', { name: /Licence/ }).closest('tr')!).getByText('Prodej')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+
+    // Uložený pohled nese sloupce a výchozí pohled je nemění.
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit pohled' }))
+    const save = await screen.findByRole('dialog', { name: 'Uložit pohled' })
+    await userEvent.type(within(save).getByRole('textbox', { name: /Název pohledu/ }), 'Moje sloupce')
+    await userEvent.click(within(save).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() =>
+      expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/views')?.body).toMatchObject({
+        columns: ['name', 'stage_id', 'amount', 'expected_close_date', 'pipeline_id', 'owner_id'],
+      }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Sloupce' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Obnovit výchozí sloupce' }))
+    await userEvent.keyboard('{Escape}')
+    expect(headers()).toEqual(['Název', 'Firma', 'Fáze', 'Částka', 'Předpokládané uzavření', 'Vlastník'])
   })
 })

@@ -10,10 +10,11 @@ export function useBulkSelection<T extends { id: string }>(items: T[]) {
   return { selected, setSelected, chosen, clear: () => setSelected(new Set()) }
 }
 
+// Pevná šířka platí jen v tabulce s měnitelnou šířkou sloupců, jinak se nepoužije.
 export function SelectAllColumn() {
   const t = useT()
   return (
-    <Column>
+    <Column width={48} minWidth={48}>
       <Checkbox slot="selection" aria-label={t('bulk.select_all')} className={ui.checkbox} />
     </Column>
   )

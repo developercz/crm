@@ -49,7 +49,20 @@ const same = (a: Filters, b: Filters) => {
 
 // Výběr pohledu seznamu (UX 5, ADR-121). Výchozí pohledy definuje obrazovka, uložené jsou soukromé nebo týmu.
 // Pohled jen nastaví filtry seznamu, seznam se dál řídí URL.
-export function ViewPicker({ entity, filters, builtins, onApply }: { entity: Entity; filters: Filters; builtins: BuiltinView[]; onApply(f: Filters): void }) {
+// Uložený pohled nese i výběr a pořadí sloupců. Výchozí pohled sloupce nemění, aby výběr uživatele zůstal.
+export function ViewPicker({
+  entity,
+  filters,
+  builtins,
+  onApply,
+  columns,
+}: {
+  entity: Entity
+  filters: Filters
+  builtins: BuiltinView[]
+  onApply(f: Filters): void
+  columns?: { ids: string[]; isDefault: boolean; setIds(ids: string[] | null): void }
+}) {
   const t = useT()
   const { locale } = useI18n()
   const api = useApi()
@@ -74,14 +87,16 @@ export function ViewPicker({ entity, filters, builtins, onApply }: { entity: Ent
   })
   const name = (v: SavedView) => localized(v.name, v.name_translations, locale)
   return (
-    <div className={ui.rowActions}>
+    <div className={`${ui.rowActions} ${ui.alignEnd}`}>
       <Select
         className={ui.field}
         selectedKey={selected}
         onSelectionChange={(k) => {
           const id = String(k)
-          const f = builtins.find((b) => b.id === id)?.filters ?? (saved.find((v) => v.id === id)?.filters as Filters | undefined)
+          const view = saved.find((v) => v.id === id)
+          const f = builtins.find((b) => b.id === id)?.filters ?? (view?.filters as Filters | undefined)
           if (f) onApply(f)
+          if (view && columns) columns.setIds(view.columns.length ? view.columns : null)
         }}
       >
         <Label>{t('views.picker')}</Label>
@@ -126,7 +141,8 @@ export function ViewPicker({ entity, filters, builtins, onApply }: { entity: Ent
           </ListBox>
         </Popover>
       </Select>
-      {selected === CUSTOM ? (
+      {/* Uložit jde neuložený filtr i výchozí pohled s vlastními sloupci. */}
+      {selected === CUSTOM || (builtin && columns && !columns.isDefault) ? (
         <Button className={ui.button} onPress={() => setSaving(true)}>
           {t('views.save')}
         </Button>
@@ -137,12 +153,12 @@ export function ViewPicker({ entity, filters, builtins, onApply }: { entity: Ent
         </Button>
       ) : null}
       <ProblemAlert error={archive.error} />
-      {saving ? <SaveViewDialog entity={entity} filters={filters} onClose={() => setSaving(false)} /> : null}
+      {saving ? <SaveViewDialog entity={entity} filters={filters} columns={columns?.ids ?? []} onClose={() => setSaving(false)} /> : null}
     </div>
   )
 }
 
-function SaveViewDialog({ entity, filters, onClose }: { entity: Entity; filters: Filters; onClose(): void }) {
+function SaveViewDialog({ entity, filters, columns, onClose }: { entity: Entity; filters: Filters; columns: string[]; onClose(): void }) {
   const t = useT()
   const api = useApi()
   const { can } = useSession()
@@ -172,7 +188,7 @@ function SaveViewDialog({ entity, filters, onClose }: { entity: Entity; filters:
             onSubmit={(e) => {
               e.preventDefault()
               const name = String(new FormData(e.currentTarget).get('name')).trim()
-              save.mutate({ entity_type: entity, name, visibility, ...(team ? { team_id: team } : {}), filters, columns: [] })
+              save.mutate({ entity_type: entity, name, visibility, ...(team ? { team_id: team } : {}), filters, columns })
             }}
           >
             <ProblemAlert error={save.error} listErrors />

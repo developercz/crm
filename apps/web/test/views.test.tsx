@@ -41,7 +41,13 @@ describe('uložené pohledy (UX 5, ADR-121)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
     await waitFor(() => expect(picker().textContent).toContain('Kvalifikované'))
     const post = fake.calls.find((c) => c.method === 'POST' && c.path === '/v1/views')!
-    expect(post.body).toEqual({ entity_type: 'lead', name: 'Kvalifikované', visibility: 'private', filters: { status: 'qualified' }, columns: [] })
+    expect(post.body).toEqual({
+      entity_type: 'lead',
+      name: 'Kvalifikované',
+      visibility: 'private',
+      filters: { status: 'qualified' },
+      columns: ['last_name', 'company_name', 'status', 'first_response_due_at', 'owner_id'],
+    })
     await userEvent.click(screen.getByRole('button', { name: 'Archivovat pohled Kvalifikované' }))
     await waitFor(() => expect(picker().textContent).toContain('Neuložený filtr'))
     expect((fake.calls.find((c) => c.path.endsWith('/archive'))!.opts as { ifMatch: number }).ifMatch).toBe(1)
@@ -62,7 +68,7 @@ describe('uložené pohledy (UX 5, ADR-121)', () => {
       visibility: 'team',
       team_id: '94000000-0000-4000-8000-000000000001',
       filters: { status: 'lost' },
-      columns: [],
+      columns: ['name', 'account_name', 'stage_id', 'amount', 'expected_close_date', 'owner_id'],
     })
   })
 })

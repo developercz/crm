@@ -13,7 +13,8 @@ import { useBulkActions } from '../../components/BulkActions'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { contactName } from './names'
 import { useCreateRequest } from '../../app/useCreateRequest'
-import { SortColumn, useListSort } from '../../components/ListSort'
+import { useListSort } from '../../components/ListSort'
+import { ColumnChooser, ListTable, useListColumns, type ListColumn } from '../../components/ListColumns'
 import ui from '../../components/ui.module.css'
 
 // Pohled Kontakty (UX 5). Hledání podle příjmení, e-mailu a telefonu je v URL.
@@ -29,6 +30,18 @@ export function ContactsView() {
   // Hledání zachová zvolené řazení (ADR-125).
   const search = (value: string) => setParams({ ...(value ? { q: value } : {}), ...(sorting.sort ? { sort: sorting.sort } : {}) })
   const list = usePaged<Contact>(['contacts'], '/v1/contacts', { q, sort: sorting.sort })
+  const columns = useListColumns<Contact>(
+    'contacts',
+    [
+      { id: 'last_name', label: t('contacts.field_name'), cell: (c) => contactName(c, t), sortable: true, required: true },
+      { id: 'account_name', label: t('deals.field_account'), cell: (c) => c.account_name ?? '' },
+      { id: 'email', label: t('contacts.field_email'), cell: (c) => c.email ?? '' },
+      { id: 'phone', label: t('contacts.field_phone'), cell: (c) => c.phone ?? '' },
+      { id: 'owner_id', label: t('common.owner'), cell: (c) => nameOf(c.owner_id) },
+      { id: 'master_source', label: t('contacts.field_source'), cell: (c) => t('contacts.source', { source: c.master_source ?? '' }) },
+    ] satisfies ListColumn<Contact>[],
+    ['last_name', 'account_name', 'email', 'phone', 'owner_id'],
+  )
   const bulk = useBulkActions({
     items: list.items,
     path: '/v1/contacts',
@@ -52,10 +65,13 @@ export function ContactsView() {
         <h1 id="contacts-title">{t('nav.contacts')}</h1>
         {createButton}
       </div>
-      <SearchField className={ui.field} defaultValue={q} onSubmit={search} onClear={() => search('')}>
-        <Label>{t('contacts.search')}</Label>
-        <Input data-shortcut="search" />
-      </SearchField>
+      <div className={ui.toolbar}>
+        <SearchField className={ui.field} defaultValue={q} onSubmit={search} onClear={() => search('')}>
+          <Label>{t('contacts.search')}</Label>
+          <Input data-shortcut="search" />
+        </SearchField>
+        <ColumnChooser columns={columns} />
+      </div>
       <ProblemAlert error={list.error} />
       {list.isPending ? (
         <Skeleton lines={5} label={t('common.loading')} />
@@ -64,30 +80,14 @@ export function ContactsView() {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="contacts-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
-            <TableHeader>
-              <SelectAllColumn />
-              <SortColumn id="last_name" isRowHeader>
-                {t('contacts.field_name')}
-              </SortColumn>
-              <Column>{t('deals.field_account')}</Column>
-            <Column>{t('contacts.field_email')}</Column>
-              <Column>{t('contacts.field_phone')}</Column>
-              <Column>{t('common.owner')}</Column>
-            </TableHeader>
-            <TableBody items={list.items} dependencies={[users]}>
-              {(c) => (
-                <Row id={c.id} href={`/contacts/${c.id}`}>
-                  <SelectCell />
-                  <Cell>{contactName(c, t)}</Cell>
-                  <Cell>{c.account_name ?? ''}</Cell>
-                <Cell>{c.email ?? ''}</Cell>
-                  <Cell>{c.phone ?? ''}</Cell>
-                  <Cell>{nameOf(c.owner_id)}</Cell>
-                </Row>
-              )}
-            </TableBody>
-          </Table>
+          <ListTable
+            labelledBy="contacts-title"
+            items={list.items}
+            columns={columns}
+            href={(c) => `/contacts/${c.id}`}
+            tableProps={{ ...bulk.tableProps, ...sorting.tableProps }}
+            dependencies={[users]}
+          />
         </>
       )}
       {list.hasNextPage ? (
