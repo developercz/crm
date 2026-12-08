@@ -113,6 +113,8 @@ export type Database = {
     active: boolean
     order: number
     version: number
+    changed_by: string | null
+    changed_at: Timestamp | null
   }
   'settings.policies': {
     id: number
@@ -152,6 +154,8 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
   }
   'deals.stages': {
     id: string
@@ -228,6 +232,8 @@ export type Database = {
     stages: Json
     version: number
     updated_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
   }
   'processes.definition_versions': {
     definition_id: string
@@ -274,6 +280,8 @@ export type Database = {
     active: boolean
     version: number
     updated_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
   }
   'processes.approval_steps': {
     process_id: string
@@ -456,6 +464,8 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
   }
   'privacy.erasure_requests': {
     id: string

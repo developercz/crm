@@ -36,6 +36,8 @@ function toRule(r: RuleRow, ctx: RequestContext) {
     sla_hours: r.sla_hours,
     active: r.active,
     version: r.version,
+    changed_by: r.changed_by ?? null,
+    changed_at: r.changed_at ? new Date(r.changed_at).toISOString() : null,
   }
 }
 
@@ -90,7 +92,7 @@ export const ruleOperations: Record<string, OperationHandler> = {
     const id = randomUUID()
     const row = await (ctx.db as Tx)
       .insertInto('processes.discount_rules')
-      .values({ id, ...ruleValues(b), max_margin_percent: b.max_margin_percent ?? null, version: 1 })
+      .values({ id, ...ruleValues(b), max_margin_percent: b.max_margin_percent ?? null, version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
       .returningAll()
       .executeTakeFirstOrThrow()
     await ruleAudit(ctx, 'discount_rule.created', id, Object.keys(b))
@@ -116,7 +118,7 @@ export const ruleOperations: Record<string, OperationHandler> = {
     const version = row.version + 1
     const updated = await tx
       .updateTable('processes.discount_rules')
-      .set({ ...ruleValues(b), ...('max_margin_percent' in b ? { max_margin_percent: b.max_margin_percent } : {}), version, updated_at: new Date() })
+      .set({ ...ruleValues(b), ...('max_margin_percent' in b ? { max_margin_percent: b.max_margin_percent } : {}), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
       .where('id', '=', row.id)
       .returningAll()
       .executeTakeFirstOrThrow()

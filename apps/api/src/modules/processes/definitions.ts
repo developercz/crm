@@ -38,6 +38,8 @@ function toDefinition(d: DefRow) {
     attachable_to: d.attachable_to,
     stages: sorted(d.stages as StageDef[]).map((s) => ({ ...s, name_translations: s.name_translations ?? {} })),
     version: d.version,
+    changed_by: d.changed_by ?? null,
+    changed_at: d.changed_at ? new Date(d.changed_at).toISOString() : null,
   }
 }
 
@@ -123,7 +125,7 @@ export const definitionOperations: Record<string, OperationHandler> = {
     const stages = normalize(b, [])
     const row = await tx
       .insertInto('processes.definitions')
-      .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version: 1 })
+      .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
       .returningAll()
       .executeTakeFirstOrThrow()
       .catch((e) => {
@@ -165,7 +167,7 @@ export const definitionOperations: Record<string, OperationHandler> = {
     const version = row.version + 1
     const updated = await tx
       .updateTable('processes.definitions')
-      .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version, updated_at: new Date() })
+      .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
       .where('id', '=', row.id)
       .returningAll()
       .executeTakeFirstOrThrow()

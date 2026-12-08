@@ -19,6 +19,8 @@ function toReasonCode(r: ReasonCode) {
     active: r.active,
     order: r.order,
     version: r.version,
+    changed_by: r.changed_by ?? null,
+    changed_at: r.changed_at ? new Date(r.changed_at).toISOString() : null,
   }
 }
 
@@ -207,6 +209,8 @@ export const settingsModule: ModuleDefinition = {
           active: b.active ?? true,
           order: b.order ?? 0,
           version: 1,
+          changed_by: ctx.principal.id,
+          changed_at: new Date(),
         })
         .returningAll()
         .executeTakeFirstOrThrow()
@@ -249,7 +253,7 @@ export const settingsModule: ModuleDefinition = {
       if (!changed.length) return { status: 200, body: toReasonCode(row), headers: { ETag: etag(row.version) } }
       const updated = await tx
         .updateTable('settings.reason_codes')
-        .set({ ...changes, version: row.version + 1 })
+        .set({ ...changes, version: row.version + 1, changed_by: ctx.principal.id, changed_at: new Date() })
         .where('list', '=', row.list)
         .where('code', '=', row.code)
         .returningAll()
