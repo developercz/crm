@@ -905,6 +905,7 @@
   "reason_codes.inactive": "Neaktivní",
   "reason_codes.list": "{list, select, lead_disqualification {Důvody diskvalifikace leadu} deal_loss {Důvody prohry obchodu} other {Číselník}}",
   "reason_codes.order_invalid": "Zadejte celé číslo",
+  "record.aside": "Podprocesy a průběh",
   "record.conflict_changed": "změnil někdo jiný",
   "record.conflict_compare": "Porovnání vašich změn s aktuálním záznamem",
   "record.conflict_field": "Pole",

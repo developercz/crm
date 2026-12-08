@@ -70,7 +70,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
-  const tab = useRememberedTab('lead', ['details', can('crm:processes:read') && 'processes', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
+  const tab = useRememberedTab('lead', ['details', can('crm:attachments:read') && 'attachments'])
   const { nameOf } = useUsers()
   const policies = usePolicies()
   const location = useLocation()
@@ -190,48 +190,45 @@ function LeadDetail({ lead }: { lead: Lead }) {
       <StartProcessDialog parentType="lead" parentId={lead.id} ownerId={lead.owner_id} isOpen={dialog === 'start'} onOpenChange={(o) => setDialog(o ? 'start' : null)} />
       {dialog === 'erase' ? <ErasureRequestDialog subjectType="lead" subjectId={lead.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'convert' ? <ConvertDialog lead={lead} policy={String(policies.data?.values.conversion_processes_without_deal ?? 'cancel')} onClose={() => setDialog(null)} /> : null}
-      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
-        <TabList aria-label={t('record.tabs')} className={record.tabList}>
-          <Tab id="details" className={record.tab}>
-            {t('record.tab_details')}
-          </Tab>
-          {can('crm:processes:read') ? (
-            <Tab id="processes" className={record.tab}>
-              {t('processes.list')}
+      <div className={record.layout}>
+        <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
+          <TabList aria-label={t('record.tabs')} className={record.tabList}>
+            <Tab id="details" className={record.tab}>
+              {t('record.tab_details')}
             </Tab>
-          ) : null}
+            {can('crm:attachments:read') ? (
+              <Tab id="attachments" className={record.tab}>
+                {t('attachments.title')}
+              </Tab>
+            ) : null}
+          </TabList>
+          <TabPanel id="details" className={record.panel}>
+            <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
+            <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} />
+          </TabPanel>
           {can('crm:attachments:read') ? (
-            <Tab id="attachments" className={record.tab}>
-              {t('attachments.title')}
-            </Tab>
+            <TabPanel id="attachments" className={record.panel}>
+              <Attachments parentType="lead" parentId={lead.id} writable={!locked} />
+            </TabPanel>
+          ) : null}
+        </Tabs>
+        <aside className={record.aside} aria-label={t('record.aside')}>
+          {can('crm:processes:read') ? (
+            <>
+              <section aria-labelledby="aside-processes">
+                <h2 id="aside-processes">{t('processes.list')}</h2>
+                <ProcessList parentType="lead" parentId={lead.id} />
+              </section>
+            </>
           ) : null}
           {can('crm:activities:read') || can('crm:tasks:read') ? (
-            <Tab id="activity" className={record.tab}>
-              {t('activities.tab')}
-            </Tab>
+            <>
+              {can('crm:tasks:read') ? <TaskList query={{ lead_id: lead.id }} parent={{ lead_id: lead.id }} writable={!locked} title={t('tasks.title')} /> : null}
+              {can('crm:activities:read') ? <Timeline record={{ lead_id: lead.id }} writable={!locked} /> : null}
+            </>
           ) : null}
-        </TabList>
-        {can('crm:processes:read') ? (
-          <TabPanel id="processes" className={record.panel}>
-            <ProcessList parentType="lead" parentId={lead.id} />
-          </TabPanel>
-        ) : null}
-        <TabPanel id="details" className={record.panel}>
-          <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
-          <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} />
-        </TabPanel>
-        {can('crm:attachments:read') ? (
-          <TabPanel id="attachments" className={record.panel}>
-            <Attachments parentType="lead" parentId={lead.id} writable={!locked} />
-          </TabPanel>
-        ) : null}
-        {can('crm:activities:read') || can('crm:tasks:read') ? (
-          <TabPanel id="activity" className={record.panel}>
-            {can('crm:tasks:read') ? <TaskList query={{ lead_id: lead.id }} parent={{ lead_id: lead.id }} writable={!locked} title={t('tasks.title')} /> : null}
-            {can('crm:activities:read') ? <Timeline record={{ lead_id: lead.id }} writable={!locked} /> : null}
-          </TabPanel>
-        ) : null}
-      </Tabs>
+        </aside>
+      </div>
     </article>
   )
 }

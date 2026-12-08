@@ -41,7 +41,7 @@ function AccountDetail({ account }: { account: Account }) {
   const t = useT()
   const { nameOf } = useUsers()
   const { can } = useSession()
-  const tab = useRememberedTab('account', ['details', 'related', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
+  const tab = useRememberedTab('account', ['details', 'related'])
   return (
     <article aria-labelledby="account-title">
       <header className={styles.summary}>
@@ -54,33 +54,32 @@ function AccountDetail({ account }: { account: Account }) {
           {account.status === 'archived' ? <span className={ui.badge}>{t('accounts.status_archived')}</span> : null}
         </p>
       </header>
-      <Tabs className={styles.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
-        <TabList aria-label={t('record.tabs')} className={styles.tabList}>
-          <Tab id="details" className={styles.tab}>
-            {t('record.tab_details')}
-          </Tab>
-          <Tab id="related" className={styles.tab}>
-            {t('record.tab_related')}
-          </Tab>
-          {can('crm:activities:read') || can('crm:tasks:read') ? (
-            <Tab id="activity" className={styles.tab}>
-              {t('activities.tab')}
+      <div className={styles.layout}>
+        <Tabs className={styles.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
+          <TabList aria-label={t('record.tabs')} className={styles.tabList}>
+            <Tab id="details" className={styles.tab}>
+              {t('record.tab_details')}
             </Tab>
-          ) : null}
-        </TabList>
-        <TabPanel id="details" className={styles.panel}>
-          <Details account={account} />
-        </TabPanel>
-        <TabPanel id="related" className={styles.panel}>
-          <Related accountId={account.id} />
-        </TabPanel>
-        {can('crm:activities:read') || can('crm:tasks:read') ? (
-          <TabPanel id="activity" className={styles.panel}>
-            {can('crm:tasks:read') ? <TaskList query={{ account_id: account.id }} parent={{ account_id: account.id }} writable={account.status === 'active'} title={t('tasks.title')} /> : null}
-            {can('crm:activities:read') ? <Timeline record={{ account_id: account.id }} writable={account.status === 'active'} /> : null}
+            <Tab id="related" className={styles.tab}>
+              {t('record.tab_related')}
+            </Tab>
+          </TabList>
+          <TabPanel id="details" className={styles.panel}>
+            <Details account={account} />
           </TabPanel>
-        ) : null}
-      </Tabs>
+          <TabPanel id="related" className={styles.panel}>
+            <Related accountId={account.id} />
+          </TabPanel>
+        </Tabs>
+        <aside className={styles.aside} aria-label={t('record.aside')}>
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <>
+              {can('crm:tasks:read') ? <TaskList query={{ account_id: account.id }} parent={{ account_id: account.id }} writable={account.status === 'active'} title={t('tasks.title')} /> : null}
+              {can('crm:activities:read') ? <Timeline record={{ account_id: account.id }} writable={account.status === 'active'} /> : null}
+            </>
+          ) : null}
+        </aside>
+      </div>
     </article>
   )
 }

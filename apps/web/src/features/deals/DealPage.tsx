@@ -49,7 +49,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const i18n = useI18n()
   const { nameOf } = useUsers()
   const { can } = useSession()
-  const tab = useRememberedTab('deal', ['details', can('crm:processes:read') && 'processes', 'history', can('crm:attachments:read') && 'attachments', (can('crm:activities:read') || can('crm:tasks:read')) && 'activity'])
+  const tab = useRememberedTab('deal', ['details', 'history', can('crm:attachments:read') && 'attachments'])
   return (
     <article aria-labelledby="deal-title">
       <header className={record.summary}>
@@ -65,53 +65,50 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         <QuickActions deal={deal} />
       </header>
       <StageSection deal={deal} pipeline={pipeline} />
-      <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
-        <TabList aria-label={t('record.tabs')} className={record.tabList}>
-          <Tab id="details" className={record.tab}>
-            {t('record.tab_details')}
-          </Tab>
-          {can('crm:processes:read') ? (
-            <Tab id="processes" className={record.tab}>
-              {t('processes.list')}
+      <div className={record.layout}>
+        <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
+          <TabList aria-label={t('record.tabs')} className={record.tabList}>
+            <Tab id="details" className={record.tab}>
+              {t('record.tab_details')}
             </Tab>
-          ) : null}
-          <Tab id="history" className={record.tab}>
-            {t('record.tab_history')}
-          </Tab>
+            <Tab id="history" className={record.tab}>
+              {t('record.tab_history')}
+            </Tab>
+            {can('crm:attachments:read') ? (
+              <Tab id="attachments" className={record.tab}>
+                {t('attachments.title')}
+              </Tab>
+            ) : null}
+          </TabList>
+          <TabPanel id="details" className={record.panel}>
+            <Details deal={deal} pipeline={pipeline} />
+          </TabPanel>
+          <TabPanel id="history" className={record.panel}>
+            <History deal={deal} pipeline={pipeline} />
+          </TabPanel>
           {can('crm:attachments:read') ? (
-            <Tab id="attachments" className={record.tab}>
-              {t('attachments.title')}
-            </Tab>
+            <TabPanel id="attachments" className={record.panel}>
+              <Attachments parentType="deal" parentId={deal.id} writable={true} />
+            </TabPanel>
+          ) : null}
+        </Tabs>
+        <aside className={record.aside} aria-label={t('record.aside')}>
+          {can('crm:processes:read') ? (
+            <>
+              <section aria-labelledby="aside-processes">
+                <h2 id="aside-processes">{t('processes.list')}</h2>
+                <ProcessList parentType="deal" parentId={deal.id} />
+              </section>
+            </>
           ) : null}
           {can('crm:activities:read') || can('crm:tasks:read') ? (
-            <Tab id="activity" className={record.tab}>
-              {t('activities.tab')}
-            </Tab>
+            <>
+              {can('crm:tasks:read') ? <TaskList query={{ deal_id: deal.id }} parent={{ deal_id: deal.id }} writable={true} title={t('tasks.title')} /> : null}
+              {can('crm:activities:read') ? <Timeline record={{ deal_id: deal.id }} writable={true} /> : null}
+            </>
           ) : null}
-        </TabList>
-        {can('crm:processes:read') ? (
-          <TabPanel id="processes" className={record.panel}>
-            <ProcessList parentType="deal" parentId={deal.id} />
-          </TabPanel>
-        ) : null}
-        <TabPanel id="details" className={record.panel}>
-          <Details deal={deal} pipeline={pipeline} />
-        </TabPanel>
-        <TabPanel id="history" className={record.panel}>
-          <History deal={deal} pipeline={pipeline} />
-        </TabPanel>
-        {can('crm:attachments:read') ? (
-          <TabPanel id="attachments" className={record.panel}>
-            <Attachments parentType="deal" parentId={deal.id} writable={true} />
-          </TabPanel>
-        ) : null}
-        {can('crm:activities:read') || can('crm:tasks:read') ? (
-          <TabPanel id="activity" className={record.panel}>
-            {can('crm:tasks:read') ? <TaskList query={{ deal_id: deal.id }} parent={{ deal_id: deal.id }} writable={true} title={t('tasks.title')} /> : null}
-            {can('crm:activities:read') ? <Timeline record={{ deal_id: deal.id }} writable={true} /> : null}
-          </TabPanel>
-        ) : null}
-      </Tabs>
+        </aside>
+      </div>
     </article>
   )
 }
@@ -129,8 +126,16 @@ function QuickActions({ deal }: { deal: Deal }) {
   const [holding, setHolding] = useState(false)
   const [starting, setStarting] = useState(false)
   const [moving, setMoving] = useState(false)
-  const pipelineChange = useDealChange<DealPipelineChange>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/pipeline`, body, opts), () => setMoving(false))
-  const hold = useDealChange<DealHold>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts), () => setHolding(false))
+  const pipelineChange = useDealChange<DealPipelineChange>(
+    deal,
+    (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/pipeline`, body, opts),
+    () => setMoving(false),
+  )
+  const hold = useDealChange<DealHold>(
+    deal,
+    (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts),
+    () => setHolding(false),
+  )
   const canHold = can('crm:deals:write')
   const canStart = can('crm:processes:write')
   if (deal.status !== 'open' || (!canHold && !canStart)) return null
@@ -266,11 +271,7 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
       <StageBar deal={deal} pipeline={pipeline} selected={selected} onSelect={select} interactive={writable} {...(gateStatus ? { gateStatus } : {})} />
       {unmet.length ? <UnmetGates gates={unmet} /> : null}
       <div className={styles.stageActions}>{action}</div>
-      {conflict ? (
-        <ConflictAlert onReload={() => void reload()} />
-      ) : dialog === null ? (
-        <ProblemAlert error={change.error} listErrors />
-      ) : null}
+      {conflict ? <ConflictAlert onReload={() => void reload()} /> : dialog === null ? <ProblemAlert error={change.error} listErrors /> : null}
       <CloseDialog
         key={`close-${deal.version}`}
         deal={deal}
@@ -336,10 +337,14 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState<DealUpdate | null>(null)
-  const save = useDealChange<DealUpdate>(deal, (body, opts) => api.patch<Deal>(`/v1/deals/${deal.id}`, body, { ifMatch: opts.ifMatch }), () => {
-    setEditing(false)
-    setPending(null)
-  })
+  const save = useDealChange<DealUpdate>(
+    deal,
+    (body, opts) => api.patch<Deal>(`/v1/deals/${deal.id}`, body, { ifMatch: opts.ifMatch }),
+    () => {
+      setEditing(false)
+      setPending(null)
+    },
+  )
   const overwrite = async () => {
     const latest = await api.get<Deal>(`/v1/deals/${deal.id}`)
     queryClient.setQueryData(['deal', deal.id], latest)
