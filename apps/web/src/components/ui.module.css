@@ -276,3 +276,24 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
+
+.sortable {
+  cursor: pointer;
+}
+.sortable[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.sortLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.sortIcon {
+  font-size: 0.7em;
+  opacity: 0.4;
+}
+.sortIcon:not([data-direction='none']) {
+  opacity: 1;
+  color: var(--color-brand);
+}

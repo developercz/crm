@@ -15,6 +15,7 @@ import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { CreateDealDialog } from './CreateDealDialog'
 import { DealsBoard } from './DealsBoard'
 import { useCreateRequest } from '../../app/useCreateRequest'
+import { SortColumn, useListSort } from '../../components/ListSort'
 import ui from '../../components/ui.module.css'
 import board from './Board.module.css'
 
@@ -45,12 +46,14 @@ export function DealsView() {
     ...(status === 'all' ? {} : { status }),
     ...(selectedPipeline === ALL_PIPELINES ? {} : { pipeline_id: selectedPipeline }),
     ...(ownerId === ALL_OWNERS ? {} : { owner_id: ownerId }),
+    ...(params.get('sort') ? { sort: params.get('sort')! } : {}),
   }
   const applyFilters = (f: Filters) => {
     const next = new URLSearchParams()
     if (f.status !== 'open') next.set('status', String(f.status ?? 'all'))
     if (f.pipeline_id) next.set('pipeline_id', String(f.pipeline_id))
     if (f.owner_id) next.set('owner_id', String(f.owner_id))
+    if (f.sort) next.set('sort', String(f.sort))
     setParams(next)
   }
   const setFilter = (key: string, value: string, fallback: string) => {
@@ -183,7 +186,8 @@ function DealsTable({ query }: { query: Query }) {
   const i18n = useI18n()
   const { nameOf, users } = useUsers()
   const { stageOf, pipelines } = usePipelines()
-  const list = usePaged<Deal>(['deals'], '/v1/deals', query)
+  const sorting = useListSort()
+  const list = usePaged<Deal>(['deals'], '/v1/deals', { ...query, sort: sorting.sort })
   const { can } = useSession()
   const bulk = useBulkActions({
     items: list.items,
@@ -227,14 +231,16 @@ function DealsTable({ query }: { query: Query }) {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="deals-title" className={ui.table} {...bulk.tableProps}>
+          <Table aria-labelledby="deals-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
             <TableHeader>
               <SelectAllColumn />
-              <Column isRowHeader>{t('deals.field_name')}</Column>
+              <SortColumn id="name" isRowHeader>
+                {t('deals.field_name')}
+              </SortColumn>
               <Column>{t('deals.field_account')}</Column>
               <Column>{t('deals.field_stage')}</Column>
-              <Column>{t('deals.field_amount')}</Column>
-              <Column>{t('deals.field_expected_close')}</Column>
+              <SortColumn id="amount">{t('deals.field_amount')}</SortColumn>
+              <SortColumn id="expected_close_date">{t('deals.field_expected_close')}</SortColumn>
               <Column>{t('common.owner')}</Column>
             </TableHeader>
             <TableBody items={list.items} dependencies={[users, pipelines]}>

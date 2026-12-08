@@ -5,6 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
@@ -12,6 +13,14 @@ import { accountNames, accountState, contactState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { applicableGates, gatesForCreation, withoutProcessesStatus, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
 import { loadStages, toStageInfo } from './pipelines.js'
+
+// Sloupce, podle kterých jde seznam řadit (ADR-125).
+const DEAL_SORT: SortSpec = { columns: {
+    name: { ref: 'd.name', type: 'text' },
+    amount: { ref: 'd.amount', type: 'numeric' },
+    expected_close_date: { ref: 'd.expected_close_date', type: 'date' },
+    created_at: { ref: 'd.created_at', type: 'timestamptz' },
+  }, default: '-created_at' }
 
 type DealRow = Selectable<Database['deals.deals']>
 type StageRow = Selectable<Database['deals.stages']>
@@ -254,7 +263,6 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
   return {
     async listDeals(ctx) {
       const limit: number = ctx.query.limit
-      const cursor = decodeCursor(ctx.query.cursor)
       const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
       let q = ctx.db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').selectAll('d')
       if (owners) q = q.where('d.owner_id', 'in', owners)
@@ -265,22 +273,13 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
       if (ctx.query.status === 'lost') q = q.where('s.is_lost', '=', true)
       if (ctx.query.status === 'open') q = q.where('s.is_won', '=', false).where('s.is_lost', '=', false)
-      if (cursor) {
-        const t = new Date(cursor.t)
-        q = q.where((eb) => eb.or([eb('d.created_at', '<', t), eb.and([eb('d.created_at', '=', t), eb('d.id', '<', cursor.id)])]))
-      }
-      const rows = await q.orderBy('d.created_at', 'desc').orderBy('d.id', 'desc').limit(limit + 1).execute()
-      const page = rows.slice(0, limit)
+      const { page, next_cursor } = await sortedPage(q, { spec: DEAL_SORT, sort: ctx.query.sort, cursor: ctx.query.cursor, limit, idRef: 'd.id', ctx })
       const stageIds = [...new Set(page.map((d) => d.stage_id))]
       const stages = stageIds.length ? await ctx.db.selectFrom('deals.stages').selectAll().where('id', 'in', stageIds).execute() : []
       const names = await accountNames(ctx.db, [...new Set(page.map((d) => d.account_id))])
-      const last = page.at(-1)
       return {
         status: 200,
-        body: {
-          items: page.map((d) => toDeal(d, stages.find((s) => s.id === d.stage_id)!, names.get(d.account_id) ?? null)),
-          next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
-        },
+        body: { items: page.map((d) => toDeal(d, stages.find((s) => s.id === d.stage_id)!, names.get(d.account_id) ?? null)), next_cursor },
       }
     },
 

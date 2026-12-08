@@ -36,8 +36,14 @@ type Entity = SavedView['entity_type']
 const CUSTOM = 'custom'
 
 // Stejné filtry bez ohledu na pořadí klíčů. Podle shody se pozná vybraný pohled, takže odkaz s filtry v URL i uložený pohled ukážou totéž.
+// Řazení pohled nerozlišuje, seřazený seznam zůstává ve stejném pohledu. Uložený pohled řazení nese a při výběru ho nastaví (ADR-125).
 const same = (a: Filters, b: Filters) => {
-  const norm = (f: Filters) => JSON.stringify(Object.entries(f).sort(([x], [y]) => x.localeCompare(y)))
+  const norm = (f: Filters) =>
+    JSON.stringify(
+      Object.entries(f)
+        .filter(([k]) => k !== 'sort')
+        .sort(([x], [y]) => x.localeCompare(y)),
+    )
   return norm(a) === norm(b)
 }
 

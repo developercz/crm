@@ -4,7 +4,8 @@ import type { ModuleDefinition, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { etag, requireVersion } from '../../platform/http.js'
+import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { Handler } from '../../platform/events.js'
@@ -15,6 +16,14 @@ import { currentTeam } from '../org/index.js'
 import { noProcesses, type LeadProcesses } from './processes.js'
 import { eraseLeads } from './erasure.js'
 import { leadSearch } from './search.js'
+
+// Sloupce, podle kterých jde seznam řadit (ADR-125).
+const LEAD_SORT: SortSpec = { columns: {
+    last_name: { ref: 'last_name', type: 'text' },
+    company_name: { ref: 'company_name', type: 'text' },
+    first_response_due_at: { ref: 'first_response_due_at', type: 'timestamptz' },
+    created_at: { ref: 'created_at', type: 'timestamptz' },
+  }, default: '-created_at' }
 
 type Row = Selectable<Database['leads.leads']>
 type Status = 'new' | 'contacted' | 'qualified' | 'disqualified' | 'converted'
@@ -186,7 +195,6 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
     operations: {
       async listLeads(ctx) {
         const limit: number = ctx.query.limit
-        const cursor = decodeCursor(ctx.query.cursor)
         const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
         let q = ctx.db.selectFrom('leads.leads').selectAll()
         if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
@@ -195,20 +203,8 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         // Leady z konverze pro stránku firmy (ADR-124).
         if (ctx.query.converted_account_id) q = q.where('converted_account_id', '=', ctx.query.converted_account_id)
         if (ctx.query.active !== undefined) q = q.where('status', ctx.query.active ? 'in' : 'not in', OPEN_STATUSES)
-        if (cursor) {
-          const t = new Date(cursor.t)
-          q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))
-        }
-        const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
-        const page = rows.slice(0, limit)
-        const last = page.at(-1)
-        return {
-          status: 200,
-          body: {
-            items: page.map(toLead),
-            next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
-          },
-        }
+        const { page, next_cursor } = await sortedPage(q, { spec: LEAD_SORT, sort: ctx.query.sort, cursor: ctx.query.cursor, limit, idRef: 'id', ctx })
+        return { status: 200, body: { items: page.map(toLead), next_cursor } }
       },
 
       async createLead(ctx) {

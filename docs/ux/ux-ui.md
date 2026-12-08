@@ -1,6 +1,6 @@
 # UX a UI – CRM
 
-Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.18.yaml`. Rozsah je F1 (ADR-52).
+Verze 0.1, návrh. Řídí se ADR-71, ADR-85 a ADR-96. Chování obrazovek vychází z kontraktu `docs/api/crm-openapi-v1.19.yaml`. Rozsah je F1 (ADR-52).
 
 Dokument popisuje, jak se CRM ovládá a jak vypadá. Technologii frontendu určuje ADR-111.
 
@@ -78,8 +78,10 @@ Pohled je seznam záznamů jednoho typu s filtrem, řazením a sloupci.
 ```
 
 - Každá oblast má výchozí pohledy, například Moje otevřené, Moje tým a Nedávno zobrazené. Uživatel si může uložit vlastní pohled, sdílený pohled pro tým spravuje admin.
-- Pohled ukládá filtry seznamu a vybraný pohled se pozná podle shody filtrů, takže odkaz s filtry v URL ukáže stejný pohled. Neuložený filtr jde uložit jako nový pohled. V F1 jsou výchozí pohledy u Obchodů a Leadů, řazení podle sloupce a Nedávno zobrazené zatím nejsou (ADR-121).
-- Sloupce lze přidat, odebrat, přesunout a měnit jejich šířku. Řazení kliknutím na záhlaví.
+- Pohled ukládá filtry seznamu a vybraný pohled se pozná podle shody filtrů, takže odkaz s filtry v URL ukáže stejný pohled. Neuložený filtr jde uložit jako nový pohled. V F1 jsou výchozí pohledy u Obchodů a Leadů (ADR-121). Řazení podle sloupce se ukládá do pohledu spolu s filtry (ADR-125).
+- Sloupce lze přidat, odebrat, přesunout a měnit jejich šířku.
+- Řazení kliknutím na záhlaví sloupce, druhé kliknutí obrátí směr. Řadit jde podle sloupců z tabulky záznamu, ne podle vlastníka ani firmy (ADR-125).
+- Nedávno zobrazené jsou v nabídce hledání při prázdném dotazu a ukazují posledních 20 otevřených záznamů. Pamatuje si je jen prohlížeč a odhlášením se smažou (ADR-125).
 - Hromadné akce v F1: změna vlastníka a export do CSV. Hromadná změna fáze v F1 není, protože každý přechod kontroluje brány.
 - Stránkování je kurzorové podle API. Seznam načítá další stránku při posunu na konec.
 - Ikony stavu v řádku: ⏸ pozastaveno, 🔒 zámek výmazu, ⚠ nesplněná brána nebo zneplatněné schválení. Každá ikona má textový popis pro čtečky a tooltip.

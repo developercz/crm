@@ -213,7 +213,25 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const failNext = new Map<string, ApiError>()
   const problem = (status: number, slug: string, title: string, errors?: { field: string; message: string }[]) =>
     new ApiError(status, { type: `https://crm.example.cz/problems/${slug}`, title, status, ...(errors ? { errors } : {}) })
-  const page = <T extends { id: string }>(items: T[], q: Query = {}) => {
+  // Řazení jako v API (ADR-125): minus sestupně, prázdné hodnoty na konci, text podle češtiny.
+  const sorted = <T extends { id: string }>(items: T[], sort: unknown) => {
+    if (typeof sort !== 'string') return items
+    const desc = sort.startsWith('-')
+    const key = sort.replace(/^-/, '')
+    const value = (x: T) => {
+      const v = (x as Record<string, unknown>)[key]
+      return v && typeof v === 'object' && 'amount' in v ? Number((v as { amount: string }).amount) : (v as string | number | null | undefined)
+    }
+    return [...items].sort((x, y) => {
+      const a = value(x)
+      const b = value(y)
+      if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1
+      const c = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'cs')
+      return desc ? -c : c
+    })
+  }
+  const page = <T extends { id: string }>(all: T[], q: Query = {}) => {
+    const items = sorted(all, q.sort)
     const start = q.cursor ? items.findIndex((x) => x.id === q.cursor) + 1 : 0
     const limit = Number(q.limit ?? 50)
     const slice = items.slice(start, start + limit)

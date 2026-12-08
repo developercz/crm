@@ -4,8 +4,12 @@ import type { OperationHandler, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { etag, requireVersion } from '../../platform/http.js'
+import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
+
+// Sloupce, podle kterých jde seznam řadit (ADR-125).
+const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text' }, created_at: { ref: 'created_at', type: 'timestamptz' } }, default: '-created_at' }
 
 type Row = Selectable<Database['core.contacts']>
 
@@ -112,7 +116,6 @@ export async function insertContact(
 export const contactOperations: Record<string, OperationHandler> = {
   async listContacts(ctx) {
     const limit: number = ctx.query.limit
-    const cursor = decodeCursor(ctx.query.cursor)
     const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
     let q = ctx.db.selectFrom('core.contacts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
@@ -127,20 +130,8 @@ export const contactOperations: Record<string, OperationHandler> = {
         ]),
       )
     }
-    if (cursor) {
-      const t = new Date(cursor.t)
-      q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))
-    }
-    const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
-    const page = rows.slice(0, limit)
-    const last = page.at(-1)
-    return {
-      status: 200,
-      body: {
-        items: await present(ctx.db, page),
-        next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
-      },
-    }
+    const { page, next_cursor } = await sortedPage(q, { spec: CONTACT_SORT, sort: ctx.query.sort, cursor: ctx.query.cursor, limit, idRef: 'id', ctx })
+    return { status: 200, body: { items: await present(ctx.db, page), next_cursor } }
   },
 
   async createContact(ctx) {

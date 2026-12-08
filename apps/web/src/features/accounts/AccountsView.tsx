@@ -12,6 +12,7 @@ import { CreateAccountDialog } from './CreateAccountDialog'
 import { useBulkActions } from '../../components/BulkActions'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { useCreateRequest } from '../../app/useCreateRequest'
+import { SortColumn, useListSort } from '../../components/ListSort'
 import ui from '../../components/ui.module.css'
 
 // Pohled Firmy (UX 5). Hledání podle názvu a IČO je v URL, aby šlo pohled sdílet odkazem.
@@ -23,7 +24,10 @@ export function AccountsView() {
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
   useCreateRequest(() => setCreating(true))
-  const list = usePaged<Account>(['accounts'], '/v1/accounts', { q })
+  const sorting = useListSort()
+  // Hledání zachová zvolené řazení (ADR-125).
+  const search = (value: string) => setParams({ ...(value ? { q: value } : {}), ...(sorting.sort ? { sort: sorting.sort } : {}) })
+  const list = usePaged<Account>(['accounts'], '/v1/accounts', { q, sort: sorting.sort })
   const bulk = useBulkActions({
     items: list.items,
     path: '/v1/accounts',
@@ -49,12 +53,7 @@ export function AccountsView() {
         <h1 id="accounts-title">{t('nav.accounts')}</h1>
         {createButton}
       </div>
-      <SearchField
-        className={ui.field}
-        defaultValue={q}
-        onSubmit={(value) => setParams(value ? { q: value } : {})}
-        onClear={() => setParams({})}
-      >
+      <SearchField className={ui.field} defaultValue={q} onSubmit={search} onClear={() => search('')}>
         <Label>{t('accounts.search')}</Label>
         <Input data-shortcut="search" />
       </SearchField>
@@ -66,10 +65,12 @@ export function AccountsView() {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="accounts-title" className={ui.table} {...bulk.tableProps}>
+          <Table aria-labelledby="accounts-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
             <TableHeader>
               <SelectAllColumn />
-              <Column isRowHeader>{t('accounts.field_name')}</Column>
+              <SortColumn id="name" isRowHeader>
+                {t('accounts.field_name')}
+              </SortColumn>
               <Column>{t('accounts.field_ico')}</Column>
               <Column>{t('common.owner')}</Column>
               <Column>{t('common.status')}</Column>

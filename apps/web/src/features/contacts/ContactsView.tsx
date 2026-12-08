@@ -13,6 +13,7 @@ import { useBulkActions } from '../../components/BulkActions'
 import { SelectAllColumn, SelectCell } from '../../components/BulkSelect'
 import { contactName } from './names'
 import { useCreateRequest } from '../../app/useCreateRequest'
+import { SortColumn, useListSort } from '../../components/ListSort'
 import ui from '../../components/ui.module.css'
 
 // Pohled Kontakty (UX 5). Hledání podle příjmení, e-mailu a telefonu je v URL.
@@ -24,7 +25,10 @@ export function ContactsView() {
   const q = params.get('q') ?? ''
   const [creating, setCreating] = useState(false)
   useCreateRequest(() => setCreating(true))
-  const list = usePaged<Contact>(['contacts'], '/v1/contacts', { q })
+  const sorting = useListSort()
+  // Hledání zachová zvolené řazení (ADR-125).
+  const search = (value: string) => setParams({ ...(value ? { q: value } : {}), ...(sorting.sort ? { sort: sorting.sort } : {}) })
+  const list = usePaged<Contact>(['contacts'], '/v1/contacts', { q, sort: sorting.sort })
   const bulk = useBulkActions({
     items: list.items,
     path: '/v1/contacts',
@@ -48,7 +52,7 @@ export function ContactsView() {
         <h1 id="contacts-title">{t('nav.contacts')}</h1>
         {createButton}
       </div>
-      <SearchField className={ui.field} defaultValue={q} onSubmit={(value) => setParams(value ? { q: value } : {})} onClear={() => setParams({})}>
+      <SearchField className={ui.field} defaultValue={q} onSubmit={search} onClear={() => search('')}>
         <Label>{t('contacts.search')}</Label>
         <Input data-shortcut="search" />
       </SearchField>
@@ -60,10 +64,12 @@ export function ContactsView() {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="contacts-title" className={ui.table} {...bulk.tableProps}>
+          <Table aria-labelledby="contacts-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
             <TableHeader>
               <SelectAllColumn />
-              <Column isRowHeader>{t('contacts.field_name')}</Column>
+              <SortColumn id="last_name" isRowHeader>
+                {t('contacts.field_name')}
+              </SortColumn>
               <Column>{t('deals.field_account')}</Column>
             <Column>{t('contacts.field_email')}</Column>
               <Column>{t('contacts.field_phone')}</Column>

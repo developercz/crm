@@ -24,6 +24,7 @@ import { StartProcessDialog } from '../processes/StartProcessDialog'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
@@ -50,6 +51,7 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const { nameOf } = useUsers()
   const { can } = useSession()
   const tab = useRememberedTab('deal', ['details', 'history', can('crm:attachments:read') && 'attachments'])
+  useRecordVisit('deal', deal.id, deal.name)
   return (
     <article aria-labelledby="deal-title">
       <header className={record.summary}>

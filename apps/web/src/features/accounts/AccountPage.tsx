@@ -21,6 +21,7 @@ import { Attachments } from '../attachments/Attachments'
 import { CreateContactDialog } from '../contacts/CreateContactDialog'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import styles from '../../components/record.module.css'
@@ -42,6 +43,7 @@ function AccountDetail({ account }: { account: Account }) {
   const { nameOf } = useUsers()
   const { can } = useSession()
   const tab = useRememberedTab('account', ['details', 'related'])
+  useRecordVisit('account', account.id, account.name)
   return (
     <article aria-labelledby="account-title">
       <header className={styles.summary}>

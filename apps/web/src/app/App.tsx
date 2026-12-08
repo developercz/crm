@@ -7,6 +7,7 @@ import type { MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
 import { Shell } from './Shell'
+import { clearRecent } from '../features/search/recent'
 import { NotFound } from '../components/NotFound'
 
 // Obrazovky se načítají až při prvním otevření, aby úvodní načtení neslo jen rozvržení a sdílené knihovny (ADR-111).
@@ -65,12 +66,18 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
     ;(async () => {
       const user = await api.get<User>('/v1/users/me')
       const locale = user.effective_locale ?? 'cs-CZ'
-      const [bundle, policies] = await Promise.all([
-        api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`),
-        api.get<{ values: Record<string, unknown> }>('/v1/settings/policies'),
-      ])
+      const [bundle, policies] = await Promise.all([api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`), api.get<{ values: Record<string, unknown> }>('/v1/settings/policies')])
       const permissions = new Set(user.permissions ?? [])
-      const session: Session = { user, can: (p) => permissions.has(p), logout, refresh: () => setGeneration((g) => g + 1) }
+      // Odhlášení smaže i nedávno zobrazené záznamy, aby na sdíleném počítači nezůstaly (ADR-125).
+      const session: Session = {
+        user,
+        can: (p) => permissions.has(p),
+        logout: () => {
+          clearRecent()
+          logout()
+        },
+        refresh: () => setGeneration((g) => g + 1),
+      }
       const i18n = createI18n(locale, String(policies.values.company_timezone ?? 'Europe/Prague'), bundle.messages)
       document.documentElement.lang = locale
       if (alive) setState({ session, i18n })

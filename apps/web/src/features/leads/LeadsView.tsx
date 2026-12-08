@@ -15,6 +15,7 @@ import { contactName } from '../contacts/names'
 import { CreateLeadDialog } from './CreateLeadDialog'
 import { responseOverdue } from './status'
 import { useCreateRequest } from '../../app/useCreateRequest'
+import { SortColumn, useListSort } from '../../components/ListSort'
 import ui from '../../components/ui.module.css'
 
 const FILTERS = ['active', 'new', 'contacted', 'qualified', 'disqualified', 'converted', 'all'] as const
@@ -30,11 +31,13 @@ export function LeadsView() {
   const [creating, setCreating] = useState(false)
   useCreateRequest(() => setCreating(true))
   const filter: Filter = (FILTERS as readonly string[]).includes(params.get('filter') ?? '') ? (params.get('filter') as Filter) : 'active'
-  const query: Filters = filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }
+  const sorting = useListSort()
+  const query: Filters = { ...(filter === 'active' ? { active: true } : filter === 'all' ? {} : { status: filter }), ...(sorting.sort ? { sort: sorting.sort } : {}) }
+  const withSort = (p: Record<string, string>, sort = sorting.sort) => (sort ? { ...p, sort } : p)
   // Pohled nastaví filtr zpět do URL. Stav má přednost před příznakem otevřených (ADR-114, ADR-121).
   const applyFilters = (f: Filters) => {
     const next: Filter = typeof f.status === 'string' && (FILTERS as readonly string[]).includes(f.status) ? (f.status as Filter) : f.active === true ? 'active' : 'all'
-    setParams(next === 'active' ? {} : { filter: next })
+    setParams(withSort(next === 'active' ? {} : { filter: next }, typeof f.sort === 'string' ? f.sort : undefined))
   }
   const list = usePaged<Lead>(['leads'], '/v1/leads', query)
   const bulk = useBulkActions({
@@ -68,7 +71,7 @@ export function LeadsView() {
         ]}
         onApply={applyFilters}
       />
-      <Select className={ui.field} selectedKey={filter} onSelectionChange={(k) => setParams(k === 'active' ? {} : { filter: String(k) })}>
+      <Select className={ui.field} selectedKey={filter} onSelectionChange={(k) => setParams(withSort(k === 'active' ? {} : { filter: String(k) }))}>
         <Label>{t('common.status')}</Label>
         <Button>
           <SelectValue />
@@ -91,13 +94,15 @@ export function LeadsView() {
       ) : (
         <>
           {bulk.toolbar}
-          <Table aria-labelledby="leads-title" className={ui.table} {...bulk.tableProps}>
+          <Table aria-labelledby="leads-title" className={ui.table} {...bulk.tableProps} {...sorting.tableProps}>
             <TableHeader>
               <SelectAllColumn />
-              <Column isRowHeader>{t('contacts.field_name')}</Column>
-              <Column>{t('leads.field_company')}</Column>
+              <SortColumn id="last_name" isRowHeader>
+                {t('contacts.field_name')}
+              </SortColumn>
+              <SortColumn id="company_name">{t('leads.field_company')}</SortColumn>
               <Column>{t('common.status')}</Column>
-              <Column>{t('leads.field_first_response')}</Column>
+              <SortColumn id="first_response_due_at">{t('leads.field_first_response')}</SortColumn>
               <Column>{t('common.owner')}</Column>
             </TableHeader>
             <TableBody items={list.items} dependencies={[users]}>

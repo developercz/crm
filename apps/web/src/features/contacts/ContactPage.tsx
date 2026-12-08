@@ -22,6 +22,7 @@ import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
 import { RelatedDeals } from '../deals/RelatedDeals'
 import { RecordLinks } from '../links/RecordLinks'
+import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
@@ -45,6 +46,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
   const api = useApi()
   const { can } = useSession()
   const tab = useRememberedTab('contact', ['details', can('crm:attachments:read') && 'attachments'])
+  useRecordVisit('contact', contact.id, contactName(contact, t))
   const { nameOf } = useUsers()
   const queryClient = useQueryClient()
   const accountName = contact.account_name ?? undefined

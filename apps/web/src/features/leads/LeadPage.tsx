@@ -26,6 +26,7 @@ import { TaskList } from '../tasks/TaskList'
 import { RecordLinks } from '../links/RecordLinks'
 import { STATUS_STEPS, allowedActions, responseOverdue } from './status'
 import type { CreatedLeadState } from './CreateLeadDialog'
+import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
@@ -90,6 +91,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const canReopen = can('crm:leads:reopen')
   const reasons = useReasonCodes('lead_disqualification', lead.status === 'disqualified')
   const reason = reasons.codes.find((c) => c.code === lead.disqualification_reason_code)
+  useRecordVisit('lead', lead.id, contactName(lead, t))
 
   return (
     <article aria-labelledby="lead-title">
