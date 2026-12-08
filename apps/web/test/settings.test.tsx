@@ -371,3 +371,12 @@ describe('audit (crm:audit:read)', () => {
     expect(fake.calls.filter((c) => c.path === '/v1/audit').at(-1)!.query).toMatchObject({ action: 'deal.hold_expired' })
   })
 })
+
+describe('poslední změna v nastavení (UX 12, ADR-123)', () => {
+  it('seznam pipeline ukáže, kdo a kdy ji naposledy změnil', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/pipelines')
+    const row = (await screen.findByRole('rowheader', { name: 'Prodej' })).closest('tr')!
+    await waitFor(() => expect(within(row).getByText(/Petr Svoboda/)).toBeTruthy())
+    expect(screen.getByRole('columnheader', { name: 'Naposledy změněno' })).toBeTruthy()
+  })
+})

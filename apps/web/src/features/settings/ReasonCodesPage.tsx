@@ -8,6 +8,7 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
+import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -66,6 +67,7 @@ function CodeList({ list }: { list: List }) {
             <Column>{t('reason_codes.field_code')}</Column>
             <Column>{t('reason_codes.field_order')}</Column>
             <Column>{t('common.status')}</Column>
+            <Column>{t('mail.changed')}</Column>
             <Column>{t('attachments.field_actions')}</Column>
           </TableHeader>
           <TableBody items={items} dependencies={[locale]}>
@@ -77,6 +79,9 @@ function CodeList({ list }: { list: List }) {
                 </Cell>
                 <Cell>{c.order}</Cell>
                 <Cell>{c.active ? t('reason_codes.active') : t('reason_codes.inactive')}</Cell>
+                <Cell>
+                  <Changed by={c.changed_by} at={c.changed_at} />
+                </Cell>
                 <Cell>
                   <Button className={ui.button} onPress={() => setEdited(c)} aria-label={t('reason_codes.edit_named', { name: c.label })}>
                     {t('common.edit')}

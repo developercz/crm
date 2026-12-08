@@ -34,6 +34,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const pipeline: Pipeline = {
     id: '50000000-0000-4000-8000-000000000001',
     name: 'Prodej',
+    changed_by: OTHER,
+    changed_at: '2026-11-20T10:00:00Z',
     version: 1,
     stages: [
       { id: S(1), name: 'Kvalifikace', probability: 0.1, forecast_category: 'pipeline', order: 10, gates: [] },

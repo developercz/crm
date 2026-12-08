@@ -10,6 +10,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { CURRENCIES, parseAmount, amountForInput } from '../deals/money'
+import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 
 type Role = NonNullable<DiscountRule['approver']['role']>
@@ -57,6 +58,7 @@ export function DiscountRulesPage() {
             <Column>{t('discounts.approver')}</Column>
             <Column>{t('discounts.sla')}</Column>
             <Column>{t('common.status')}</Column>
+            <Column>{t('mail.changed')}</Column>
             <Column>{t('attachments.field_actions')}</Column>
           </TableHeader>
           <TableBody items={items} dependencies={[i18n.locale]}>
@@ -67,6 +69,9 @@ export function DiscountRulesPage() {
                 <Cell>{approver(r)}</Cell>
                 <Cell>{r.sla_hours ? t('discounts.sla_hours', { hours: r.sla_hours }) : '—'}</Cell>
                 <Cell>{r.active ? t('reason_codes.active') : t('reason_codes.inactive')}</Cell>
+                <Cell>
+                  <Changed by={r.changed_by} at={r.changed_at} />
+                </Cell>
                 <Cell>
                   <Button className={ui.button} onPress={() => setEdited(r)} aria-label={t('discounts.edit_named', { level: r.level })}>
                     {t('common.edit')}

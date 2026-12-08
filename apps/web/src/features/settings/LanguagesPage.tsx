@@ -12,6 +12,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { checkTranslation } from './icu'
+import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 
@@ -56,6 +57,7 @@ export function LanguagesPage() {
             <Column>{t('languages.coverage')}</Column>
             <Column>{t('languages.fallback')}</Column>
             <Column>{t('common.status')}</Column>
+            <Column>{t('mail.changed')}</Column>
             <Column>{t('attachments.field_actions')}</Column>
           </TableHeader>
           <TableBody items={items} dependencies={[defaultLocale, admin]}>
@@ -71,6 +73,9 @@ export function LanguagesPage() {
                 <Cell>{t('deals.percent', { value: l.coverage ?? 0 })}</Cell>
                 <Cell>{l.fallback ?? '—'}</Cell>
                 <Cell>{l.enabled ? t('languages.enabled') : t('languages.disabled')}</Cell>
+                <Cell>
+                  <Changed by={l.changed_by} at={l.changed_at} />
+                </Cell>
                 <Cell>
                   <div className={ui.rowActions}>
                     {can('crm:i18n:translate') && l.code !== defaultLocale ? (

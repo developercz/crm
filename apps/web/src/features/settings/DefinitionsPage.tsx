@@ -12,6 +12,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { NotFound } from '../../components/NotFound'
 import { definitionIssues, type DefStage } from './definitionRules'
+import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 
@@ -42,6 +43,7 @@ export function DefinitionsPage() {
             <Column>{t('pipelines.field_name')}</Column>
             <Column>{t('pipelines.field_stages')}</Column>
             <Column>{t('definitions.version')}</Column>
+            <Column>{t('mail.changed')}</Column>
           </TableHeader>
           <TableBody items={defs.data.items} dependencies={[locale]}>
             {(d) => (
@@ -55,6 +57,9 @@ export function DefinitionsPage() {
                     .join(' → ')}
                 </Cell>
                 <Cell>{d.version}</Cell>
+                <Cell>
+                  <Changed by={d.changed_by} at={d.changed_at} />
+                </Cell>
               </Row>
             )}
           </TableBody>
