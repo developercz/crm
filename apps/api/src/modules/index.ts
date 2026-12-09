@@ -61,6 +61,7 @@ export const noStorage: ObjectStorage = {
   presignPut: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   presignGet: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   head: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  copy: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   delete: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
 }
 

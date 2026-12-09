@@ -406,6 +406,7 @@ export type Database = {
     status: string
     source: string
     storage_key: string
+    upload_key: string | null
     uploaded_by: string | null
     upload_expires_at: Timestamp | null
     revision: number

@@ -57,7 +57,7 @@ async function parentOf(db: Db | Tx, type: ParentType, id: string): Promise<Pare
     return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
   }
   const act = await activityInfo(db, id)
-  return { exists: !!act, ownerId: act?.actorId ?? null, locked: false }
+  return { exists: !!act, ownerId: act?.actorId ?? null, locked: !!act?.locked }
 }
 
 async function parentVisible(ctx: RequestContext, p: Parent) {
@@ -90,7 +90,9 @@ async function event(ctx: RequestContext, a: Row, type: string, data: Record<str
 
 // Přílohy ve verzích v úložišti S3 (ADR-51, ADR-106).
 export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinition {
-  // Nepotvrzená nahrání se po vypršení URL uklidí (ADR-106).
+  // Po vypršení URL pro nahrání se dočasný klíč smaže u každé verze, potvrzené, zamítnuté i anonymizované.
+  // Prohlížeč ho mohl zapsat ještě po potvrzení nebo po výmazu, po vypršení URL už nikdo (ADR-106, ADR-129).
+  // Nepotvrzené nahrání se zároveň zamítne.
   const cleanupJob: Job = {
     name: 'attachments.pending_cleanup',
     intervalSeconds: 600,
@@ -98,15 +100,20 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
       const stale = await job.tx
         .selectFrom('attachments.attachments')
         .selectAll()
-        .where('status', '=', 'pending')
+        .where((eb) => eb.or([eb('status', '=', 'pending'), eb('upload_key', 'is not', null)]))
         .where('upload_expires_at', '<', sql<Date>`now() - interval '5 minutes'`)
         .forUpdate()
         .skipLocked()
         .execute()
       for (const a of stale) {
-        await storage.delete(a.storage_key)
-        await job.tx.updateTable('attachments.attachments').set({ status: 'rejected', revision: a.revision + 1 }).where('id', '=', a.id).execute()
-        await job.audit('attachment.upload_expired', 'attachment', a.id)
+        if (a.upload_key) await storage.delete(a.upload_key)
+        if (a.status === 'pending') {
+          await storage.delete(a.storage_key)
+          await job.tx.updateTable('attachments.attachments').set({ status: 'rejected', upload_key: null, revision: a.revision + 1 }).where('id', '=', a.id).execute()
+          await job.audit('attachment.upload_expired', 'attachment', a.id)
+        } else {
+          await job.tx.updateTable('attachments.attachments').set({ upload_key: null }).where('id', '=', a.id).execute()
+        }
       }
       return stale.length
     },
@@ -134,6 +141,8 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
         .execute()
       for (const a of rows) {
         await storage.delete(a.storage_key)
+        // Dočasný klíč smaže i úklid po vypršení URL, kdyby ho prohlížeč zapsal až po výmazu (ADR-129).
+        if (a.upload_key) await storage.delete(a.upload_key)
         await tx.updateTable('attachments.attachments').set({ filename: ANONYMIZED, status: a.status === 'rejected' ? 'rejected' : 'archived', anonymized_at: new Date(), revision: a.revision + 1 }).where('id', '=', a.id).execute()
         await writeAudit(tx, { actorType: 'system', actorId: null, action: 'attachment.anonymized', entityType: 'attachment', entityId: a.id, changedFields: ['filename', 'file'], correlationId: scope.requestId })
       }
@@ -162,12 +171,13 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
         }
         const id = randomUUID()
         const key = `attachments/${documentId}/${version}/${id}`
+        const uploadKey = `uploads/${id}`
         const expires = new Date(Date.now() + UPLOAD_SECONDS * 1000)
         await tx
           .insertInto('attachments.attachments')
-          .values({ id, document_id: documentId, version, parent_type: b.parent_type, parent_id: b.parent_id, filename: b.filename, mime: b.mime, size_bytes: b.size_bytes, sha256: b.sha256, status: 'pending', source: 'upload', storage_key: key, uploaded_by: ctx.principal.id, upload_expires_at: expires, revision: 1 })
+          .values({ id, document_id: documentId, version, parent_type: b.parent_type, parent_id: b.parent_id, filename: b.filename, mime: b.mime, size_bytes: b.size_bytes, sha256: b.sha256, status: 'pending', source: 'upload', storage_key: key, upload_key: uploadKey, uploaded_by: ctx.principal.id, upload_expires_at: expires, revision: 1 })
           .execute()
-        const upload = await storage.presignPut(key, { sha256Hex: b.sha256, size: b.size_bytes, contentType: b.mime, expiresSeconds: UPLOAD_SECONDS })
+        const upload = await storage.presignPut(uploadKey, { sha256Hex: b.sha256, size: b.size_bytes, contentType: b.mime, expiresSeconds: UPLOAD_SECONDS })
         await audit(ctx, 'attachment.upload_started', id)
         return {
           status: 201,
@@ -176,21 +186,29 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
         }
       },
 
-      // Ověří velikost a SHA-256 uloženého souboru. Při neshodě je verze rejected a soubor se smaže (ADR-106).
+      // Soubor z dočasného klíče se zkopíruje do trvalého a ověří se velikost a SHA-256 kopie, kterou spočítalo úložiště.
+      // Úložiště bez SHA-256 soubor neověří a nahrání se zamítne (ADR-106, ADR-129). Při neshodě je verze rejected a soubory se smažou.
       async completeAttachmentUpload(ctx) {
         const tx = ctx.db as Tx
         const a = await load(ctx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, a.revision)
         if (a.status !== 'pending') throw problems.invalidTransition(msg('api.attachments.nahrani_uz_je_potvrzene'))
-        const stored = await storage.head(a.storage_key)
+        // Na zamčený záznam nevznikají nová data ani dokončením nahrání (ADR-89).
+        if ((await parentOf(tx, a.parent_type as ParentType, a.parent_id)).locked) throw new ProblemError(409, 'conflict', msg('api.attachments.navazany_zaznam_je_zamceny'))
         const revision = a.revision + 1
-        if (!stored || stored.size !== Number(a.size_bytes) || (stored.sha256 !== null && stored.sha256 !== a.sha256)) {
+        const uploaded = a.upload_key ? await storage.head(a.upload_key) : null
+        if (uploaded && a.upload_key) {
+          await storage.copy(a.upload_key, a.storage_key)
+          await storage.delete(a.upload_key)
+        }
+        const stored = await storage.head(a.storage_key)
+        if (!stored || stored.size !== Number(a.size_bytes) || stored.sha256 !== a.sha256) {
           if (stored) await storage.delete(a.storage_key)
           await tx.updateTable('attachments.attachments').set({ status: 'rejected', revision }).where('id', '=', a.id).execute()
           await audit(ctx, 'attachment.upload_rejected', a.id, 'failed')
           return problem(422, 'upload-mismatch', msg('api.attachments.upload_mismatch'))
         }
-        const updated = await tx.updateTable('attachments.attachments').set({ status: 'available', upload_expires_at: null, revision }).where('id', '=', a.id).returningAll().executeTakeFirstOrThrow()
+        const updated = await tx.updateTable('attachments.attachments').set({ status: 'available', revision }).where('id', '=', a.id).returningAll().executeTakeFirstOrThrow()
         await event(ctx, updated, 'attachment.available', { attachment_id: a.id, document_id: a.document_id, version: a.version, parent_type: a.parent_type, parent_id: a.parent_id, source: a.source })
         await audit(ctx, 'attachment.available', a.id)
         return { status: 200, body: toAttachment(updated), headers: { ETag: etag(revision) } }
