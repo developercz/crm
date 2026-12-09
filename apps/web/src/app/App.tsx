@@ -7,6 +7,7 @@ import type { MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
 import { Shell } from './Shell'
+import { clearRecent } from '../features/search/recent'
 import { NotFound } from '../components/NotFound'
 
 // Obrazovky se načítají až při prvním otevření, aby úvodní načtení neslo jen rozvržení a sdílené knihovny (ADR-111).
@@ -43,6 +44,8 @@ export const routes: RouteObject[] = [
           { path: 'privacy', lazy: screen(() => import('../features/settings/PrivacyPage'), 'PrivacyPage') },
           { path: 'languages', lazy: screen(() => import('../features/settings/LanguagesPage'), 'LanguagesPage') },
           { path: 'languages/:code', lazy: screen(() => import('../features/settings/LanguagesPage'), 'TranslationEditorPage') },
+          { path: 'mail', lazy: screen(() => import('../features/settings/MailVisibilityPage'), 'MailVisibilityPage') },
+          { path: 'audit', lazy: screen(() => import('../features/settings/AuditPage'), 'AuditPage') },
           { path: 'org', lazy: screen(() => import('../features/settings/OrgPage'), 'OrgPage') },
           { path: 'roles', lazy: screen(() => import('../features/settings/RolesPage'), 'RolesPage') },
           { path: 'pipelines/:id', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelineEditorPage') },
@@ -57,17 +60,24 @@ export const routes: RouteObject[] = [
 function Bootstrap({ logout, children }: { logout(): void; children: (s: { session: Session; i18n: I18n }) => ReactNode }) {
   const api = useApi()
   const [state, setState] = useState<{ session: Session; i18n: I18n } | { error: unknown } | null>(null)
+  const [generation, setGeneration] = useState(0)
   useEffect(() => {
     let alive = true
     ;(async () => {
       const user = await api.get<User>('/v1/users/me')
       const locale = user.effective_locale ?? 'cs-CZ'
-      const [bundle, policies] = await Promise.all([
-        api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`),
-        api.get<{ values: Record<string, unknown> }>('/v1/settings/policies'),
-      ])
+      const [bundle, policies] = await Promise.all([api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`), api.get<{ values: Record<string, unknown> }>('/v1/settings/policies')])
       const permissions = new Set(user.permissions ?? [])
-      const session: Session = { user, can: (p) => permissions.has(p), logout }
+      // Odhlášení smaže i nedávno zobrazené záznamy, aby na sdíleném počítači nezůstaly (ADR-125).
+      const session: Session = {
+        user,
+        can: (p) => permissions.has(p),
+        logout: () => {
+          clearRecent()
+          logout()
+        },
+        refresh: () => setGeneration((g) => g + 1),
+      }
       const i18n = createI18n(locale, String(policies.values.company_timezone ?? 'Europe/Prague'), bundle.messages)
       document.documentElement.lang = locale
       if (alive) setState({ session, i18n })
@@ -75,7 +85,7 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
     return () => {
       alive = false
     }
-  }, [api, logout])
+  }, [api, logout, generation])
   if (!state) return <div className="boot" aria-busy="true" />
   if ('error' in state) {
     // Bez textů z API nelze zobrazit přeložené hlášení. API ale vrací přeložený titulek chyby.

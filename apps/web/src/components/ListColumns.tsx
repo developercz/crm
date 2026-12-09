@@ -1,0 +1,212 @@
+import { useState, type ReactNode } from 'react'
+import {
+  Button,
+  Cell,
+  Checkbox,
+  Collection,
+  Column,
+  ColumnResizer,
+  Dialog,
+  DialogTrigger,
+  Heading,
+  Popover,
+  ResizableTableContainer,
+  Row,
+  Table,
+  TableBody,
+  TableHeader,
+  type Key,
+  type TableProps,
+} from 'react-aria-components'
+import { useT } from '../i18n/I18n'
+import { useOptionalSession } from '../app/Session'
+import { SelectAllColumn, SelectCell } from './BulkSelect'
+import ui from './ui.module.css'
+
+// Sloupce seznamu (UX 5, ADR-121). Katalog sloupců patří obrazovce, id sloupce je název pole v API,
+// takže řaditelný sloupec má stejné id jako hodnota parametru sort. Povinný sloupec je záhlaví řádku a skrýt nejde.
+export type ListColumn<T> = { id: string; label: string; cell(item: T): ReactNode; sortable?: boolean; required?: boolean }
+
+// Výběr, pořadí a šířky sloupců si pamatuje prohlížeč pro každého uživatele a seznam.
+// Uložený pohled nese výběr a pořadí, šířka je jen nastavení obrazovky.
+type Stored = { ids: string[] | null; widths: Record<string, number> }
+
+function read(key: string): Stored {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<Stored> | null
+    return {
+      ids: Array.isArray(v?.ids) ? v.ids.filter((x): x is string => typeof x === 'string') : null,
+      widths: v?.widths && typeof v.widths === 'object' ? v.widths : {},
+    }
+  } catch {
+    return { ids: null, widths: {} }
+  }
+}
+
+export type ListColumns<T> = ReturnType<typeof useListColumns<T>>
+
+export function useListColumns<T>(list: string, catalog: ListColumn<T>[], defaults: string[]) {
+  const session = useOptionalSession()
+  const key = `crm.columns.${list}.${session?.user.id ?? ''}`
+  const [stored, setStored] = useState<Stored>(() => read(key))
+  const write = (next: Stored) => {
+    localStorage.setItem(key, JSON.stringify(next))
+    setStored(next)
+  }
+  const known = new Set(catalog.map((c) => c.id))
+  const required = catalog.filter((c) => c.required).map((c) => c.id)
+  const normalize = (ids: string[]) => {
+    const valid = [...new Set(ids)].filter((id) => known.has(id))
+    return [...required.filter((r) => !valid.includes(r)), ...valid]
+  }
+  const ids = normalize(stored.ids?.length ? stored.ids : defaults)
+  const isDefault = ids.join() === normalize(defaults).join()
+  return {
+    list,
+    catalog,
+    ids,
+    isDefault,
+    columns: ids.map((id) => catalog.find((c) => c.id === id)!),
+    widths: stored.widths,
+    // Prázdný výběr nebo null vrací výchozí sloupce.
+    setIds: (next: string[] | null) => {
+      const n = next?.length ? normalize(next) : null
+      write({ ...stored, ids: n && n.join() !== normalize(defaults).join() ? n : null })
+    },
+    setWidths: (widths: Record<string, number>) => write({ ...stored, widths }),
+  }
+}
+
+// Tabulka seznamu se sloupci podle výběru uživatele, výběrem řádků pro hromadné akce a řazením.
+export function ListTable<T extends { id: string }>({
+  labelledBy,
+  items,
+  columns,
+  href,
+  tableProps,
+  dependencies = [],
+}: {
+  labelledBy: string
+  items: T[]
+  columns: ListColumns<T>
+  href(item: T): string
+  tableProps: Partial<TableProps>
+  dependencies?: unknown[]
+}) {
+  const t = useT()
+  const saveWidths = (sizes: Map<Key, unknown>) => {
+    const widths: Record<string, number> = {}
+    for (const [id, size] of sizes) if (typeof size === 'number' && columns.ids.includes(String(id))) widths[String(id)] = Math.round(size)
+    columns.setWidths(widths)
+  }
+  return (
+    <ResizableTableContainer className={ui.tableContainer} onResizeEnd={saveWidths}>
+      <Table aria-labelledby={labelledBy} className={ui.table} {...tableProps}>
+        <TableHeader dependencies={[columns.ids]}>
+          <SelectAllColumn />
+          <Collection items={columns.columns}>
+            {(c) => (
+              <Column
+                id={c.id}
+                isRowHeader={c.required ?? false}
+                allowsSorting={c.sortable ?? false}
+                defaultWidth={columns.widths[c.id] ?? null}
+                minWidth={80}
+                className={c.sortable ? `${ui.listColumn} ${ui.sortable}` : ui.listColumn}
+              >
+                {({ sortDirection }) => (
+                  <div className={ui.columnHeader}>
+                    <span className={ui.sortLabel} title={c.sortable ? t('list.sort_hint') : undefined}>
+                      {c.label}
+                      {c.sortable ? (
+                        <span aria-hidden="true" className={ui.sortIcon} data-direction={sortDirection ?? 'none'}>
+                          {sortDirection === 'ascending' ? '▲' : sortDirection === 'descending' ? '▼' : '↕'}
+                        </span>
+                      ) : null}
+                    </span>
+                    <ColumnResizer className={ui.resizer} aria-label={t('columns.resize', { column: c.label })} />
+                  </div>
+                )}
+              </Column>
+            )}
+          </Collection>
+        </TableHeader>
+        <TableBody items={items} dependencies={[columns.ids, ...dependencies]}>
+          {(item) => (
+            <Row id={item.id} href={href(item)} columns={columns.columns} dependencies={[columns.ids, ...dependencies]}>
+              <SelectCell />
+              <Collection items={columns.columns}>{(c) => <Cell>{c.cell(item)}</Cell>}</Collection>
+            </Row>
+          )}
+        </TableBody>
+      </Table>
+    </ResizableTableContainer>
+  )
+}
+
+// Volba sloupců (UX 5). Zaškrtnutí sloupec přidá na konec, šipky mění pořadí, obnovení vrátí výchozí sloupce.
+export function ColumnChooser<T>({ columns }: { columns: ListColumns<T> }) {
+  const t = useT()
+  const shown = columns.ids
+  const ordered = [...columns.columns, ...columns.catalog.filter((c) => !shown.includes(c.id))]
+  const move = (id: string, by: number) => {
+    const next = [...shown]
+    const i = next.indexOf(id)
+    const j = i + by
+    if (j < 0 || j >= next.length) return
+    ;[next[i], next[j]] = [next[j]!, next[i]!]
+    columns.setIds(next)
+  }
+  return (
+    <DialogTrigger>
+      <Button className={ui.button}>{t('columns.open')}</Button>
+      <Popover className={ui.popover} placement="bottom end">
+        <Dialog className={ui.columnDialog} aria-labelledby={`columns-${columns.list}`}>
+          <Heading slot="title" id={`columns-${columns.list}`} className={ui.columnTitle}>
+            {t('columns.title')}
+          </Heading>
+          <ul className={ui.columnList}>
+            {ordered.map((c) => {
+              const index = shown.indexOf(c.id)
+              return (
+                <li key={c.id} className={ui.columnItem}>
+                  <Checkbox
+                    className={ui.checkbox}
+                    isSelected={index >= 0}
+                    isDisabled={c.required ?? false}
+                    onChange={(on) => columns.setIds(on ? [...shown, c.id] : shown.filter((id) => id !== c.id))}
+                  >
+                    {c.label}
+                  </Checkbox>
+                  {index >= 0 ? (
+                    <span className={ui.rowActions}>
+                      <Button
+                        className={ui.iconButton}
+                        aria-label={t('columns.move_up', { column: c.label })}
+                        isDisabled={index === 0}
+                        onPress={() => move(c.id, -1)}
+                      >
+                        <span aria-hidden="true">↑</span>
+                      </Button>
+                      <Button
+                        className={ui.iconButton}
+                        aria-label={t('columns.move_down', { column: c.label })}
+                        isDisabled={index === shown.length - 1}
+                        onPress={() => move(c.id, 1)}
+                      >
+                        <span aria-hidden="true">↓</span>
+                      </Button>
+                    </span>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+          <Button className={ui.button} onPress={() => columns.setIds(null)}>
+            {t('columns.reset')}
+          </Button>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+  )
+}

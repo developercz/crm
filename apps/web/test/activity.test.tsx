@@ -14,7 +14,6 @@ describe('průběh a úkoly záznamu (UX 6)', () => {
   it('karta Průběh ukazuje úkoly obchodu a aktivity od nejnovější, e-mail jen s úryvkem', async () => {
     const fake = fakeApi({ permissions: WRITER })
     const { container } = renderApp(fake, DEAL)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Průběh' }))
     expect(await screen.findByText('Poslat upravenou nabídku')).toBeTruthy()
     expect(screen.getByText(/po termínu/)).toBeTruthy()
     expect(screen.queryByText('Ověřit IČO')).toBeNull()
@@ -28,7 +27,6 @@ describe('průběh a úkoly záznamu (UX 6)', () => {
   it('zápis hovoru s časem a navázáním na obchod', async () => {
     const fake = fakeApi({ permissions: WRITER })
     renderApp(fake, DEAL)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Průběh' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Zapsat hovor' }))
     const dialog = await screen.findByRole('dialog', { name: 'Hovor' })
     expect(await axeViolations(dialog)).toEqual([])
@@ -43,7 +41,6 @@ describe('průběh a úkoly záznamu (UX 6)', () => {
   it('nový úkol obchodu a splnění zaškrtnutím s If-Match', async () => {
     const fake = fakeApi({ permissions: WRITER })
     renderApp(fake, DEAL)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Průběh' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Nový úkol' }))
     const dialog = await screen.findByRole('dialog', { name: 'Nový úkol' })
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Úkol/ }), 'Zavolat jednateli')

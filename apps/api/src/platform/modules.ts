@@ -2,6 +2,7 @@ import type { Principal } from './permissions.js'
 import type { Db, Tx } from './db.js'
 import type { EventWriter, Handler as EventHandler } from './events.js'
 import type { Operation } from './contract.js'
+import type { FieldError } from './problem.js'
 import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
 import type { Job } from './scheduler.js'
@@ -28,6 +29,8 @@ export type RequestContext = {
   snapshotPolicies(processType: string): string[]
   policyCatalog: { keys: string[]; defaultOf(key: string): unknown }
   permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
+  // Parametry dotazu operace z kontraktu a jejich validace, například pro filtry uložených pohledů (ADR-121).
+  queryParams: { names(operationId: string): string[]; validate(operationId: string, values: Record<string, unknown>): FieldError[] }
   // Spustí účastníky sloučení všech modulů v téže transakci (ADR-68, ADR-82).
   mergeParticipants(entity: MergeEntity, mergedId: string, survivorId: string): Promise<void>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).

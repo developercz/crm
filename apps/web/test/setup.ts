@@ -1,4 +1,8 @@
 import { afterEach } from 'vitest'
 import { cleanup } from '@testing-library/react'
 
-afterEach(() => cleanup())
+// Nastavení prohlížeče, například zapamatovaná karta nebo vypnuté zkratky, nesmí přecházet mezi testy.
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+})

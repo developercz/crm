@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Account, Contact, ContactUpdate } from '../../api/types'
+import type { Contact, ContactUpdate } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useRecordChange } from '../../api/useRecordChange'
 import { useT } from '../../i18n/I18n'
@@ -20,6 +20,10 @@ import { contactName } from './names'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { RelatedDeals } from '../deals/RelatedDeals'
+import { RecordLinks } from '../links/RecordLinks'
+import { useRecordVisit } from '../search/recent'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
@@ -36,24 +40,16 @@ export function ContactPage() {
 }
 
 // Název firmy kontaktu. Firma mimo rozsah dat vrací 404 a souhrn ji pak neukáže (ADR-28).
-function useAccountName(accountId: string | null | undefined) {
-  const api = useApi()
-  const { can } = useSession()
-  const q = useQuery({
-    queryKey: ['account', accountId],
-    enabled: !!accountId && can('crm:accounts:read'),
-    queryFn: () => api.get<Account>(`/v1/accounts/${accountId}`),
-  })
-  return q.data?.name
-}
 
 function ContactDetail({ contact }: { contact: Contact }) {
   const t = useT()
   const api = useApi()
   const { can } = useSession()
+  const tab = useRememberedTab('contact', ['details', can('crm:attachments:read') && 'attachments'])
+  useRecordVisit('contact', contact.id, contactName(contact, t))
   const { nameOf } = useUsers()
   const queryClient = useQueryClient()
-  const accountName = useAccountName(contact.account_id)
+  const accountName = contact.account_name ?? undefined
   const [editing, setEditing] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const [erasing, setErasing] = useState(false)
@@ -132,88 +128,99 @@ function ContactDetail({ contact }: { contact: Contact }) {
         error={archive.mutation.error}
         onConfirm={() => archive.submit({})}
       />
-      <Tabs className={record.tabs}>
-        <TabList aria-label={t('record.tabs')} className={record.tabList}>
-          <Tab id="details" className={record.tab}>
-            {t('record.tab_details')}
-          </Tab>
-          {can('crm:attachments:read') ? (
-            <Tab id="attachments" className={record.tab}>
-              {t('attachments.title')}
+      <div className={record.layout}>
+        <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
+          <TabList aria-label={t('record.tabs')} className={record.tabList}>
+            <Tab id="details" className={record.tab}>
+              {t('record.tab_details')}
             </Tab>
-          ) : null}
-          {can('crm:activities:read') || can('crm:tasks:read') ? (
-            <Tab id="activity" className={record.tab}>
-              {t('activities.tab')}
-            </Tab>
-          ) : null}
-        </TabList>
-        <TabPanel id="details" className={record.panel}>
-          {editing ? (
-            <>
-              {save.conflict ? (
-                <ConflictAlert
-                  onReload={() => {
+            {can('crm:attachments:read') ? (
+              <Tab id="attachments" className={record.tab}>
+                {t('attachments.title')}
+              </Tab>
+            ) : null}
+          </TabList>
+          <TabPanel id="details" className={record.panel}>
+            {editing ? (
+              <>
+                {save.conflict ? (
+                  <ConflictAlert
+                    onReload={() => {
+                      setEditing(false)
+                      void save.reload()
+                    }}
+                    onOverwrite={() => void overwrite()}
+                    compare={{
+                      queryKey: ['contact', contact.id, 'conflict', contact.version],
+                      load: () => api.get<Contact>(`/v1/contacts/${contact.id}`) as Promise<Record<string, unknown>>,
+                      base: contact as unknown as Record<string, unknown>,
+                      mine: pending ?? {},
+                      format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+                    }}
+                  />
+                ) : null}
+                <ContactForm
+                  contact={contact}
+                  {...(accountName ? { accountName } : {})}
+                  pending={save.mutation.isPending}
+                  error={save.conflict ? null : save.mutation.error}
+                  submitLabel={t('common.save')}
+                  onCancel={() => {
                     setEditing(false)
-                    void save.reload()
+                    save.mutation.reset()
                   }}
-                  onOverwrite={() => void overwrite()}
+                  onUpdate={(changes) => {
+                    if (!Object.keys(changes).length) return setEditing(false)
+                    setPending(changes)
+                    save.submit(changes)
+                  }}
                 />
-              ) : null}
-              <ContactForm
-                contact={contact}
-                {...(accountName ? { accountName } : {})}
-                pending={save.mutation.isPending}
-                error={save.conflict ? null : save.mutation.error}
-                submitLabel={t('common.save')}
-                onCancel={() => {
-                  setEditing(false)
-                  save.mutation.reset()
-                }}
-                onUpdate={(changes) => {
-                  if (!Object.keys(changes).length) return setEditing(false)
-                  setPending(changes)
-                  save.submit(changes)
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <dl className={record.fields}>
-                <dt>{t('contacts.field_first_name')}</dt>
-                <dd>{contact.anonymized_at ? '—' : (contact.first_name ?? '—')}</dd>
-                <dt>{t('contacts.field_last_name')}</dt>
-                <dd>{contact.anonymized_at ? t('common.anonymized') : (contact.last_name ?? '—')}</dd>
-                <dt>{t('contacts.field_email')}</dt>
-                <dd>{contact.email ?? '—'}</dd>
-                <dt>{t('contacts.field_phone')}</dt>
-                <dd>{contact.phone ?? '—'}</dd>
-                <dt>{t('deals.field_account')}</dt>
-                <dd>{accountName ?? '—'}</dd>
-                <dt>{t('contacts.field_source')}</dt>
-                <dd>{t('contacts.source', { source: contact.master_source ?? 'crm' })}</dd>
-                <dt>{t('common.owner')}</dt>
-                <dd>{nameOf(contact.owner_id)}</dd>
-              </dl>
-              {writable ? (
-                <Button className={ui.button} onPress={() => setEditing(true)}>
-                  {t('common.edit')}
-                </Button>
-              ) : null}
-            </>
-          )}
-        </TabPanel>
-        {can('crm:attachments:read') ? (
-          <TabPanel id="attachments" className={record.panel}>
-            <Attachments parentType="contact" parentId={contact.id} writable={!contact.erasure_pending} />
+              </>
+            ) : (
+              <>
+                <dl className={record.fields}>
+                  <dt>{t('contacts.field_first_name')}</dt>
+                  <dd>{contact.anonymized_at ? '—' : (contact.first_name ?? '—')}</dd>
+                  <dt>{t('contacts.field_last_name')}</dt>
+                  <dd>{contact.anonymized_at ? t('common.anonymized') : (contact.last_name ?? '—')}</dd>
+                  <dt>{t('contacts.field_email')}</dt>
+                  <dd>{contact.email ?? '—'}</dd>
+                  <dt>{t('contacts.field_phone')}</dt>
+                  <dd>{contact.phone ?? '—'}</dd>
+                  <dt>{t('deals.field_account')}</dt>
+                  <dd>{accountName ?? '—'}</dd>
+                  <dt>{t('contacts.field_source')}</dt>
+                  <dd>{t('contacts.source', { source: contact.master_source ?? 'crm' })}</dd>
+                  <dt>{t('common.owner')}</dt>
+                  <dd>{nameOf(contact.owner_id)}</dd>
+                </dl>
+                {writable ? (
+                  <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
+                    {t('common.edit')}
+                  </Button>
+                ) : null}
+                {can('crm:deals:read') ? (
+                  <section aria-labelledby="contact-deals">
+                    <h2 id="contact-deals">{t('nav.deals')}</h2>
+                    <RelatedDeals scope="contact" query={{ contact_id: contact.id }} labelledBy="contact-deals" emptyText={t('contacts.no_deals')} />
+                  </section>
+                ) : null}
+                <RecordLinks entity="contact" recordId={contact.id} writable={!locked && !contact.anonymized_at} />
+              </>
+            )}
           </TabPanel>
-        ) : null}
-        {can('crm:activities:read') || can('crm:tasks:read') ? (
-          <TabPanel id="activity" className={record.panel}>
-            {can('crm:activities:read') ? <Timeline record={{ contact_id: contact.id }} writable={!contact.erasure_pending && !contact.anonymized_at} /> : null}
-          </TabPanel>
-        ) : null}
-      </Tabs>
+          {can('crm:attachments:read') ? (
+            <TabPanel id="attachments" className={record.panel}>
+              <Attachments parentType="contact" parentId={contact.id} writable={!contact.erasure_pending} />
+            </TabPanel>
+          ) : null}
+        </Tabs>
+        <aside className={record.aside} aria-label={t('record.aside')}>
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <>{can('crm:activities:read') ? <Timeline record={{ contact_id: contact.id }} writable={!contact.erasure_pending && !contact.anonymized_at} /> : null}</>
+          ) : null}
+        </aside>
+      </div>
     </article>
   )
 }

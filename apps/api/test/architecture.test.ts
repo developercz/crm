@@ -34,7 +34,7 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
   })
 
   it('migrace závislosti běží dřív', () => {
-    expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'privacy'])
+    expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'views', 'notifications', 'privacy'])
   })
 
   it('hledání pokrývá právě typy z kontraktu, každý jedním modulem (ADR-112)', () => {

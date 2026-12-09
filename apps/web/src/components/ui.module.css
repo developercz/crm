@@ -116,10 +116,10 @@
   font-weight: var(--font-weight-bold);
   color: var(--color-text-muted);
   border-block-end: 1px solid var(--color-border);
-  padding: var(--space-2);
+  padding: var(--cell-padding);
 }
 .table td {
-  padding: var(--space-2);
+  padding: var(--cell-padding);
   border-block-end: 1px solid var(--color-surface-sunken);
 }
 .table [role='row'][data-hovered] td {
@@ -139,6 +139,7 @@
   display: flex;
   align-items: end;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   margin-block: var(--space-4);
 }
@@ -274,4 +275,101 @@
 .radio[data-focus-visible]::before {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+.sortable {
+  cursor: pointer;
+}
+.sortable[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.sortLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.sortIcon {
+  font-size: 0.7em;
+  opacity: 0.4;
+}
+.sortIcon:not([data-direction='none']) {
+  opacity: 1;
+  color: var(--color-brand);
+}
+
+/* Sloupce seznamu se měnitelnou šířkou (UX 5). */
+.tableContainer {
+  inline-size: 100%;
+  overflow: auto;
+}
+.listColumn {
+  position: relative;
+}
+.columnHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+.columnHeader .sortLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resizer {
+  flex: none;
+  inline-size: 3px;
+  block-size: 1.25rem;
+  background: var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: col-resize;
+  touch-action: none;
+}
+.resizer[data-hovered],
+.resizer[data-resizing] {
+  background: var(--color-brand);
+}
+.resizer[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.columnDialog {
+  padding: var(--space-3);
+  min-inline-size: 18rem;
+  outline: none;
+}
+.columnTitle {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-md);
+}
+.columnList {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+.columnItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.iconButton {
+  min-inline-size: 2rem;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+.iconButton[data-disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+.iconButton[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.alignEnd {
+  align-items: end;
 }

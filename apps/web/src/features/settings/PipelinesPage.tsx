@@ -13,6 +13,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { NotFound } from '../../components/NotFound'
 import { GATE_TYPES, pipelineIssues, toPipelineWrite, type DraftStage, type GateType } from './pipelineRules'
+import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 
@@ -42,6 +43,7 @@ export function PipelinesPage() {
           <TableHeader>
             <Column isRowHeader>{t('pipelines.field_name')}</Column>
             <Column>{t('pipelines.field_stages')}</Column>
+            <Column>{t('mail.changed')}</Column>
           </TableHeader>
           <TableBody items={pipelines} dependencies={[locale]}>
             {(p) => (
@@ -53,6 +55,9 @@ export function PipelinesPage() {
                     .sort((a, b) => a.order - b.order)
                     .map((s) => localized(s.name, s.name_translations, locale))
                     .join(' → ')}
+                </Cell>
+                <Cell>
+                  <Changed by={p.changed_by} at={p.changed_at} />
                 </Cell>
               </Row>
             )}

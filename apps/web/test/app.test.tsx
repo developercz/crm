@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
+import { ApiError } from '../src/api/client'
 import { axeViolations } from './axe'
 
 const renderApp = (fake: ReturnType<typeof fakeApi>, path = '/accounts') => render(<App api={fake.api} logout={() => {}} initialPath={path} />)
@@ -109,5 +110,99 @@ describe('stránka firmy', () => {
     expect(patches.map((p) => (p.opts as { ifMatch: number }).ifMatch)).toEqual([1, 2])
     expect(patches[1]!.body).toEqual({ name: 'Nový název' })
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+})
+
+describe('profil uživatele', () => {
+  it('volba jazyka nabídne zapnuté jazyky, uloží s If-Match a znovu načte texty', async () => {
+    const fake = fakeApi()
+    renderApp(fake)
+    await screen.findByRole('heading', { name: 'Firmy', level: 1 })
+    await userEvent.click(screen.getByRole('button', { name: 'Profil uživatele' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Jazyk' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Jazyk aplikace' })
+    await userEvent.click(await within(dialog).findByRole('button', { name: /Jazyk/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Výchozí jazyk firmy', 'Čeština'])
+    await userEvent.click(screen.getByRole('option', { name: 'Výchozí jazyk firmy' }))
+    const before = fake.calls.filter((c) => c.path === '/v1/users/me').length
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(fake.calls.filter((c) => c.path === '/v1/users/me').length).toBe(before + 1))
+    const put = fake.calls.find((c) => c.method === 'PUT')!
+    expect([put.path, put.body, (put.opts as { ifMatch: number }).ifMatch]).toEqual(['/v1/users/me/preferences', { locale: null }, 2])
+  })
+})
+
+describe('zapamatovaná karta stránky záznamu (UX 6)', () => {
+  it('po návratu na firmu je otevřená poslední karta', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
+    const first = renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
+    first.unmount()
+    renderApp(fake, `/accounts/${fake.accounts[1]!.id}`)
+    expect((await screen.findByRole('tab', { name: 'Související' })).getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('lišta a navigace (UX 3)', () => {
+  it('+ Nový nabídne typy podle oprávnění a otevře dialog založení', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:deals:read', 'crm:deals:write', 'crm:users:read'] })
+    renderApp(fake, '/accounts')
+    await screen.findByRole('heading', { name: 'Firmy', level: 1 })
+    await userEvent.click(screen.getByRole('button', { name: '+ Nový' }))
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Obchod'])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Obchod' }))
+    expect(await screen.findByRole('dialog', { name: 'Nový obchod' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Obchody', level: 1, hidden: true })).toBeTruthy()
+  })
+
+  it('navigaci jde sbalit, názvy oblastí zůstanou přístupné', async () => {
+    renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] }), '/accounts')
+    const toggle = await screen.findByRole('button', { name: 'Sbalit navigaci' })
+    await userEvent.click(toggle)
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('link', { name: 'Firmy' })).toBeTruthy()
+    expect(window.localStorage.getItem('crm.nav.collapsed')).toBe('true')
+  })
+})
+
+describe('hlášení chyb (UX 9)', () => {
+  const forbidden = (fake: ReturnType<typeof fakeApi>) =>
+    fake.failNext.set('GET /v1/accounts', new ApiError(403, { type: 'https://crm.example.cz/problems/forbidden', title: 'Zakázáno', status: 403, detail: 'Chybí oprávnění: crm:accounts:read' }))
+
+  it('403 řekne, že akce není povolená, název oprávnění vidí jen správce', async () => {
+    const user = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
+    forbidden(user)
+    const first = renderApp(user)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Na tuto akci nemáte oprávnění.')
+    expect(alert.textContent).not.toContain('crm:accounts:read')
+    first.unmount()
+    const admin = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read', 'crm:settings:admin'] })
+    forbidden(admin)
+    renderApp(admin)
+    expect((await screen.findByRole('alert')).textContent).toContain('crm:accounts:read')
+  })
+})
+
+describe('hustota zobrazení (UX 14)', () => {
+  it('volba v profilu přepne pohodlnou hustotu a zapamatuje si ji', async () => {
+    renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] }))
+    await screen.findByRole('heading', { name: 'Firmy', level: 1 })
+    expect(document.documentElement.dataset.density).toBe('compact')
+    await userEvent.click(screen.getByRole('button', { name: 'Profil uživatele' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Hustota zobrazení' }))
+    await userEvent.click(await screen.findByRole('radio', { name: /Pohodlná/ }))
+    expect(document.documentElement.dataset.density).toBe('comfortable')
+    expect(window.localStorage.getItem('crm.density')).toBe('comfortable')
+  })
+})
+
+describe('leady z konverze na stránce firmy (UX 6.1, ADR-124)', () => {
+  it('související ukazují leady, ze kterých firma vznikla', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:leads:read', 'crm:users:read'] })
+    renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
+    const section = await screen.findByRole('region', { name: 'Leady z konverze' })
+    expect((await within(section).findByRole('link', { name: 'Rudolf Převedený' })).getAttribute('href')).toBe('/leads/60000000-0000-4000-8000-000000000004')
   })
 })

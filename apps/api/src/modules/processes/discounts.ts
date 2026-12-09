@@ -8,7 +8,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { usersWithRole } from '../../platform/users.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import { dealForApproval, type DealForApproval } from '../deals/index.js'
-import type { DealApprovals, InvalidationCause } from '../deals/gates.js'
+import type { DealApprovals, GateReason, InvalidationCause } from '../deals/gates.js'
 import { managerChain } from '../org/index.js'
 import { currentDefinition, definitionVersion } from './definitions.js'
 import { audit, event, finished, history, loadVisible, parentVisible, save, presentInstance, type Instance } from './instances.js'
@@ -36,6 +36,8 @@ function toRule(r: RuleRow, ctx: RequestContext) {
     sla_hours: r.sla_hours,
     active: r.active,
     version: r.version,
+    changed_by: r.changed_by ?? null,
+    changed_at: r.changed_at ? new Date(r.changed_at).toISOString() : null,
   }
 }
 
@@ -90,7 +92,7 @@ export const ruleOperations: Record<string, OperationHandler> = {
     const id = randomUUID()
     const row = await (ctx.db as Tx)
       .insertInto('processes.discount_rules')
-      .values({ id, ...ruleValues(b), max_margin_percent: b.max_margin_percent ?? null, version: 1 })
+      .values({ id, ...ruleValues(b), max_margin_percent: b.max_margin_percent ?? null, version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
       .returningAll()
       .executeTakeFirstOrThrow()
     await ruleAudit(ctx, 'discount_rule.created', id, Object.keys(b))
@@ -116,7 +118,7 @@ export const ruleOperations: Record<string, OperationHandler> = {
     const version = row.version + 1
     const updated = await tx
       .updateTable('processes.discount_rules')
-      .set({ ...ruleValues(b), ...('max_margin_percent' in b ? { max_margin_percent: b.max_margin_percent } : {}), version, updated_at: new Date() })
+      .set({ ...ruleValues(b), ...('max_margin_percent' in b ? { max_margin_percent: b.max_margin_percent } : {}), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
       .where('id', '=', row.id)
       .returningAll()
       .executeTakeFirstOrThrow()
@@ -459,16 +461,34 @@ async function approvalsOf(ctx: RequestContext, dealId: string, statuses: string
 }
 
 // Brána schválení slevy (ADR-65, ADR-72): splněná, pokud obchod schválení nevyžaduje, nebo existuje schválení
-// se snapshotem shodným s aktuálním obchodem. Neshoda bránu nesplní a schválení zneplatní.
+// se snapshotem shodným s aktuálním obchodem. Čtení i přechod používají stejné vyhodnocení (ADR-119).
+type DiscountGateState = { satisfied: boolean; reason: GateReason; process_id: string | null; mismatched: Instance[] }
+
+async function discountGateState(db: Db | Tx, dealId: string, approved: Instance[], active: Instance[]): Promise<DiscountGateState> {
+  const deal = (await dealForApproval(db, dealId))!
+  const ev = evaluate(await activeRules(db), deal)
+  if (ev.requiredLevel === 0) return { satisfied: true, reason: 'not_required', process_id: null, mismatched: [] }
+  const matching = approved.find((i) => sameSnapshot(i.approval_snapshot as Snapshot, ev.snapshot))
+  if (matching) return { satisfied: true, reason: 'satisfied', process_id: matching.id, mismatched: [] }
+  const mismatched = approved.filter((i) => !sameSnapshot(i.approval_snapshot as Snapshot, ev.snapshot))
+  if (active[0]) return { satisfied: false, reason: 'in_progress', process_id: active[0].id, mismatched }
+  if (mismatched[0]) return { satisfied: false, reason: 'approval_mismatch', process_id: mismatched[0].id, mismatched }
+  return { satisfied: false, reason: 'missing', process_id: null, mismatched }
+}
+
+// Přechod fáze: neshodné schválení bránu nesplní a zneplatní se (ADR-65).
 export const discountGate = async (ctx: RequestContext, dealId: string): Promise<boolean> => {
-  const deal = (await dealForApproval(ctx.db, dealId))!
-  const ev = evaluate(await activeRules(ctx.db), deal)
-  if (ev.requiredLevel === 0) return true
-  for (const inst of await approvalsOf(ctx, dealId, ['approved'])) {
-    if (sameSnapshot(inst.approval_snapshot as Snapshot, ev.snapshot)) return true
-    await invalidateInstance(ctx, inst, 'gate_check')
-  }
+  const state = await discountGateState(ctx.db, dealId, await approvalsOf(ctx, dealId, ['approved']), [])
+  if (state.satisfied) return true
+  for (const inst of state.mismatched) await invalidateInstance(ctx, inst, 'gate_check')
   return false
+}
+
+// Čtení pro pruh fází bez zámků a bez zneplatnění (ADR-119).
+export async function discountGateStatus(db: Db | Tx, dealId: string): Promise<Omit<DiscountGateState, 'mismatched'>> {
+  const all = await db.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'deal').where('parent_id', '=', dealId).where('type', '=', 'discount_approval').where('status', 'in', ['approved', 'active']).execute()
+  const { mismatched: _m, ...state } = await discountGateState(db, dealId, all.filter((i) => i.status === 'approved'), all.filter((i) => i.status === 'active'))
+  return state
 }
 
 export const dealApprovals: DealApprovals = {

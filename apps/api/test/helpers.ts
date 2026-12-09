@@ -20,7 +20,7 @@ import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.12.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.19.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -97,7 +97,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     policies,
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
-      const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies)
+      const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
       while ((await relay.tick()) > 0) {}
     },
     async close() {

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Deal, DealHistoryEntry, DealHold, DealStageChange, DealUpdate, Pipeline } from '../../api/types'
+import type { Deal, DealGates, DealHistoryEntry, DealHold, DealPipelineChange, DealStageChange, DealUpdate, GateStatus, Pipeline } from '../../api/types'
 import { usePaged, usePipelines, usePolicies, useReasonCodes, useUsers } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -17,12 +17,15 @@ import { EmptyState } from '../../components/EmptyState'
 import { StageBar, type StageTarget } from './StageBar'
 import { CloseDialog, ReopenDialog } from './StageDialogs'
 import { HoldDialog } from './HoldDialog'
+import { PipelineChangeDialog } from './PipelineChangeDialog'
 import { DealForm } from './DealForm'
 import { ProcessList } from '../processes/ProcessList'
 import { StartProcessDialog } from '../processes/StartProcessDialog'
 import { Attachments } from '../attachments/Attachments'
 import { Timeline } from '../activities/Timeline'
 import { TaskList } from '../tasks/TaskList'
+import { useRecordVisit } from '../search/recent'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import styles from './Deal.module.css'
@@ -47,6 +50,8 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const i18n = useI18n()
   const { nameOf } = useUsers()
   const { can } = useSession()
+  const tab = useRememberedTab('deal', ['details', 'history', can('crm:attachments:read') && 'attachments'])
+  useRecordVisit('deal', deal.id, deal.name)
   return (
     <article aria-labelledby="deal-title">
       <header className={record.summary}>
@@ -62,60 +67,57 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         <QuickActions deal={deal} />
       </header>
       <StageSection deal={deal} pipeline={pipeline} />
-      <Tabs className={record.tabs}>
-        <TabList aria-label={t('record.tabs')} className={record.tabList}>
-          <Tab id="details" className={record.tab}>
-            {t('record.tab_details')}
-          </Tab>
-          {can('crm:processes:read') ? (
-            <Tab id="processes" className={record.tab}>
-              {t('processes.list')}
+      <div className={record.layout}>
+        <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
+          <TabList aria-label={t('record.tabs')} className={record.tabList}>
+            <Tab id="details" className={record.tab}>
+              {t('record.tab_details')}
             </Tab>
-          ) : null}
-          <Tab id="history" className={record.tab}>
-            {t('record.tab_history')}
-          </Tab>
+            <Tab id="history" className={record.tab}>
+              {t('record.tab_history')}
+            </Tab>
+            {can('crm:attachments:read') ? (
+              <Tab id="attachments" className={record.tab}>
+                {t('attachments.title')}
+              </Tab>
+            ) : null}
+          </TabList>
+          <TabPanel id="details" className={record.panel}>
+            <Details deal={deal} pipeline={pipeline} />
+          </TabPanel>
+          <TabPanel id="history" className={record.panel}>
+            <History deal={deal} pipeline={pipeline} />
+          </TabPanel>
           {can('crm:attachments:read') ? (
-            <Tab id="attachments" className={record.tab}>
-              {t('attachments.title')}
-            </Tab>
+            <TabPanel id="attachments" className={record.panel}>
+              <Attachments parentType="deal" parentId={deal.id} writable={true} />
+            </TabPanel>
+          ) : null}
+        </Tabs>
+        <aside className={record.aside} aria-label={t('record.aside')}>
+          {can('crm:processes:read') ? (
+            <>
+              <section aria-labelledby="aside-processes">
+                <h2 id="aside-processes">{t('processes.list')}</h2>
+                <ProcessList parentType="deal" parentId={deal.id} />
+              </section>
+            </>
           ) : null}
           {can('crm:activities:read') || can('crm:tasks:read') ? (
-            <Tab id="activity" className={record.tab}>
-              {t('activities.tab')}
-            </Tab>
+            <>
+              {can('crm:tasks:read') ? <TaskList query={{ deal_id: deal.id }} parent={{ deal_id: deal.id }} writable={true} title={t('tasks.title')} /> : null}
+              {can('crm:activities:read') ? <Timeline record={{ deal_id: deal.id }} writable={true} /> : null}
+            </>
           ) : null}
-        </TabList>
-        {can('crm:processes:read') ? (
-          <TabPanel id="processes" className={record.panel}>
-            <ProcessList parentType="deal" parentId={deal.id} />
-          </TabPanel>
-        ) : null}
-        <TabPanel id="details" className={record.panel}>
-          <Details deal={deal} pipeline={pipeline} />
-        </TabPanel>
-        <TabPanel id="history" className={record.panel}>
-          <History deal={deal} pipeline={pipeline} />
-        </TabPanel>
-        {can('crm:attachments:read') ? (
-          <TabPanel id="attachments" className={record.panel}>
-            <Attachments parentType="deal" parentId={deal.id} writable={true} />
-          </TabPanel>
-        ) : null}
-        {can('crm:activities:read') || can('crm:tasks:read') ? (
-          <TabPanel id="activity" className={record.panel}>
-            {can('crm:tasks:read') ? <TaskList query={{ deal_id: deal.id }} parent={{ deal_id: deal.id }} writable={true} title={t('tasks.title')} /> : null}
-            {can('crm:activities:read') ? <Timeline record={{ deal_id: deal.id }} writable={true} /> : null}
-          </TabPanel>
-        ) : null}
-      </Tabs>
+        </aside>
+      </div>
     </article>
   )
 }
 
 // Změna obchodu obnoví i seznamy obchodů a historii obchodu.
 function useDealChange<B>(deal: Deal, send: (body: B, opts: ChangeOpts) => Promise<Deal>, onDone: () => void) {
-  return useRecordChange<Deal, B>({ key: ['deal', deal.id], version: deal.version, send, onDone, related: [['deals'], ['deal-history', deal.id]] })
+  return useRecordChange<Deal, B>({ key: ['deal', deal.id], version: deal.version, send, onDone, related: [['deals'], ['deal-history', deal.id], ['deal-gates', deal.id]] })
 }
 
 // Rychlé akce v souhrnu: pozastavení, prodloužení a obnovení otevřeného obchodu (UX 6.4, ADR-48, ADR-84).
@@ -125,7 +127,17 @@ function QuickActions({ deal }: { deal: Deal }) {
   const { can } = useSession()
   const [holding, setHolding] = useState(false)
   const [starting, setStarting] = useState(false)
-  const hold = useDealChange<DealHold>(deal, (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts), () => setHolding(false))
+  const [moving, setMoving] = useState(false)
+  const pipelineChange = useDealChange<DealPipelineChange>(
+    deal,
+    (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/pipeline`, body, opts),
+    () => setMoving(false),
+  )
+  const hold = useDealChange<DealHold>(
+    deal,
+    (body, opts) => api.post<Deal>(`/v1/deals/${deal.id}/hold`, body, opts),
+    () => setHolding(false),
+  )
   const canHold = can('crm:deals:write')
   const canStart = can('crm:processes:write')
   if (deal.status !== 'open' || (!canHold && !canStart)) return null
@@ -142,6 +154,11 @@ function QuickActions({ deal }: { deal: Deal }) {
             {deal.on_hold ? t('deals.hold_extend') : t('deals.hold')}
           </Button>
         ) : null}
+        {canHold && !deal.on_hold ? (
+          <Button className={ui.button} onPress={() => setMoving(true)}>
+            {t('deals.pipeline_change')}
+          </Button>
+        ) : null}
         {canHold && deal.on_hold ? (
           <Button className={ui.button} isDisabled={hold.mutation.isPending} onPress={() => hold.submit({ on_hold: false })}>
             {t('deals.resume')}
@@ -149,6 +166,19 @@ function QuickActions({ deal }: { deal: Deal }) {
         ) : null}
       </div>
       {hold.conflict ? <ConflictAlert onReload={() => void hold.reload()} /> : !holding ? <ProblemAlert error={hold.mutation.error} /> : null}
+      {pipelineChange.conflict ? <ConflictAlert onReload={() => void pipelineChange.reload()} /> : null}
+      <PipelineChangeDialog
+        key={`pipeline-${deal.version}`}
+        deal={deal}
+        isOpen={moving && !pipelineChange.conflict}
+        onOpenChange={(o) => {
+          setMoving(o)
+          pipelineChange.mutation.reset()
+        }}
+        pending={pipelineChange.mutation.isPending}
+        error={pipelineChange.mutation.error}
+        onSubmit={pipelineChange.submit}
+      />
       <StartProcessDialog parentType="deal" parentId={deal.id} ownerId={deal.owner_id} isOpen={starting} onOpenChange={setStarting} />
       <HoldDialog
         key={`hold-${deal.version}`}
@@ -197,7 +227,17 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
     change.reset()
     setSelected(target)
   }
+  // Stav bran z API bez vedlejších účinků (ADR-119). Bez přístupu, například pro řešitele mimo rozsah dat, ho pruh nepoužije.
+  const gates = useQuery({
+    queryKey: ['deal-gates', deal.id, deal.version],
+    retry: false,
+    queryFn: () => api.get<DealGates>(`/v1/deals/${deal.id}/gates`),
+  })
+  const gateStatus = gates.data ? new Map(gates.data.stages.map((s) => [s.stage_id, s.gates])) : undefined
   const targetStage = selected?.kind === 'stage' ? pipeline.stages.find((s) => s.id === selected.stageId) : undefined
+  const wonStageId = pipeline.stages.find((s) => s.is_won && !s.archived)?.id
+  const targetId = selected?.kind === 'close' ? wonStageId : targetStage?.id
+  const unmet = (targetId && gateStatus?.get(targetId)?.filter((g) => !g.satisfied)) || []
   const stageName = targetStage ? localized(targetStage.name, targetStage.name_translations, i18n.locale) : ''
 
   let action = null
@@ -230,13 +270,10 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           {deal.on_hold_until ? t('deals.on_hold_until', { date: i18n.date(deal.on_hold_until) }) : t('deals.on_hold')}
         </p>
       ) : null}
-      <StageBar deal={deal} pipeline={pipeline} selected={selected} onSelect={select} interactive={writable} />
+      <StageBar deal={deal} pipeline={pipeline} selected={selected} onSelect={select} interactive={writable} {...(gateStatus ? { gateStatus } : {})} />
+      {unmet.length ? <UnmetGates gates={unmet} /> : null}
       <div className={styles.stageActions}>{action}</div>
-      {conflict ? (
-        <ConflictAlert onReload={() => void reload()} />
-      ) : dialog === null ? (
-        <ProblemAlert error={change.error} listErrors />
-      ) : null}
+      {conflict ? <ConflictAlert onReload={() => void reload()} /> : dialog === null ? <ProblemAlert error={change.error} listErrors /> : null}
       <CloseDialog
         key={`close-${deal.version}`}
         deal={deal}
@@ -271,17 +308,45 @@ function StageSection({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
 }
 
 // Podrobnosti s úpravou. Souběžná změna nabídne načtení nebo přepsání rozepsanými hodnotami (UX 9).
+// Nesplněné brány vybrané fáze s odkazem na podproces, který je může splnit (UX 6.4).
+function UnmetGates({ gates }: { gates: GateStatus[] }) {
+  const t = useT()
+  return (
+    <div className={record.lock} role="status">
+      <p>{t('deals.gates_unmet_intro')}</p>
+      <ul>
+        {gates.map((g) => (
+          <li key={g.process_type}>
+            {t('deals.gate_unmet_item', { type: g.process_type, reason: g.reason })}
+            {g.process_id ? (
+              <>
+                {' · '}
+                <Link to={`/processes/${g.process_id}`}>{t('deals.gate_open_process')}</Link>
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const api = useApi()
   const { can } = useSession()
+  const { nameOf } = useUsers()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState<DealUpdate | null>(null)
-  const save = useDealChange<DealUpdate>(deal, (body, opts) => api.patch<Deal>(`/v1/deals/${deal.id}`, body, { ifMatch: opts.ifMatch }), () => {
-    setEditing(false)
-    setPending(null)
-  })
+  const save = useDealChange<DealUpdate>(
+    deal,
+    (body, opts) => api.patch<Deal>(`/v1/deals/${deal.id}`, body, { ifMatch: opts.ifMatch }),
+    () => {
+      setEditing(false)
+      setPending(null)
+    },
+  )
   const overwrite = async () => {
     const latest = await api.get<Deal>(`/v1/deals/${deal.id}`)
     queryClient.setQueryData(['deal', deal.id], latest)
@@ -297,6 +362,13 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
               void save.reload()
             }}
             onOverwrite={() => void overwrite()}
+            compare={{
+              queryKey: ['deal', deal.id, 'conflict', deal.version],
+              load: () => api.get<Deal>(`/v1/deals/${deal.id}`) as Promise<Record<string, unknown>>,
+              base: deal as unknown as Record<string, unknown>,
+              mine: pending ?? {},
+              format: (f, v) => (f === 'owner_id' && typeof v === 'string' ? nameOf(v) : null),
+            }}
           />
         ) : null}
         <DealForm
@@ -320,7 +392,7 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
     <>
       <DealFields deal={deal} pipeline={pipeline} />
       {can('crm:deals:write') ? (
-        <Button className={ui.button} onPress={() => setEditing(true)}>
+        <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}
         </Button>
       ) : null}

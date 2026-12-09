@@ -145,6 +145,8 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
     coverage: sourceKeys.length ? Math.round((Object.keys(own(r)).length / sourceKeys.length) * 10_000) / 10_000 : 1,
     messages_version: r.messages_version,
     version: r.version,
+    changed_by: r.changed_by ?? null,
+    changed_at: r.changed_at ? new Date(r.changed_at).toISOString() : null,
   })
 
   async function all(db: Db | Tx): Promise<Map<string, Row>> {
@@ -215,7 +217,7 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
         checkFallback(locales, b.code, fallback, defaultLocale)
         const row = await tx
           .insertInto('i18n.locales')
-          .values({ id: randomUUID(), code: b.code, name: b.name, enabled: b.enabled ?? false, fallback, messages: '{}', messages_version: 0, version: 1, created_at: new Date(), updated_at: new Date() })
+          .values({ id: randomUUID(), code: b.code, name: b.name, enabled: b.enabled ?? false, fallback, messages: '{}', messages_version: 0, version: 1, created_at: new Date(), updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
           .returningAll()
           .executeTakeFirstOrThrow()
         await changed(ctx, row, 'created', Object.keys(b))
@@ -234,7 +236,7 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
         if (!fields.length) return { status: 200, body: toLocale(r), headers: { ETag: etag(r.version) } }
         const row = await tx
           .updateTable('i18n.locales')
-          .set({ ...(b.name !== undefined ? { name: b.name } : {}), ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...('fallback' in b ? { fallback: b.fallback ?? null } : {}), version: r.version + 1, updated_at: new Date() })
+          .set({ ...(b.name !== undefined ? { name: b.name } : {}), ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...('fallback' in b ? { fallback: b.fallback ?? null } : {}), version: r.version + 1, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
           .where('id', '=', r.id)
           .returningAll()
           .executeTakeFirstOrThrow()
@@ -275,7 +277,7 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
         if (!keys.length) return { status: 200, body: { locale: r.code, messages: own(r), missing_keys: sourceKeys.filter((k) => !(k in own(r))), version: r.messages_version }, headers: { ETag: etag(r.messages_version) } }
         const row = await tx
           .updateTable('i18n.locales')
-          .set({ messages: JSON.stringify(incoming), messages_version: r.messages_version + 1, version: r.version + 1, updated_at: new Date() })
+          .set({ messages: JSON.stringify(incoming), messages_version: r.messages_version + 1, version: r.version + 1, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
           .where('id', '=', r.id)
           .returningAll()
           .executeTakeFirstOrThrow()

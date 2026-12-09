@@ -110,6 +110,34 @@ describe.skipIf(!DATABASE_URL)('schvalování slev (ADR-50, ADR-65, ADR-72, ADR-
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(200)
   })
 
+  it('stav bran čtením bez vedlejších účinků, přechod pak neshodu zneplatní (ADR-65, ADR-119)', async () => {
+    const gates = async (dealId: string) => {
+      const res = await s.req('GET', `/v1/deals/${dealId}/gates`, 'owner')
+      expect(res.statusCode).toBe(200)
+      expect(contract.validateSchema('DealGates', res.json())).toEqual([])
+      return res.json().stages as { stage_id: string; gates: { process_type: string; reason: string; satisfied: boolean; process_id: string | null }[] }[]
+    }
+    const nabidka = (stages: Awaited<ReturnType<typeof gates>>) => stages.find((x) => x.stage_id === s.stage('Nabídka'))!.gates[0]!
+    const plain = await s.newDeal(null, '1000.00')
+    expect(nabidka(await gates(plain.id))).toMatchObject({ reason: 'not_required', satisfied: true })
+
+    const deal = await s.newDeal('100000.00', '85000.00')
+    const stages = await gates(deal.id)
+    expect(stages.map((x) => x.stage_id)).toEqual([s.stage('Nabídka'), s.stage('Vyhráno')])
+    expect(nabidka(stages)).toMatchObject({ process_type: 'discount_approval', reason: 'missing', satisfied: false, process_id: null })
+    const inst = (await s.startApproval(deal.id)).json()
+    expect(nabidka(await gates(deal.id))).toMatchObject({ reason: 'in_progress', process_id: inst.id })
+    await s.req('POST', `/v1/processes/${inst.id}/decision`, 'm1', { decision: 'approve' }, `"${inst.version}"`)
+    expect(nabidka(await gates(deal.id))).toMatchObject({ reason: 'satisfied', satisfied: true, process_id: inst.id })
+
+    // Částka se změní mimo API, takže schválení přestane odpovídat. Čtení ho nesmí zneplatnit.
+    await t.db.updateTable('deals.deals').set({ amount: '80000.00' }).where('id', '=', deal.id).execute()
+    expect(nabidka(await gates(deal.id))).toMatchObject({ reason: 'approval_mismatch', satisfied: false, process_id: inst.id })
+    expect((await s.req('GET', `/v1/processes/${inst.id}`, 'owner')).json().status).toBe('approved')
+    expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(409)
+    expect((await s.req('GET', `/v1/processes/${inst.id}`, 'owner')).json().status).toBe('invalidated')
+  })
+
   it('dvě úrovně: stejný nadřízený nesmí schválit obě, druhá eskaluje výš (ADR-86)', async () => {
     const deal = await s.newDeal('100000.00', '75000.00')
     let inst = (await s.startApproval(deal.id)).json()

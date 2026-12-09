@@ -35,7 +35,14 @@
   letter-spacing: 0.02em;
 }
 
+.barEnd {
+  display: flex;
+  gap: var(--space-2);
+  flex: none;
+}
+
 .profile {
+  white-space: nowrap;
   background: transparent;
   color: inherit;
   border: 1px solid var(--color-on-brand-subtle);
@@ -100,14 +107,88 @@
   outline: none;
 }
 
+
+.count {
+  margin-inline-start: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-size: var(--font-size-sm);
+}
+
+/* Sbalená navigace ukazuje zkratky oblastí, plný název zůstává pro čtečky a v tooltipu (UX 3). */
+.short {
+  display: none;
+}
+.collapse {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-2);
+  background: transparent;
+  border: 0;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.collapsed {
+  grid-template-columns: var(--nav-width-collapsed) 1fr;
+}
+.collapsed .label,
+.collapsed .count {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.collapsed .short {
+  display: inline;
+  font-weight: var(--font-weight-bold);
+}
+.collapsed .navLink {
+  padding-inline: var(--space-3);
+}
+
+.menuButton {
+  display: none;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--color-on-brand-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-3);
+}
+
+/* Pod 1024 px se navigace skryje do nabídky (UX 3). */
 @media (max-width: 1023px) {
-  .shell {
+  .shell,
+  .collapsed {
     grid-template-columns: 1fr;
     grid-template-areas: 'bar' 'nav' 'content';
     grid-template-rows: var(--bar-height) auto 1fr;
   }
+  .menuButton {
+    display: inline-block;
+  }
+  .nav {
+    display: none;
+  }
+  .menuOpen .nav {
+    display: block;
+  }
   .nav ul {
-    display: flex;
-    overflow-x: auto;
+    display: block;
+  }
+  .collapse {
+    display: none;
+  }
+  .collapsed .label {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    clip-path: none;
+  }
+  .collapsed .short {
+    display: none;
   }
 }

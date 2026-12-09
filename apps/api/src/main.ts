@@ -38,7 +38,7 @@ const app = await buildApp({
   logLevel: config.logLevel,
 })
 const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))
-const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies)
+const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
 
 const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
 

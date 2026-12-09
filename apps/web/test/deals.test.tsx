@@ -36,7 +36,9 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
     expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
     const bar = screen.getByRole('navigation', { name: 'Pruh fází' })
     expect(within(bar).getByRole('button', { name: /Kvalifikace, aktuální fáze/ }).getAttribute('aria-current')).toBe('step')
-    expect(within(bar).getByRole('button', { name: /Nabídka, budoucí fáze, Vyžaduje: schválení slevy/ })).toBeTruthy()
+    // Stav bran z API: zámek má jen fáze s nesplněnou branou a popis říká, co chybí (ADR-119).
+    expect(await within(bar).findByRole('button', { name: /Nabídka, budoucí fáze, Chybí: schválení slevy běží/ })).toBeTruthy()
+    expect(within(bar).getByRole('button', { name: /Kvalifikace/ }).textContent).not.toContain('Chybí')
     expect(await axeViolations(container)).toEqual([])
 
     await userEvent.click(within(bar).getByRole('button', { name: /Jednání/ }))
@@ -46,6 +48,17 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
 
     await userEvent.click(screen.getByRole('tab', { name: 'Historie' }))
     expect(await screen.findByText('Kvalifikace → Jednání')).toBeTruthy()
+  })
+
+  it('výběr fáze s nesplněnou branou ukáže, co chybí, s odkazem na podproces', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    const bar = await screen.findByRole('navigation', { name: 'Pruh fází' })
+    await userEvent.click(await within(bar).findByRole('button', { name: /Jednání.*Chybí/ }))
+    const status = await screen.findByText('Do vybrané fáze teď obchod nepustí brány:')
+    const box = status.closest('[role="status"]')!
+    expect(within(box as HTMLElement).getByText(/schválení slevy běží/)).toBeTruthy()
+    expect(within(box as HTMLElement).getByRole('link', { name: 'otevřít podproces' }).getAttribute('href')).toBe('/processes/70000000-0000-4000-8000-000000000012')
   })
 
   it('nesplněná brána: 409 ukáže seznam bran z odpovědi', async () => {
@@ -121,6 +134,23 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
 })
 
 describe('založení, úprava a pozastavení obchodu', () => {
+  it('změna pipeline nabídne jen fáze bez bran a pošle důvod s If-Match (ADR-87)', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    await userEvent.click(await screen.findByRole('button', { name: 'Změnit pipeline' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Změnit pipeline obchodu' })
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.click(within(dialog).getByRole('button', { name: /Fáze/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Poptávka', 'Analýza'])
+    await userEvent.click(screen.getByRole('option', { name: 'Analýza' }))
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Projektový prodej')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Změnit pipeline' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const post = fake.calls.find((c) => c.path.endsWith('/pipeline'))!
+    expect([post.body, (post.opts as { ifMatch: number }).ifMatch]).toEqual([{ pipeline_id: '50000000-0000-4000-8000-000000000002', stage_id: '41000000-0000-4000-8000-000000000002', reason: 'Projektový prodej' }, 1])
+    expect(await screen.findByRole('button', { name: /Analýza, aktuální fáze/ })).toBeTruthy()
+  })
+
   it('nový obchod ze stránky firmy: fáze jen před první branou, částka s desetinnou čárkou', async () => {
     const fake = fakeApi({ permissions: WRITER })
     renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
@@ -173,6 +203,25 @@ describe('založení, úprava a pozastavení obchodu', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Uložit' })).toBeNull())
     const patch = fake.calls.find((c) => c.method === 'PATCH')!
     expect([patch.body, (patch.opts as { ifMatch: number }).ifMatch]).toEqual([{ amount: { amount: '130000.00', currency: 'CZK' } }, 1])
+  })
+
+  it('konflikt při úpravě porovná moje hodnoty s aktuálními a označí změnu jiného uživatele (UX 9)', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, LICENCE)
+    await userEvent.click(await screen.findByRole('button', { name: 'Upravit' }))
+    Object.assign(fake.deals[0]!, { amount: { amount: '140000.00', currency: 'CZK' }, version: 2 })
+    const amount = screen.getByRole('textbox', { name: /Částka/ })
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '130000')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    const alert = await screen.findByRole('alert')
+    const row = (await within(alert).findByRole('rowheader', { name: 'Částka' })).closest('tr')!
+    expect(within(row).getByText('130000.00 CZK')).toBeTruthy()
+    expect(within(row).getByText('140000.00 CZK')).toBeTruthy()
+    expect(within(row).getByText(/změnil někdo jiný/)).toBeTruthy()
+    await userEvent.click(within(alert).getByRole('button', { name: /Přepsat/ }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(fake.calls.filter((c) => c.method === 'PATCH').map((c) => (c.opts as { ifMatch: number }).ifMatch)).toEqual([1, 2])
   })
 
   it('pozastavení s datem a důvodem zamkne pruh fází, obnovení ho odemkne', async () => {
