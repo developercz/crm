@@ -204,6 +204,54 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect((await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).statusCode).toBe(409)
   })
 
+  it('výmaz kontaktu anonymizuje úkoly a komentáře podprocesů jeho obchodů i komentář rozhodnutí (ADR-128)', async () => {
+    // Kontakt bez leadu je hlavním kontaktem obchodu, obchod má úkol a podproces založený přímo na obchodě.
+    const subject = await contact({ last_name: 'Dvořáková' })
+    const accountId = (await req('POST', '/v1/accounts', 'sales', { name: `Delta ${randomUUID()}`, owner_id: SALES })).json().id
+    const deal = (
+      await req('POST', '/v1/deals', 'sales', { name: 'Servis', account_id: accountId, primary_contact_id: subject.id, pipeline_id: pipeline.id, stage_id: pipeline.stages[0]!.id, amount: czk('10.00'), owner_id: SALES })
+    ).json()
+    const task = (await req('POST', '/v1/tasks', 'sales', { title: 'Zavolat paní Dvořákové na 601 123 456', due_at: '2027-01-10T09:00:00Z', related: { deal_id: deal.id } })).json()
+    const other = (await req('POST', '/v1/tasks', 'sales', { title: 'Jiný úkol', due_at: '2027-01-10T09:00:00Z', related: { account_id: accountId } })).json()
+    const started = await req('POST', '/v1/processes', 'sales', { type: 'presales', parent_type: 'deal', parent_id: deal.id })
+    expect(started.statusCode).toBe(201)
+    await t.db.insertInto('processes.history').values({ process_id: started.json().id, change_type: 'commented', comment: 'Paní Dvořáková chce demo' } as never).execute()
+
+    const r = (await request({ subject_type: 'contact', subject_id: subject.id, reason_code: 'subject_request' })).json()
+    expect((await decide(r, { decision: 'approve', comment: 'Žádost paní Dvořákové ověřena' })).statusCode).toBe(200)
+    await t.deliver()
+    const done = await get(r.id)
+    expect(done.status).toBe('completed')
+    expect(done.decision_comment ?? null).toBeNull()
+
+    const anonymized = (await req('GET', `/v1/tasks/${task.id}`, 'sales')).json()
+    expect(contract.validateSchema('Task', anonymized)).toEqual([])
+    expect(anonymized).toMatchObject({ title: 'anonymized', status: 'open' })
+    expect(anonymized.anonymized_at).not.toBeNull()
+    expect((await req('GET', `/v1/tasks/${other.id}`, 'sales')).json()).toMatchObject({ title: 'Jiný úkol', anonymized_at: null })
+    const comments = await t.db.selectFrom('processes.history').select('comment').where('process_id', '=', started.json().id).where('comment', 'is not', null).execute()
+    expect(comments).toEqual([])
+    const counts = Object.fromEntries(done.modules.map((m: { module_id: string; counts: object }) => [m.module_id, m.counts]))
+    expect(counts.tasks).toEqual({ tasks: 1 })
+  })
+
+  it('konverze bez názvu obchodu a firmy leadu pojmenuje obchod podle firmy, ne podle osoby (ADR-128)', async () => {
+    const accountId = (await req('POST', '/v1/accounts', 'sales', { name: 'Epsilon a.s.', owner_id: SALES })).json().id
+    const lead = (await req('POST', '/v1/leads', 'sales', { last_name: 'Procházková', source: 'web', owner_id: SALES })).json().lead
+    await req('POST', `/v1/leads/${lead.id}/status`, 'sales', { status: 'qualified' }, '"1"')
+    const res = await req('POST', `/v1/leads/${lead.id}/convert`, 'sales', { account_id: accountId, deal_amount: czk('1.00') }, '"2"')
+    expect(res.statusCode).toBe(200)
+    expect((await req('GET', `/v1/deals/${res.json().deal_id}`, 'sales')).json().name).toBe('Epsilon a.s.')
+  })
+
+  it('telefon a jméno leadu mají stejná pravidla jako kontakt, takže konverze nespadne (ADR-128)', async () => {
+    const bad = await req('POST', '/v1/leads', 'sales', { last_name: 'Malý', phone: '601 123 456', source: 'web', owner_id: SALES })
+    expect(bad.statusCode).toBe(422)
+    expect(bad.json().errors[0].field).toContain('phone')
+    expect((await req('POST', '/v1/leads', 'sales', { last_name: 'x'.repeat(101), source: 'web', owner_id: SALES })).statusCode).toBe(422)
+    expect((await req('POST', '/v1/leads', 'sales', { last_name: 'Malý', phone: '+420601123456', source: 'web', owner_id: SALES })).statusCode).toBe(201)
+  })
+
   it('fáze po lhůtě selže s timeout a opakování pokračuje od nedokončené fáze', async () => {
     const c = await contact()
     const r = (await request({ subject_type: 'contact', subject_id: c.id, reason_code: 'retention_expired' })).json()

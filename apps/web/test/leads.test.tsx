@@ -37,6 +37,22 @@ describe('leady (UX 6.3)', () => {
     expect(posts(fake, '/v1/leads')[0]!.body).toEqual({ last_name: 'Nový', source: 'manual', owner_id: fake.ME })
   })
 
+  it('telefon leadu se převede na E.164 a neplatný formulář neodešle (ADR-128)', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, '/leads')
+    await userEvent.click(await screen.findByRole('button', { name: 'Nový lead' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nový lead' })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Příjmení/ }), 'Telefon')
+    const phone = within(dialog).getByRole('textbox', { name: /Telefon/ })
+    await userEvent.type(phone, '601 123')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit lead' }))
+    expect(posts(fake, '/v1/leads')).toEqual([])
+    await userEvent.clear(phone)
+    await userEvent.type(phone, '+420 601 123 456')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit lead' }))
+    await waitFor(() => expect(posts(fake, '/v1/leads')[0]!.body).toMatchObject({ last_name: 'Telefon', phone: '+420601123456' }))
+  })
+
   it('pruh stavů, označení kontaktu a diskvalifikace s povinným důvodem', async () => {
     const fake = fakeApi({ permissions: WRITER })
     const { container } = renderApp(fake, lead(1))

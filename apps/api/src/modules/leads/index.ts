@@ -10,7 +10,7 @@ import { recordChange } from '../../platform/change.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { accountState, contactState, insertAccount, insertContact } from '../core/index.js'
+import { accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { currentTeam } from '../org/index.js'
 import { noProcesses, type LeadProcesses } from './processes.js'
@@ -99,7 +99,7 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
 }
 
-export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
+export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, erasureDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------
 
@@ -397,7 +397,8 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         let transferred: string[] = []
         if (createDeal) {
           const { deal } = await insertDeal(ctx, {
-            name: b.deal_name ?? lead.company_name ?? lead.last_name,
+            // Bez zadaného názvu nese obchod název firmy, nikdy jméno osoby z leadu (ADR-128).
+            name: b.deal_name ?? lead.company_name ?? (await accountNames(tx, [accountId])).get(accountId)!,
             account_id: accountId,
             primary_contact_id: contactId,
             pipeline_id: pipelineId!,

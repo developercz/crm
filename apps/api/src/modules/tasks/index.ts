@@ -9,7 +9,9 @@ import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform
 import { writeAudit } from '../../platform/audit.js'
 import { accountState } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
-import { leadInfo } from '../leads/index.js'
+import { erasureDealIds, leadInfo } from '../leads/index.js'
+import { ANONYMIZED } from '../core/index.js'
+import { clearAuditReasons } from '../../platform/audit.js'
 
 type Row = Selectable<Database['tasks.tasks']>
 
@@ -22,6 +24,7 @@ function toTask(t: Row) {
     status: t.status,
     assignee_id: t.assignee_id,
     related,
+    anonymized_at: t.anonymized_at ? new Date(t.anonymized_at).toISOString() : null,
     version: t.version,
   }
 }
@@ -105,8 +108,23 @@ export const tasksModule: ModuleDefinition = {
   category: 'domain',
   dependsOn: ['platform', 'core', 'deals', 'leads'],
   migrations: 'tasks',
-  personalData: false,
-  erasurePhase: null,
+  // Název úkolu je volný text a může nést osobní údaje subjektu. Anonymizuje se ve fázi před vlastníkem subjektu (ADR-89, ADR-128).
+  personalData: true,
+  erasurePhase: 2,
+  // Úkoly zahrnutého leadu a obchodů zasažených výmazem. Úkol zůstává kvůli průběhu, název nahradí značka.
+  async erase(tx, scope) {
+    const dealIds = await erasureDealIds(tx, scope)
+    if (!scope.leadIds.length && !dealIds.length) return { tasks: 0 }
+    const rows = await tx
+      .updateTable('tasks.tasks')
+      .set((eb) => ({ title: ANONYMIZED, anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
+      .where((eb) => eb.or([...(scope.leadIds.length ? [eb('lead_id', 'in', scope.leadIds)] : []), ...(dealIds.length ? [eb('deal_id', 'in', dealIds)] : [])]))
+      .where('anonymized_at', 'is', null)
+      .returning('id')
+      .execute()
+    await clearAuditReasons(tx, 'task', rows.map((r) => r.id))
+    return { tasks: rows.length }
+  },
   jobs: [holdReminderJob],
   async mergeParticipant(ctx, entity, mergedId, survivorId) {
     if (entity === 'contact') return

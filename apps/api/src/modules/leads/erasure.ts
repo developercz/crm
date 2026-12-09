@@ -2,6 +2,7 @@ import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons, writeAudit } from '../../platform/audit.js'
 import type { ErasureHandler } from '../../platform/modules.js'
 import { ANONYMIZED } from '../core/index.js'
+import { dealIdsOfContacts } from '../deals/index.js'
 
 // Modul leadů vlastní subjekt lead, anonymizuje v poslední fázi (ADR-67). Opakování přeskočí hotové leady.
 export const eraseLeads: ErasureHandler = async (tx, scope) => {
@@ -43,6 +44,12 @@ export async function convertedDealIds(db: Db | Tx, leadIds: string[]): Promise<
   if (!leadIds.length) return []
   const rows = await db.selectFrom('leads.leads').select('converted_deal_id').where('id', 'in', leadIds).where('converted_deal_id', 'is not', null).execute()
   return rows.map((r) => r.converted_deal_id!)
+}
+
+// Obchody zasažené výmazem: s hlavním kontaktem z výmazu a vzniklé konverzí leadu z výmazu (ADR-89, ADR-98, ADR-128).
+// Moduly, které k obchodům ukládají volný text, podle nich anonymizují.
+export async function erasureDealIds(db: Db | Tx, scope: { contactIds: string[]; leadIds: string[] }): Promise<string[]> {
+  return [...new Set([...(await dealIdsOfContacts(db, scope.contactIds)), ...(await convertedDealIds(db, scope.leadIds))])]
 }
 
 export async function setLeadsErasurePending(tx: Tx, ids: string[], pending: boolean) {

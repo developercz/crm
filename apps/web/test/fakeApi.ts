@@ -195,6 +195,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
   const tasks: Task[] = [
     { id: '91000000-0000-4000-8000-000000000001', title: 'Poslat upravenou nabídku', due_at: '2026-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { deal_id: DEAL1 }, version: 1 },
     { id: '91000000-0000-4000-8000-000000000002', title: 'Ověřit IČO', due_at: '2099-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { account_id: '10000000-0000-4000-8000-000000000000' }, version: 1 },
+    // Úkol po výmazu osobních údajů nese jen značku (ADR-128).
+    { id: '91000000-0000-4000-8000-000000000003', title: 'anonymized', due_at: '2099-02-05T09:00:00Z', status: 'open', assignee_id: ME, related: { account_id: '10000000-0000-4000-8000-000000000000' }, anonymized_at: '2026-12-01T10:00:00Z', version: 2 },
   ]
   type StoredAttachment = Attachment & { revision: number }
   const attachments: StoredAttachment[] = [
