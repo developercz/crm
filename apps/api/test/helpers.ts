@@ -8,7 +8,7 @@ import { createAuthenticator, type Role } from '../src/platform/auth.js'
 import { PermissionService } from '../src/platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from '../src/platform/events.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
-import { migrate, readMigrations } from '../src/platform/migrate.js'
+import { grantRuntime, migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
 import { createModules, noStorage } from '../src/modules/index.js'
 import { createLocalization } from '../src/modules/i18n/index.js'
@@ -49,6 +49,29 @@ export async function createTestDatabase(adminUrl: string) {
   }
 }
 
+// Role API pro testovací databázi s právy, které nastaví migrace (ADR-131). Role patří celému clusteru, proto se po testu smaže.
+export async function createRuntimeRole(databaseUrl: string) {
+  const role = `crm_rt_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+  const password = randomUUID()
+  const admin = new pg.Client({ connectionString: databaseUrl })
+  await admin.connect()
+  await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`)
+  await admin.end()
+  await grantRuntime(databaseUrl, role)
+  const url = new URL(databaseUrl)
+  url.username = role
+  url.password = password
+  return {
+    url: url.toString(),
+    async dispose() {
+      const c = new pg.Client({ connectionString: databaseUrl.replace(/\/[^/]*$/, '/postgres') })
+      await c.connect()
+      await c.query(`DROP ROLE IF EXISTS ${role}`)
+      await c.end()
+    },
+  }
+}
+
 // S3Mock v testech, pokud je k dispozici (ADR-106).
 export const testStorage = process.env.TEST_S3_ENDPOINT
   ? s3Storage({ endpoint: process.env.TEST_S3_ENDPOINT, region: 'eu-central-1', bucket: 'crm', forcePathStyle: true, accessKeyId: 'test', secretAccessKey: 'test' })
@@ -60,7 +83,9 @@ export const modules = createModules({ storage: testStorage, messages: MESSAGES 
 export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
   const database = await createTestDatabase(adminUrl)
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
-  const { db } = createDb(database.url)
+  // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
+  const runtime = await createRuntimeRole(database.url)
+  const { db } = createDb(runtime.url)
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const permissions = new PermissionService(db, contract, 0)
@@ -104,6 +129,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
       await app.close()
       await db.destroy()
       await database.dispose()
+      await runtime.dispose()
     },
   }
 }

@@ -86,6 +86,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Prostředí staging a prod v GitHubu s povinným schválením povýšení, přístup clusteru k balíčkům v ghcr.io a aplikace ArgoCD pro každé overlay (ADR-117).
 - GitHub App pro zakládání PR s digesty a potom ochrana hlavní větve s povinnou revizí a kontrolami CI (ADR-126).
 - Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106). Úložiště musí podporovat kontrolní součty SHA-256 u PutObject a CopyObject, jinak nahrání neprojde (ADR-129).
+- Databázové role v Postgresu: vlastník schémat pro migrace a crm_app pro API, tajemství crm/migrate a crm/api ve správci klíčů (ADR-131).
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
 ## Vývoj (ADR-103)
@@ -106,7 +107,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-130 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-131 a historický ADR-11
 docs/api/crm-openapi-v1.20.yaml platný kontrakt (v0.2 až v1.19 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
