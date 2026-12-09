@@ -78,3 +78,38 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
     await client.end()
   }
 }
+
+// Práva role, pod kterou běží API (ADR-131). Migrace běží pod vlastníkem schémat, API jen čte a zapisuje data.
+// Nastaví se po každém běhu migrací, takže nová tabulka práva dostane hned. Audit je jen pro přidávání,
+// změnit jde jen důvod, který výmaz osobních údajů maže (ADR-59). Tabulka migrací je pro API jen ke čtení.
+export async function grantRuntime(connectionString: string, role: string, log: (m: string) => void = () => {}) {
+  const client = new pg.Client({ connectionString })
+  await client.connect()
+  try {
+    const r = client.escapeIdentifier(role)
+    const exists = await client.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role])
+    if (!exists.rowCount) throw new Error(`Role ${role} pro API neexistuje`)
+    const schemas = (
+      await client.query(`SELECT nspname FROM pg_namespace WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        AND nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public')`)
+    ).rows.map((row) => row.nspname as string)
+    await client.query('BEGIN')
+    for (const name of schemas) {
+      const s = client.escapeIdentifier(name)
+      await client.query(`GRANT USAGE ON SCHEMA ${s} TO ${r}`)
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${s} TO ${r}`)
+      await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${s} TO ${r}`)
+      await client.query(`REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA ${s} FROM ${r}`)
+    }
+    await client.query(`REVOKE INSERT, UPDATE, DELETE ON platform.schema_migrations FROM ${r}`)
+    await client.query(`REVOKE UPDATE, DELETE ON platform.audit_events FROM ${r}`)
+    await client.query(`GRANT UPDATE (reason) ON platform.audit_events TO ${r}`)
+    await client.query('COMMIT')
+    log(`práva role ${role} nastavena ve schématech ${schemas.join(', ')}`)
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw e
+  } finally {
+    await client.end()
+  }
+}

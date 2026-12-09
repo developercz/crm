@@ -28,9 +28,13 @@ spec:
         - name: migrate
           image: crm-api
           command: ["node", "dist/migrate-cli.js"]
+          # Vlastník schémat spouští migrace a nastaví práva role API, která běží bez práv ke schématu (ADR-131).
           envFrom:
             - secretRef:
-                name: crm-api
+                name: crm-api-migrate
+          env:
+            - name: APP_DB_ROLE
+              value: crm_app
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
