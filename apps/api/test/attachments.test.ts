@@ -58,6 +58,34 @@ describe.skipIf(!DATABASE_URL || !S3)('přílohy (ADR-51, ADR-89, ADR-99, ADR-10
     expect(audit.map((a) => a.action)).toContain('attachment.downloaded')
   })
 
+  it('nahrání jde na dočasný klíč, potvrzení ho zkopíruje a nové PUT trvalý soubor nezmění (ADR-129)', async () => {
+    const body = Buffer.from('Smlouva k podpisu')
+    const { u, complete } = await upload(body)
+    expect(new URL(u.upload_url).pathname).toContain(`/uploads/${u.id}`)
+    expect((await complete()).statusCode).toBe(200)
+    // Stejná URL platí dál, ale míří jen na dočasný klíč.
+    const again = await fetch(u.upload_url, { method: 'PUT', headers: u.upload_headers, body: new Uint8Array(body) })
+    expect(again.ok).toBe(true)
+    const row = await t.db.selectFrom('attachments.attachments').select(['storage_key', 'upload_key']).where('id', '=', u.id).executeTakeFirstOrThrow()
+    expect(row.storage_key).not.toBe(row.upload_key)
+    const file = await fetch((await req('POST', `/v1/attachments/${u.id}/download`, 'sales')).json().download_url)
+    expect(Buffer.from(await file.arrayBuffer()).equals(body)).toBe(true)
+    // Po vypršení URL úklid dočasný klíč smaže i u potvrzené verze.
+    await t.db.updateTable('attachments.attachments').set({ upload_expires_at: sql<Date>`now() - interval '1 hour'` }).where('id', '=', u.id).execute()
+    expect(await t.scheduler.run('attachments.pending_cleanup')).toBeGreaterThanOrEqual(1)
+    const after = await t.db.selectFrom('attachments.attachments').select(['status', 'upload_key']).where('id', '=', u.id).executeTakeFirstOrThrow()
+    expect(after).toEqual({ status: 'available', upload_key: null })
+  })
+
+  it('k aktivitě zamčeného kontaktu příloha nevznikne (ADR-89, ADR-129)', async () => {
+    const locked = (await req('POST', '/v1/contacts', 'sales', { last_name: 'Zamčená', owner_id: SALES })).json()
+    const activity = (await req('POST', '/v1/activities', 'sales', { kind: 'call', occurred_at: '2026-12-01T10:00:00Z', contact_id: locked.id })).json()
+    await t.db.updateTable('core.contacts').set({ erasure_pending: true }).where('id', '=', locked.id).execute()
+    const body = Buffer.from('x')
+    const res = await req('POST', '/v1/attachments', 'sales', { parent_type: 'activity', parent_id: activity.id, filename: 'a.pdf', mime: 'application/pdf', size_bytes: 1, sha256: sha(body) })
+    expect(res.statusCode).toBe(409)
+  })
+
   it('podvržený obsah úložiště odmítne a potvrzení verzi označí jako rejected', async () => {
     const { u, complete } = await upload(Buffer.from('Původní obsah'), {}, Buffer.from('Podvržený obsah'))
     const res = await complete()

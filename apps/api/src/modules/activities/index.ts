@@ -181,9 +181,12 @@ export const activitiesModule: ModuleDefinition = {
 }
 
 // Veřejné API aktivit pro přílohy (ADR-35).
-export async function activityInfo(db: Db | Tx, id: string): Promise<{ actorId: string } | null> {
-  const a = await db.selectFrom('activities.activities').select('actor_id').where('id', '=', id).executeTakeFirst()
-  return a ? { actorId: a.actor_id } : null
+// Aktivita je zamčená, když je zamčený její kontakt nebo lead. Na zamčený záznam nevznikají navázaná data (ADR-89, ADR-129).
+export async function activityInfo(db: Db | Tx, id: string): Promise<{ actorId: string; locked: boolean } | null> {
+  const a = await db.selectFrom('activities.activities').select(['actor_id', 'contact_id', 'lead_id']).where('id', '=', id).executeTakeFirst()
+  if (!a) return null
+  const locked = (a.contact_id ? (await contactState(db, a.contact_id)).locked : false) || (a.lead_id ? !!(await leadInfo(db, a.lead_id))?.locked : false)
+  return { actorId: a.actor_id, locked }
 }
 
 // Aktivity navázané na zahrnuté kontakty a leady. Přílohy podle nich anonymizují přílohy aktivit (ADR-59).

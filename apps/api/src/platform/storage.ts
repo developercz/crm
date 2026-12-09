@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 export type StoredObject = { size: number; sha256: string | null }
@@ -9,6 +9,8 @@ export type ObjectStorage = {
   presignPut(key: string, opts: { sha256Hex: string; size: number; contentType: string; expiresSeconds: number }): Promise<{ url: string; headers: Record<string, string> }>
   presignGet(key: string, opts: { filename: string; expiresSeconds: number }): Promise<string>
   head(key: string): Promise<StoredObject | null>
+  // Kopie objektu v úložišti. Úložiště SHA-256 kopie spočítá znovu, takže ho jde porovnat s deklarovaným (ADR-129).
+  copy(from: string, to: string): Promise<void>
   delete(key: string): Promise<void>
 }
 
@@ -45,6 +47,9 @@ export function s3Storage(cfg: S3Config): ObjectStorage {
         if ((e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null
         throw e
       }
+    },
+    async copy(from, to) {
+      await client.send(new CopyObjectCommand({ Bucket: cfg.bucket, CopySource: `${cfg.bucket}/${from.split('/').map(encodeURIComponent).join('/')}`, Key: to, ChecksumAlgorithm: 'SHA256' }))
     },
     async delete(key) {
       await client.send(new DeleteObjectCommand({ Bucket: cfg.bucket, Key: key }))
