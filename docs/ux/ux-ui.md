@@ -82,7 +82,7 @@ Pohled je seznam záznamů jednoho typu s filtrem, řazením a sloupci.
 - Sloupce lze přidat, odebrat, přesunout a měnit jejich šířku. Volba Sloupce nad seznamem nabízí pole záznamu, sloupec s názvem skrýt nejde a pořadí mění šipky, aby šlo ovládat klávesnicí. Šířka se mění tažením okraje záhlaví nebo šipkami na zaměřeném okraji.
 - Výběr, pořadí a šířku sloupců si pamatuje prohlížeč pro uživatele a seznam. Uložený pohled nese výběr a pořadí sloupců a při výběru je nastaví, výchozí pohled sloupce nemění. Šířka se do pohledu neukládá (ADR-121). Když se u vybraného uloženého pohledu změní řazení nebo sloupce, nabídne se Uložit změny do pohledu. Mění jen autor soukromého pohledu a u pohledu týmu admin.
 - Řazení kliknutím na záhlaví sloupce, druhé kliknutí obrátí směr. Řadit jde podle sloupců z tabulky záznamu, ne podle vlastníka ani firmy (ADR-125).
-- Nedávno zobrazené jsou v nabídce hledání při prázdném dotazu a ukazují posledních 20 otevřených záznamů. Pamatuje si je jen prohlížeč a odhlášením se smažou (ADR-125).
+- Nedávno zobrazené jsou v nabídce hledání při prázdném dotazu a ukazují posledních 20 otevřených záznamů. Pamatuje si je jen prohlížeč po dobu relace, stejně jako přihlášení, a odhlášením se smažou (ADR-125, ADR-130).
 - Hromadné akce v F1: změna vlastníka a export do CSV. Hromadná změna fáze v F1 není, protože každý přechod kontroluje brány.
 - Stránkování je kurzorové podle API. Seznam načítá další stránku při posunu na konec.
 - Ikony stavu v řádku: ⏸ pozastaveno, 🔒 zámek výmazu, ⚠ nesplněná brána nebo zneplatněné schválení. Každá ikona má textový popis pro čtečky a tooltip.

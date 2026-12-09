@@ -34,7 +34,7 @@ export const auditModule: ModuleDefinition = {
   operations: {
     async listAuditEvents(ctx) {
       const { limit, entity_type, entity_id, action, actor_id, from, to } = ctx.query
-      const cursor = decodeCursor(ctx.query.cursor)
+      const cursor = decodeCursor(ctx.query.cursor, 'bigint')
       let q = ctx.db.selectFrom('platform.audit_events').selectAll()
       if (entity_type) q = q.where('entity_type', '=', entity_type)
       if (entity_id) q = q.where('entity_id', '=', entity_id)

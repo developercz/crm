@@ -319,7 +319,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
   async listProcessHistory(ctx) {
     const { inst } = await loadVisible(ctx, ctx.params.id, false)
     const limit: number = ctx.query.limit
-    const cursor = decodeCursor(ctx.query.cursor)
+    const cursor = decodeCursor(ctx.query.cursor, 'bigint')
     let q = ctx.db.selectFrom('processes.history').selectAll().where('process_id', '=', inst.id)
     if (cursor) q = q.where('id', '>', cursor.id)
     const rows = await q.orderBy('id', 'asc').limit(limit + 1).execute()

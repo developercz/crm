@@ -2,6 +2,7 @@ import { sql, type RawBuilder, type SelectQueryBuilder } from 'kysely'
 import type { Db } from './db.js'
 import type { PolicyReader } from './policies.js'
 import { msg, problems } from './problem.js'
+import { UUID } from './http.js'
 
 // Řazení seznamu podle sloupce s kurzorovým stránkováním (ADR-125).
 // Prázdné hodnoty jsou vždy na konci a shodné hodnoty rozhoduje id ve stejném směru.
@@ -25,17 +26,25 @@ function invalidCursor(): never {
   throw problems.validation([{ field: 'cursor', message: msg('api.platform.neplatny_kurzor') }])
 }
 
-function decode(raw: string, sort: string): Cursor {
+// Hodnota kurzoru musí odpovídat typu sloupce, jinak by ji přetypování v SQL odmítlo chybou 500.
+const VALUE: Record<SortColumn['type'], (v: string) => boolean> = {
+  text: () => true,
+  numeric: (v) => /^-?[0-9]{1,20}(\.[0-9]{1,10})?$/.test(v),
+  date: (v) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v) && !Number.isNaN(Date.parse(v)),
+  timestamptz: (v) => !Number.isNaN(Date.parse(v)),
+}
+
+function decode(raw: string, sort: string, column: SortColumn): Cursor {
   let c: Record<string, unknown>
   try {
     c = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
   } catch {
     invalidCursor()
   }
-  if (typeof c.id !== 'string') invalidCursor()
+  if (typeof c.id !== 'string' || !UUID.test(c.id)) invalidCursor()
   // Kurzor z doby před řazením nese jen čas vytvoření (ADR-125).
   if (!('s' in c) && typeof c.t === 'string') c = { s: '-created_at', v: c.t, id: c.id }
-  if (c.s !== sort || !(typeof c.v === 'string' || c.v === null)) invalidCursor()
+  if (c.s !== sort || !(c.v === null || (typeof c.v === 'string' && c.v.length <= 1000 && VALUE[column.type](c.v)))) invalidCursor()
   return c as Cursor
 }
 
@@ -76,7 +85,7 @@ export async function sortedPage<R extends { id: string }>(
   const cmp = sql.raw(desc ? '<' : '>')
   let q = query
   if (opts.cursor) {
-    const c = decode(opts.cursor, sort)
+    const c = decode(opts.cursor, sort, column)
     q =
       c.v === null
         ? q.where(sql<boolean>`${ref} IS NULL AND ${id} ${cmp} ${c.id}`)
