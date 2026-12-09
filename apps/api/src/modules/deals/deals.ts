@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
+import { ownerInScope, visibleOwners } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -202,10 +202,11 @@ export async function insertDeal(
     throw problems.invalidTransition(msg('api.deals.obchod_lze_zalozit_jen'))
   }
   const account = await accountState(tx, b.account_id)
-  if (!account.active) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
+  // Firma a kontakt mimo rozsah dat se chovají jako neexistující (ADR-127).
+  if (!account.active || !(await ownerInScope(ctx, account.ownerId))) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
   if (b.primary_contact_id) {
     const c = await contactState(tx, b.primary_contact_id)
-    if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+    if (!c.active || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
     if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
   }
   if (b.list_amount) {
@@ -327,7 +328,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       if (b.primary_contact_id !== undefined) {
         if (b.primary_contact_id) {
           const c = await contactState(tx, b.primary_contact_id)
-          if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+          if (!c.active || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
           if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
         }
         set('primary_contact_id', b.primary_contact_id)

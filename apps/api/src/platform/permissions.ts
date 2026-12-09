@@ -100,3 +100,11 @@ export async function visibleOwners(db: Db, principal: Principal, today: string)
       AND m.valid_from <= ${today}::date AND (m.valid_to IS NULL OR m.valid_to >= ${today}::date)`.execute(db)
   return [...new Set([principal.id, ...rows.rows.map((r) => r.user_id)])]
 }
+
+// Záznam s daným vlastníkem je v rozsahu dat uživatele. Lead bez vlastníka vidí každý s oprávněním ke čtení (ADR-104).
+// Navázat záznam na jiný smí uživatel jen v rozsahu dat, mimo něj odpověď nerozliší neexistující záznam (ADR-127).
+export async function ownerInScope(ctx: { db: Db; principal: Principal; policies: { today(): Promise<string> } }, ownerId: string | null): Promise<boolean> {
+  if (ownerId === null) return true
+  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  return owners === null || owners.includes(ownerId)
+}
