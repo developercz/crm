@@ -63,12 +63,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         err: logError,
       },
     },
-    genReqId: (req) => {
-      const given = req.headers['x-request-id']
-      return typeof given === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(given) ? given : randomUUID()
-    },
+    // Id požadavku je correlation_id v auditu a událostech, proto ho volí server, ne klient.
+    // Id z ingressu nebo od klienta zůstane v logu zvlášť, aby šlo požadavek dohledat.
+    genReqId: () => randomUUID(),
     exposeHeadRoutes: false,
     bodyLimit: 1024 * 1024,
+  })
+
+  app.addHook('onRequest', async (req) => {
+    const given = req.headers['x-request-id']
+    if (typeof given === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(given)) req.log = req.log.child({ client_request_id: given })
   })
 
   // Každá trasa musí být operací kontraktu, jinak start skončí (ADR-94).
@@ -149,9 +153,13 @@ async function handle(
     ...deps.contract.validateParams(op.operationId, 'path', params),
     ...deps.contract.validateParams(op.operationId, 'query', query),
   ]
-  for (const p of op.parameters.filter((p) => p.in === 'header' && p.required)) {
-    if (!header(req, p.name)) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
+  const headers: Record<string, unknown> = {}
+  for (const p of op.parameters.filter((p) => p.in === 'header')) {
+    const value = header(req, p.name)
+    if (value) headers[p.name] = value
+    else if (p.required) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
   }
+  errors.push(...deps.contract.validateParams(op.operationId, 'header', headers))
   if (op.bodySchema) {
     if (req.body === undefined) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
     else errors.push(...deps.contract.validateBody(op.operationId, req.body))

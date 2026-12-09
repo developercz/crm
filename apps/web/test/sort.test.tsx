@@ -79,6 +79,7 @@ describe('nedávno zobrazené (UX 5, ADR-125)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Profil uživatele' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Odhlásit' }))
     expect(loggedOut).toBe(true)
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith('crm.recent.'))).toEqual([])
     expect(Object.keys(localStorage).filter((k) => k.startsWith('crm.recent.'))).toEqual([])
   })
 })

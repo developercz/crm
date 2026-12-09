@@ -12,4 +12,8 @@ describe('export CSV (UX 5)', () => {
     )
     expect(csv).toBe('\ufeffNázev;Poznámka\r\n"Alfa; s.r.o.";"řekl ""ano"""\r\n\'=SUM(A1);\'-5\r\n')
   })
+
+  it('tabulátor a CR na začátku buňky dostanou apostrof (OWASP)', () => {
+    expect(toCsv(['A'], [['\t=1+1'], ['\r=1+1']])).toBe('\ufeffA\r\n\'\t=1+1\r\n"\'\r=1+1"\r\n')
+  })
 })

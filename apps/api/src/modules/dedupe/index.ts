@@ -211,7 +211,7 @@ export const dedupeModule: ModuleDefinition = {
     // Jen shody, jejichž oba záznamy jsou v rozsahu dat uživatele (ADR-92).
     async listDedupeCandidates(ctx) {
       const limit: number = ctx.query.limit
-      const cursor = decodeCursor(ctx.query.cursor)
+      const cursor = decodeCursor(ctx.query.cursor, 'bigint')
       let q = ctx.db.selectFrom('dedupe.candidates').selectAll().where('status', '=', ctx.query.status ?? 'open')
       if (cursor) q = q.where('id', '>', cursor.id)
       const rows = await q.orderBy('id').limit(limit + 1).execute()

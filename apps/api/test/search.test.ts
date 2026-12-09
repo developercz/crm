@@ -97,6 +97,10 @@ describe.skipIf(!DATABASE_URL)('globální hledání (ADR-112)', () => {
   it('zvláštní znaky výrazu se hledají doslova a krátký výraz vrací 422', async () => {
     expect(titles(await search('%%'), 'account')).toEqual([])
     expect(titles(await search('.*'), 'account')).toEqual([])
+    // unaccent mění … na ... a ⑴ na (1), metaznaky se proto escapují až po složení výrazu (revize před pilotem).
+    await req('POST', '/v1/accounts', 'sales', { name: 'Axyz Znaky', owner_id: SALES })
+    expect(titles(await search('A…'), 'account') ?? []).not.toContain('Axyz Znaky')
+    expect(titles(await search('Znaky ⑴'), 'account') ?? []).toEqual([])
     expect((await req('GET', '/v1/search?q=%20a%20', 'sales')).statusCode).toBe(422)
     expect((await req('GET', '/v1/search', 'sales')).statusCode).toBe(422)
   })

@@ -23,11 +23,18 @@ export function encodeCursor(c: CursorValue): string {
   return Buffer.from(JSON.stringify(c)).toString('base64url')
 }
 
-export function decodeCursor(raw: string | undefined): CursorValue | null {
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const BIGINT = /^[0-9]{1,18}$/
+
+// Kurzor přichází od klienta, proto se ověří typ id i čas dřív, než se dostane do SQL. Neplatný kurzor je 422, ne chyba databáze.
+// Seznamy s číselným klíčem, například historie, předají idKind bigint.
+export function decodeCursor(raw: string | undefined, idKind: 'uuid' | 'bigint' = 'uuid'): CursorValue | null {
   if (!raw) return null
   try {
     const c = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
-    if (typeof c.t === 'string' && typeof c.id === 'string') return c
+    const idOk = typeof c.id === 'string' && (idKind === 'uuid' ? UUID : BIGINT).test(c.id)
+    const tOk = typeof c.t === 'string' && (c.t === '' || !Number.isNaN(Date.parse(c.t)))
+    if (idOk && tOk) return { t: c.t, id: c.id }
   } catch {
     // neplatný kurzor se hlásí níže
   }

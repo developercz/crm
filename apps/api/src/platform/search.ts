@@ -43,8 +43,10 @@ export function folded(column: RawBuilder<unknown> | string): RawBuilder<string>
   return fold(typeof column === 'string' ? sql.ref(column) : column)
 }
 
-const escapeLike = (s: string) => s.replace(/[%_\\]/g, '\\$&')
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// Metaznaky regulárního výrazu se escapují až po složení výrazu v databázi, protože unaccent mění například … na ...
+// a ⑴ na (1). Escapování v JS před složením by tak metaznaky propustilo.
+const REGEX_META = '([.*+?^${}()|\\[\\]\\\\])'
+const REGEX_ESCAPED = '\\\\\\1'
 
 // Přesná shoda bez ohledu na diakritiku a velikost písmen, například e-mail.
 export function equalsFolded(value: RawBuilder<string>, q: SearchQuery): RawBuilder<boolean> {
@@ -53,12 +55,12 @@ export function equalsFolded(value: RawBuilder<string>, q: SearchQuery): RawBuil
 
 // Výraz je začátkem hodnoty.
 export function startsWith(value: RawBuilder<string>, q: SearchQuery): RawBuilder<boolean> {
-  return sql<boolean>`${value} like ${fold(escapeLike(q.raw))} || '%'`
+  return sql<boolean>`starts_with(${value}, ${fold(q.raw)})`
 }
 
 // Výraz je začátkem hodnoty nebo kteréhokoli slova v ní.
 export function wordStartsWith(value: RawBuilder<string>, q: SearchQuery): RawBuilder<boolean> {
-  return sql<boolean>`${value} ~ ('(^|[^[:alnum:]])' || ${fold(escapeRegex(q.raw))})`
+  return sql<boolean>`${value} ~ ('(^|[^[:alnum:]])' || regexp_replace(${fold(q.raw)}, ${REGEX_META}, ${REGEX_ESCAPED}, 'g'))`
 }
 
 // Číslice telefonu obsahují číslice výrazu. Bez dostatku číslic se telefon nehledá.

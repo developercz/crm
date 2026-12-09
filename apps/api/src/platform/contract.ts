@@ -31,7 +31,7 @@ export type Contract = {
   snapshotPolicies(processType: string): string[]
   policyKeys(): string[]
   validateBody(operationId: string, body: unknown): FieldError[]
-  validateParams(operationId: string, location: 'path' | 'query', values: Record<string, unknown>): FieldError[]
+  validateParams(operationId: string, location: 'path' | 'query' | 'header', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
 }
 
@@ -184,14 +184,15 @@ export function loadContract(path: string): Contract {
       }
       operations.set(operation.operationId, operation)
       if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(forRequest(rewrite(bodySchema))))
-      for (const loc of ['path', 'query'] as const) {
+      // Hlavičky se ověřují schématem stejně jako cesta a dotaz. Povinnost hlavičky hlásí aplikace vlastním textem.
+      for (const loc of ['path', 'query', 'header'] as const) {
         const ps = params.filter((p) => p.in === loc)
         paramValidators.set(
           `${operation.operationId}:${loc}`,
           paramAjv.compile({
             type: 'object',
             properties: Object.fromEntries(ps.map((p) => [p.name, rewrite(p.schema)])),
-            required: ps.filter((p) => p.required).map((p) => p.name),
+            required: loc === 'header' ? [] : ps.filter((p) => p.required).map((p) => p.name),
           }),
         )
       }

@@ -530,7 +530,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
     async listDealHistory(ctx) {
       await loadDeal(ctx, ctx.params.id, false)
       const limit: number = ctx.query.limit
-      const cursor = decodeCursor(ctx.query.cursor)
+      const cursor = decodeCursor(ctx.query.cursor, 'bigint')
       let q = ctx.db.selectFrom('deals.history').selectAll().where('deal_id', '=', ctx.params.id)
       if (cursor) q = q.where('id', '>', cursor.id)
       const rows = await q.orderBy('id', 'asc').limit(limit + 1).execute()
