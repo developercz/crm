@@ -73,6 +73,8 @@ jobs:
       - run: pip install pyyaml==6.0.4
       - name: Testy nástrojů nasazení
         run: python -m unittest discover -s deploy -p 'test_*.py'
+      - name: Release spouští každá změna, která se dostane do image (ADR-126)
+        run: python deploy/check-release-paths.py
       - name: Vyrenderovat a ověřit každé overlay
         run: |
           mkdir -p render

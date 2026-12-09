@@ -6,8 +6,21 @@ name: release
 on:
   push:
     branches: [main]
-    # PR s digesty mění jen overlay. Bez výjimky by jeho sloučení spustilo další release a další PR.
-    paths-ignore: ['deploy/overlays/**']
+    # Release běží jen při změně, která se dostane do image (ADR-126). PR s digesty mění jen overlay,
+    # a proto jeho sloučení další release nespustí. Úplnost seznamu proti Dockerfile hlídá deploy/check-release-paths.py.
+    paths:
+      - 'apps/**'
+      - 'tools/**'
+      - 'docs/api/**'
+      - 'docs/events/schemas/**'
+      - 'i18n/messages/**'
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - 'pnpm-lock.yaml'
+      - 'tsconfig.base.json'
+      - 'Dockerfile'
+      - 'Dockerfile.web'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       promote:
@@ -113,8 +126,13 @@ jobs:
           git switch -c "$BRANCH"
           git commit -am "release: dev na ${GITHUB_SHA::7}"
           git push origin "$BRANCH"
-          gh pr create --base main --head "$BRANCH" --title "release: dev na ${GITHUB_SHA::7}" \
-            --body "Digesty image podepsané v běhu ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (ADR-117)."
+          url=$(gh pr create --base main --head "$BRANCH" --title "release: dev na ${GITHUB_SHA::7}" \
+            --body "Digesty image podepsané v běhu ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (ADR-117).")
+          # Starší PR s digesty pro dev nový PR nahrazuje, zavřou se i s větví (ADR-126).
+          for n in $(gh pr list --state open --base main --json number,headRefName \
+              --jq ".[] | select(.headRefName | startswith(\"release/dev-\")) | select(.headRefName != \"$BRANCH\") | .number"); do
+            gh pr close "$n" --delete-branch --comment "Nahrazeno novějšími digesty v $url."
+          done
 
   promote:
     if: github.event_name == 'workflow_dispatch'
