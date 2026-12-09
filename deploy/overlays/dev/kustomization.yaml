@@ -24,10 +24,10 @@ configMapGenerator:
 images:
   - name: crm-api
     newName: ghcr.io/developercz/crm-api
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    digest: sha256:453ac0b910ca730023898d7dba5f3cc4f6133e0ad5baf7ece8a74bdd2c5b2a69
   - name: crm-web
     newName: ghcr.io/developercz/crm-web
-    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    digest: sha256:a1942002d1edac5d0ff677007c7bafc195bdec93afbb8ec8c6bcf7618d87a5a1
 patches:
   - target: { kind: HorizontalPodAutoscaler, name: crm-api }
     patch: |-
