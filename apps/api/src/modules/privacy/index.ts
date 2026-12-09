@@ -8,6 +8,8 @@ import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
+import { journalKey, type ErasureJournalEntry } from '../../platform/erasure.js'
+import type { ObjectStorage } from '../../platform/storage.js'
 import { contactNode, contactsMergedInto, setContactsErasurePending } from '../core/index.js'
 import { leadNode, leadsConvertedTo, leadsMergedInto, setLeadsErasurePending } from '../leads/index.js'
 import { activeLinkedIds } from '../dedupe/index.js'
@@ -294,8 +296,21 @@ async function audit(ctx: RequestContext, action: string, id: string, changedFie
 const ticketRequired = (field: string) => problems.validation([{ field, message: msg('api.privacy.duvod_other_vyzaduje_ticket') }])
 
 // Modul soukromí (ADR-59, ADR-67). Plán fází se bere z registru modulů a zachytí se při schválení.
-export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
+export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStorage, 'putText'>): ModuleDefinition {
   const firstPhase = plan[0]?.phase ?? null
+
+  // Dokončený výmaz se zapíše do deníku mimo databázi, aby ho šlo po obnově ze zálohy uplatnit znovu (ADR-59, ADR-133).
+  // Zápis je idempotentní, opakované doručení přepíše stejný dokument.
+  const journal: Handler = {
+    name: 'privacy.erasure_journal',
+    types: ['privacy.erasure_completed'],
+    async handle(event, { db }) {
+      const r = await db.selectFrom('privacy.erasure_requests').selectAll().where('id', '=', event.aggregate_id).executeTakeFirst()
+      if (!r || r.status !== 'completed') return
+      const entry: ErasureJournalEntry = { request_id: r.id, subject_type: r.subject_type as 'contact' | 'lead', subject_id: r.subject_id, records: records(r), completed_at: iso(r.completed_at)! }
+      await storage.putText(journalKey(r.id), JSON.stringify(entry), 'application/json')
+    },
+  }
 
   return {
     id: 'privacy',
@@ -305,7 +320,7 @@ export function createPrivacyModule(plan: ErasurePlan): ModuleDefinition {
     // Žádosti nesou jen identifikátory a kódy, osobní údaje nedrží (ADR-59).
     personalData: false,
     erasurePhase: null,
-    eventHandlers: [moduleFinished],
+    eventHandlers: [moduleFinished, journal],
     jobs: [phaseTimeoutJob, decisionOverdueJob],
     gauges: [overdueGauge],
     operations: {

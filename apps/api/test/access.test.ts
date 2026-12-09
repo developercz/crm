@@ -45,13 +45,13 @@ describe.skipIf(!DATABASE_URL)('oprávnění rolí a schválení druhou osobou (
 
   it('smíšená změna použije necitlivou část a citlivou pošle ke schválení druhou osobou', async () => {
     const sales = await role('sales')
-    const res = await put('sales', [...sales.permissions, 'crm:audit:read', 'crm:dedupe:decide'])
+    const res = await put('sales', [...sales.permissions, 'crm:audit:read', 'crm:deals:reopen'])
     expect(res.statusCode).toBe(202)
     const change = res.json()
     expect(contract.validateSchema('RolePermissionChange', change)).toEqual([])
     expect(change).toMatchObject({ role: 'sales', added: ['crm:audit:read'], removed: [], status: 'pending' })
     const after = await role('sales')
-    expect(after.permissions).toContain('crm:dedupe:decide')
+    expect(after.permissions).toContain('crm:deals:reopen')
     expect(after.permissions).not.toContain('crm:audit:read')
     expect(after.pending_change_id).toBe(change.id)
     expect(res.headers.etag).toBe(`"${after.version}"`)
@@ -64,6 +64,11 @@ describe.skipIf(!DATABASE_URL)('oprávnění rolí a schválení druhou osobou (
     expect((await role('sales')).permissions).toContain('crm:audit:read')
     const types = (await t.db.selectFrom('platform.outbox').select('type').where('aggregate_id', '=', change.id).execute()).map((e) => e.type)
     expect(types).toEqual(['settings.role_change_requested', 'settings.role_change_decided'])
+  })
+
+  it('oprava uzavřeného obchodu a rozhodování duplicit jsou citlivá oprávnění (ADR-132)', async () => {
+    expect(contract.permissions.get('crm:deals:close_edit')!.sensitive).toBe(true)
+    expect(contract.permissions.get('crm:dedupe:decide')!.sensitive).toBe(true)
   })
 
   it('stažení žadatelem a vypršení po 7 dnech', async () => {

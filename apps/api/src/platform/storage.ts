@@ -1,4 +1,4 @@
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 export type StoredObject = { size: number; sha256: string | null }
@@ -12,6 +12,10 @@ export type ObjectStorage = {
   // Kopie objektu v úložišti. Úložiště SHA-256 kopie spočítá znovu, takže ho jde porovnat s deklarovaným (ADR-129).
   copy(from: string, to: string): Promise<void>
   delete(key: string): Promise<void>
+  // Malé dokumenty, které zapisuje přímo API, například deník výmazů mimo databázi (ADR-133).
+  putText(key: string, body: string, contentType: string): Promise<void>
+  getText(key: string): Promise<string | null>
+  list(prefix: string): Promise<string[]>
 }
 
 export type S3Config = { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
@@ -53,6 +57,28 @@ export function s3Storage(cfg: S3Config): ObjectStorage {
     },
     async delete(key) {
       await client.send(new DeleteObjectCommand({ Bucket: cfg.bucket, Key: key }))
+    },
+    async putText(key, body, contentType) {
+      await client.send(new PutObjectCommand({ Bucket: cfg.bucket, Key: key, Body: body, ContentType: contentType }))
+    },
+    async getText(key) {
+      try {
+        const r = await client.send(new GetObjectCommand({ Bucket: cfg.bucket, Key: key }))
+        return (await r.Body?.transformToString('utf-8')) ?? null
+      } catch (e) {
+        if ((e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null
+        throw e
+      }
+    },
+    async list(prefix) {
+      const keys: string[] = []
+      let token: string | undefined
+      do {
+        const r = await client.send(new ListObjectsV2Command({ Bucket: cfg.bucket, Prefix: prefix, ...(token ? { ContinuationToken: token } : {}) }))
+        keys.push(...(r.Contents ?? []).map((c) => c.Key!).filter(Boolean))
+        token = r.IsTruncated ? r.NextContinuationToken : undefined
+      } while (token)
+      return keys
     },
   }
 }

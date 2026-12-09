@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Handler } from './events.js'
 import type { ErasureRecord, ErasureScope, ModuleDefinition } from './modules.js'
+import type { Db } from './db.js'
+import type { ObjectStorage } from './storage.js'
+import { writeAudit } from './audit.js'
 
 // Kód chyby bez osobních údajů. Text výjimky může obsahovat hodnoty z databáze, proto se nepoužije.
 function errorCode(e: unknown): string {
@@ -62,4 +65,60 @@ export function erasurePlan(modules: ModuleDefinition[]): { phase: number; modul
   const phases = new Map<number, string[]>()
   for (const m of modules) if (m.erase && m.erasurePhase !== null) phases.set(m.erasurePhase, [...(phases.get(m.erasurePhase) ?? []), m.id])
   return [...phases.entries()].sort((a, b) => a[0] - b[0]).map(([phase, ids]) => ({ phase, modules: ids }))
+}
+
+// ---------- deník výmazů mimo databázi (ADR-59, ADR-133) ----------
+
+// Dokončený výmaz se zapíše do úložiště mimo databázi jen s typy a id záznamů, bez osobních údajů.
+// Obnova databáze ze zálohy ho nevrátí, takže příkaz reapply-erasures podle něj výmazy uplatní znovu.
+export const ERASURE_JOURNAL_PREFIX = 'erasure-journal/'
+
+export type ErasureJournalEntry = { request_id: string; subject_type: 'contact' | 'lead'; subject_id: string; records: ErasureRecord[]; completed_at: string }
+
+export function journalKey(requestId: string) {
+  return `${ERASURE_JOURNAL_PREFIX}${requestId}.json`
+}
+
+function scopeOf(e: ErasureJournalEntry): ErasureScope {
+  return {
+    requestId: e.request_id,
+    subjectType: e.subject_type,
+    subjectId: e.subject_id,
+    records: e.records,
+    contactIds: e.records.filter((r) => r.record_type === 'contact').map((r) => r.record_id),
+    leadIds: e.records.filter((r) => r.record_type === 'lead').map((r) => r.record_id),
+  }
+}
+
+// Znovu uplatní všechny výmazy z deníku v pořadí dokončení a fází registru. Obsluhy modulů jsou idempotentní,
+// takže záznam, který obnova nevrátila, se jen přeskočí. Každý výmaz běží v jedné transakci a zapíše audit.
+// Spouští se po obnově ze zálohy dřív, než se aplikace pustí k provozu (runbook v docs/provoz/obnova-ze-zalohy.md).
+export async function reapplyErasures(
+  db: Db,
+  modules: ModuleDefinition[],
+  storage: Pick<ObjectStorage, 'list' | 'getText'>,
+  log: (m: string) => void = () => {},
+): Promise<{ requests: number; counts: Record<string, number> }> {
+  const plan = erasurePlan(modules)
+  const byId = new Map(modules.map((m) => [m.id, m]))
+  const entries: ErasureJournalEntry[] = []
+  for (const key of await storage.list(ERASURE_JOURNAL_PREFIX)) {
+    const text = await storage.getText(key)
+    if (text) entries.push(JSON.parse(text) as ErasureJournalEntry)
+  }
+  entries.sort((a, b) => a.completed_at.localeCompare(b.completed_at))
+  const counts: Record<string, number> = {}
+  for (const entry of entries) {
+    const scope = scopeOf(entry)
+    await db.transaction().execute(async (tx) => {
+      for (const { modules: ids } of plan) {
+        for (const id of ids) {
+          for (const [k, n] of Object.entries(await byId.get(id)!.erase!(tx, scope))) counts[`${id}.${k}`] = (counts[`${id}.${k}`] ?? 0) + n
+        }
+      }
+      await writeAudit(tx, { actorType: 'system', actorId: null, action: 'privacy.erasure_reapplied', entityType: 'erasure_request', entityId: entry.request_id, changedFields: [], correlationId: entry.request_id })
+    })
+    log(`výmaz ${entry.request_id} uplatněn znovu`)
+  }
+  return { requests: entries.length, counts }
 }
