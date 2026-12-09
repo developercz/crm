@@ -1,0 +1,63 @@
+/* Pruh kroků: fáze obchodu a stavy leadu ve stejném stylu (UX 6.3, 6.4). */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+
+.step {
+  flex: 1 1 8rem;
+}
+
+.stepButton {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  clip-path: polygon(0 0, calc(100% - 0.6rem) 0, 100% 50%, calc(100% - 0.6rem) 100%, 0 100%, 0.6rem 50%);
+}
+.stepButton:disabled {
+  cursor: default;
+}
+.step[data-state='done'] .stepButton {
+  background: var(--color-surface-hover);
+}
+.step[data-state='current'] .stepButton {
+  background: var(--color-brand);
+  border-color: var(--color-brand);
+  color: var(--color-on-brand);
+  font-weight: var(--font-weight-bold);
+}
+/* Vybraný cíl přechodu. Obrys by tvar šipky ořízl, proto se vybraná fáze odliší pozadím a podtržením. */
+.stepButton[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface));
+  border-color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+.stepButton:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.gate {
+  margin-inline-start: var(--space-1);
+  color: var(--color-accent);
+}
+.step[data-state='current'] .gate {
+  color: inherit;
+}
+
+.static {
+  cursor: default;
+}

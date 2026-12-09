@@ -5,13 +5,22 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
-import { accountState, contactState } from '../core/index.js'
+import { accountNames, accountState, contactState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { applicableGates, gatesForCreation, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
+import { applicableGates, gatesForCreation, withoutProcessesStatus, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
 import { loadStages, toStageInfo } from './pipelines.js'
+
+// Sloupce, podle kterých jde seznam řadit (ADR-125).
+const DEAL_SORT: SortSpec = { columns: {
+    name: { ref: 'd.name', type: 'text' },
+    amount: { ref: 'd.amount', type: 'numeric' },
+    expected_close_date: { ref: 'd.expected_close_date', type: 'date' },
+    created_at: { ref: 'd.created_at', type: 'timestamptz' },
+  }, default: '-created_at' }
 
 type DealRow = Selectable<Database['deals.deals']>
 type StageRow = Selectable<Database['deals.stages']>
@@ -21,13 +30,14 @@ type Status = 'open' | 'won' | 'lost'
 const statusOf = (s: StageRow): Status => (s.is_won ? 'won' : s.is_lost ? 'lost' : 'open')
 const m = (amount: string | null, currency: string): Money | null => (amount === null ? null : { amount: fromCents(toCents(amount)), currency })
 
-export function toDeal(d: DealRow, stage: StageRow) {
+export function toDeal(d: DealRow, stage: StageRow, accountName: string | null) {
   const list = d.list_amount === null ? null : toCents(d.list_amount)
   const amount = toCents(d.amount)
   return {
     id: d.id,
     name: d.name,
     account_id: d.account_id,
+    account_name: accountName,
     primary_contact_id: d.primary_contact_id,
     pipeline_id: d.pipeline_id,
     stage_id: d.stage_id,
@@ -52,6 +62,11 @@ export function toDeal(d: DealRow, stage: StageRow) {
     margin_percent: null,
     version: d.version,
   }
+}
+
+// Obchod s názvem firmy pro zobrazení (ADR-113).
+async function present(db: Db | Tx, d: DealRow, stage: StageRow) {
+  return toDeal(d, stage, (await accountNames(db, [d.account_id])).get(d.account_id) ?? null)
 }
 
 function toHistory(h: HistoryRow) {
@@ -248,42 +263,48 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
   return {
     async listDeals(ctx) {
       const limit: number = ctx.query.limit
-      const cursor = decodeCursor(ctx.query.cursor)
       const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
       let q = ctx.db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').selectAll('d')
       if (owners) q = q.where('d.owner_id', 'in', owners)
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
       if (ctx.query.owner_id) q = q.where('d.owner_id', '=', ctx.query.owner_id)
       if (ctx.query.account_id) q = q.where('d.account_id', '=', ctx.query.account_id)
+      if (ctx.query.contact_id) q = q.where('d.primary_contact_id', '=', ctx.query.contact_id)
       if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
       if (ctx.query.status === 'lost') q = q.where('s.is_lost', '=', true)
       if (ctx.query.status === 'open') q = q.where('s.is_won', '=', false).where('s.is_lost', '=', false)
-      if (cursor) {
-        const t = new Date(cursor.t)
-        q = q.where((eb) => eb.or([eb('d.created_at', '<', t), eb.and([eb('d.created_at', '=', t), eb('d.id', '<', cursor.id)])]))
-      }
-      const rows = await q.orderBy('d.created_at', 'desc').orderBy('d.id', 'desc').limit(limit + 1).execute()
-      const page = rows.slice(0, limit)
+      const { page, next_cursor } = await sortedPage(q, { spec: DEAL_SORT, sort: ctx.query.sort, cursor: ctx.query.cursor, limit, idRef: 'd.id', ctx })
       const stageIds = [...new Set(page.map((d) => d.stage_id))]
       const stages = stageIds.length ? await ctx.db.selectFrom('deals.stages').selectAll().where('id', 'in', stageIds).execute() : []
-      const last = page.at(-1)
+      const names = await accountNames(ctx.db, [...new Set(page.map((d) => d.account_id))])
       return {
         status: 200,
-        body: {
-          items: page.map((d) => toDeal(d, stages.find((s) => s.id === d.stage_id)!)),
-          next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
-        },
+        body: { items: page.map((d) => toDeal(d, stages.find((s) => s.id === d.stage_id)!, names.get(d.account_id) ?? null)), next_cursor },
       }
     },
 
     async createDeal(ctx) {
       const { deal, stage } = await insertDeal(ctx, ctx.body)
-      return { status: 201, body: toDeal(deal, stage), headers: { ETag: etag(1) } }
+      return { status: 201, body: await present(ctx.db, deal, stage), headers: { ETag: etag(1) } }
+    },
+
+    // Stav bran pro pruh fází (ADR-119). Fáze, do kterých by přechod brány kontroloval, v pořadí pipeline.
+    async getDealGates(ctx) {
+      const { deal, stages, stage } = await loadDeal(ctx, ctx.params.id, false)
+      const read = hooks.gateStatus ?? withoutProcessesStatus
+      const infos = stages.map(toStageInfo)
+      const result = []
+      for (const target of [...infos].sort((a, b) => a.order - b.order)) {
+        if (target.archived || target.id === stage.id) continue
+        const required = applicableGates(infos, toStageInfo(stage), target)
+        if (required.length) result.push({ stage_id: target.id, gates: await read(ctx.db, deal.id, required) })
+      }
+      return { status: 200, body: { stages: result } }
     },
 
     async getDeal(ctx) {
       const { deal, stage } = await loadDeal(ctx, ctx.params.id, false)
-      return { status: 200, body: toDeal(deal, stage), headers: { ETag: etag(deal.version) } }
+      return { status: 200, body: await present(ctx.db, deal, stage), headers: { ETag: etag(deal.version) } }
     },
 
     async updateDeal(ctx) {
@@ -357,7 +378,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
         }
       }
 
-      if (!changed.length) return { status: 200, body: toDeal(deal, stage), headers: { ETag: etag(deal.version) } }
+      if (!changed.length) return { status: 200, body: await present(ctx.db, deal, stage), headers: { ETag: etag(deal.version) } }
 
       let version = deal.version
       const after = { ...deal, ...changes } as DealRow
@@ -411,7 +432,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       const cause: InvalidationCause | null = 'currency' in changes ? 'currency_changed' : 'amount' in changes ? 'amount_changed' : 'list_amount' in changes ? 'list_amount_changed' : null
       if (cause) invalidated = (await hooks.approvals.invalidate(ctx, deal.id, cause)) || invalidated
       const final = invalidated ? await revertAfterInvalidation(ctx, updated) : updated
-      return { status: 200, body: toDeal(final, stage.id === final.stage_id ? stage : (await loadStages(tx, final.pipeline_id)).find((s) => s.id === final.stage_id)!), headers: { ETag: etag(final.version) } }
+      return { status: 200, body: await present(ctx.db, final, stage.id === final.stage_id ? stage : (await loadStages(tx, final.pipeline_id)).find((s) => s.id === final.stage_id)!), headers: { ETag: etag(final.version) } }
     },
 
     async changeDealStage(ctx) {
@@ -450,7 +471,9 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
 
       const required = applicableGates(stages.map(toStageInfo), toStageInfo(from), toStageInfo(to))
       const unmet = required.length ? await hooks.gates(ctx, deal, required) : []
-      if (unmet.length) throw gatesProblem(unmet)
+      // Odpověď 409 bez výjimky: vyhodnocení brány mohlo zneplatnit neshodné schválení slevy a to se musí uložit (ADR-65).
+      // Výjimka by transakci vrátila i se zneplatněním. Do tohoto místa přechod nic jiného nezapsal.
+      if (unmet.length) return { status: 409, body: gatesProblem(unmet) }
 
       const closing = toStatus !== 'open'
       const next: Partial<DealRow> = {
@@ -500,7 +523,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
         .returningAll()
         .executeTakeFirstOrThrow()
       await audit(ctx, reopening ? 'deal.reopened' : closing ? 'deal.closed' : 'deal.stage_changed', deal.id, ['stage_id'], b.reason ?? null)
-      return { status: 200, body: toDeal(updated, to), headers: { ETag: etag(version) } }
+      return { status: 200, body: await present(ctx.db, updated, to), headers: { ETag: etag(version) } }
     },
 
     async listDealHistory(ctx) {
@@ -542,7 +565,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       await history(tx, ctx, updated, { change_type: 'hold_changed', reason: b.reason ?? null })
       await event(ctx, 'deal.hold_changed', version, deal.id, { deal_id: deal.id, on_hold: updated.on_hold, on_hold_until: updated.on_hold_until, cause: 'user' })
       await audit(ctx, 'deal.hold_changed', deal.id, ['on_hold', 'on_hold_until'], b.reason ?? null)
-      return { status: 200, body: toDeal(updated, stage), headers: { ETag: etag(version) } }
+      return { status: 200, body: await present(ctx.db, updated, stage), headers: { ETag: etag(version) } }
     },
 
     async changeDealPipeline(ctx) {
@@ -585,16 +608,16 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
         forecast_category: to.forecast_category,
       })
       await audit(ctx, 'deal.pipeline_changed', deal.id, ['pipeline_id', 'stage_id'], b.reason)
-      return { status: 200, body: toDeal(updated, to), headers: { ETag: etag(version) } }
+      return { status: 200, body: await present(ctx.db, updated, to), headers: { ETag: etag(version) } }
     },
   }
 }
 
 // Veřejné API obchodů pro modul podprocesů (ADR-35).
-export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: string; locked: boolean; closed: boolean } | null> {
-  const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 's.is_won', 's.is_lost']).where('d.id', '=', id).executeTakeFirst()
+export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: string; locked: boolean; closed: boolean; name: string } | null> {
+  const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 'd.name', 's.is_won', 's.is_lost']).where('d.id', '=', id).executeTakeFirst()
   if (!d) return null
-  return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost }
+  return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost, name: d.name }
 }
 
 // Dopad zneplatnění schválení podle politiky approval_invalidation_effect (ADR-65, ADR-72, ADR-84).

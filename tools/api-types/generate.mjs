@@ -1,14 +1,40 @@
 #!/usr/bin/env node
-// Vygeneruje typy z kontraktu: crm-api-types <kontrakt.yaml> <výstup.d.ts>
-import { writeFileSync } from 'node:fs'
+// Vygeneruje z kontraktu typy a katalog: crm-api-types <kontrakt.yaml> <výstup.d.ts> [katalog.json]
+// Katalog nese politiky s typem, povolenými hodnotami, mezemi, výchozí hodnotou a způsobem vyhodnocení (ADR-62, ADR-74)
+// a oprávnění s výchozími rolemi a příznakem citlivosti (ADR-56, ADR-78), aby je UI neopisovalo z kontraktu ručně.
+// Texty politik a oprávnění jsou v katalogu textů UI, ne v kontraktu (ADR-96).
+import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import openapiTS, { astToString } from 'openapi-typescript'
+import { parse } from 'yaml'
 
-const [input, output] = process.argv.slice(2)
+const [input, output, catalogPath] = process.argv.slice(2)
 if (!input || !output) {
-  console.error('Použití: crm-api-types <kontrakt.yaml> <výstup.d.ts>')
+  console.error('Použití: crm-api-types <kontrakt.yaml> <výstup.d.ts> [katalog.json]')
   process.exit(2)
 }
 const ast = await openapiTS(pathToFileURL(resolve(input)))
 writeFileSync(resolve(output), `// Vygenerováno z ${input}. Neupravovat ručně.\n${astToString(ast)}`)
+
+if (catalogPath) {
+  const doc = parse(readFileSync(resolve(input), 'utf8'))
+  const props = doc.components?.schemas?.PolicySet?.properties
+  if (!props) throw new Error('Kontrakt nemá schéma PolicySet')
+  const policies = Object.entries(props).map(([key, p]) => {
+    if (!('x-default' in p) || !p['x-policy-evaluation']) throw new Error(`Politika ${key} nemá x-default nebo x-policy-evaluation`)
+    return {
+      key,
+      type: p.type,
+      ...(p.enum ? { enum: p.enum } : {}),
+      ...(p.minimum !== undefined ? { minimum: p.minimum } : {}),
+      ...(p.maximum !== undefined ? { maximum: p.maximum } : {}),
+      default: p['x-default'],
+      evaluation: p['x-policy-evaluation'],
+    }
+  })
+  const perms = doc['x-permission-catalog']?.permissions
+  if (!perms) throw new Error('Kontrakt nemá x-permission-catalog')
+  const permissions = Object.entries(perms).map(([name, p]) => ({ name, roles: p.roles ?? [], sensitive: p.sensitive === true }))
+  writeFileSync(resolve(catalogPath), JSON.stringify({ policies, permissions }, null, 2) + '\n')
+}

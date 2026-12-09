@@ -5,14 +5,16 @@ import { Autocomplete, Button, Collection, Dialog, Header, Input, Keyboard, Menu
 import { useApi } from '../../api/ApiContext'
 import type { SearchHit, SearchResults, SearchType } from '../../api/types'
 import { useT } from '../../i18n/I18n'
+import { useSession } from '../../app/Session'
+import { readRecent, type RecentEntry } from './recent'
 import styles from './GlobalSearch.module.css'
 
 // Typy výsledků a stránka záznamu, kterou otevírají. Typ se v nabídce ukáže, až má UI jeho stránku.
 const TYPES: Record<SearchType, { key: string; path?: (id: string) => string }> = {
   account: { key: 'search.type_account', path: (id) => `/accounts/${id}` },
-  contact: { key: 'search.type_contact' },
-  lead: { key: 'search.type_lead' },
-  deal: { key: 'search.type_deal' },
+  contact: { key: 'search.type_contact', path: (id) => `/contacts/${id}` },
+  lead: { key: 'search.type_lead', path: (id) => `/leads/${id}` },
+  deal: { key: 'search.type_deal', path: (id) => `/deals/${id}` },
 }
 
 // Stejné minimum jako v kontraktu (searchRecords, q minLength).
@@ -20,14 +22,17 @@ const MIN_TERM = 2
 const TYPING_DELAY_MS = 250
 const ALL_LIMIT = 50
 
-type Entry = { id: string; hit?: SearchHit; more?: SearchType }
+type Entry = { id: string; hit?: SearchHit; more?: SearchType; recent?: RecentEntry }
+type Section = { id: string; title: string; entries: Entry[] }
 
 // Globální hledání (UX 4, ADR-112). Otevře ho tlačítko v liště nebo Ctrl+K a Cmd+K.
 // Šipky vybírají výsledek, Enter ho otevře, Esc vymaže výraz a podruhé hledání zavře.
+// S prázdným výrazem nabídka ukazuje nedávno zobrazené záznamy (ADR-125).
 export function GlobalSearch() {
   const t = useT()
   const api = useApi()
   const navigate = useNavigate()
+  const { user } = useSession()
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [term, setTerm] = useState('')
@@ -67,18 +72,23 @@ export function GlobalSearch() {
     setTerm('')
     setExpanded(null)
   }
-  const act = (id: string) => {
-    const entry = groups.flatMap(entries).find((e) => e.id === id)
-    if (entry?.more) setExpanded(entry.more)
-    else if (entry?.hit) {
-      navigate(TYPES[entry.hit.type].path!(entry.hit.id))
-      close()
-    }
-  }
   const entries = (g: SearchResults['groups'][number]): Entry[] => [
     ...g.items.map((hit) => ({ id: `${g.type}:${hit.id}`, hit })),
     ...(g.has_more && expanded !== g.type ? [{ id: `more:${g.type}`, more: g.type }] : []),
   ]
+  const recent = open && !text.trim() ? readRecent(user.id).filter((r) => TYPES[r.type]?.path) : []
+  const sections: Section[] = recent.length
+    ? [{ id: 'recent', title: t('search.recent'), entries: recent.map((r) => ({ id: `recent:${r.type}:${r.id}`, recent: r })) }]
+    : groups.map((g) => ({ id: g.type, title: t(TYPES[g.type].key), entries: entries(g) }))
+  const act = (id: string) => {
+    const entry = sections.flatMap((s) => s.entries).find((e) => e.id === id)
+    const target = entry?.hit ?? entry?.recent
+    if (entry?.more) setExpanded(entry.more)
+    else if (target) {
+      navigate(TYPES[target.type].path!(target.id))
+      close()
+    }
+  }
   const emptyText = !ready
     ? t('search.hint', { min: MIN_TERM })
     : results.isError
@@ -105,7 +115,7 @@ export function GlobalSearch() {
               <Menu
                 className={styles.results}
                 aria-label={t('search.results')}
-                items={groups}
+                items={sections}
                 onAction={(key) => act(String(key))}
                 renderEmptyState={() => (
                   <p className={styles.state} role="status">
@@ -113,12 +123,19 @@ export function GlobalSearch() {
                   </p>
                 )}
               >
-                {(g) => (
-                  <MenuSection id={g.type} className={styles.section}>
-                    <Header className={styles.header}>{t(TYPES[g.type].key)}</Header>
-                    <Collection items={entries(g)}>
+                {(s) => (
+                  <MenuSection id={s.id} className={styles.section}>
+                    <Header className={styles.header}>{s.title}</Header>
+                    <Collection items={s.entries}>
                       {(e) =>
-                        e.hit ? (
+                        e.recent ? (
+                          <MenuItem id={e.id} textValue={e.recent.title} className={styles.item}>
+                            <Text slot="label">{e.recent.title}</Text>
+                            <Text slot="description" className={styles.subtitle}>
+                              {t('search.kind', { type: e.recent.type })}
+                            </Text>
+                          </MenuItem>
+                        ) : e.hit ? (
                           <MenuItem id={e.id} textValue={e.hit.title} className={styles.item}>
                             <Text slot="label">{e.hit.title}</Text>
                             {e.hit.subtitle ? (

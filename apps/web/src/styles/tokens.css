@@ -45,5 +45,13 @@
 
   --bar-height: 3.25rem;
   --nav-width: 13rem;
+  --nav-width-collapsed: 4rem;
   --row-height: 2.25rem;
+  --cell-padding: var(--space-2);
+}
+
+/* Pohodlná hustota z profilu (UX 14). */
+:root[data-density='comfortable'] {
+  --row-height: 2.75rem;
+  --cell-padding: var(--space-3);
 }

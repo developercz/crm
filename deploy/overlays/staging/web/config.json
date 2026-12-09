@@ -1,0 +1,6 @@
+{
+  "oidc": {
+    "authority": "https://auth.staging.example.cz/realms/crm",
+    "clientId": "crm-web"
+  }
+}

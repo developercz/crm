@@ -114,6 +114,8 @@ export const tasksModule: ModuleDefinition = {
       let q = ctx.db.selectFrom('tasks.tasks').selectAll()
       if (owners) q = q.where((eb) => eb.or([eb('assignee_id', 'in', owners), eb('created_by', '=', ctx.principal.id)]))
       if (ctx.query.assignee_id) q = q.where('assignee_id', '=', ctx.query.assignee_id)
+      // Úkoly záznamu pro jeho stránku (ADR-118).
+      for (const k of ['deal_id', 'account_id', 'lead_id'] as const) if (ctx.query[k]) q = q.where(k, '=', ctx.query[k])
       if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
       if (cursor) {
         const t = new Date(cursor.t)

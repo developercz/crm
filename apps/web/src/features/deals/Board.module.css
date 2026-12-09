@@ -1,0 +1,120 @@
+.board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(15rem, 1fr);
+  gap: var(--space-3);
+  overflow-x: auto;
+  padding-block-end: var(--space-3);
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-md);
+  min-block-size: 20rem;
+}
+
+.columnHead {
+  padding: var(--space-3);
+  border-block-end: 1px solid var(--color-border);
+}
+.columnTitle {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+.columnMeta {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+.gate {
+  color: var(--color-accent);
+}
+
+.cards {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  outline: none;
+}
+.cards[data-drop-target] {
+  background: color-mix(in srgb, var(--color-brand) 10%, transparent);
+  outline: 2px dashed var(--color-brand);
+  outline-offset: -4px;
+}
+
+.card {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: grab;
+  outline: none;
+}
+.card[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.card[data-dragging] {
+  opacity: 0.5;
+}
+
+.cardMain {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.cardTitle {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+}
+.cardMeta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.moveButton {
+  flex: none;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.empty {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.failed {
+  margin-block-end: var(--space-3);
+}
+
+.viewSwitch {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.viewSwitch a {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  text-decoration: none;
+}
+.viewSwitch a[aria-current='page'] {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}

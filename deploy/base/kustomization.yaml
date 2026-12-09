@@ -14,6 +14,10 @@ resources:
   - hpa.yaml
   - pdb.yaml
   - networkpolicy.yaml
+  - web-deployment.yaml
+  - web-service.yaml
+  - web-pdb.yaml
+  - ingress.yaml
 configMapGenerator:
   - name: crm-api
     literals:
@@ -22,6 +26,5 @@ configMapGenerator:
       - VALIDATE_EVENTS=false
       - S3_REGION=eu-central-1
       - S3_FORCE_PATH_STYLE=true
-images:
-  - name: crm-api
-    newName: ghcr.io/developercz/crm-api
+# Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
+# položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).

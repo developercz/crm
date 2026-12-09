@@ -74,7 +74,9 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
   it('obchod vznikne jen v otevřené fázi bez bran (ADR-72)', async () => {
     const deal = await newDeal(gated)
     expectSchema('Deal', deal)
-    expect(deal).toMatchObject({ status: 'open', probability: 0.1, forecast_category: 'pipeline' })
+    expect(deal).toMatchObject({ status: 'open', probability: 0.1, forecast_category: 'pipeline', account_name: 'Alfa' })
+    const listed = (await req('GET', `/v1/deals?account_id=${accountId}`, sales)).json().items
+    expect(listed.every((d: { account_name: string }) => d.account_name === 'Alfa')).toBe(true)
     const create = (stageId: string) =>
       req('POST', '/v1/deals', sales, { name: 'X', account_id: accountId, pipeline_id: gated.id, stage_id: stageId, amount: czk('1.00'), owner_id: SALES })
     expect((await create(stage(gated, 'Nabídka'))).statusCode).toBe(409)
@@ -209,5 +211,15 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
     expect(ofAccount.length).toBeGreaterThan(0)
     expect(ofAccount.every((d: { account_id: string; owner_id: string }) => d.account_id === accountId && d.owner_id === SALES)).toBe(true)
     expect((await req('GET', `/v1/deals?account_id=${randomUUID()}`, sales)).json().items).toEqual([])
+  })
+
+  it('filtruje obchody podle hlavního kontaktu v rozsahu dat (ADR-120)', async () => {
+    const contact = (await req('POST', '/v1/contacts', sales, { account_id: accountId, last_name: 'Kontaktní', owner_id: SALES })).json()
+    const mine = await newDeal(simple, '5.00', { primary_contact_id: contact.id })
+    await newDeal(simple, '6.00')
+    const foreign = (await req('POST', '/v1/deals', admin, { name: 'Cizí s kontaktem', account_id: accountId, pipeline_id: simple.id, stage_id: stage(simple, 'Kvalifikace'), amount: czk('1.00'), owner_id: randomUUID(), primary_contact_id: contact.id })).json()
+    const items = (await req('GET', `/v1/deals?contact_id=${contact.id}`, sales)).json().items
+    expect(items.map((d: { id: string }) => d.id)).toEqual([mine.id])
+    expect(items.some((d: { id: string }) => d.id === foreign.id)).toBe(false)
   })
 })

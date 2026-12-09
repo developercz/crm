@@ -4,8 +4,12 @@ import type { OperationHandler, RequestContext } from '../../platform/modules.js
 import type { Database, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { etag, requireVersion } from '../../platform/http.js'
+import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
+
+// Sloupce, podle kterých jde seznam řadit (ADR-125).
+const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text' }, created_at: { ref: 'created_at', type: 'timestamptz' } }, default: '-created_at' }
 
 type Row = Database['core.accounts'] extends infer T ? { [K in keyof T]: any } : never
 
@@ -92,7 +96,6 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
 export const accountOperations: Record<string, OperationHandler> = {
   async listAccounts(ctx) {
     const limit: number = ctx.query.limit
-    const cursor = decodeCursor(ctx.query.cursor)
     const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
     let q = ctx.db.selectFrom('core.accounts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
@@ -102,24 +105,8 @@ export const accountOperations: Record<string, OperationHandler> = {
         eb.or([eb(sql`lower(name)`, 'like', `${term.toLowerCase().replace(/[%_\\]/g, '\\$&')}%`), eb('ico', '=', term)]),
       )
     }
-    if (cursor) {
-      q = q.where((eb) =>
-        eb.or([
-          eb('created_at', '<', new Date(cursor.t)),
-          eb.and([eb('created_at', '=', new Date(cursor.t)), eb('id', '<', cursor.id)]),
-        ]),
-      )
-    }
-    const rows = (await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()) as Row[]
-    const page = rows.slice(0, limit)
-    const last = page.at(-1)
-    return {
-      status: 200,
-      body: {
-        items: page.map(toAccount),
-        next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
-      },
-    }
+    const { page, next_cursor } = await sortedPage(q, { spec: ACCOUNT_SORT, sort: ctx.query.sort, cursor: ctx.query.cursor, limit, idRef: 'id', ctx })
+    return { status: 200, body: { items: (page as Row[]).map(toAccount), next_cursor } }
   },
 
   async createAccount(ctx) {

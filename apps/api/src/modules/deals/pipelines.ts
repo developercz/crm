@@ -37,6 +37,8 @@ function toPipeline(p: PipelineRow, stages: StageRow[]) {
         gates: s.gates ?? [],
       })),
     version: p.version,
+    changed_by: p.changed_by ?? null,
+    changed_at: p.changed_at ? new Date(p.changed_at).toISOString() : null,
   }
 }
 
@@ -124,7 +126,7 @@ export const pipelineOperations: Record<string, OperationHandler> = {
     const id = randomUUID()
     const p = await tx
       .insertInto('deals.pipelines')
-      .values({ id, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), team_id: b.team_id ?? null, version: 1 })
+      .values({ id, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), team_id: b.team_id ?? null, version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
       .returningAll()
       .executeTakeFirstOrThrow()
     const stages = await tx
@@ -176,7 +178,7 @@ export const pipelineOperations: Record<string, OperationHandler> = {
     const version = p.version + 1
     const updated = await tx
       .updateTable('deals.pipelines')
-      .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), team_id: b.team_id ?? null, version, updated_at: new Date() })
+      .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), team_id: b.team_id ?? null, version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
       .where('id', '=', p.id)
       .returningAll()
       .executeTakeFirstOrThrow()

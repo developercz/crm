@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.8.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.19.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -81,6 +81,9 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Stanovisko právníka k výjimkám z výmazu osobních údajů (ADR-59).
 - Kontrola podobnosti UI se Salesforce právníkem před pilotem (ADR-71).
 - Ochrana hlavní větve a povinná revize druhou osobou v repozitáři Terraformu pro realm Keycloaku, protože přes něj se přiřazují role (ADR-90).
+- Veřejný klient crm-web v realmu Keycloaku s PKCE a přesměrováním na /auth/callback adresy CRM každého prostředí, nastavený přes Terraform (ADR-111, ADR-116).
+- CORS úložiště příloh pro adresu CRM, protože prohlížeč nahrává a stahuje přímo předpodepsanou URL (ADR-106, ADR-116).
+- Prostředí staging a prod v GitHubu s povinným schválením povýšení, přístup clusteru k balíčkům v ghcr.io a aplikace ArgoCD pro každé overlay (ADR-117).
 - Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106).
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
@@ -90,6 +93,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - API v `apps/api`: Fastify, Kysely, Ajv. Trasy, validace a oprávnění se berou z kontraktu, trasa mimo kontrakt zastaví start (ADR-94).
 - Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test.
 - Sondy a metriky běží na portu 9000 mimo API.
+- Ukázka UI bez backendu a přihlášení nad testovacími daty: `pnpm --filter @crm/web demo`, otevře `http://localhost:5173/demo.html`. Do produkčního buildu se nedostane.
 - Frontend v `apps/web` (ADR-111). Typy dat se generují z kontraktu (`pnpm --filter @crm/web gen:api`), ručně se nepíšou. Konfigurace prostředí je v `/config.json`, API na stejném původu pod `/v1`. Vývoj: `pnpm --filter @crm/web dev` s API na portu 8080.
 - Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16 a pro přílohy `TEST_S3_ENDPOINT` na S3Mock, lokálně `docker compose up -d`.
 - Kód v TypeScriptu bez středníků na konci řádků.
@@ -101,8 +105,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-112 a historický ADR-11
-docs/api/crm-openapi-v1.8.yaml platný kontrakt (v0.2 až v1.7 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-125 a historický ADR-11
+docs/api/crm-openapi-v1.19.yaml platný kontrakt (v0.2 až v1.18 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
@@ -110,8 +114,10 @@ i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dod�
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
-deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security
+deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security a digestů
+Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
 .github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image
+.github/workflows/release.yml  release: podepsané image, digest do overlay dev přes PR, povýšení (ADR-117)
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`

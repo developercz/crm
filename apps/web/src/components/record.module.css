@@ -58,3 +58,38 @@
   display: grid;
   gap: var(--space-6);
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.lock {
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+  margin: var(--space-3) 0 0;
+}
+
+/* Stránka záznamu: karty vlevo, podprocesy a průběh v pravém panelu. Na užší obrazovce je panel pod kartami (UX 6). */
+.layout {
+  display: grid;
+  gap: var(--space-5);
+}
+.aside {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+  padding-block: var(--space-4);
+}
+@media (min-width: 1280px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+  }
+  .aside {
+    border-inline-start: 1px solid var(--color-border);
+    padding-inline-start: var(--space-5);
+  }
+}

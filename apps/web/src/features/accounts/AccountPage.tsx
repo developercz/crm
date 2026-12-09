@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Account, AccountUpdate, Contact, Deal } from '../../api/types'
+import type { Account, AccountUpdate, Contact, Lead } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -13,8 +13,18 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { AccountForm } from './AccountForm'
+import { CreateDealDialog } from '../deals/CreateDealDialog'
+import { RelatedDeals } from '../deals/RelatedDeals'
+import { RecordLinks } from '../links/RecordLinks'
+import { contactName } from '../contacts/names'
+import { Attachments } from '../attachments/Attachments'
+import { CreateContactDialog } from '../contacts/CreateContactDialog'
+import { Timeline } from '../activities/Timeline'
+import { TaskList } from '../tasks/TaskList'
+import { useRecordVisit } from '../search/recent'
+import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
-import styles from './AccountPage.module.css'
+import styles from '../../components/record.module.css'
 
 // Stránka firmy: souhrn, karty Podrobnosti a Související (UX 6, 6.1).
 export function AccountPage() {
@@ -31,6 +41,9 @@ export function AccountPage() {
 function AccountDetail({ account }: { account: Account }) {
   const t = useT()
   const { nameOf } = useUsers()
+  const { can } = useSession()
+  const tab = useRememberedTab('account', ['details', 'related'])
+  useRecordVisit('account', account.id, account.name)
   return (
     <article aria-labelledby="account-title">
       <header className={styles.summary}>
@@ -43,22 +56,32 @@ function AccountDetail({ account }: { account: Account }) {
           {account.status === 'archived' ? <span className={ui.badge}>{t('accounts.status_archived')}</span> : null}
         </p>
       </header>
-      <Tabs className={styles.tabs}>
-        <TabList aria-label={t('record.tabs')} className={styles.tabList}>
-          <Tab id="details" className={styles.tab}>
-            {t('record.tab_details')}
-          </Tab>
-          <Tab id="related" className={styles.tab}>
-            {t('record.tab_related')}
-          </Tab>
-        </TabList>
-        <TabPanel id="details" className={styles.panel}>
-          <Details account={account} />
-        </TabPanel>
-        <TabPanel id="related" className={styles.panel}>
-          <Related accountId={account.id} />
-        </TabPanel>
-      </Tabs>
+      <div className={styles.layout}>
+        <Tabs className={styles.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
+          <TabList aria-label={t('record.tabs')} className={styles.tabList}>
+            <Tab id="details" className={styles.tab}>
+              {t('record.tab_details')}
+            </Tab>
+            <Tab id="related" className={styles.tab}>
+              {t('record.tab_related')}
+            </Tab>
+          </TabList>
+          <TabPanel id="details" className={styles.panel}>
+            <Details account={account} />
+          </TabPanel>
+          <TabPanel id="related" className={styles.panel}>
+            <Related accountId={account.id} />
+          </TabPanel>
+        </Tabs>
+        <aside className={styles.aside} aria-label={t('record.aside')}>
+          {can('crm:activities:read') || can('crm:tasks:read') ? (
+            <>
+              {can('crm:tasks:read') ? <TaskList query={{ account_id: account.id }} parent={{ account_id: account.id }} writable={account.status === 'active'} title={t('tasks.title')} /> : null}
+              {can('crm:activities:read') ? <Timeline record={{ account_id: account.id }} writable={account.status === 'active'} /> : null}
+            </>
+          ) : null}
+        </aside>
+      </div>
     </article>
   )
 }
@@ -139,7 +162,7 @@ function Details({ account }: { account: Account }) {
         <dd>{nameOf(account.owner_id)}</dd>
       </dl>
       {writable ? (
-        <Button className={ui.button} onPress={() => setEditing(true)}>
+        <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}
         </Button>
       ) : null}
@@ -152,12 +175,21 @@ function Related({ accountId }: { accountId: string }) {
   const i18n = useI18n()
   const { can } = useSession()
   const contacts = usePaged<Contact>(['contacts', 'account'], '/v1/contacts', { account_id: accountId }, can('crm:contacts:read'))
-  const deals = usePaged<Deal>(['deals', 'account'], '/v1/deals', { account_id: accountId }, can('crm:deals:read'))
+  const [creatingDeal, setCreatingDeal] = useState(false)
+  const [creatingContact, setCreatingContact] = useState(false)
   return (
     <div className={styles.related}>
       {can('crm:contacts:read') ? (
         <section aria-labelledby="related-contacts">
-          <h2 id="related-contacts">{t('nav.contacts')}</h2>
+          <div className={ui.toolbar}>
+            <h2 id="related-contacts">{t('nav.contacts')}</h2>
+            {can('crm:contacts:write') ? (
+              <Button className={ui.button} onPress={() => setCreatingContact(true)}>
+                {t('contacts.create')}
+              </Button>
+            ) : null}
+          </div>
+          <CreateContactDialog isOpen={creatingContact} onOpenChange={setCreatingContact} accountId={accountId} />
           <ProblemAlert error={contacts.error} />
           {contacts.isPending ? (
             <Skeleton label={t('common.loading')} />
@@ -172,8 +204,8 @@ function Related({ accountId }: { accountId: string }) {
               </TableHeader>
               <TableBody items={contacts.items}>
                 {(c) => (
-                  <Row id={c.id}>
-                    <Cell>{c.anonymized_at ? t('common.anonymized') : [c.first_name, c.last_name].filter(Boolean).join(' ')}</Cell>
+                  <Row id={c.id} href={`/contacts/${c.id}`}>
+                    <Cell>{contactName(c, t)}</Cell>
                     <Cell>{c.email ?? ''}</Cell>
                     <Cell>{c.phone ?? ''}</Cell>
                   </Row>
@@ -190,39 +222,47 @@ function Related({ accountId }: { accountId: string }) {
       ) : null}
       {can('crm:deals:read') ? (
         <section aria-labelledby="related-deals">
-          <h2 id="related-deals">{t('nav.deals')}</h2>
-          <ProblemAlert error={deals.error} />
-          {deals.isPending ? (
-            <Skeleton label={t('common.loading')} />
-          ) : deals.items.length === 0 ? (
-            <EmptyState text={t('accounts.no_deals')} />
-          ) : (
-            <Table aria-labelledby="related-deals" className={ui.table}>
-              <TableHeader>
-                <Column isRowHeader>{t('deals.field_name')}</Column>
-                <Column>{t('deals.field_amount')}</Column>
-                <Column>{t('common.status')}</Column>
-                <Column>{t('deals.field_expected_close')}</Column>
-              </TableHeader>
-              <TableBody items={deals.items}>
-                {(d) => (
-                  <Row id={d.id}>
-                    <Cell>{d.name}</Cell>
-                    <Cell>{i18n.money(d.amount.amount, d.amount.currency)}</Cell>
-                    <Cell>{t(`deals.status_${d.status}`)}</Cell>
-                    <Cell>{d.expected_close_date ? i18n.date(d.expected_close_date) : ''}</Cell>
-                  </Row>
-                )}
-              </TableBody>
-            </Table>
-          )}
-          {deals.hasNextPage ? (
-            <Button className={ui.button} onPress={() => void deals.fetchNextPage()}>
-              {t('common.load_more')}
-            </Button>
-          ) : null}
+          <div className={ui.toolbar}>
+            <h2 id="related-deals">{t('nav.deals')}</h2>
+            {can('crm:deals:write') ? (
+              <Button className={ui.button} onPress={() => setCreatingDeal(true)}>
+                {t('deals.create')}
+              </Button>
+            ) : null}
+          </div>
+          <CreateDealDialog isOpen={creatingDeal} onOpenChange={setCreatingDeal} accountId={accountId} />
+          <RelatedDeals scope="account" query={{ account_id: accountId }} labelledBy="related-deals" emptyText={t('accounts.no_deals')} />
         </section>
       ) : null}
+      {can('crm:leads:read') ? <ConvertedLeads accountId={accountId} /> : null}
+      <RecordLinks entity="account" recordId={accountId} />
+      {can('crm:attachments:read') ? <Attachments parentType="account" parentId={accountId} /> : null}
     </div>
+  )
+}
+
+// Leady, ze kterých firma vznikla nebo ke kterým se při konverzi použila (UX 6.1, ADR-124).
+function ConvertedLeads({ accountId }: { accountId: string }) {
+  const t = useT()
+  const leads = usePaged<Lead>(['leads', 'converted', accountId], '/v1/leads', { converted_account_id: accountId })
+  return (
+    <section aria-labelledby="related-leads">
+      <h2 id="related-leads">{t('accounts.converted_leads')}</h2>
+      <ProblemAlert error={leads.error} />
+      {leads.isPending ? (
+        <Skeleton label={t('common.loading')} />
+      ) : !leads.items.length ? (
+        <EmptyState text={t('accounts.no_converted_leads')} />
+      ) : (
+        <ul>
+          {leads.items.map((l) => (
+            <li key={l.id}>
+              <Link to={`/leads/${l.id}`}>{contactName(l, t)}</Link>
+              {l.company_name ? <span className={ui.hint}> · {l.company_name}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

@@ -160,6 +160,10 @@ async function handle(
     snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
     policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key) },
     permissionCatalog: deps.contract.permissions,
+    queryParams: {
+      names: (operationId: string) => (deps.contract.operations.get(operationId)?.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name),
+      validate: (operationId: string, values: Record<string, unknown>) => deps.contract.validateParams(operationId, 'query', values),
+    },
   }
   const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
     for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)

@@ -1,0 +1,71 @@
+.list {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  container-type: inline-size;
+}
+
+.task {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--color-surface-sunken);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.check::before {
+  content: '';
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.check[data-hovered]::before {
+  border-color: var(--color-brand);
+}
+.check[data-focus-visible]::before {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.check[data-disabled] {
+  cursor: default;
+}
+
+.due,
+.overdue {
+  white-space: nowrap;
+}
+
+/* V úzkém panelu stránky záznamu má název úkolu vlastní řádek a termín s řešitelem jsou pod ním. */
+@container (max-width: 36rem) {
+  .task {
+    grid-template-columns: auto 1fr;
+    row-gap: var(--space-1);
+    column-gap: var(--space-3);
+  }
+  .check {
+    grid-column: 1 / -1;
+  }
+  .due,
+  .overdue {
+    padding-inline-start: calc(1rem + var(--space-2));
+  }
+}
+
+.due,
+.meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+.overdue {
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+}

@@ -32,6 +32,12 @@ describe.skipIf(!DATABASE_URL)('kontakty (integrace s Postgresem)', () => {
     const c = res.json()
     expectSchema(c)
     expect(c).toMatchObject({ master_source: 'crm', status: 'active', erasure_pending: false })
+    // Název firmy jen pro čtení, aby seznam nemusel číst každou firmu (ADR-120).
+    expect(c.account_name).toBe('Alfa')
+    const bare = (await post('/v1/contacts', { last_name: 'Bez firmy', owner_id: SALES })).json()
+    expect(bare.account_name).toBeNull()
+    const listed = (await t.app.inject({ method: 'GET', url: `/v1/contacts?account_id=${accountId}`, headers: { authorization: sales } })).json().items
+    expect(listed.every((x: { account_name: string }) => x.account_name === 'Alfa')).toBe(true)
     const event = await t.db.selectFrom('platform.outbox').select('data').where('aggregate_id', '=', c.id).executeTakeFirstOrThrow()
     expect(JSON.stringify(event.data)).not.toMatch(/Nováková|jana@alfa\.cz|601123456/)
   })

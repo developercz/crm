@@ -12,9 +12,10 @@ kind: NetworkPolicy
 metadata:
   name: crm-api
 spec:
+  # Jen API a migrace. Web do databáze, Keycloaku ani úložiště nepřistupuje (ADR-116).
   podSelector:
-    matchLabels:
-      app.kubernetes.io/part-of: crm
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [crm-api, crm-api-migrate] }
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
@@ -52,3 +53,21 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: object-storage }
       ports:
         - { port: 443, protocol: TCP }
+---
+# Web přijímá jen provoz z ingress controlleru a sám nikam nepřistupuje (ADR-116).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crm-web
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: crm-web
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - { port: 8080, protocol: TCP }
+  egress: []
