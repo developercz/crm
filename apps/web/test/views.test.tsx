@@ -71,4 +71,30 @@ describe('uložené pohledy (UX 5, ADR-121)', () => {
       columns: ['name', 'account_name', 'stage_id', 'amount', 'expected_close_date', 'owner_id'],
     })
   })
+
+  it('změněné řazení a sloupce jde uložit do vybraného pohledu s If-Match (ADR-125)', async () => {
+    const fake = fakeApi({ permissions: READER })
+    renderApp(fake, '/leads?filter=qualified')
+    await userEvent.click(await screen.findByRole('button', { name: 'Uložit pohled' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Uložit pohled' })
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Název pohledu/ }), 'Kvalifikované')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(picker().textContent).toContain('Kvalifikované'))
+    expect(screen.queryByRole('button', { name: /Uložit řazení a sloupce/ })).toBeNull()
+
+    await userEvent.click(screen.getByRole('columnheader', { name: /^Jméno/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sloupce' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'E-mail' }))
+    await userEvent.keyboard('{Escape}')
+    // Seřazený seznam zůstává ve stejném pohledu.
+    expect(picker().textContent).toContain('Kvalifikované')
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit řazení a sloupce do pohledu Kvalifikované' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Uložit řazení a sloupce/ })).toBeNull())
+    const patch = fake.calls.find((c) => c.method === 'PATCH' && c.path.startsWith('/v1/views/'))!
+    expect(patch.body).toEqual({
+      filters: { status: 'qualified', sort: 'last_name' },
+      columns: ['last_name', 'company_name', 'status', 'first_response_due_at', 'owner_id', 'email'],
+    })
+    expect((patch.opts as { ifMatch: number }).ifMatch).toBe(1)
+  })
 })

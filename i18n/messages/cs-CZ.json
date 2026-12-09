@@ -1016,6 +1016,8 @@
   "views.save_title": "Uložit pohled",
   "views.team": "Pohledy týmu",
   "views.team_field": "Tým",
+  "views.update": "Uložit změny do pohledu",
+  "views.update_named": "Uložit řazení a sloupce do pohledu {name}",
   "views.visibility": "Kdo pohled uvidí",
   "views.visibility_private": "Jen já",
   "views.visibility_team": "Celý tým",

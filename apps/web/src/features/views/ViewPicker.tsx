@@ -77,7 +77,15 @@ export function ViewPicker({
   const match = saved.find((v) => same(v.filters as Filters, filters))
   const selected = builtin?.id ?? match?.id ?? CUSTOM
   const editable = match && !builtin && (match.visibility === 'private' ? match.created_by === user.id : can('crm:settings:admin'))
+  // Vybraný uložený pohled s jiným řazením nebo sloupci jde přepsat aktuálním stavem seznamu (ADR-121, ADR-125).
+  const changed =
+    editable &&
+    (String(match.filters.sort ?? '') !== String(filters.sort ?? '') || (columns !== undefined && (match.columns.length ? match.columns.join() !== columns.ids.join() : !columns.isDefault)))
   const key = useRef(crypto.randomUUID())
+  const update = useMutation({
+    mutationFn: (v: SavedView) => api.patch<SavedView>(`/v1/views/${v.id}`, { filters, ...(columns ? { columns: columns.ids } : {}) }, { ifMatch: v.version }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['views', entity] }),
+  })
   const archive = useMutation({
     mutationFn: (v: SavedView) => api.post<SavedView>(`/v1/views/${v.id}/archive`, {}, { idempotencyKey: key.current, ifMatch: v.version }),
     onSuccess: async () => {
@@ -147,12 +155,17 @@ export function ViewPicker({
           {t('views.save')}
         </Button>
       ) : null}
+      {changed ? (
+        <Button className={ui.button} isDisabled={update.isPending} onPress={() => update.mutate(match)} aria-label={t('views.update_named', { name: name(match) })}>
+          {t('views.update')}
+        </Button>
+      ) : null}
       {editable ? (
         <Button className={ui.button} isDisabled={archive.isPending} onPress={() => archive.mutate(match)} aria-label={t('views.archive_named', { name: name(match) })}>
           {t('views.archive')}
         </Button>
       ) : null}
-      <ProblemAlert error={archive.error} />
+      <ProblemAlert error={update.error ?? archive.error} />
       {saving ? <SaveViewDialog entity={entity} filters={filters} columns={columns?.ids ?? []} onClose={() => setSaving(false)} /> : null}
     </div>
   )

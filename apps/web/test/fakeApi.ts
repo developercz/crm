@@ -663,6 +663,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      const vum = path.match(/^\/v1\/views\/([^/]+)$/)
+      if (vum) {
+        const v = views.find((x) => x.id === vum[1])!
+        if (o.ifMatch !== v.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(v, body as Partial<SavedView>, { version: v.version + 1 })
+        return structuredClone(v) as T
+      }
       if (path === '/v1/settings/policies') {
         if (o.ifMatch !== policies.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
         const b = body as { values: Record<string, unknown>; reason: string }
