@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
+import { ownerInScope, visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -65,8 +65,9 @@ function assertWritable(row: Row) {
 
 async function requireAccount(ctx: RequestContext, accountId: string | null | undefined) {
   if (!accountId) return
-  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', accountId).executeTakeFirst()
-  if (!account) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
+  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', accountId).executeTakeFirst()
+  // Firma mimo rozsah dat se chová jako neexistující (ADR-127).
+  if (!account || !(await ownerInScope(ctx, account.owner_id))) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
   if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
 }
 
