@@ -71,7 +71,7 @@ export function TaskList({ query, parent, showRelated = false, writable = true, 
             return (
               <li key={task.id} className={styles.task}>
                 <Checkbox className={styles.check} isDisabled={!canWrite || complete.isPending} isSelected={false} onChange={(done) => done && complete.mutate(task)}>
-                  <span className={styles.title}>{task.title}</span>
+                  <span className={styles.title}>{task.anonymized_at ? t('common.anonymized') : task.title}</span>
                 </Checkbox>
                 <span className={overdue ? styles.overdue : styles.due}>
                   {overdue ? <span aria-hidden="true">⚠ </span> : null}

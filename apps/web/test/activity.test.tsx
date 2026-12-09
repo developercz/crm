@@ -59,7 +59,10 @@ describe('průběh a úkoly záznamu (UX 6)', () => {
     renderApp(fake, '/tasks')
     expect(await screen.findByRole('heading', { name: 'Úkoly', level: 1 })).toBeTruthy()
     expect(await screen.findByText('Ověřit IČO')).toBeTruthy()
+    // Anonymizovaný úkol ukáže přeložený popisek, ne značku (ADR-128).
+    expect(screen.getByText('Anonymizováno')).toBeTruthy()
+    expect(screen.queryByText('anonymized')).toBeNull()
     expect(screen.getByRole('link', { name: 'Obchod' }).getAttribute('href')).toBe(DEAL)
-    expect(screen.getByRole('link', { name: 'Firma' }).getAttribute('href')).toBe('/accounts/10000000-0000-4000-8000-000000000000')
+    expect(screen.getAllByRole('link', { name: 'Firma' })[0]!.getAttribute('href')).toBe('/accounts/10000000-0000-4000-8000-000000000000')
   })
 })

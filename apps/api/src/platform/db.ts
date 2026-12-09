@@ -329,6 +329,7 @@ export type Database = {
     lead_id: string | null
     created_by: string | null
     source_ref: string | null
+    anonymized_at: Timestamp | null
     version: number
     created_at: Timestamp
     updated_at: Timestamp

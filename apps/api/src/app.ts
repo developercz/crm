@@ -37,6 +37,18 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
   return Array.isArray(v) ? v[0] : v
 }
 
+// Chyba v logu bez osobních údajů (ADR-128). Chyba Postgresu nese hodnoty řádku v detail, where i v textu zprávy,
+// proto se z ní loguje jen kód SQLSTATE a jména objektů. Ostatní chyby mají zprávu a zásobník z kódu aplikace.
+export function logError(err: unknown): { type: string; message: string; stack: string; [key: string]: unknown } {
+  const e = (err ?? {}) as { name?: string; message?: string; stack?: string; code?: unknown; constraint?: string; table?: string; column?: string; schema?: string; routine?: string }
+  if (typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)) {
+    // První řádek zásobníku opakuje zprávu, zůstanou jen místa v kódu.
+    const frames = (e.stack ?? '').split('\n').filter((l) => l.trimStart().startsWith('at ')).join('\n')
+    return { type: 'DatabaseError', message: `SQLSTATE ${e.code}`, stack: frames, code: e.code, schema: e.schema, table: e.table, column: e.column, constraint: e.constraint, routine: e.routine }
+  }
+  return { type: e.name ?? typeof err, message: e.message ?? '', stack: e.stack ?? '', ...(typeof e.code === 'string' ? { code: e.code } : {}) }
+}
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const registryErrors = checkRegistry(deps.modules)
   if (registryErrors.length) throw new Error(`Registr modulů je neplatný:\n${registryErrors.join('\n')}`)
@@ -48,6 +60,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       serializers: {
         req: (req) => ({ id: req.id, method: req.method, route: req.routeOptions?.url }),
         res: (res) => ({ statusCode: res.statusCode }),
+        err: logError,
       },
     },
     genReqId: (req) => {

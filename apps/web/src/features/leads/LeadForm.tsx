@@ -5,6 +5,7 @@ import { useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { OwnerField } from '../../components/fields'
+import { normalizePhone } from '../contacts/phone'
 import ui from '../../components/ui.module.css'
 
 export const SOURCES = ['manual', 'web', 'eshop', 'import', 'referral'] as const
@@ -16,7 +17,8 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
   const { lead } = props
   const fieldErrors = props.error instanceof ApiError ? props.error.fieldErrors() : {}
   const submit = (data: FormData) => {
-    const v = (k: string) => String(data.get(k) ?? '').trim()
+    // Telefon v kontraktu je E.164 jako u kontaktu, aby z leadu šel při konverzi založit kontakt (ADR-128).
+    const v = (k: string) => (k === 'phone' ? (normalizePhone(String(data.get(k) ?? '')) ?? '') : String(data.get(k) ?? '').trim())
     if (!lead) {
       const opt = (k: 'first_name' | 'company_name' | 'email' | 'phone') => (v(k) ? { [k]: v(k) } : {})
       props.onCreate?.({ last_name: v('last_name'), source: v('source') as LeadCreate['source'], owner_id: v('owner_id'), ...opt('first_name'), ...opt('company_name'), ...opt('email'), ...opt('phone') })
@@ -59,9 +61,17 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
         <Input />
         <FieldError className={ui.fieldError} />
       </TextField>
-      <TextField name="phone" type="tel" defaultValue={lead?.phone ?? ''} className={ui.field}>
+      <TextField
+        name="phone"
+        type="tel"
+        defaultValue={lead?.phone ?? ''}
+        className={ui.field}
+        validate={(value) => (value && normalizePhone(value) === null ? t('contacts.phone_invalid') : null)}
+      >
         <Label>{t('contacts.field_phone')}</Label>
         <Input />
+        <span className={ui.hint}>{t('contacts.phone_hint')}</span>
+        <FieldError className={ui.fieldError} />
       </TextField>
       {lead ? null : (
         <Select name="source" defaultSelectedKey="manual" isRequired className={ui.field}>

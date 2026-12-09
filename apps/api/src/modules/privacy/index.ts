@@ -157,7 +157,8 @@ async function update(tx: Tx, r: Row, set: Partial<Row>): Promise<Row> {
 // Začátek fáze. Lhůta fáze se čte při jejím začátku (ADR-83). Bez další fáze je výmaz dokončený.
 async function startPhase(tx: Tx, t: Tools, policies: PolicyReader, r: Row, phase: number | null): Promise<Row> {
   if (phase === null) {
-    const done = await update(tx, r, { status: 'completed', completed_at: new Date(), current_phase: null })
+    // Komentář rozhodnutí je volný text a může nést jméno subjektu, dokončená žádost ho nedrží (ADR-83, ADR-128).
+    const done = await update(tx, r, { status: 'completed', completed_at: new Date(), current_phase: null, decision_comment: null })
     await emit(tx, t, done, 'privacy.erasure_completed', { subject_type: done.subject_type, subject_id: done.subject_id })
     await releaseLock(tx, t, done, 'completed')
     await writeAudit(tx, { actorType: t.actor.type, actorId: t.actor.id, action: 'privacy.erasure_completed', entityType: 'erasure_request', entityId: r.id, changedFields: ['status'], correlationId: t.correlationId })

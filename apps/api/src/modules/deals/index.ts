@@ -4,7 +4,7 @@ import { dealOperations } from './deals.js'
 import { clearAuditReasons } from '../../platform/audit.js'
 import { noApprovals, withoutProcesses, type DealHooks } from './gates.js'
 import type { Job } from '../../platform/scheduler.js'
-import type { Tx } from '../../platform/db.js'
+import type { Db, Tx } from '../../platform/db.js'
 import { dealSearch } from './search.js'
 
 // Obchody a pipeline. Vyhodnocení bran dodá modul podprocesů D8, do té doby platí withoutProcesses.
@@ -71,7 +71,7 @@ export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, 
     erasurePhase: 3,
     // Volný text obchodů, jejichž primary_contact_id je zahrnutý kontakt, a obchodů z konverze zahrnutého leadu (ADR-89, ADR-98).
     async erase(tx, scope) {
-      const fromContacts = scope.contactIds.length ? (await tx.selectFrom('deals.deals').select('id').where('primary_contact_id', 'in', scope.contactIds).execute()).map((r) => r.id) : []
+      const fromContacts = await dealIdsOfContacts(tx, scope.contactIds)
       const fromLeads = hooks.convertedDeals ? await hooks.convertedDeals(tx, scope.leadIds) : []
       const ids = [...new Set([...fromContacts, ...fromLeads])]
       if (!ids.length) return { deals: 0, deal_history: 0 }
@@ -105,6 +105,12 @@ export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, 
       }
     },
   }
+}
+
+// Obchody, jejichž hlavním kontaktem je některý z kontaktů. Výmaz anonymizuje jejich volný text i navázaná data (ADR-89, ADR-128).
+export async function dealIdsOfContacts(db: Db | Tx, contactIds: string[]): Promise<string[]> {
+  if (!contactIds.length) return []
+  return (await db.selectFrom('deals.deals').select('id').where('primary_contact_id', 'in', contactIds).execute()).map((r) => r.id)
 }
 
 export { insertDeal, dealInfo, dealForApproval, heldDealsDue, type DealForApproval } from './deals.js'

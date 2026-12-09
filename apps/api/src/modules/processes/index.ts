@@ -5,6 +5,7 @@ import { clearAuditReasons } from '../../platform/audit.js'
 import { sql } from 'kysely'
 import type { GateEvaluator, GateStatusReader } from '../deals/gates.js'
 import type { LeadProcesses } from '../leads/processes.js'
+import { erasureDealIds } from '../leads/index.js'
 import { definitionOperations } from './definitions.js'
 import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
 import { approvalOperations, dealApprovals, discountGate, discountGateStatus, ruleOperations } from './discounts.js'
@@ -156,17 +157,26 @@ export const processesModule: ModuleDefinition = {
   personalData: true,
   erasurePhase: 3,
   // Komentáře u procesů zahrnutého leadu, procesů přenesených z něj konverzí a procesů s from_parent zahrnutého leadu (ADR-89, ADR-98).
+  // Patří sem i podprocesy obchodů zasažených výmazem: obchodu s hlavním kontaktem z výmazu a obchodu z konverze,
+  // včetně podprocesů založených až po konverzi (ADR-98, ADR-128).
   async erase(tx, scope) {
-    if (!scope.leadIds.length) return { process_history: 0, approval_steps: 0 }
+    const dealIds = await erasureDealIds(tx, scope)
+    if (!scope.leadIds.length && !dealIds.length) return { process_history: 0, approval_steps: 0 }
+    const leadIds = scope.leadIds
     const ids = (
       await tx
         .selectFrom('processes.instances')
         .select('id')
         .where((eb) =>
           eb.or([
-            eb.and([eb('parent_type', '=', 'lead'), eb('parent_id', 'in', scope.leadIds)]),
-            eb('transferred_from_lead_id', 'in', scope.leadIds),
-            eb('id', 'in', eb.selectFrom('processes.history').select('process_id').where(sql<string>`from_parent->>'parent_id'`, 'in', scope.leadIds)),
+            ...(leadIds.length
+              ? [
+                  eb.and([eb('parent_type', '=', 'lead'), eb('parent_id', 'in', leadIds)]),
+                  eb('transferred_from_lead_id', 'in', leadIds),
+                  eb('id', 'in', eb.selectFrom('processes.history').select('process_id').where(sql<string>`from_parent->>'parent_id'`, 'in', leadIds)),
+                ]
+              : []),
+            ...(dealIds.length ? [eb.and([eb('parent_type', '=', 'deal'), eb('parent_id', 'in', dealIds)])] : []),
           ]),
         )
         .execute()
