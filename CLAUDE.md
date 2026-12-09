@@ -84,6 +84,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Veřejný klient crm-web v realmu Keycloaku s PKCE a přesměrováním na /auth/callback adresy CRM každého prostředí, nastavený přes Terraform (ADR-111, ADR-116).
 - CORS úložiště příloh pro adresu CRM, protože prohlížeč nahrává a stahuje přímo předpodepsanou URL (ADR-106, ADR-116).
 - Prostředí staging a prod v GitHubu s povinným schválením povýšení, přístup clusteru k balíčkům v ghcr.io a aplikace ArgoCD pro každé overlay (ADR-117).
+- GitHub App pro zakládání PR s digesty a potom ochrana hlavní větve s povinnou revizí a kontrolami CI (ADR-126).
 - Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106).
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
@@ -105,7 +106,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-125 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-126 a historický ADR-11
 docs/api/crm-openapi-v1.19.yaml platný kontrakt (v0.2 až v1.18 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
