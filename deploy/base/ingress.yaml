@@ -3,6 +3,10 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: crm
+  annotations:
+    # Přístupový log ingressu by nesl řetězec dotazu s hledaným jménem nebo e-mailem (ADR-132).
+    # Požadavky loguje API a web bez parametrů, takže stopa zůstává bez osobních údajů.
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
 spec:
   ingressClassName: nginx
   tls:

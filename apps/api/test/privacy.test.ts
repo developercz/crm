@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { contract, createTestApp, modules, type TestApp } from './helpers.js'
+import { contract, createTestApp, modules, testStorage, type TestApp } from './helpers.js'
+import { journalKey, reapplyErasures } from '../src/platform/erasure.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const SALES = randomUUID()
@@ -250,6 +251,32 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect(bad.json().errors[0].field).toContain('phone')
     expect((await req('POST', '/v1/leads', 'sales', { last_name: 'x'.repeat(101), source: 'web', owner_id: SALES })).statusCode).toBe(422)
     expect((await req('POST', '/v1/leads', 'sales', { last_name: 'Malý', phone: '+420601123456', source: 'web', owner_id: SALES })).statusCode).toBe(201)
+  })
+
+  it.skipIf(!process.env.TEST_S3_ENDPOINT)('dokončený výmaz jde do deníku mimo databázi a po obnově ze zálohy se uplatní znovu (ADR-133)', async () => {
+    const lead = (await req('POST', '/v1/leads', 'sales', { last_name: 'Obnovená', source: 'web', owner_id: SALES })).json().lead
+    const task = (await req('POST', '/v1/tasks', 'sales', { title: 'Zavolat paní Obnovené', due_at: '2027-01-10T09:00:00Z', related: { lead_id: lead.id } })).json()
+    const r = (await request({ subject_type: 'lead', subject_id: lead.id, reason_code: 'subject_request' })).json()
+    expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
+    await t.deliver()
+    expect((await get(r.id)).status).toBe('completed')
+    const text = await testStorage.getText(journalKey(r.id))
+    const entry = JSON.parse(text!)
+    expect(entry).toMatchObject({ request_id: r.id, subject_type: 'lead', subject_id: lead.id })
+    expect(text).not.toMatch(/Obnoven/)
+
+    // Obnova k času před výmazem vrátí osobní údaje i bez záznamu o žádosti.
+    await t.db.updateTable('leads.leads').set({ last_name: 'Obnovená', anonymized_at: null }).where('id', '=', lead.id).execute()
+    await t.db.updateTable('tasks.tasks').set({ title: 'Zavolat paní Obnovené', anonymized_at: null }).where('id', '=', task.id).execute()
+    const result = await reapplyErasures(t.db, modules, testStorage)
+    expect(result.requests).toBeGreaterThanOrEqual(1)
+    expect((await req('GET', `/v1/leads/${lead.id}`, 'sales')).json().last_name).toBe('anonymized')
+    expect((await req('GET', `/v1/tasks/${task.id}`, 'sales')).json().title).toBe('anonymized')
+    // Opakované uplatnění nic nezmění.
+    const again = await reapplyErasures(t.db, modules, testStorage)
+    expect(Object.entries(again.counts).filter(([k, n]) => k.startsWith('leads.') && n > 0)).toEqual([])
+    const audit = await t.db.selectFrom('platform.audit_events').select('action').where('entity_id', '=', r.id).execute()
+    expect(audit.map((a) => a.action)).toContain('privacy.erasure_reapplied')
   })
 
   it('fáze po lhůtě selže s timeout a opakování pokračuje od nedokončené fáze', async () => {

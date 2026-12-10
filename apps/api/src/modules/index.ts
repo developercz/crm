@@ -53,7 +53,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     notificationsModule,
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  return [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain))]
+  return [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.storage)]
 }
 
 // Úložiště pro nástroje, které moduly jen registrují, například migrace.
@@ -62,6 +62,9 @@ export const noStorage: ObjectStorage = {
   presignGet: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   head: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   copy: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  putText: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  getText: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
+  list: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   delete: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
 }
 
