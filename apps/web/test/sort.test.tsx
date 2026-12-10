@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
@@ -27,6 +27,23 @@ describe('řazení seznamů podle sloupce (UX 5, ADR-125)', () => {
     await waitFor(() => expect(lastQuery(fake, '/v1/deals')).toMatchObject({ sort: '-amount' }))
     await waitFor(() => expect(rowNames()[0]).toContain('Servisní smlouva 2027'))
     expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('řazení jde ovládat jen klávesnicí, šipkami na záhlaví a Enter (WCAG 2.1.1)', async () => {
+    const fake = fakeApi({ permissions: READER })
+    renderApp(fake, '/deals')
+    await screen.findByRole('rowheader', { name: /Licence/ })
+    // Šipkami z buňky tabulky na záhlaví sloupce Částka, fokus zůstane na názvu, ne na úchytu šířky.
+    act(() => screen.getByRole('rowheader', { name: /Licence/ }).focus())
+    await userEvent.keyboard('{ArrowUp}')
+    for (let i = 0; i < 10 && !document.activeElement?.closest('[role=columnheader]')?.textContent?.startsWith('Částka'); i++) await userEvent.keyboard('{ArrowRight}')
+    expect(document.activeElement?.closest('[role=columnheader]')?.textContent).toMatch(/^Částka/)
+    expect(document.activeElement?.getAttribute('aria-label') ?? '').not.toMatch(/šířku/)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(lastQuery(fake, '/v1/deals')).toMatchObject({ sort: 'amount' }))
+    expect(screen.getByRole('columnheader', { name: /^Částka/ }).getAttribute('aria-sort')).toBe('ascending')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(lastQuery(fake, '/v1/deals')).toMatchObject({ sort: '-amount' }))
   })
 
   it('seřazený seznam zůstává ve stejném pohledu a změna filtru řazení zachová', async () => {
@@ -76,7 +93,7 @@ describe('nedávno zobrazené (UX 5, ADR-125)', () => {
     await userEvent.click(within(recent).getByRole('menuitem', { name: /Licence/ }))
     expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Profil uživatele' }))
+    await userEvent.click(screen.getByRole('button', { name: /profil uživatele/ }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Odhlásit' }))
     expect(loggedOut).toBe(true)
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith('crm.recent.'))).toEqual([])

@@ -75,7 +75,10 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
       <Modal className={ui.modal}>
         <Dialog className={ui.dialog}>
           <Heading slot="title">{t('leads.convert_title')}</Heading>
-          <p className={ui.hint}>{t('leads.convert_step', { step, total: 3 })}</p>
+          {/* Změna kroku se oznámí čtečce, fokus zůstává na tlačítku Další (WCAG 4.1.3). */}
+          <p className={ui.hint} role="status">
+            {t('leads.convert_step', { step, total: 3 })}
+          </p>
           <ProblemAlert error={convert.error} listErrors />
           {step === 1 ? (
             <RadioGroup className={ui.field} value={accountChoice} onChange={(v) => setAccountChoice(v as Choice)}>

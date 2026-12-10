@@ -45,9 +45,15 @@
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
+/* Ořez tvaru šipky by obrys fokusu skryl, proto obrys kreslí stín rodiče podle tvaru tlačítka (WCAG 2.4.7). */
 .stepButton:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+  outline: none;
+}
+.step:has(.stepButton:focus-visible) {
+  filter: drop-shadow(2px 0 0 var(--color-focus)) drop-shadow(-2px 0 0 var(--color-focus)) drop-shadow(0 2px 0 var(--color-focus))
+    drop-shadow(0 -2px 0 var(--color-focus));
+  position: relative;
+  z-index: 1;
 }
 
 .gate {

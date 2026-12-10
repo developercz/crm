@@ -100,3 +100,12 @@
   padding: var(--space-4);
   color: var(--color-text-muted);
 }
+
+/* Na úzkém okně má hledání v liště vlastní řádek přes celou šířku (WCAG 1.4.10). */
+@media (max-width: 639px) {
+  .trigger {
+    order: 10;
+    flex: 1 0 100%;
+    min-inline-size: 0;
+  }
+}

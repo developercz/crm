@@ -10,8 +10,9 @@ import { applyDensity, storedDensity } from '../features/profile/density'
 import { ShortcutsDialog } from '../features/shortcuts/ShortcutsDialog'
 import { useShortcuts } from '../features/shortcuts/useShortcuts'
 import { useWorkCount } from '../features/processes/useWorkCount'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import type { CreateRequestState } from './useCreateRequest'
+import { useRouteFocus } from './useRouteFocus'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
@@ -53,6 +54,8 @@ export function Shell() {
     setCollapsed(!collapsed)
   }
   const creatable = CREATE.filter((c) => can(c.permission))
+  const mainRef = useRef<HTMLElement>(null)
+  useRouteFocus(mainRef, t('app.title'))
   useShortcuts(useCallback(() => setHelp(true), []))
   // Odkazy v komponentách React Aria (řádky tabulek) navigují přes router bez načtení stránky.
   return (
@@ -84,7 +87,7 @@ export function Shell() {
             ) : null}
             <NotificationBell />
             <MenuTrigger>
-              <Button className={styles.profile} aria-label={t('shell.profile_menu')}>
+              <Button className={styles.profile} aria-label={t('shell.profile_menu', { name: user.display_name })}>
                 {user.display_name}
               </Button>
               <Popover className={styles.popover}>
@@ -138,7 +141,7 @@ export function Shell() {
         {language ? <LanguageDialog onClose={() => setLanguage(false)} /> : null}
         {help ? <ShortcutsDialog onClose={() => setHelp(false)} /> : null}
       {density ? <DensityDialog onClose={() => setDensity(false)} /> : null}
-        <main id="content" className={styles.content} tabIndex={-1}>
+        <main id="content" ref={mainRef} className={styles.content} tabIndex={-1}>
           <Outlet />
         </main>
       </div>

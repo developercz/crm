@@ -18,6 +18,8 @@ describe('globální hledání (UX 4, ADR-112)', () => {
     const input = within(dialog).getByRole('searchbox', { name: 'Hledat ve firmách, kontaktech, leadech a obchodech' })
     await userEvent.type(input, 'firma 0')
     const firms = await within(dialog).findByRole('group', { name: 'Firmy' })
+    // Počet výsledků se oznámí čtečce (WCAG 4.1.3).
+    await waitFor(() => expect(within(dialog).getAllByRole('status').map((x) => x.textContent).join(' ')).toMatch(/Nalezen[oy]? \d+ výsled/))
     expect(within(firms).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Firma 0012345678', 'Firma 01', 'Firma 02', 'Firma 03', 'Firma 04', 'Zobrazit všechny firmy'])
     // Kontakty zatím nemají stránku záznamu, proto se jejich skupina neukáže.
     expect(within(dialog).queryByRole('group', { name: 'Kontakty' })).toBeNull()

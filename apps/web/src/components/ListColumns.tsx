@@ -8,6 +8,7 @@ import {
   ColumnResizer,
   Dialog,
   DialogTrigger,
+  Group,
   Heading,
   Popover,
   ResizableTableContainer,
@@ -94,6 +95,7 @@ export function ListTable<T extends { id: string }>({
   dependencies?: unknown[]
 }) {
   const t = useT()
+  // Stisk tlačítka řadí vzestupně, opakovaný stisk téhož sloupce sestupně, stejně jako klik na záhlaví.
   const saveWidths = (sizes: Map<Key, unknown>) => {
     const widths: Record<string, number> = {}
     for (const [id, size] of sizes) if (typeof size === 'number' && columns.ids.includes(String(id))) widths[String(id)] = Math.round(size)
@@ -116,14 +118,16 @@ export function ListTable<T extends { id: string }>({
               >
                 {({ sortDirection }) => (
                   <div className={ui.columnHeader}>
-                    <span className={ui.sortLabel} title={c.sortable ? t('list.sort_hint') : undefined}>
+                    {/* Úchyt šířky by jinak převzal fokus záhlaví. Zaměřitelný obal názvu drží fokus v záhlaví,
+                        takže Enter řadí jako klik a úchyt je další zastávka šipkou (WCAG 2.1.1, vzor React Aria). */}
+                    <Group role="presentation" tabIndex={-1} className={ui.sortLabel}>
                       {c.label}
                       {c.sortable ? (
                         <span aria-hidden="true" className={ui.sortIcon} data-direction={sortDirection ?? 'none'}>
                           {sortDirection === 'ascending' ? '▲' : sortDirection === 'descending' ? '▼' : '↕'}
                         </span>
                       ) : null}
-                    </span>
+                    </Group>
                     <ColumnResizer className={ui.resizer} aria-label={t('columns.resize', { column: c.label })} />
                   </div>
                 )}
