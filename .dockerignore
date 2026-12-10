@@ -6,3 +6,5 @@ docs/adr
 *.md
 !docs/api
 !docs/events
+**/playwright-report
+**/test-results

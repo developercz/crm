@@ -5,8 +5,8 @@ import { useLocation } from 'react-router'
 // - Titulek karty je nadpis obrazovky a název aplikace, aby šly karty a historie rozlišit.
 // - Po přechodu na jinou obrazovku přejde fokus na její nadpis, čtečka ho oznámí a klávesnice pokračuje od obsahu.
 //   Změna jen parametrů adresy, například filtru nebo řazení, fokus nepřesouvá.
-// - Když zmizí prvek s fokusem, například tlačítko, které otevřelo dialog a po akci už neexistuje,
-//   fokus se vrátí na nadpis obrazovky místo na začátek stránky.
+// - Když zmizí prvek s fokusem a fokus nevrátí ani zavíraný dialog, například tlačítko, které otevřelo dialog
+//   a po akci už neexistuje, fokus se vrátí na nadpis obrazovky místo na začátek stránky.
 export function useRouteFocus(main: RefObject<HTMLElement | null>, appName: string) {
   const { pathname } = useLocation()
   const first = useRef(true)
@@ -66,22 +66,31 @@ export function useRouteFocus(main: RefObject<HTMLElement | null>, appName: stri
   // Odstranění prvku s fokusem nevyvolá focusout, proto se hlídá poslední zaměřený prvek a změny stránky.
   useEffect(() => {
     let last: Element | null = null
+    let frame = 0
     const track = (e: FocusEvent) => {
       last = e.target as Element
     }
-    const observer = new MutationObserver(() => {
-      if (!last || last.isConnected || (document.activeElement && document.activeElement !== document.body)) return
+    const lost = () => !!last && !last.isConnected && (!document.activeElement || document.activeElement === document.body)
+    const rescue = () => {
+      frame = 0
+      if (!lost()) return
       const h = main.current?.querySelector<HTMLElement>('h1')
       if (!h) return
       last = null
       if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1')
       h.focus()
+    }
+    // Zavřený dialog vrací fokus na prvek, který ho otevřel, v requestAnimationFrame naplánovaném při odpojení (React Aria FocusScope).
+    // Záchrana proto běží až v dalším snímku, aby obnovu fokusu nepředběhla. Snímky se volají v pořadí naplánování.
+    const observer = new MutationObserver(() => {
+      if (lost() && !frame) frame = requestAnimationFrame(rescue)
     })
     document.addEventListener('focusin', track)
     observer.observe(document.body, { childList: true, subtree: true })
     return () => {
       document.removeEventListener('focusin', track)
       observer.disconnect()
+      if (frame) cancelAnimationFrame(frame)
     }
   }, [main])
 }
