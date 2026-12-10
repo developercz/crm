@@ -13,8 +13,12 @@
   --color-surface-sunken: #f3f5f4;
   --color-surface-hover: #e7ecea;
   --color-border: #cfd8d5;
+  /* Ohraničení ovládacích prvků potřebuje kontrast aspoň 3:1 vůči podkladu (WCAG 1.4.11). */
+  --color-border-control: #6b7b77;
   --color-overlay: rgb(0 0 0 / 0.35);
   --color-focus: #1a5fd0;
+  /* Fokus na tmavé liště, modrá by tam měla kontrast 1,6:1 (WCAG 1.4.11). */
+  --color-focus-on-brand: #ffffff;
 
   --color-success: #1d6b2f;
   --color-warning: #8a5a00;

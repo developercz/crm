@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
 import type { Query } from './client'
 import type { Page, Pipeline, Policies, ReasonCode, User } from './types'
@@ -12,6 +12,9 @@ export function usePaged<T>(key: unknown[], path: string, query: Query = {}, ena
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => api.get<Page<T>>(path, { limit: 50, ...query, cursor: pageParam }),
     getNextPageParam: (last) => last.next_cursor ?? null,
+    // Při změně řazení nebo filtru zůstane do načtení předchozí výsledek. Tabulka tak nezmizí a fokus v ní
+    // zůstane na místě, například na záhlaví sloupce, podle kterého uživatel právě řadí (WCAG 2.4.3).
+    placeholderData: keepPreviousData,
   })
   return { ...q, items: q.data?.pages.flatMap((p) => p.items) ?? [] }
 }

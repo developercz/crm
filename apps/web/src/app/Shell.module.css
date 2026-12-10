@@ -192,3 +192,33 @@
     display: none;
   }
 }
+
+/* Úzké okno nebo velké zvětšení: lišta se zalomí, hledání má vlastní řádek a nic nepřetéká (WCAG 1.4.10). */
+@media (max-width: 639px) {
+  .shell,
+  .collapsed {
+    grid-template-rows: auto auto 1fr;
+  }
+  .bar {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+    padding-block: var(--space-2);
+  }
+  .barEnd {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-inline-size: 0;
+  }
+  .profile {
+    max-inline-size: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Na tmavé liště má fokus světlou barvu (WCAG 1.4.11). */
+.bar :focus-visible,
+.bar [data-focus-visible] {
+  outline-color: var(--color-focus-on-brand);
+}

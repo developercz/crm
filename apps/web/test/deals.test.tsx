@@ -92,6 +92,19 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
     expect(stageCalls(fake)[0]!.body).toMatchObject({ stage_id: '40000000-0000-4000-8000-000000000005', loss_reason_code: 'price' })
     expect((stageCalls(fake)[0]!.body as { closed_at: string }).closed_at).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(await within(bar).findByRole('button', { name: /Prohráno, aktuální fáze/ })).toBeTruthy()
+    // Tlačítko, které dialog otevřelo, po uzavření zmizelo. Fokus se vrátí na nadpis, ne na začátek stránky (WCAG 2.4.3).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Licence', level: 1 })))
+  })
+
+  it('titulek karty nese nadpis obrazovky a přechod na záznam přesune fokus na jeho nadpis (WCAG 2.4.2, 2.4.3)', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, '/deals')
+    await screen.findByRole('rowheader', { name: /Licence/ })
+    await waitFor(() => expect(document.title).toBe('Obchody · CRM'))
+    await userEvent.click(screen.getByRole('rowheader', { name: /Licence/ }))
+    const h1 = await screen.findByRole('heading', { name: 'Licence', level: 1 })
+    await waitFor(() => expect(document.title).toBe('Licence · CRM'))
+    await waitFor(() => expect(document.activeElement).toBe(h1))
   })
 
   it('znovuotevření jen s oprávněním a s povinným důvodem', async () => {

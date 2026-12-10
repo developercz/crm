@@ -155,6 +155,10 @@ export function GlobalSearch() {
                 )}
               </Menu>
             </Autocomplete>
+            {/* Počet nalezených výsledků se oznámí čtečce, prázdný výsledek oznamuje stav nabídky (WCAG 4.1.3). */}
+            <p className="visually-hidden" role="status">
+              {ready && results.data && term === text.trim() && groups.length ? t('search.result_count', { count: groups.reduce((n, g) => n + g.items.length, 0) }) : ''}
+            </p>
           </Dialog>
         </Modal>
       </ModalOverlay>

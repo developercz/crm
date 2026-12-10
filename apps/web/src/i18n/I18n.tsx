@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
+import { I18nProvider as AriaI18nProvider } from 'react-aria-components'
 import { IntlMessageFormat } from 'intl-messageformat'
 
 // Texty UI z /v1/i18n/messages/{locale} s doplněním z fallbacků (ADR-96, ADR-108). Klíč se nikdy nezobrazí,
@@ -42,8 +43,13 @@ export function createI18n(locale: string, timeZone: string, messages: Record<st
 
 const I18nContext = createContext<I18n | null>(null)
 
+// Vestavěné texty a formáty komponent React Aria se řídí jazykem aplikace, ne jazykem prohlížeče (ADR-96).
 export function I18nProvider({ value, children }: { value: I18n; children: ReactNode }) {
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+  return (
+    <I18nContext.Provider value={value}>
+      <AriaI18nProvider locale={value.locale}>{children}</AriaI18nProvider>
+    </I18nContext.Provider>
+  )
 }
 
 export function useI18n(): I18n {

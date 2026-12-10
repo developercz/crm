@@ -11,7 +11,7 @@ Dokument popisuje, jak se CRM ovládá a jak vypadá. Technologii frontendu urč
 3. **Stav je vidět vždy.** Fáze obchodu, stav leadu, běžící podprocesy, brány, pozastavení a zámek výmazu jsou vidět v záhlaví záznamu, ne až v detailu.
 4. **UI nehádá pravidla.** Co je dovolené, rozhoduje API. UI předem skrývá jen akce, ke kterým uživatel nemá oprávnění, a zobrazí důvod odmítnutí z odpovědi API.
 5. **Žádný text natvrdo.** Každý text UI má stabilní klíč v balíčku ICU (ADR-96). Konfigurované názvy se zobrazují v jazyce uživatele z polí `_translations`.
-6. **Přístupnost.** Cílem je WCAG 2.2 úrovně AA. Vše jde ovládat klávesnicí, fokus je vidět a stav se nesděluje jen barvou.
+6. **Přístupnost.** Cílem je WCAG 2.2 úrovně AA. Vše jde ovládat klávesnicí, fokus je vidět a stav se nesděluje jen barvou. Titulek karty nese nadpis obrazovky. Po přechodu na jinou obrazovku a po zmizení prvku s fokusem, například tlačítka po uzavření obchodu, přejde fokus na nadpis obrazovky. Povinná pole mají hvězdičku. Výsledek hledání a krok konverze se oznamují čtečce. Lišta se na úzkém okně zalomí, aby stránka při zvětšení na 400 % nepřetékala.
 
 ## 2. Názvosloví v UI
 

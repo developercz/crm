@@ -64,7 +64,7 @@
 .field button {
   font: inherit;
   padding: var(--space-2);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
@@ -147,7 +147,7 @@
 .field textarea {
   font: inherit;
   padding: var(--space-2);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-control);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
@@ -237,7 +237,7 @@
   flex: none;
   inline-size: 1rem;
   block-size: 1rem;
-  border: 2px solid var(--color-border);
+  border: 2px solid var(--color-border-control);
   border-radius: var(--radius-sm);
 }
 .checkbox[data-selected]::before {
@@ -302,6 +302,8 @@
 .tableContainer {
   inline-size: 100%;
   overflow: auto;
+  /* Skryté ovládací prvky úchytů šířky jsou umístěné absolutně, bez toho by přetekly mimo kontejner a stránku (WCAG 1.4.10). */
+  position: relative;
 }
 .listColumn {
   position: relative;
@@ -372,4 +374,29 @@
 }
 .alignEnd {
   align-items: end;
+}
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sortButton[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Povinné pole má u popisku hvězdičku, povinnost čtečka ohlásí z atributu required (WCAG 3.3.2). */
+/* Výběr React Aria atribut data-required nenese, povinnost má jeho skrytý nativní select. */
+.field:is([data-required], :has(select[required])) > :first-child::after {
+  content: ' *';
+  color: var(--color-danger);
 }
