@@ -97,7 +97,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Sondy a metriky běží na portu 9000 mimo API.
 - Ukázka UI bez backendu a přihlášení nad testovacími daty: `pnpm --filter @crm/web demo`, otevře `http://localhost:5173/demo.html`. Do produkčního buildu se nedostane.
 - Frontend v `apps/web` (ADR-111). Typy dat se generují z kontraktu (`pnpm --filter @crm/web gen:api`), ručně se nepíšou. Konfigurace prostředí je v `/config.json`, API na stejném původu pod `/v1`. Vývoj: `pnpm --filter @crm/web dev` s API na portu 8080.
-- Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16 a pro přílohy `TEST_S3_ENDPOINT` na S3Mock, lokálně `docker compose up -d`.
+- Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16 a pro přílohy `TEST_S3_ENDPOINT` na S3Mock, lokálně `docker compose up -d`. Testy v prohlížeči nad ukázkou: `pnpm --filter @crm/web e2e`, prohlížeč nainstaluje `pnpm --filter @crm/web exec playwright install chromium` (ADR-134).
 - Kód v TypeScriptu bez středníků na konci řádků.
 - Výchozí rozsah dat rolí je v ADR-104, lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 - Nový text UI se přidá jako klíč do `i18n/messages/cs-CZ.json`. Ostatní jazyky překládá držitel crm:i18n:translate přes API (ADR-108).
@@ -107,7 +107,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-133 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-134 a historický ADR-11
 docs/api/crm-openapi-v1.21.yaml platný kontrakt (v0.2 až v1.20 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12

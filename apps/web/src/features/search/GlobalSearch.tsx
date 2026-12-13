@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Autocomplete, Button, Collection, Dialog, Header, Input, Keyboard, Menu, MenuItem, MenuSection, Modal, ModalOverlay, SearchField, Text } from 'react-aria-components'
+import { Autocomplete, Button, Collection, Dialog, Header, Input, Keyboard, Menu, MenuItem, MenuSection, Modal, ModalOverlay, SearchField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import type { SearchHit, SearchResults, SearchType } from '../../api/types'
 import { useT } from '../../i18n/I18n'
@@ -89,13 +89,7 @@ export function GlobalSearch() {
       close()
     }
   }
-  const emptyText = !ready
-    ? t('search.hint', { min: MIN_TERM })
-    : results.isError
-      ? t('search.failed')
-      : results.isPending || term !== text.trim()
-        ? t('common.loading')
-        : t('search.no_results')
+  const emptyText = !ready ? t('search.hint', { min: MIN_TERM }) : results.isError ? t('search.failed') : results.isPending || term !== text.trim() ? t('common.loading') : t('search.no_results')
 
   return (
     <>
@@ -130,19 +124,13 @@ export function GlobalSearch() {
                       {(e) =>
                         e.recent ? (
                           <MenuItem id={e.id} textValue={e.recent.title} className={styles.item}>
-                            <Text slot="label">{e.recent.title}</Text>
-                            <Text slot="description" className={styles.subtitle}>
-                              {t('search.kind', { type: e.recent.type })}
-                            </Text>
+                            <span>{e.recent.title}</span>
+                            <span className={styles.subtitle}>{t('search.kind', { type: e.recent.type })}</span>
                           </MenuItem>
                         ) : e.hit ? (
                           <MenuItem id={e.id} textValue={e.hit.title} className={styles.item}>
-                            <Text slot="label">{e.hit.title}</Text>
-                            {e.hit.subtitle ? (
-                              <Text slot="description" className={styles.subtitle}>
-                                {e.hit.subtitle}
-                              </Text>
-                            ) : null}
+                            <span>{e.hit.title}</span>
+                            {e.hit.subtitle ? <span className={styles.subtitle}>{e.hit.subtitle}</span> : null}
                           </MenuItem>
                         ) : (
                           <MenuItem id={e.id} className={`${styles.item} ${styles.more}`}>

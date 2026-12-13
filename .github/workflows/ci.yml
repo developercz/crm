@@ -46,6 +46,26 @@ jobs:
           TEST_S3_ENDPOINT: http://localhost:9090
       - run: pnpm -r build
 
+  e2e:
+    # Hlavní úlohy pilotu ve skutečném prohlížeči nad ukázkou s testovacím API v paměti, včetně kontrastu a reflow (ADR-134).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crm/web e2e
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+
   contract:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

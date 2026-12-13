@@ -10,5 +10,5 @@
     "resolveJsonModule": true,
     "sourceMap": false
   },
-  "include": ["src", "test", "demo", "vite.config.ts"]
+  "include": ["src", "test", "demo", "e2e", "vite.config.ts", "playwright.config.ts"]
 }

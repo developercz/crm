@@ -8,7 +8,8 @@
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "test": "pnpm gen:api && vitest run",
     "build": "pnpm gen:api && tsc -p tsconfig.build.json --noEmit && vite build",
-    "demo": "pnpm gen:api && vite --host 127.0.0.1 --open /demo.html"
+    "demo": "pnpm gen:api && vite --host 127.0.0.1 --open /demo.html",
+    "e2e": "pnpm gen:api && playwright test"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.4",
@@ -20,7 +21,9 @@
     "react-router": "8.5.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@crm/api-types": "workspace:*",
+    "@playwright/test": "1.65.2",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.13",
     "@types/react": "19.3.3",

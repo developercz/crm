@@ -7,3 +7,5 @@ coverage/
 apps/web/src/api/schema.d.ts
 apps/web/src/api/contract-catalog.json
 __pycache__/
+apps/web/playwright-report/
+apps/web/test-results/
