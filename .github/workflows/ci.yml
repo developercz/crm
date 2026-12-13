@@ -16,7 +16,27 @@ env:
   KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c
 
 jobs:
+  changes:
+    # PR, který mění jen dokumentaci, přeskočí build, testy, manifesty a image. Kontrakt se kontroluje vždy (ADR-153).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: diff
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
+          echo "docs_only=$(python3 deploy/ci-docs-only.py < changed.txt)" >> "$GITHUB_OUTPUT"
+
   api:
+    # Bez výsledku changes (push do main, chyba) se úloha spustí. Přeskočí se jen při potvrzené změně dokumentace.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -47,6 +67,8 @@ jobs:
       - run: pnpm -r build
 
   e2e:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     # Hlavní úlohy pilotu ve skutečném prohlížeči nad ukázkou s testovacím API v paměti, včetně kontrastu a reflow (ADR-134).
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -81,6 +103,8 @@ jobs:
         run: check-jsonschema --check-metaschema docs/events/schemas/*.json
 
   deploy:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -127,6 +151,8 @@ jobs:
           path: render/
 
   image:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
