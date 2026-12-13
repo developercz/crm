@@ -1,0 +1,320 @@
+# Registr modulů CRM
+
+Stav ke snapshotu větve `test/e2e`, commit 555eef2. Dokument popisuje skutečný kód. Cesty jsou relativní ke kořeni repozitáře. Čísla řádků platí pro tento commit.
+
+## 1. Úvod
+
+### Co je registr
+
+Registr modulů je seznam objektů typu `ModuleDefinition` (ADR-33, `docs/adr/adr-register.md:18`). Modulární monolit z něj při startu skládá trasy API, odběratele událostí, plánované úlohy, metriky, poskytovatele hledání, účastníky sloučení a plán výmazu.
+
+- Typ `ModuleDefinition` a kategorie modulů: `apps/api/src/platform/modules.ts:11-12` a `:68-84`. Pole: `id`, `category`, `dependsOn`, `migrations`, `personalData`, `erasurePhase`, `operations` a nepovinně `eventHandlers`, `scopeExceptions`, `mergeParticipant`, `jobs`, `erase`, `gauges`, `search`.
+- Seznam modulů: `apps/api/src/modules/index.ts:36-57` (`createModules`). Moduly `search` a `privacy` vznikají až nad seznamem ostatních modulů, protože z něj skládají poskytovatele hledání a plán výmazu (`apps/api/src/modules/index.ts:55-56`).
+- Kontrola registru `checkRegistry`: `apps/api/src/platform/modules.ts:86-116`. Běží při startu aplikace a neplatný registr start zastaví (`apps/api/src/app.ts:53-54`).
+- Pořadí migrací `migrationOrder` podle závislostí: `apps/api/src/platform/modules.ts:119-132`, použito v `apps/api/src/migrate-cli.ts:10`.
+- Spojení registru s během: trasy `apps/api/src/app.ts:108-133`, odběratelé událostí a úlohy `apps/api/src/main.ts:41-43`, účastníci výmazu `apps/api/src/platform/erasure.ts:59-61`.
+
+### Jak se přidává modul bez výpadku
+
+Podle ADR-33, ADR-34, ADR-35, ADR-36, ADR-61, ADR-75, ADR-103 a `CLAUDE.md:27`, `CLAUDE.md:96`, `CLAUDE.md:105`:
+
+1. Modul vytvoří `ModuleDefinition` v `apps/api/src/modules/<id>/index.ts` a zaregistruje se v `apps/api/src/modules/index.ts`.
+2. Migrace jsou v `apps/api/migrations/<id>` v čistém SQL, jen aditivní a online (ADR-103, `docs/adr/adr-register.md:88`). Destruktivní příkazy odmítá `findDestructive` (`apps/api/src/platform/migrate.ts:24-35`). Migrace běží před novou verzí jako hook PreSync (`deploy/base/migrate-job.yaml:7`) a potom rolling deploy.
+3. Vlastní schéma v Postgresu, cizí klíče jen do jádra (ADR-35, `docs/adr/adr-register.md:20`).
+4. Operace jen z kontraktu `docs/api/crm-openapi-v1.21.yaml`. Operace mimo kontrakt nebo implementovaná dvěma moduly zastaví start (`apps/api/src/app.ts:108-115`), trasa mimo kontrakt také (`apps/api/src/app.ts:78-83`).
+5. Události podle katalogu `docs/events/README.md` se schématem v `docs/events/schemas/` (ADR-36, ADR-61, ADR-75).
+6. Modul s osobními údaji má `erasurePhase` a idempotentní `erase` (ADR-67, ADR-107). Hledatelný typ registruje poskytovatele v `search` (ADR-112).
+7. Aktivace feature flagem a kill switch podle ADR-34 (`docs/adr/adr-register.md:19`) v kódu nejsou. Viz nesoulad N1.
+
+### Co hlídají architektonické testy
+
+Soubor `apps/api/test/architecture.test.ts`:
+
+| Test | Řádky | Co ověřuje |
+|---|---|---|
+| registr je platný a acyklický | 22-24 | `checkRegistry(modules)` bez chyb: známé závislosti, acyklický graf `dependsOn`, osobní údaje mají fázi i obsluhu výmazu, obsluha výmazu má fázi, typ hledání má jeden modul |
+| odhalí cyklus závislostí | 26-28 | detekce cyklu na umělém registru |
+| modul s osobními údaji musí mít fázi výmazu | 30-34 | chybové hlášky pro chybějící fázi nebo obsluhu výmazu |
+| migrace závislosti běží dřív | 36-38 | pevné pořadí migrací `platform, i18n, org, settings, core, deals, leads, processes, tasks, access, activities, dedupe, attachments, views, notifications, privacy` |
+| hledání pokrývá právě typy z kontraktu | 40-46 | `SEARCH_TYPES` odpovídá výčtu `SearchType` v kontraktu a každý typ má jeden modul (ADR-112) |
+| každá implementovaná operace je v kontraktu | 48-50 | jen směr modul → kontrakt |
+| žádná migrace neobsahuje destruktivní příkaz | 54-58 | `findDestructive` nad všemi migracemi (ADR-34, ADR-103) |
+| kontrola pozná destruktivní příkazy | 60-65 | DROP COLUMN, ALTER COLUMN TYPE, RENAME |
+
+Pravidla oprávnění podle ADR-94 testuje `apps/api/test/contract.test.ts:9-37`.
+
+Testy nehlídají: shodu skutečných importů mezi moduly s `dependsOn`, přístup modulu do cizího schématu, závislosti předané injekcí v `apps/api/src/modules/index.ts:44-45`, ani to, že každá operace kontraktu má implementaci. Viz N2, N9 a N11.
+
+## 2. Moduly v pořadí registrace
+
+Registrováno je 18 modulů (`apps/api/src/modules/index.ts:37-56`). Moduly implementují 108 ze 120 operací kontraktu v1.21. Zbylých 12 je v kapitole 5.
+
+Vysvětlivky:
+- **Schéma a migrace:** schéma v Postgresu, které modul vytváří, a složka v `apps/api/migrations`. `null` znamená `migrations: null` v definici.
+- **OÚ:** hodnota `personalData`.
+- **Publikuje a odebírá:** typy událostí nalezené v kódu modulu. U modulů s `erase` platí navíc: odebírá `privacy.erasure_phase_started` a publikuje `privacy.erasure_module_finished` přes společného účastníka výmazu (`apps/api/src/platform/erasure.ts:17-56`). V tabulce je to zkráceno jako „výmaz“.
+- **Vývojář:** CLAUDE.md nepřiřazuje moduly jménem, jen role (`CLAUDE.md:70`). Všechny registrované moduly jsou backend v `apps/api` a žádný není konektor, proto je u nich odvozeně Dev A. Dev B (konektory) ani Dev C (frontend `apps/web`) nemají v registru žádný modul.
+
+| # | id | kategorie | dependsOn | schéma a migrace | OÚ | fáze výmazu | hlavní operace a cesty API | publikuje | odebírá | vývojář |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (5 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent) | ne | – | žádné | `user.sensitive_access_changed` z kódu platformy (`apps/api/src/platform/users.ts:41`), ne z modulu | – | Dev A |
+| 2 | `audit` (`apps/api/src/modules/audit/index.ts:28`) | platform | platform | bez vlastního schématu, čte `platform.audit_events`, `migrations: null` | ne | – | GET /v1/audit | – | – | Dev A |
+| 3 | `i18n` (`apps/api/src/modules/i18n/index.ts:196`) | platform | platform | `i18n`, `migrations/i18n` (2) | ne | – | /v1/users/me/preferences (GET, PUT), /v1/settings/locales (3 operace), /v1/i18n/messages/{code} (GET, PUT) | `settings.locale_changed` | – | Dev A |
+| 4 | `settings` (`apps/api/src/modules/settings/index.ts:100`) | platform | platform, i18n, org | `settings`, `migrations/settings` (4) | ne | – | /v1/settings/reason-codes (3), /v1/settings/policies (GET, PATCH), /v1/settings/mail-visibility (GET, POST) | `settings.policies_changed`, `settings.mail_visibility_changed` | – | Dev A |
+| 5 | `org` (`apps/api/src/modules/org/index.ts:106`) | domain | platform, i18n | `org`, `migrations/org` (2) | ne | – | /v1/users/me, /v1/users, /v1/org/assignments (4), /v1/org/teams (4) | `org.assignment_changed`, `org.team_changed` | – | Dev A |
+| 6 | `core` (`apps/api/src/modules/core/index.ts:13`) | domain | platform, org | `core`, `migrations/core` (2) | ano | 4 | /v1/accounts (5 operací), /v1/contacts (5 operací), hledání account a contact | `account.created`, `account.updated`, `account.archived`, `account.merged`, `contact.created`, `contact.updated`, `contact.archived`, `contact.merged`, výmaz | výmaz | Dev A |
+| 7 | `deals` (`apps/api/src/modules/deals/index.ts:64`) | domain | platform, org, settings, core | `deals`, `migrations/deals` (2) | ano | 3 | /v1/pipelines (4), /v1/deals (CRUD, /stage, /gates, /pipeline, /history, /hold, celkem 9), hledání deal, úloha `deals.hold_expiry` | `deal.created`, `deal.stage_changed`, `deal.close_corrected`, `deal.amount_changed`, `deal.hold_changed`, `deal.owner_changed`, `deal.pipeline_changed`, `deal.account_changed`, výmaz | výmaz | Dev A |
+| 8 | `leads` (`apps/api/src/modules/leads/index.ts:179`) | domain | platform, org, settings, core, deals | `leads`, `migrations/leads` (2) | ano | 4 | /v1/leads (CRUD, /status, /convert, celkem 6), hledání lead | `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged`, výmaz | `activity.created` (`apps/api/src/modules/leads/index.ts:150`), výmaz | Dev A |
+| 9 | `processes` (`apps/api/src/modules/processes/index.ts:152`) | domain | platform, settings, leads, deals | `processes`, `migrations/processes` (4) | ano | 3 | /v1/process-definitions (4), /v1/processes (seznam, start, detail, historie, /transition, /cancel, /assignee, /decision), /v1/settings/discount-rules (4), úloha `processes.sla` | `process.started`, `process.stage_changed`, `process.finished`, `process.transferred`, `process.assignee_changed`, `process.sla_breached`, `discount_approval.step_assigned`, `discount_approval.step_decided`, `discount_approval.invalidated`, výmaz | výmaz | Dev A |
+| 10 | `tasks` (`apps/api/src/modules/tasks/index.ts:107`) | domain | platform, core, deals, leads | `tasks`, `migrations/tasks` (2) | ano | 2 | /v1/tasks (4 operace), úloha `tasks.hold_reminders` | výmaz | výmaz | Dev A |
+| 11 | `access` (`apps/api/src/modules/access/index.ts:127`) | platform | platform, processes | `access`, `migrations/access` (1), zapisuje i `platform.role_permissions` | ne | – | /v1/settings/roles (GET, PUT), /v1/settings/role-changes (seznam, detail, /decision, /withdraw), úloha `access.role_change_expiry` | `settings.role_permissions_changed`, `settings.role_change_requested`, `settings.role_change_decided` | – | Dev A |
+| 12 | `activities` (`apps/api/src/modules/activities/index.ts:68`) | domain | platform, org, settings, core, deals, leads | `activities`, `migrations/activities` (1) | ano | 2 | /v1/activities (GET, POST), /v1/activities/{id}/body | `activity.created`, výmaz | výmaz | Dev A |
+| 13 | `dedupe` (`apps/api/src/modules/dedupe/index.ts:146`) | domain | platform, core, leads | `dedupe`, `migrations/dedupe` (1) | ano | 1 | /v1/dedupe/candidates (seznam, /decision), /v1/record-links (seznam, vytvoření, /remove) | `dedupe.records_linked`, `dedupe.link_updated`, `dedupe.link_removed`, výmaz | `account.created`, `contact.created`, `lead.created` (`apps/api/src/modules/dedupe/index.ts:108`), výmaz | Dev A |
+| 14 | `attachments` (`apps/api/src/modules/attachments/index.ts:123`) | domain | platform, core, deals, leads, activities, processes | `attachments`, `migrations/attachments` (3) | ano | 2 | /v1/attachments (init, seznam, detail, /complete, /download, /archive), úloha `attachments.pending_cleanup` | `attachment.available`, `attachment.archived`, výmaz | výmaz | Dev A |
+| 15 | `views` (`apps/api/src/modules/views/index.ts:73`) | domain | platform, org, settings | `views`, `migrations/views` (1) | ne | – | /v1/views (seznam, vytvoření, úprava, /archive) | – | – | Dev A |
+| 16 | `notifications` (`apps/api/src/modules/notifications/index.ts:100`) | domain | platform, deals, processes | `notifications`, `migrations/notifications` (1) | ne | – | /v1/notifications, /{id}/read, /read-all, úloha `notifications.retention` | – | `process.assignee_changed`, `discount_approval.step_assigned`, `process.sla_breached`, `discount_approval.invalidated`, `privacy.erasure_decision_overdue`, `settings.role_change_requested` (`apps/api/src/modules/notifications/index.ts:71`) | Dev A |
+| 17 | `search` (`apps/api/src/modules/search/index.ts:21`) | domain | platform a moduly s poskytovateli hledání, dnes core, deals, leads (`apps/api/src/modules/search/index.ts:13-23`) | bez schématu, `migrations: null` | ne | – | GET /v1/search | – | – | Dev A |
+| 18 | `privacy` (`apps/api/src/modules/privacy/index.ts:316`) | domain | platform, core, leads, dedupe | `privacy`, `migrations/privacy` (1) | ne | – | /v1/privacy/erasure-requests (seznam, vytvoření, detail, /decision, /withdraw, /retry), úlohy `privacy.phase_timeout` a `privacy.decision_overdue`, metrika `crm_erasure_requests_overdue` | `privacy.erasure_approved`, `privacy.erasure_phase_started`, `privacy.erasure_completed`, `privacy.erasure_failed`, `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released`, `privacy.erasure_decision_overdue` | `privacy.erasure_module_finished`, `privacy.erasure_completed` (deník výmazů, `apps/api/src/modules/privacy/index.ts:304-306`) | Dev A |
+
+Souhrn kategorií: platform 5 (`platform`, `audit`, `i18n`, `settings`, `access`), domain 13. Kategorie `connector` a `extension` z ADR-38 nemá žádný modul.
+
+## 3. Pořadí výmazu po fázích
+
+Plán sestavuje `erasurePlan` (`apps/api/src/platform/erasure.ts:64-68`) z modulů, které mají `erase` a `erasurePhase`. Fáze jsou vzestupně, moduly ve fázi v pořadí registrace. Modul `privacy` dostane plán při vytvoření (`apps/api/src/modules/index.ts:56`) a začíná první fází plánu (`apps/api/src/modules/privacy/index.ts:300`).
+
+| Fáze | Moduly | Co anonymizují | Zdroj |
+|---|---|---|---|
+| 1 | `dedupe` | příchozí údaje kandidátů, otevření kandidáti se zamítnou | `apps/api/src/modules/dedupe/index.ts:151-171`, ADR-83 |
+| 2 | `tasks`, `activities`, `attachments` | název úkolu na značku anonymized, předmět a úryvek aktivit, soubory příloh v úložišti a jejich název | `apps/api/src/modules/tasks/index.ts:113-126`, `apps/api/src/modules/activities/index.ts:74-86`, `apps/api/src/modules/attachments/index.ts:129-150`, ADR-128, ADR-107 |
+| 3 | `deals`, `processes` | volný text obchodu a historie obchodu, komentáře historie a úrovní schválení podprocesů, důvody v auditu u obchodů a podprocesů | `apps/api/src/modules/deals/index.ts:71-87`, `apps/api/src/modules/processes/index.ts:158-189`, ADR-89, ADR-98, ADR-128 |
+| 4 | `core`, `leads` | kontakt a lead (vlastníci subjektu), důvody v auditu u kontaktů a leadů | `apps/api/src/modules/core/index.ts:10-19`, `apps/api/src/modules/core/erasure.ts:21`, `apps/api/src/modules/leads/index.ts:186-187`, `apps/api/src/modules/leads/erasure.ts:20` |
+
+Průběh:
+- V běžném provozu běží každý modul fáze jako samostatný odběratel `privacy.erasure_phase_started` ve vlastní transakci s potvrzením `privacy.erasure_module_finished` (`apps/api/src/platform/erasure.ts:17-56`). Moduly jedné fáze tedy běží nezávisle. Selhání potvrdí jen kód chyby (`apps/api/src/platform/erasure.ts:9-12`, `:49-53`).
+- Opakování po obnově ze zálohy (`reapplyErasures`, ADR-133) volá obsluhy postupně v pořadí fází a v pořadí registrace v jedné transakci na žádost (`apps/api/src/platform/erasure.ts:96-124`).
+- Moduly bez fáze: `platform`, `audit`, `i18n`, `settings`, `org`, `access`, `views`, `notifications`, `search`, `privacy`. Důvod u `views` a `notifications` uvádí ADR-121 a ADR-122.
+
+Soulad s ADR-67 a ADR-83 (`docs/adr/adr-register.md:52`, `:68`): moduly dohledávající subjekt jsou dřív než vlastník, deduplikace je ve fázi 1, úkoly ve fázi 2 podle ADR-128 (`docs/adr/adr-register.md:113`). Odchylka u auditu je v N8.
+
+## 4. Graf závislostí
+
+Plné šipky jsou deklarované `dependsOn`. Čárkované šipky jsou skutečné závislosti mimo `dependsOn`: injekce v `apps/api/src/modules/index.ts:44-45` a nedeklarovaný import `apps/api/src/modules/processes/discounts.ts:12`. Šipka vede od modulu, který závislost používá.
+
+```mermaid
+flowchart TD
+  subgraph PLAT[kategorie platform]
+    platform
+    audit
+    i18n
+    settings
+    access
+  end
+  subgraph DOM[kategorie domain]
+    org
+    core
+    deals
+    leads
+    processes
+    tasks
+    activities
+    dedupe
+    attachments
+    views
+    notifications
+    search
+    privacy
+  end
+
+  audit --> platform
+  i18n --> platform
+  settings --> platform
+  settings --> i18n
+  settings --> org
+  org --> platform
+  org --> i18n
+  core --> platform
+  core --> org
+  deals --> platform
+  deals --> org
+  deals --> settings
+  deals --> core
+  leads --> platform
+  leads --> org
+  leads --> settings
+  leads --> core
+  leads --> deals
+  processes --> platform
+  processes --> settings
+  processes --> leads
+  processes --> deals
+  tasks --> platform
+  tasks --> core
+  tasks --> deals
+  tasks --> leads
+  access --> platform
+  access --> processes
+  activities --> platform
+  activities --> org
+  activities --> settings
+  activities --> core
+  activities --> deals
+  activities --> leads
+  dedupe --> platform
+  dedupe --> core
+  dedupe --> leads
+  attachments --> platform
+  attachments --> core
+  attachments --> deals
+  attachments --> leads
+  attachments --> activities
+  attachments --> processes
+  views --> platform
+  views --> org
+  views --> settings
+  notifications --> platform
+  notifications --> deals
+  notifications --> processes
+  search --> platform
+  search --> core
+  search --> deals
+  search --> leads
+  privacy --> platform
+  privacy --> core
+  privacy --> leads
+  privacy --> dedupe
+
+  deals -. injekce brány a schválení .-> processes
+  deals -. injekce convertedDeals .-> leads
+  leads -. injekce leadProcesses .-> processes
+  leads -. injekce leadDuplicates .-> dedupe
+  processes -. import managerChain .-> org
+```
+
+Deklarovaný graf je acyklický a projde `checkRegistry`. S čárkovanými hranami vznikají cykly `deals ↔ processes`, `deals ↔ leads`, `leads ↔ processes` a `leads ↔ dedupe`.
+
+## 5. Porovnání se schváleným rozsahem F1
+
+Rozsah F1 podle `CLAUDE.md:67` a ADR-52 (`docs/adr/adr-register.md:37`): jádro, firmy, kontakty, leady, obchody a pipeline, aktivity, úkoly, přílohy, deduplikace, audit, M365 e-mail, procesy obchodu, brány, schvalování slev, předprodej, pozastavení, DocuSign, čtení produktů a cen z ERP.
+
+### Pokryté položky F1
+
+| Položka F1 | Modul |
+|---|---|
+| jádro, firmy, kontakty | `core` |
+| leady | `leads` |
+| obchody a pipeline, brány, pozastavení | `deals` (brány vyhodnocuje přes injekci z `processes`) |
+| procesy obchodu D8, schvalování slev, předprodej | `processes` (typy `discount_approval`, `presales`, `legal_review`) |
+| aktivity | `activities` |
+| úkoly | `tasks` |
+| přílohy | `attachments` |
+| deduplikace | `dedupe` |
+| audit | `audit` |
+
+### Chybějící položky F1
+
+| Chybí | Které ADR to požaduje | Stopa v kontraktu a katalogu bez implementace |
+|---|---|---|
+| Konektor M365 e-mail (kategorie connector) | ADR-27 (`docs/adr/adr-register.md:12`), ADR-52 (`:37`) a `CLAUDE.md:67`, ADR-57 (`:42`), ADR-42 a ADR-109 předpokládají e-mailové aktivity | operace `listMailboxes` (`docs/api/crm-openapi-v1.21.yaml:5030`), `setMailbox` (`:5061`), `receiveGraphNotifications` (`:5342`), `receiveGraphLifecycle` (`:5377`), událost `mailbox.sync_changed` bez producenta (`docs/events/README.md:89`) |
+| Konektor DocuSign (kategorie connector) | ADR-51 (`docs/adr/adr-register.md:36`), ADR-52 (`:37`), ADR-63 (`:48`), ADR-80 (`:65`), ADR-88 (`:73`) | `requestSignature` (`docs/api/crm-openapi-v1.21.yaml:3470`), `receiveDocusignConnect` (`:5301`), událost `signature.envelope_status_changed` bez producenta (`docs/events/README.md:85`) |
+| Adaptér ERP pro produkty a ceny, položky obchodu | ADR-24 (`docs/adr/adr-register.md:9`), ADR-52 (`:37`), ADR-53 (`:38`), ADR-64 (`:49`), ADR-77 (`:62`), ADR-81 (`:66`) | `listProducts` (`docs/api/crm-openapi-v1.21.yaml:3049`), `getDealLineItems` (`:2999`), `replaceDealLineItems` (`:3016`), událost `deal.line_items_changed` bez producenta (`docs/events/README.md:70`), pravidla marže vypnutá (`apps/api/src/modules/processes/discounts.ts:152`, `:160`) |
+| Nová verze smlouvy v právní kontrole (operace modulu `processes`, ne samostatný modul) | ADR-80 (`docs/adr/adr-register.md:65`), ADR-88 (`:73`) | `changeProcessSubject` (`docs/api/crm-openapi-v1.21.yaml:3399`), událost `process.subject_changed` bez producenta (`docs/events/README.md:81`) |
+
+Mimo F1, v kódu také chybí, podle plánu správně:
+
+| Chybí | Fáze a ADR | Stopa v kontraktu a katalogu |
+|---|---|---|
+| E-shop (Shoptet a další) | F2, `CLAUDE.md:68`, ADR-43 (`docs/adr/adr-register.md:28`) | `receiveEshopWebhook` (`docs/api/crm-openapi-v1.21.yaml:5410`) |
+| Telefonie | F3, `CLAUDE.md:69` | `receiveTelephonyWebhook` (`docs/api/crm-openapi-v1.21.yaml:5451`) |
+| Párování firem s ERP | ADR-55 (`docs/adr/adr-register.md:40`), fáze v ADR-55 neuvedena, ADR-53 (`:38`) nechává zbytek ERP v F3 | událost `account.erp_linked` bez producenta (`docs/events/README.md:56`) |
+| Google Workspace, forecast, pět reportů | F2, `CLAUDE.md:68` | v kontraktu operace nenalezeny |
+| BI export, kalendář | F3, `CLAUDE.md:69` | v kontraktu operace nenalezeny |
+
+### Moduly navíc proti výčtu F1
+
+Následující moduly ve výčtu F1 (ADR-52, `CLAUDE.md:67`) nejsou, ale každý opírá pozdější schválené nebo navržené ADR:
+
+| Modul | ADR |
+|---|---|
+| `platform` | ADR-33, ADR-36, ADR-61, ADR-103 |
+| `org` | ADR-58, ADR-70 |
+| `settings` | ADR-47, ADR-62, ADR-42 |
+| `access` | ADR-56, ADR-78, ADR-90, ADR-101 |
+| `i18n` | ADR-96, ADR-108, ADR-110 |
+| `privacy` | ADR-59, ADR-67, ADR-83, ADR-89, ADR-107, ADR-133 |
+| `search` | ADR-112 |
+| `views` | ADR-121 |
+| `notifications` | ADR-122 |
+
+## 6. Nesoulady
+
+**N1. Feature flagy a kill switch (ADR-34) v registru chybí.**
+ADR-34 (`docs/adr/adr-register.md:19`) a `CLAUDE.md:27` požadují aktivaci modulů feature flagem a kill switch bez nasazení. `ModuleDefinition` (`apps/api/src/platform/modules.ts:68-84`) žádné takové pole nemá a v `apps/api/src` není žádné jiné místo, které modul vypíná. Jediná zmínka je komentář o flagu `margin_rules` (`apps/api/src/modules/processes/discounts.ts:152`), který je v kódu natvrdo vypnutý (`:160`). Přesto na vypnutý modul odkazují ADR-83 (`docs/adr/adr-register.md:68`), `docs/events/README.md:30`, kontrakt (`docs/api/crm-openapi-v1.21.yaml:1619`) a komentář `apps/api/src/platform/erasure.ts:16`.
+
+**N2. Skutečné závislosti se liší od `dependsOn` a test to nepozná (ADR-37).**
+- `processes` importuje `managerChain` z `org` (`apps/api/src/modules/processes/discounts.ts:12`), ale `org` nemá v `dependsOn` (`apps/api/src/modules/processes/index.ts:154`).
+- `deals` dostává brány, stav bran a schválení z `processes` a `convertedDeals` z `leads` (`apps/api/src/modules/index.ts:44`). `leads` dostává `leadProcesses` z `processes` a `leadDuplicates` z `dedupe` (`apps/api/src/modules/index.ts:45`). Přitom `processes`, `leads` i `dedupe` deklarují závislost opačným směrem. Skutečný graf volání je cyklický (kapitola 4).
+- ADR-37 (`docs/adr/adr-register.md:22`) žádá testy vynucující hranice a závislosti. `apps/api/test/architecture.test.ts:22-28` kontroluje jen deklarovaný `dependsOn`.
+
+**N3. Schéma na modul (ADR-35) neplatí pro tabulky ve schématu platform.**
+ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma na modul. Modul `access` zapisuje do `platform.role_permissions` (`apps/api/src/modules/access/index.ts:72`), `i18n` do `platform.user_preferences` (`apps/api/src/modules/i18n/index.ts:304`), `org` čte `platform.users` a `platform.user_preferences` (`apps/api/src/modules/org/index.ts:141`, `:152`). `audit` nemá vlastní schéma ani migrace (`apps/api/src/modules/audit/index.ts:31`) a čte `platform.audit_events` (`:38`). Tabulky vznikají v migracích modulu `platform` (`apps/api/migrations/platform/0001_init.sql:49`, `:66`, `apps/api/migrations/platform/0003_user_preferences.sql:2`). Cizí klíče napříč schématy vedou jen do `core` (`apps/api/migrations/deals/0001_pipelines_deals.sql:33-34`), takže pravidlo o cizích klíčích dodržené je.
+
+**N4. Producent v katalogu neodpovídá modulu.**
+Katalog uvádí oblast, ne id modulu (`docs/events/README.md:37`). Odchylky od oblasti, která by odpovídala modulu:
+
+| Událost | Katalog | Kód |
+|---|---|---|
+| `settings.role_permissions_changed` | nastavení (`docs/events/README.md:95`) | modul `access` (`apps/api/src/modules/access/index.ts:79`) |
+| `settings.role_change_requested` | nastavení (`docs/events/README.md:96`) | modul `access` (`apps/api/src/modules/access/index.ts:181`) |
+| `settings.role_change_decided` | nastavení (`docs/events/README.md:97`) | modul `access` (`apps/api/src/modules/access/index.ts:93`, `:119`) |
+| `settings.locale_changed` | nastavení (`docs/events/README.md:93`) | modul `i18n` (`apps/api/src/modules/i18n/index.ts:184`) |
+| `user.sensitive_access_changed` | jádro (`docs/events/README.md:98`) | kód platformy `apps/api/src/platform/users.ts:41`, ne modul `core` |
+
+Registr navíc publikované události vůbec neeviduje. `ModuleDefinition` má jen odběry přes `eventHandlers` (`apps/api/src/platform/modules.ts:76`) a typ `Handler` nese typy bez verze (`apps/api/src/platform/events.ts:106`). Katalog přitom počítá s tím, že id producentů doplní registr (`docs/events/README.md:37`) a že registr eviduje odebírané verze (`docs/events/README.md:28`).
+
+**N5. Události v katalogu bez producenta v kódu.**
+`account.erp_linked` (`docs/events/README.md:56`), `deal.line_items_changed` (`:70`), `process.subject_changed` (`:81`), `signature.envelope_status_changed` (`:85`), `mailbox.sync_changed` (`:89`). Všechny patří k chybějícím částem z kapitoly 5. Opačný případ, tedy událost z kódu mimo katalog, nalezen nebyl. Každá událost z katalogu má schéma v `docs/events/schemas/`.
+
+**N6. Příjemci v katalogu, kteří událost v kódu neodebírají.**
+Odběratele v kódu mají jen `leads`, `dedupe`, `notifications`, `privacy` a účastníci výmazu (kapitola 2). Ostatní příjemci z katalogu odběr nemají:
+
+| Událost a řádek katalogu | Uvedený příjemce | Skutečnost v kódu |
+|---|---|---|
+| `account.updated` (`docs/events/README.md:54`), `contact.updated` (`:59`) | deduplikace | `dedupe` odebírá jen `*.created` (`apps/api/src/modules/dedupe/index.ts:108`) |
+| `account.archived` (`:55`), `contact.archived` (`:60`) | obchody, aktivity | žádný odběr |
+| `account.merged` (`:57`), `contact.merged` (`:61`), `lead.merged` (`:65`) | obchody, aktivity, přílohy, úkoly, procesy D8 | sloučení řeší synchronně `mergeParticipant` v téže transakci (`apps/api/src/platform/modules.ts:34-35`, `:40-42`), ne událost |
+| `deal.stage_changed` (`:67`), `discount_approval.invalidated` (`:84`) | procesy D8, obchody | `processes` ani `deals` nemají `eventHandlers`, zneplatnění a brány běží synchronně přes injekci (`apps/api/src/modules/index.ts:44`) |
+| `process.started` (`:75`), `process.finished` (`:77`) | obchody (brány) | brány se vyhodnocují synchronně (`apps/api/src/modules/processes/index.ts:16-37`) |
+| `deal.hold_changed` (`:71`), `deal.owner_changed` (`:72`), `process.stage_changed` (`:76`), `process.transferred` (`:78`), `process.assignee_changed` (`:79`), `discount_approval.step_assigned` (`:82`), `discount_approval.step_decided` (`:83`) | úkoly | `tasks` nemá `eventHandlers` (`apps/api/src/modules/tasks/index.ts:107-130`), připomínky pozastavení řeší úloha `tasks.hold_reminders` |
+| `org.assignment_changed` (`:90`), `org.team_changed` (`:91`) | procesy D8, aktivity, obchody, nastavení | žádný odběr |
+| `settings.mail_visibility_changed` (`:92`) | aktivity, zneplatnění cache do 60 s | ADR-109 (`docs/adr/adr-register.md:94`) určuje čtení přímo z databáze, odběr není |
+| `settings.policies_changed` (`:94`), `settings.role_permissions_changed` (`:95`) | všechny moduly, jádro | žádný odběr |
+| `settings.role_change_decided` (`:97`), `user.sensitive_access_changed` (`:98`), `privacy.erasure_failed` (`:106`) | notifikace | `notifications` je neodebírá (`apps/api/src/modules/notifications/index.ts:71`), jeho seznam odpovídá ADR-122 (`docs/adr/adr-register.md:107`), takže se katalog rozchází s ADR-122 |
+| `dedupe.records_linked`, `dedupe.link_updated`, `dedupe.link_removed` (`:99-101`) | jádro, leady | žádný odběr |
+| `privacy.erasure_approved` (`:102`), `privacy.erasure_completed` (`:105`) | audit | `audit` nemá odběr. `privacy.erasure_completed` odebírá `privacy` pro deník výmazů (`apps/api/src/modules/privacy/index.ts:304-306`, ADR-133), katalog ho nezmiňuje |
+
+**N7. Deduplikace neodkládá příchozí data během zámku výmazu.**
+ADR-89 (`docs/adr/adr-register.md:74`), ADR-95 (`:80`), ADR-98 (`:83`) a `docs/events/README.md:30`, `:107`, `:109` požadují, aby deduplikace odložila příchozí data do `privacy.erasure_lock_released` a po dokončeném výmazu je zahodila. `dedupe` neodebírá `privacy.erasure_lock_acquired` ani `privacy.erasure_lock_released` (`apps/api/src/modules/dedupe/index.ts:106-108`). Hledání shod nevylučuje zamčené záznamy: `contactMatches` filtruje jen `anonymized_at` (`apps/api/src/modules/core/index.ts:79-92`), `leadMatches` také (`apps/api/src/modules/leads/index.ts:116-120`). Kandidát s příchozími údaji vůči zamčenému záznamu tak může vzniknout i po fázi 1.
+
+**N8. Audit nemá vlastní fázi výmazu.**
+ADR-89 (`docs/adr/adr-register.md:74`) a `docs/events/README.md:30` uvádějí, že audit anonymizuje volný text u záznamů subjektu ve fázi před modulem vlastnícím subjekt. Modul `audit` má `personalData: false` a `erasurePhase: null` (`apps/api/src/modules/audit/index.ts:32-33`). Důvody v auditu mažou jednotlivé moduly funkcí `clearAuditReasons` (`apps/api/src/platform/audit.ts:33-39`). U obchodů, podprocesů a úkolů to proběhne ve fázích 3 a 2. U kontaktů a leadů ale až ve fázi 4 spolu s vlastníkem (`apps/api/src/modules/core/erasure.ts:21`, `apps/api/src/modules/leads/erasure.ts:20`), ne před ním. Moduly `activities` a `attachments` funkci nevolají.
+
+**N9. Kontrakt obsahuje operace bez implementace a nic to nehlídá.**
+12 ze 120 operací kontraktu v1.21 nemá obsluhu (kapitola 5). Test kontroluje jen směr modul → kontrakt (`apps/api/test/architecture.test.ts:48-50`) a trasy se registrují jen pro implementované operace (`apps/api/src/app.ts:117-133`), takže chybějící operace vrací 404 z `setNotFoundHandler` (`apps/api/src/app.ts:104-107`). Kontrakt přitom slouží jako zdroj typů pro frontend (`CLAUDE.md:99`).
+
+**N10. Právní kontrola nemůže bez DocuSign projít výchozí fází Podpis.**
+Výchozí definice právní kontroly má fázi s `completion: signature` (`apps/api/migrations/processes/0001_processes.sql:81`, ADR-63 `docs/adr/adr-register.md:48`). Ruční posun takové fáze je zakázaný (`apps/api/src/modules/processes/instances.ts:349`) a konektor DocuSign chybí. Brána `legal_review` s výchozí definicí proto nemůže skončit výsledkem completed, dokud admin definici nezmění podle ADR-54.
+
+**N11. Testy nehlídají vše, co ADR-37 a katalog slibují.**
+`docs/events/README.md:30` správně uvádí, že fázi výmazu hlídá architektonický test (`apps/api/test/architecture.test.ts:30-34`). Test ale nehlídá shodu importů s `dependsOn` (N2), přístup do cizího schématu (N3), ani evidenci publikovaných událostí v registru (N4).
+
+## 7. Otevřené body
+
+1. **ADR-34:** Doplnit do registru feature flag a kill switch, nebo novým ADR změnit ADR-34. Do té doby jsou texty o vypnutém modulu v ADR-83, kontraktu a katalogu bez opory v kódu (N1).
+2. **ADR-37:** Rozhodnout, zda injekce v `apps/api/src/modules/index.ts:44-45` jsou přijatý vzor pro obrácené závislosti. Pokud ano, zapsat to do ADR a do registru. Pokud ne, upravit hranice. Doplnit `org` do `dependsOn` modulu `processes` a test, který porovná importy s `dependsOn` (N2).
+3. **ADR-35:** Rozhodnout, zda tabulky `platform.role_permissions`, `platform.user_preferences`, `platform.users` a `platform.audit_events` patří platformě, nebo modulům `access`, `i18n`, `org` a `audit` (N3).
+4. **Katalog událostí:** Doplnit id modulů do sloupce producent, opravit příjemce podle skutečných odběrů a ADR-109, ADR-122, ADR-133, nebo odběry doplnit. Rozhodnout, zda registr má evidovat publikované události a verze (N4, N6).
+5. **Výmaz:** Dořešit odkládání příchozích dat v deduplikaci při zámku (N7). Rozhodnout, zda audit dostane vlastní fázi před fází 4, nebo se upraví ADR-89 a katalog (N8).
+6. **Rozsah F1:** Konektory M365 a DocuSign, adaptér ERP pro produkty a ceny, položky obchodu a `changeProcessSubject` nejsou v kódu. Závisí na externích krocích z `CLAUDE.md:75-76` a `CLAUDE.md:80` (sandbox ERP, účet DocuSign, admin consent v Entra ID). Bez DocuSign blokuje výchozí právní kontrola (N10).
+7. **ADR-52:** Výčet F1 v ADR-52 a `CLAUDE.md:67` nezahrnuje moduly `org`, `settings`, `access`, `i18n`, `privacy`, `search`, `views` a `notifications`, které vznikly podle pozdějších ADR. Rozhodnout, zda plán aktualizovat novým ADR.
+8. **Osobní údaje zaměstnanců:** `platform.users` nese `display_name` a `email` (`apps/api/migrations/platform/0002_users.sql:5-6`) a modul `platform` má `personalData: false`. Výmaz podle ADR-59 se týká kontaktů a leadů (`apps/api/src/platform/modules.ts:47`). Zda se údaje uživatelů CRM mají řídit registrem výmazu, z kódu ani ADR zjistit nejde.
+9. **Odpovědnost vývojářů:** CLAUDE.md přiřazuje role, ne moduly. Přiřazení Dev A v tabulce je odvozené. Konkrétní vlastnictví modulů z repozitáře zjistit nejde (žádný soubor CODEOWNERS ani podobné přiřazení v kódu nalezen nebyl).

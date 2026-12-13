@@ -16,21 +16,22 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Platforma
 
 - Node.js 26 v Docker image. Vícestupňový build, běh pod uživatelem bez rootu, souborový systém jen pro čtení, image připnutý přes digest. Před implementací ověřit dostupnost tagu a stav LTS.
-- Kubernetes bez Helmu. Kustomize s base a overlay pro každé prostředí, digest v overlay, CI renderuje a validuje každé overlay (ADR-60). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD), CronJob pro měsíční partition.
+- Kubernetes bez Helmu. Kustomize s base a overlay pro každé prostředí, digest v overlay, CI renderuje a validuje každé overlay (ADR-60). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD). Měsíční partition aktivit zakládá úloha plánovače aplikace pro aktuální měsíc a tři následující, ne CronJob (ADR-140, ADR-145).
 - Postgres 16+ (CloudNativePG nebo spravovaný). Redis pro kvóty.
-- Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56). Role uživatelům jen přes Terraform s revizí druhou osobou a nový držitel citlivého oprávnění vyvolá alert (ADR-90).
+- Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56). Role uživatelům jen přes Terraform s revizí druhou osobou a nový držitel citlivého oprávnění vyvolá alert (ADR-90). Přístupový token platí 5 minut (ADR-152). Stav uživatele (aktivní, zakázaný) se přebírá z Keycloaku a kroky neaktivního uživatele se přeřadí eskalací (ADR-138, ADR-150).
 - Observabilita: metriky pro Prometheus, JSON logy bez osobních údajů, OpenTelemetry. SLO 99,5 %.
 - Zálohy: WAL archiv, PITR 30 dní, test obnovy čtvrtletně.
 
 ## Architektura
 
-- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
+- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34, ADR-137, nevypnutelné jsou platform, audit, access, settings, privacy, org a i18n podle ADR-151), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
 - Oprávnění se vyhodnocují fail-closed. Prázdný seznam oprávnění jen u operací z x-authenticated-only, neznámé rozšíření nebo trasa mimo kontrakt zastaví start. Hlídá to architektonický test (ADR-94).
-- Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický a hlídají ho architektonické testy (ADR-37).
+- Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
-- Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta, replay.
-- Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25).
+- Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta. Událost s položkou dead se neuklízí a přehrává se nástrojem replay-cli s auditem (ADR-135). Cache oprávnění, politik a flagů se zneplatňuje ve všech podech přes pg_notify (ADR-136).
+- Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25). Jen přes samostatný host inbound, každá operace bez tokenu musí mít ověřovač podpisu, jinak aplikace nenaběhne (ADR-141).
 - ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
+- Převod dat z HubSpotu, Salesforce a dalších CRM je modul import s adaptéry, zkušebním během a deduplikací (ADR-143). Výchozí rozsah kmenová data, otevřené obchody, aktivity za 24 měsíců (ADR-146). Import smí založit obchod ve fázi s branou, s auditem (ADR-147).
 - Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk.
 
 ## Doménová pravidla
@@ -43,7 +44,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení synchronně zneplatní a brána snapshot ověřuje synchronně (ADR-65, ADR-72). Obchod, který schválení nevyžaduje, bránu splní. Pravidla podle marže zapíná feature flag margin_rules, až poběží nákupní ceny z ERP. Sleva se měří proti ceníkové ceně z ERP, obchod bez položek má list_amount (ADR-64). Chybějící nákupní cena podmínku marže splní (ADR-81). Prahy částek jsou po měnách, bez přepočtu kurzem (ADR-77).
 - Schvalovatel se určuje při přidělení úrovně, nesmí být vlastník obchodu ani žadatel a nedostupného řeší eskalace v hierarchii podle politiky approver_unavailable_action. Přeřazení s citlivým oprávněním `crm:processes:manage` jen v hierarchii vlastníka a každá úroveň má jiného schvalovatele (ADR-76, ADR-86). Vlastník rodiče nikdy není řešitelem předprodeje ani právní kontroly (ADR-97). Přidělený řešitel vidí mimo svůj rozsah dat jen detail podprocesu, rodiče a posuzovanou přílohu, s auditem (ADR-92, ADR-99).
 - Obchod má položky s produkty z ERP. S položkami je částka jejich součtem (ADR-53).
-- E-podpis přes DocuSign Connect (HMAC, JSON SIM). Rozhoduje stav celé obálky. Smlouvy jsou přílohy v CRM, samostatný DMS není (ADR-51). Nová verze smlouvy vrátí právní kontrolu do první ruční fáze a odvolá obálku (ADR-80, ADR-88).
+- E-podpis přes DocuSign Connect (HMAC, JSON SIM). Rozhoduje stav celé obálky. Smlouvy jsou přílohy v CRM, samostatný DMS není (ADR-51). Nová verze smlouvy vrátí právní kontrolu do první ruční fáze a odvolá obálku (ADR-80, ADR-88). Pilot používá demo prostředí DocuSign a právní kontrolu bez fáze podpisu (ADR-144).
 - Forecast kategorie: pipeline, best_case, commit, omitted, closed. Historie obchodu je vstup pro snímky forecastu (ADR-32).
 
 ## E-mail a soukromí
@@ -51,7 +52,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Microsoft 365 v F1, Google Workspace v F2. Ukládají se jen metadata a úryvek. Plné tělo jen na vyžádání s logováním přístupu (ADR-27). M365 přes aplikační oprávnění Graph omezená na skupinu schránek, odběry s clientState a notifikacemi životního cyklu (ADR-57).
 - Náhled metadat e-mailů podřízených je přepínatelný na úrovni firmy nebo týmu, výchozí stav vypnuto, změna se projeví do 60 sekund (ADR-42).
 - **Pilot blokuje stanovisko interního právníka** k náhledu metadat e-mailů podřízených.
-- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67). Subjekt je během žádosti zamčený, sloučený záznam se přesměruje na přeživší a fáze má lhůtu (ADR-83). Výmaz zahrne i lead nebo kontakt z konverze a vybrané propojené záznamy a žádost lze stáhnout (ADR-89). Odložená příchozí data se po výmazu zahodí a záznam smí být jen v jedné žádosti (ADR-98).
+- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67). Subjekt je během žádosti zamčený, sloučený záznam se přesměruje na přeživší a fáze má lhůtu (ADR-83). Výmaz zahrne i lead nebo kontakt z konverze a vybrané propojené záznamy a žádost lze stáhnout (ADR-89). Odložená příchozí data se po výmazu zahodí a záznam smí být jen v jedné žádosti (ADR-98). Technická úložiště (inbox, idempotence) neobsahují osobní údaje (ADR-142). Deník výmazů je v samostatném bucketu (ADR-148).
+- Každé odmítnutí 403 se audituje (ADR-149).
 - Sloučení duplicit řídí ADR-68 a ADR-82, vazby záznamů bez sloučení ADR-79.
 - Hierarchie a týmy jsou v CRM s platností od a do (ADR-58, ADR-70).
 
@@ -67,6 +69,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - **F1 zhruba 5,5 měsíce:** jádro, firmy, kontakty, leady, obchody a pipeline, aktivity, úkoly, přílohy, deduplikace, audit, M365 e-mail, procesy obchodu, brány, schvalování slev, předprodej, pozastavení, DocuSign, čtení produktů a cen z ERP. Pilot pro 10 uživatelů.
 - **F2:** Google Workspace, forecast, pět reportů, e-shop (Shoptet a další).
 - **F3:** zbytek ERP, telefonie (PBX push, generický kontrakt), BI export, kalendář, rozšíření na 100 uživatelů.
+- Import dat z HubSpotu a Salesforce patří do F1 (ADR-143). Stav a zbývající práce jsou v `docs/plan/plan-do-pilotu.md` a `docs/plan/backlog-po-revizi.md`.
 - Tým: Dev A backend a jádro, Dev B integrace a konektory, Dev C frontend.
 
 ## Otevřené body mimo tým
@@ -87,13 +90,18 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - GitHub App pro zakládání PR s digesty a potom ochrana hlavní větve s povinnou revizí a kontrolami CI (ADR-126).
 - Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106). Úložiště musí podporovat kontrolní součty SHA-256 u PutObject a CopyObject, jinak nahrání neprojde (ADR-129). Prefix erasure-journal/ bez pravidla mazání, v produkci s verzováním nebo Object Lock (ADR-133).
 - Databázové role v Postgresu: vlastník schémat pro migrace a crm_app pro API, tajemství crm/migrate a crm/api ve správci klíčů (ADR-131).
+- Egress allowlist podle FQDN pro integrace, volba podle síťového řešení clusteru (zadání C1).
+- Volba skeneru zranitelností image a prahu blokace (zadání B11).
+- Ověřit, zda Prometheus v clusteru načítá pravidla PrometheusRule, jinak alerty neplatí.
+- Stanovisko právníka k uchování původního id po výmazu a k anonymizaci názvu obchodu (ADR-142, ADR-143).
+- Účty jen pro čtení v HubSpotu (token privátní aplikace) a v Salesforce (propojená aplikace) pro import (ADR-143).
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
 ## Vývoj (ADR-103)
 
 - Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje přes `npm install -g pnpm@12.23.0`.
 - API v `apps/api`: Fastify, Kysely, Ajv. Trasy, validace a oprávnění se berou z kontraktu, trasa mimo kontrakt zastaví start (ADR-94).
-- Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test.
+- Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test. Jediná výjimka je přestavba aktivit na partition podle ADR-140.
 - Sondy a metriky běží na portu 9000 mimo API.
 - Ukázka UI bez backendu a přihlášení nad testovacími daty: `pnpm --filter @crm/web demo`, otevře `http://localhost:5173/demo.html`. Do produkčního buildu se nedostane.
 - Frontend v `apps/web` (ADR-111). Typy dat se generují z kontraktu (`pnpm --filter @crm/web gen:api`), ručně se nepíšou. Konfigurace prostředí je v `/config.json`, API na stejném původu pod `/v1`. Vývoj: `pnpm --filter @crm/web dev` s API na portu 8080.
@@ -107,11 +115,16 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-134 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-152 a historický ADR-11
 docs/api/crm-openapi-v1.21.yaml platný kontrakt (v0.2 až v1.20 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
+docs/ux/obrazovky.md           katalog obrazovek podle implementace
+docs/architektura/             registr modulů podle kódu
+docs/data/                     datový model podle migrací
+docs/bezpecnost/               threat model
+docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
 docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy

@@ -1,0 +1,1036 @@
+# Katalog obrazovek CRM podle implementace
+
+Verze 0.1. Popisuje uživatelské rozhraní tak, jak je skutečně implementované ve větvi test/e2e (snapshot commitu 555eef2). Zdrojem je kód v `apps/web/src`, texty v `i18n/messages/cs-CZ.json` a testy v `apps/web/e2e`. Specifikace, se kterou se katalog porovnává, je `docs/ux/ux-ui.md` verze 0.1. Řídí se ADR-71, ADR-85, ADR-96, ADR-108, ADR-110, ADR-111, ADR-113, ADR-120 až ADR-125 a ADR-134.
+
+Wireframy jsou nízké. Ukazují jen rozložení prvků a jejich pořadí v kódu, ne vzhled. Barvy, písmo a ikony určují design tokeny v `apps/web/src/styles/tokens.css` a finální vzhled navrhne grafik. Popisky ve wireframech jsou texty z `cs-CZ.json`, hranaté závorky znamenají tlačítko, `▾` výběr ze seznamu a `( )` přepínač.
+
+Cesty k souborům jsou relativní ke kořeni repozitáře. Zkratka `web/` znamená `apps/web/src/`.
+
+## Obsah
+
+1. Mapa navigace a rout
+2. Obrazovky
+3. Porovnání s `docs/ux/ux-ui.md`
+4. Kontrola proti ADR-71 a ADR-85
+5. Otevřené otázky z ux-ui.md sekce 16
+6. Pokrytí obrazovek testy v prohlížeči
+
+---
+
+## 1. Mapa navigace a rout
+
+Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
+
+| Routa | Obrazovka | Komponenta | Oprávnění (viditelnost) | ux-ui.md |
+|---|---|---|---|---|
+| `/` | přesměrování na Firmy | `Navigate` v `web/app/App.tsx` | žádné | 3 |
+| `/auth/callback` | dokončení přihlášení | `start()` v `web/main.tsx` | žádné | 9 (401) |
+| (všechny) | rozvržení aplikace | `Shell` v `web/app/Shell.tsx` | přihlášený uživatel | 3 |
+| `/accounts` | pohled Firmy | `AccountsView` v `web/features/accounts/AccountsView.tsx` | `crm:accounts:read`, tlačítko Nová firma `crm:accounts:write` | 5 |
+| `/accounts/:id` | stránka firmy | `AccountPage` v `web/features/accounts/AccountPage.tsx` | API, části podle `crm:contacts:read`, `crm:deals:read`, `crm:leads:read`, `crm:attachments:read`, `crm:tasks:read`, `crm:activities:read` | 6, 6.1 |
+| `/contacts` | pohled Kontakty | `ContactsView` v `web/features/contacts/ContactsView.tsx` | `crm:contacts:read` | 5 |
+| `/contacts/:id` | stránka kontaktu | `ContactPage` v `web/features/contacts/ContactPage.tsx` | API, výmaz `crm:privacy:request` | 6, 6.2 |
+| `/leads` | pohled Leady | `LeadsView` v `web/features/leads/LeadsView.tsx` | `crm:leads:read` | 5 |
+| `/leads/:id` | stránka leadu | `LeadPage` v `web/features/leads/LeadPage.tsx` | API, znovuotevření `crm:leads:reopen` | 6, 6.3 |
+| `/deals` | pohled Obchody, seznam | `DealsView` v `web/features/deals/DealsView.tsx` | `crm:deals:read` | 5 |
+| `/deals?view=board` | Tabule obchodů | `DealsBoard` v `web/features/deals/DealsBoard.tsx` | `crm:deals:read`, přesun `crm:deals:write` | 6.4 Další akce |
+| `/deals/:id` | stránka obchodu | `DealPage` v `web/features/deals/DealPage.tsx` | API, přechody `crm:deals:write`, znovuotevření `crm:deals:reopen` | 6, 6.4 |
+| `/tasks` | Úkoly | `TasksView` v `web/features/tasks/TasksView.tsx` | `crm:tasks:read` | 2 (jen v názvosloví) |
+| `/work` | Ke zpracování | `WorkQueue` v `web/features/processes/WorkQueue.tsx` | `crm:processes:read`, záložka Moje role `crm:processes:write`, Bez řešitele `crm:processes:manage` | 7 |
+| `/processes/:id` | detail podprocesu | `ProcessPage` v `web/features/processes/ProcessPage.tsx` | API (ADR-99) | 7 |
+| `/duplicates` | Duplicity | `DuplicatesPage` v `web/features/dedupe/DuplicatesPage.tsx` | `crm:dedupe:decide` | chybí |
+| `/settings` | přesměrování na první dostupnou sekci | `SettingsIndex` v `web/features/settings/SettingsLayout.tsx` | kterékoli z `crm:settings:admin`, `crm:i18n:translate`, `crm:privacy:request`, `crm:privacy:approve`, `crm:audit:read` | 12 |
+| `/settings/policies` | Politiky | `PoliciesPage` v `web/features/settings/PoliciesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/privacy` | Soukromí, žádosti o výmaz | `PrivacyPage` v `web/features/settings/PrivacyPage.tsx` | `crm:privacy:request` nebo `crm:privacy:approve` | 12 |
+| `/settings/reason-codes` | Číselníky | `ReasonCodesPage` v `web/features/settings/ReasonCodesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/pipelines` | seznam pipeline | `PipelinesPage` v `web/features/settings/PipelinesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/pipelines/:id` | editor pipeline, `new` pro novou | `PipelineEditorPage` v `web/features/settings/PipelinesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/discount-rules` | Pravidla slev | `DiscountRulesPage` v `web/features/settings/DiscountRulesPage.tsx` | `crm:settings:admin`, maržová podmínka `crm:products:cost` | 12 |
+| `/settings/definitions` | Definice podprocesů | `DefinitionsPage` v `web/features/settings/DefinitionsPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/definitions/:id` | editor definice | `DefinitionEditorPage` v `web/features/settings/DefinitionsPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/roles` | Role a oprávnění | `RolesPage` v `web/features/settings/RolesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/org` | Organizace | `OrgPage` v `web/features/settings/OrgPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/mail` | Náhled e-mailů | `MailVisibilityPage` v `web/features/settings/MailVisibilityPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/audit` | Audit | `AuditPage` v `web/features/settings/AuditPage.tsx` | `crm:audit:read` | chybí |
+| `/settings/languages` | Jazyky | `LanguagesPage` v `web/features/settings/LanguagesPage.tsx` | `crm:settings:admin` nebo `crm:i18n:translate` | 12, 13 |
+| `/settings/languages/:code` | editor překladů | `TranslationEditorPage` v `web/features/settings/LanguagesPage.tsx` | `crm:i18n:translate` | 12 |
+| `*` | neexistující stránka | `NotFound` v `web/components/NotFound.tsx` | žádné | 9 (404) |
+
+Dialogy bez vlastní routy, které otevírají obrazovky výše:
+
+| Dialog | Komponenta | Otevírá ho |
+|---|---|---|
+| Globální hledání | `GlobalSearch` v `web/features/search/GlobalSearch.tsx` | lišta, Ctrl+K |
+| Nová firma, kontakt, lead, obchod | `CreateAccountDialog`, `CreateContactDialog`, `CreateLeadDialog`, `CreateDealDialog` | pohled, tlačítko + Nový v liště, klávesa N |
+| Uložit pohled | `SaveViewDialog` v `web/features/views/ViewPicker.tsx` | výběr pohledu |
+| Sloupce seznamu | `ColumnChooser` v `web/components/ListColumns.tsx` | pohled |
+| Změnit vlastníka (hromadně) | `web/components/BulkActions.tsx` | lišta hromadných akcí |
+| Konverze leadu | `ConvertDialog` v `web/features/leads/ConvertDialog.tsx` | stránka leadu |
+| Diskvalifikace leadu | `DisqualifyDialog` v `web/features/leads/DisqualifyDialog.tsx` | stránka leadu |
+| Uzavřít obchod, Změnit výsledek, Znovu otevřít | `CloseDialog`, `ReopenDialog` v `web/features/deals/StageDialogs.tsx` | stránka obchodu |
+| Pozastavit, Prodloužit pozastavení | `HoldDialog` v `web/features/deals/HoldDialog.tsx` | stránka obchodu |
+| Změnit pipeline | `PipelineChangeDialog` v `web/features/deals/PipelineChangeDialog.tsx` | stránka obchodu |
+| Spustit podproces | `StartProcessDialog` v `web/features/processes/StartProcessDialog.tsx` | stránka obchodu a leadu |
+| Schválit, Zamítnout, Zrušit, Přeřadit | `CommentDialog`, `ReassignDialog` v `web/features/processes/ProcessPage.tsx` | detail podprocesu |
+| Žádost o výmaz | `ErasureRequestDialog` v `web/features/privacy/ErasureRequestDialog.tsx` | stránka kontaktu a leadu |
+| Propojit záznam, Zrušit vazbu | `web/features/links/RecordLinks.tsx` | stránka firmy a kontaktu |
+| Zapsat hovor, schůzku, poznámku | `LogDialog` v `web/features/activities/Timeline.tsx` | panel Aktivity |
+| Nový úkol | `web/features/tasks/TaskList.tsx` | panel Úkoly |
+| Jazyk, Hustota zobrazení, Klávesové zkratky | `LanguageDialog`, `DensityDialog`, `ShortcutsDialog` | nabídka profilu |
+| Upozornění | `NotificationBell` v `web/features/notifications/NotificationBell.tsx` | zvonek v liště |
+
+---
+
+## 2. Obrazovky
+
+Společné stavy, které platí pro všechny obrazovky, pokud není u obrazovky uvedeno jinak:
+
+| Stav | Implementace |
+|---|---|
+| Načítání | Kostra obsahu `Skeleton` s `role="status"` a skrytým textem Načítám (`web/components/Skeleton.tsx`). Před načtením uživatele a textů je jen prázdný prvek `boot` bez textu (`web/app/App.tsx`). |
+| Prázdný | `EmptyState` s textem a nejvýš jednou akcí (`web/components/EmptyState.tsx`). |
+| Chyba | `ProblemAlert` s `role="alert"` (`web/components/ProblemAlert.tsx`). 403 ukáže „Na tuto akci nemáte oprávnění.“ a detail jen držiteli `crm:settings:admin`. 404 ukáže „Záznam neexistuje nebo k němu nemáte přístup.“ 503 ukáže „Služba je dočasně nedostupná.“ Tlačítko Zkusit znovu umí komponenta jen s `onRetry`, žádná obrazovka ho ale nepředává. Ostatní chyby ukážou přeložený titulek a detail z API (ADR-110). |
+| 409 | `ProblemAlert` s titulkem a detailem z API. S `listErrors` vypíše i položky `errors`, například nesplněné brány. |
+| 412 | `ConflictAlert` (`web/components/ConflictAlert.tsx`) s textem „Záznam mezitím změnil někdo jiný. Načtěte ho znovu.“, tlačítkem Načíst znovu a u formulářů s rozepsanými hodnotami i tabulkou Pole, Vaše hodnota, Aktuální hodnota a tlačítkem Přepsat mými hodnotami. |
+| Bez oprávnění | Položka navigace, tlačítko nebo karta bez oprávnění se nevykreslí. Přímý vstup na routu bez oprávnění skončí chybou API 403 nebo 404. |
+| 401 | Token obnovuje tiše `oidc-client-ts` (`automaticSilentRenew` v `web/auth/auth.ts`). Při 401 z API se spustí přihlášení s návratem na aktuální adresu (`web/main.tsx`). Rozepsaná změna se neuchová. |
+
+Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis `h1` a titulek karty je „nadpis · CRM“. Když zmizí prvek s fokusem, fokus přejde na nadpis (`web/app/useRouteFocus.ts`).
+
+### 2.1 Rozvržení aplikace
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ [Nabídka]* CRM  [Hledat  Ctrl+K]           [+ Nový ▾] [🔔 3] [J. Novák ▾] │
+├───────────────────┬──────────────────────────────────────────────────────┤
+│ [« Sbalit navig.] │ <main id="content">                                  │
+│ Ke zpracování  4  │                                                      │
+│ Úkoly             │   obsah routy (Outlet)                               │
+│ Firmy             │                                                      │
+│ Kontakty          │                                                      │
+│ Leady             │                                                      │
+│ Obchody           │                                                      │
+│ Duplicity         │                                                      │
+│ Nastavení         │                                                      │
+└───────────────────┴──────────────────────────────────────────────────────┘
+ * tlačítko Nabídka je vidět jen pod 1024 px
+
+ Sbalená navigace (Ke, Úk, Fi ...):    Nabídka + Nový:        Profil:
+ ┌────┬───────────────────────┐        ┌─────────────┐        ┌──────────────────────┐
+ │ »  │ obsah                 │        │ Firma       │        │ Jazyk                │
+ │ Ke │                       │        │ Kontakt     │        │ Hustota zobrazení    │
+ │ Úk │                       │        │ Lead        │        │ Klávesové zkratky    │
+ │ Fi │                       │        │ Obchod      │        │ Odhlásit             │
+ └────┴───────────────────────┘        └─────────────┘        └──────────────────────┘
+```
+
+- Odkaz Přeskočit na obsah je první prvek stránky.
+- Pořadí položek navigace je pevné v `AREAS`. Položka se ukáže s kterýmkoli z uvedených oprávnění.
+- Počet u Ke zpracování sčítá první stránky front Moje, Moje role a Bez řešitele podle oprávnění, nad 50 ukáže „50+“. Obnovuje se jednou za minutu (`web/features/processes/useWorkCount.ts`).
+- Sbalení navigace si pamatuje `localStorage` (`crm.nav.collapsed`). Sbalená položka ukazuje první dvě písmena názvu, ne ikonu.
+- Pod 1024 px se navigace skryje pod tlačítko Nabídka a výběr oblasti ji zavře. Pod 640 px se lišta zalomí do dvou řádků (`web/app/Shell.module.css`).
+- Tlačítko + Nový přejde do oblasti se stavem `create` a pohled otevře svůj dialog založení (`web/app/useCreateRequest.ts`). Nabízí jen typy s oprávněním k zápisu.
+
+**Stavy:** načítání je prázdný prvek `boot`. Chyba při startu ukáže titulek chyby z API bez dalších akcí. Uživatel bez jakéhokoli oprávnění ke čtení vidí prázdnou navigaci a výchozí přesměrování na Firmy skončí chybou API.
+
+**Zkratky:** obsluhuje je `useShortcuts` v rozvržení, viz 2.19.
+
+**Komponenty:** `web/app/Shell.tsx`, `web/app/useRouteFocus.ts`, `web/app/useCreateRequest.ts`, `web/app/Shell.module.css`.
+
+### 2.2 Globální hledání
+
+```text
+ Lišta: [Hledat  Ctrl+K]
+              │
+              ▼
+┌ Globální hledání (modální dialog) ─────────────────────────────┐
+│ [ Název, jméno, e-mail, telefon nebo IČO                     ] │
+├────────────────────────────────────────────────────────────────┤
+│ Firmy                                                          │
+│   Alfa s.r.o.                          IČO 12345678            │
+│   Alfa servis                          Praha                   │
+│   Zobrazit všechny firmy                                       │
+│ Kontakty                                                       │
+│   Jana Alfová                          Alfa s.r.o.             │
+│ Obchody                                                        │
+│   Licence Alfa                         Alfa s.r.o.             │
+└────────────────────────────────────────────────────────────────┘
+
+ Prázdný výraz:                         Méně než 2 znaky:
+┌────────────────────────────────┐     ┌────────────────────────────────┐
+│ Nedávno zobrazené              │     │ Zadejte aspoň 2 znaky.         │
+│   Firma 01            Firma    │     └────────────────────────────────┘
+│   Licence Alfa        Obchod   │
+└────────────────────────────────┘
+```
+
+- Dotaz jde na `GET /v1/search` až 250 ms po psaní a od dvou znaků. Počet výsledků na typ určuje API. Položka Zobrazit všechny načte až 50 výsledků jednoho typu.
+- Skupina se ukáže jen s výsledky. Typ bez oprávnění API nevrátí.
+- Nedávno zobrazené je nejvýš 20 záznamů v `sessionStorage` pod klíčem s id uživatele, odhlášení je smaže (`web/features/search/recent.ts`). Záznam se zapíše při otevření stránky firmy, kontaktu, leadu a obchodu.
+- Počet výsledků se oznamuje čtečce ve skrytém `role="status"`.
+
+**Stavy:** načítání ukáže v nabídce text Načítám. Chyba ukáže „Hledání se nepodařilo. Zkuste to znovu.“ Prázdný výsledek ukáže „Nic nenalezeno.“ 409 a 412 nenastávají, hledání nic nemění. Bez oprávnění ke čtení typu se skupina neukáže.
+
+**Zkratky:** Ctrl+K a Cmd+K otevřou, šipky vybírají, Enter otevře záznam a zavře hledání, Esc vymaže výraz a podruhé zavře dialog.
+
+**Komponenty:** `web/features/search/GlobalSearch.tsx`, `web/features/search/recent.ts`. Test: `apps/web/e2e/search.spec.ts`.
+
+### 2.3 Seznam s pohledy
+
+Šablonu sdílejí Obchody a Leady. Firmy a Kontakty mají seznam bez výběru pohledu, s polem hledání.
+
+```text
+ Obchody (seznam)
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Obchody                                    Seznam | Tabule  [Nový obchod] │
+│                                                                          │
+│ Pohled                                                                   │
+│ [Moje otevřené obchody ▾] [Uložit pohled] [Uložit změny do pohledu]      │
+│                           [Archivovat pohled]                            │
+│                                                                          │
+│ Stav            Pipeline               Vlastník                          │
+│ [Otevřené ▾]    [Všechny pipeline ▾]   [Já ▾]          [Sloupce]         │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Vybrány 2 záznamy  [Změnit vlastníka] [Exportovat do CSV] [Zrušit výběr] │
+├───┬─────────────────┬───────────┬──────────┬────────────┬────────┬───────┤
+│ ☐ │ Název ▲        ⇔│ Firma    ⇔│ Fáze    ⇔│ Částka    ⇔│Uzavření│Vlastn.│
+├───┼─────────────────┼───────────┼──────────┼────────────┼────────┼───────┤
+│ ☑ │ Licence Alfa    │ Alfa s.r.o│ Nabídka  │ 125 000 Kč │ 15. 12.│ J. N. │
+│ ☑ │ ⏸ Servis 26     │ Beta a.s. │ Jednání  │  40 000 Kč │ 31. 1. │ J. N. │
+└───┴─────────────────┴───────────┴──────────┴────────────┴────────┴───────┘
+ [Načíst další]
+
+ Výběr pohledu:                  Sloupce seznamu:
+┌───────────────────────────┐   ┌────────────────────────────────┐
+│ Neuložený filtr           │   │ Sloupce seznamu                │
+│ Výchozí                   │   │ ☑ Název                        │
+│   Otevřené obchody        │   │ ☑ Firma            [↑] [↓]     │
+│   Moje otevřené obchody   │   │ ☑ Fáze             [↑] [↓]     │
+│   Vyhrané obchody         │   │ ☐ Pravděpodobnost              │
+│   Všechny obchody         │   │ ☐ Forecast                     │
+│ Moje pohledy              │   │ [Obnovit výchozí sloupce]      │
+│   ...                     │   └────────────────────────────────┘
+│ Pohledy týmu              │
+│   ...                     │
+└───────────────────────────┘
+
+ Firmy a Kontakty:
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Firmy                                                        [Nová firma] │
+│ Hledat podle názvu nebo IČO                                              │
+│ [                              ]                             [Sloupce]    │
+├───┬───────────────────┬──────────┬──────────┬──────────────┬─────────────┤
+│ ☐ │ Název             │ IČO      │ DIČ      │ Vlastník     │ Stav        │
+└───┴───────────────────┴──────────┴──────────┴──────────────┴─────────────┘
+```
+
+- Filtry a řazení jsou v URL (`status`, `pipeline_id`, `owner_id`, `filter`, `sort`, `q`). Vybraný pohled se pozná podle shody filtrů bez ohledu na řazení (`web/features/views/ViewPicker.tsx`).
+- Výchozí pohledy Obchodů jsou Otevřené, Moje otevřené, Vyhrané a Všechny. Leady mají Otevřené a Všechny. Filtr stavu Leadů nabízí Otevřené, Nové, Kontaktované, Kvalifikované, Diskvalifikované, Konvertované a Všechny.
+- Uložit pohled jde u neuloženého filtru a u výchozího pohledu s vlastními sloupci. Uložit změny do pohledu a Archivovat pohled se ukážou autorovi soukromého pohledu a u pohledu týmu jen držiteli `crm:settings:admin`. Volbu Celý tým v dialogu vidí jen držitel `crm:settings:admin`.
+- Sloupce a šířky si pamatuje `localStorage` pro uživatele a seznam (`web/components/ListColumns.tsx`). Sloupec s názvem skrýt nejde. Šířka se mění tažením okraje záhlaví.
+- Řadit jde jen podle sloupců označených `sortable`: Obchody název, částka, předpokládané uzavření. Leady příjmení, firma, lhůta první reakce. Firmy název. Kontakty příjmení (`web/components/ListSort.tsx`).
+- Ikona ⏸ v řádku obchodu značí pozastavení. Ikona ⚠ ve sloupci lhůty první reakce leadu značí překročenou lhůtu. Ikony 🔒 a ⚠ pro zámek výmazu a nesplněnou bránu v seznamech nejsou.
+- Hromadné akce: Změnit vlastníka (po jednom záznamu s If-Match, odmítnuté se vypíšou) a Exportovat do CSV (`web/components/BulkActions.tsx`, `web/components/csv.ts`).
+- Stránkování je tlačítko Načíst další, ne načítání při posunu.
+
+**Stavy:** načítání kostra s pěti řádky. Prázdný stav Obchodů „Žádné obchody neodpovídají filtru.“ a Leadů „Žádné leady neodpovídají filtru.“ bez akce. Firmy a Kontakty mají „Zatím žádné firmy.“ s tlačítkem Nová firma, při hledání „Hledání nic nenašlo.“ Chyba seznamu `ProblemAlert` nad tabulkou. Konflikt 412 u změny vlastníka se vypíše u přeskočeného záznamu. 412 u úpravy pohledu ukáže `ProblemAlert`, ne `ConflictAlert`. Bez `crm:*:write` chybí tlačítko Nový a změna vlastníka.
+
+**Zkratky:** N otevře dialog nového záznamu, / zaměří pole hledání jen u Firem a Kontaktů (Obchody a Leady pole hledání nemají), J a K pohyb po řádcích, Enter otevře řádek.
+
+**Komponenty:** `web/features/deals/DealsView.tsx`, `web/features/leads/LeadsView.tsx`, `web/features/accounts/AccountsView.tsx`, `web/features/contacts/ContactsView.tsx`, `web/features/views/ViewPicker.tsx`, `web/components/ListColumns.tsx`, `web/components/ListSort.tsx`, `web/components/BulkActions.tsx`, `web/components/BulkSelect.tsx`. Test: `apps/web/e2e/deals.spec.ts` (řazení).
+
+### 2.4 Tabule obchodů
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Obchody                                    Seznam | Tabule  [Nový obchod] │
+│ Pipeline [Hlavní ▾]                                                       │
+├──────────────────┬──────────────────┬──────────────────┬─────────────────┤
+│ Kvalifikace      │ Nabídka ◆        │ Jednání ◆        │ ...             │
+│ 2 obchody        │ 1 obchod         │ 0 obchodů        │                 │
+│ · 165 000 Kč     │ · 125 000 Kč     │                  │                 │
+├──────────────────┼──────────────────┼──────────────────┤                 │
+│ ┌──────────────┐ │ ┌──────────────┐ │ Žádné obchody    │                 │
+│ │ Licence Alfa │ │ │ ⏸ Servis 26  │ │ v této fázi.     │                 │
+│ │ Alfa s.r.o.  │ │ │ Beta a.s.    │ │                  │                 │
+│ │ 125 000 Kč   │ │ │ 40 000 Kč    │ │                  │                 │
+│ │ 15. 12. J.N. │ │ │ 31. 1. J.N.  │ │                  │                 │
+│ │ [Přesunout▾] │ │ └──────────────┘ │                  │                 │
+│ └──────────────┘ │                  │                  │                 │
+└──────────────────┴──────────────────┴──────────────────┴─────────────────┘
+ [Načíst další]
+```
+
+- Tabule ukazuje otevřené obchody jedné pipeline. Výběr pohledu, filtr stavu a vlastníka a volba sloupců se na tabuli nezobrazují.
+- ◆ v záhlaví sloupce značí fázi s branou podle konfigurace pipeline, tooltip „Vyžaduje: …“.
+- Součet sloupce je po měnách bez přepočtu (ADR-77).
+- Přesun jde přetažením (myš i klávesnice přes React Aria) nebo tlačítkem Přesunout s nabídkou fází (WCAG 2.5.7). Pozastavený obchod tlačítko nemá. Uzavření výhrou nebo prohrou na tabuli není, zůstává na stránce obchodu.
+
+**Stavy:** načítání kostra. Prázdný sloupec „Žádné obchody v této fázi.“ Odmítnutý přesun (409 brány nebo jiný důvod) nechá kartu na místě a ukáže „Obchod {name} zůstal ve své fázi.“ a `ProblemAlert` se seznamem `errors`. Přetažení pozastaveného obchodu ukáže „Obchod {name} je pozastavený. Fázi lze změnit až po obnovení na stránce obchodu.“ 412 se ukáže jako `ProblemAlert`. Bez `crm:deals:write` nejde táhnout a tlačítko Přesunout chybí.
+
+**Zkratky:** Enter na kartě otevírá odkaz, tažení klávesnicí podle React Aria. J a K na tabuli nefungují, hledají `role="grid"` jen v tabulkách.
+
+**Komponenty:** `web/features/deals/DealsBoard.tsx`, `web/features/deals/Board.module.css`, `web/features/deals/money.ts`.
+
+### 2.5 Stránka firmy
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Firma                                                                    │
+│ Alfa s.r.o.                                                              │
+│ IČO 12345678 · Spárováno s ERP · vlastník J. Novák · [Archivovaná]       │
+├────────────────────────────────────────────┬─────────────────────────────┤
+│ [Podrobnosti] [Související]                │ Úkoly            [Nový úkol] │
+│                                            │  ☐ Zavolat do 12. 12.       │
+│ Podrobnosti:                               ├─────────────────────────────┤
+│  Název      Alfa s.r.o.                    │ Aktivity                    │
+│  IČO        12345678                       │ [Zapsat hovor]              │
+│  DIČ        CZ12345678                     │ [Zapsat schůzku]            │
+│  Vlastník   J. Novák                       │ [Přidat poznámku]           │
+│  [Upravit]                                 │  ☎ Hovor  dnes 10:12        │
+│                                            │  ✉ Nabídka  včera · M365    │
+│ Související:                               │  [Načíst další]             │
+│  Kontakty                  [Nový kontakt]  │                             │
+│   Jméno | E-mail | Telefon                 │                             │
+│  Obchody                   [Nový obchod]   │                             │
+│   Název | Částka | Stav | Uzavření         │                             │
+│  Leady z konverze                          │                             │
+│  Příbuzné záznamy          [Propojit záz.] │                             │
+│  Přílohy                   [Nahrát soubor] │                             │
+└────────────────────────────────────────────┴─────────────────────────────┘
+```
+
+- Pravý panel je vpravo od 1280 px, pod tím je pod kartami (`web/components/record.module.css`).
+- Poslední otevřená karta se pamatuje v `localStorage` pro typ záznamu (`web/components/useRememberedTab.ts`).
+- Úprava v Podrobnostech mění název a vlastníka (`web/features/accounts/AccountForm.tsx`). IČO a DIČ jsou jen ke čtení bez štítku zdroje. IČO se zadává jen v dialogu Nová firma s nápovědou „IČO se zadává jen teď. Po spárování s ERP ho spravuje ERP.“
+- Související: kontakty (filtr `account_id`), obchody (`RelatedDeals`), leady z konverze (`converted_account_id`, ADR-124), příbuzné záznamy (ADR-79) a přílohy.
+- Archivovaná firma nemá úpravu a panely jsou jen pro čtení.
+
+**Stavy:** načítání kostra se šesti řádky. 404 `NotFound`. Jiná chyba `ProblemAlert`. Každá sekce Souvisejících má vlastní prázdný stav, například „Firma zatím nemá kontakty.“ 412 při uložení ukáže vlastní hlášení s tlačítky Načíst znovu a Přepsat mými hodnotami bez tabulky porovnání. Bez oprávnění ke čtení se sekce Souvisejících a panely nevykreslí.
+
+**Zkratky:** E otevře úpravu Podrobností, Ctrl+S uloží formulář.
+
+**Komponenty:** `web/features/accounts/AccountPage.tsx`, `web/features/accounts/AccountForm.tsx`, `web/features/accounts/CreateAccountDialog.tsx`, `web/features/deals/RelatedDeals.tsx`, `web/features/links/RecordLinks.tsx`, `web/features/attachments/Attachments.tsx`, `web/features/tasks/TaskList.tsx`, `web/features/activities/Timeline.tsx`.
+
+### 2.6 Stránka kontaktu
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Kontakt                                                                  │
+│ Jana Alfová                                                              │
+│ Alfa s.r.o. · jana@alfa.cz · +420 600 000 000 · vlastník J. Novák        │
+│ ┌──────────────────────────────────────────────────────────────────────┐ │
+│ │ 🔒 Na kontakt běží žádost o výmaz osobních údajů. Záznam nelze měnit. │ │
+│ └──────────────────────────────────────────────────────────────────────┘ │
+│ [Archivovat] [Požádat o výmaz údajů]                                     │
+├────────────────────────────────────────────┬─────────────────────────────┤
+│ [Podrobnosti] [Přílohy]                    │ Aktivity                    │
+│                                            │ [Zapsat hovor] ...          │
+│  Jméno, Příjmení, E-mail, Telefon,         │  ✉ Nabídka  včera · M365    │
+│  Firma, Zdroj, Vlastník                    │    úryvek e-mailu           │
+│  [Upravit]                                 │                             │
+│                                            │                             │
+│  Obchody                                   │                             │
+│   Název | Částka | Stav | Uzavření         │                             │
+│  Příbuzné záznamy          [Propojit záz.] │                             │
+└────────────────────────────────────────────┴─────────────────────────────┘
+```
+
+- Firma v souhrnu je `account_name` z kontaktu (ADR-120).
+- Obchody jsou ty, kde je kontakt hlavním kontaktem (`contact_id`, ADR-120). Jsou v kartě Podrobnosti, karta Související na kontaktu není.
+- Zámek výmazu: pruh 🔒 a skryté akce Archivovat, Požádat o výmaz a Upravit. Anonymizovaný kontakt ukáže Anonymizováno místo příjmení.
+- Archivace má potvrzovací dialog s tlačítkem Archivovat (`web/components/ConfirmDialog.tsx`).
+- Panel Úkoly na kontaktu není, jen Aktivity. Plné tělo e-mailu se z Průběhu otevřít nedá.
+
+**Stavy:** načítání kostra. 404 `NotFound`. 412 při úpravě `ConflictAlert` s porovnáním polí, 412 při archivaci `ConflictAlert` jen s Načíst znovu. Prázdný seznam obchodů „Kontakt není hlavním kontaktem žádného obchodu.“ Bez `crm:contacts:write` chybí Archivovat a Upravit, bez `crm:privacy:request` chybí Požádat o výmaz.
+
+**Zkratky:** E úprava, Ctrl+S uložení.
+
+**Komponenty:** `web/features/contacts/ContactPage.tsx`, `web/features/contacts/ContactForm.tsx`, `web/features/privacy/ErasureRequestDialog.tsx`, `web/features/deals/RelatedDeals.tsx`, `web/features/links/RecordLinks.tsx`.
+
+### 2.7 Stránka leadu a průvodce konverzí
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Lead                                                                     │
+│ Jan Nový                                                                 │
+│ Nová Šťastná s.r.o. · jan@novy.cz · +420 ... · Zdroj Web · vlastník J.N. │
+│ ┌ Našli jsme 1 možnou duplicitu: Jan Nový, Nová Šťastná ─────────────┐  │
+│ └────────────────────────────────────────────────────────────────────┘  │
+│ ⚠ Lhůta první reakce uplynula 9. 12. 14:00.                             │
+├──────────────────────────────────────────────────────────────────────────┤
+│ ● Nový ▸ ○ Kontaktovaný ▸ ○ Kvalifikovaný ▸ ○ Konvertovaný                │
+├──────────────────────────────────────────────────────────────────────────┤
+│ [Označit jako kontaktovaný] [Kvalifikovat] [Spustit podproces]           │
+│ [Diskvalifikovat] [Požádat o výmaz údajů]                                │
+├────────────────────────────────────────────┬─────────────────────────────┤
+│ [Podrobnosti] [Přílohy]                    │ Podprocesy                  │
+│  Jméno, Příjmení, Firma, E-mail, Telefon,  │  Typ | Fáze | Stav          │
+│  Zdroj, Lhůta první reakce, Vlastník       ├─────────────────────────────┤
+│  [Upravit]                                 │ Úkoly            [Nový úkol] │
+│                                            ├─────────────────────────────┤
+│                                            │ Aktivity                    │
+└────────────────────────────────────────────┴─────────────────────────────┘
+
+ Konverze (modální dialog, Krok 1 ze 3 ... Krok 3 ze 3):
+┌ Konvertovat lead ──────────────────────────────────────────┐
+│ Krok 3 ze 3                                                │
+│ ☑ Založit obchod                                           │
+│   Název [               ]   Pipeline [Hlavní ▾]            │
+│   Částka [        ]         Měna [CZK ▾]                   │
+│ Podprocesy leadu                                           │
+│   Předprodej: přenese se na obchod                         │
+│ [Zpět]                                       [Konvertovat] │
+└────────────────────────────────────────────────────────────┘
+ Krok 1: ( ) Nová firma {název}  ( ) Existující firma [hledat]
+ Krok 2: ( ) Nový kontakt        ( ) Existující kontakt [hledat]
+```
+
+- Pruh stavů má kroky Nový, Kontaktovaný, Kvalifikovaný a Konvertovaný a je jen informativní. Diskvalifikovaný stav je štítek v souhrnu, ne krok pruhu (`web/features/leads/status.ts`).
+- Akce podle stavu: nový má Označit jako kontaktovaný, Kvalifikovat a Diskvalifikovat. Kontaktovaný má Kvalifikovat a Diskvalifikovat. Kvalifikovaný má Konvertovat a Diskvalifikovat. Diskvalifikovaný má Znovu otevřít jen s `crm:leads:reopen`. Kvalifikovat bez vlastníka je neaktivní s nápovědou.
+- Konvertovaný lead ukáže odkazy na vzniklou firmu, kontakt a obchod.
+- Upozornění na duplicity se ukáže jen hned po založení leadu z odpovědi API (stav routy `duplicateIds`).
+- Diskvalifikace má povinný důvod z číselníku `lead_disqualification` (`web/features/leads/DisqualifyDialog.tsx`).
+- Krok 3 konverze ukáže u každého podprocesu, zda se přenese, zůstane, zruší nebo konverzi zablokuje, podle politiky (ADR-66, ADR-73).
+
+**Stavy:** načítání kostra. 404 `NotFound`. 409 a jiné chyby změny stavu `ProblemAlert`. 412 `ConflictAlert`. Zámek výmazu pruh 🔒 „Na lead běží žádost o výmaz osobních údajů. Záznam nelze měnit.“ a žádné akce. Sloučený nebo anonymizovaný lead je také jen pro čtení.
+
+**Zkratky:** E úprava, Ctrl+S uložení, v průvodci Esc zavře.
+
+**Komponenty:** `web/features/leads/LeadPage.tsx`, `web/features/leads/LeadForm.tsx`, `web/features/leads/ConvertDialog.tsx`, `web/features/leads/DisqualifyDialog.tsx`, `web/features/leads/CreateLeadDialog.tsx`, `web/features/processes/ProcessList.tsx`. Test: `apps/web/e2e/leads.spec.ts`.
+
+### 2.8 Stránka obchodu s pruhem fází a branami
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Obchod                                                                   │
+│ Licence Alfa                                                             │
+│ Alfa s.r.o. · 125 000 Kč · uzavření 15. 12. · vlastník J. Novák [Otevř.] │
+│ [Spustit podproces] [Pozastavit] [Změnit pipeline]                       │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Pozastaveno do 31. 1. Fázi lze změnit až po obnovení.   (jen pozastavený)│
+│ ✓ Kvalifikace ▸ ● Nabídka ▸ [○ Jednání 🔒] ▸ ○ Smlouva ◆ ▸ ○ Uzavření     │
+│ Do vybrané fáze teď obchod nepustí brány:                                │
+│  · schválení slevy chybí  otevřít podproces                              │
+│ [Přesunout do fáze Jednání]                                              │
+├────────────────────────────────────────────┬─────────────────────────────┤
+│ [Podrobnosti] [Historie] [Přílohy]         │ Podprocesy                  │
+│                                            │  Předprodej | Hotovo | Dok. │
+│  Název, Firma, Pipeline, Fáze, Částka,     │  Schválení  | úr. 1  | Běží │
+│  Částka před slevou, Sleva,                ├─────────────────────────────┤
+│  Pravděpodobnost, Forecast, Uzavření,      │ Úkoly            [Nový úkol] │
+│  Vlastník                                  ├─────────────────────────────┤
+│  [Upravit]                                 │ Aktivity                    │
+│                                            │ [Zapsat hovor] ...          │
+│ Historie: Kdy | Změna | Fáze | Kdo         │                             │
+└────────────────────────────────────────────┴─────────────────────────────┘
+
+ Uzavřít obchod:                         Znovu otevřít:
+┌───────────────────────────────────┐   ┌────────────────────────────────────┐
+│ Výsledek ( ) Výhra ( ) Prohra     │   │ Znovu otevřít obchod               │
+│ Datum uzavření [        ]         │   │ text s fází a názvem obchodu       │
+│ výhra: skutečná částka = částka   │   │ Důvod [                          ] │
+│ prohra: Důvod prohry [ ▾ ]        │   │ [Zrušit]           [Znovu otevřít] │
+│         Poznámka [            ]   │   └────────────────────────────────────┘
+│ [Zrušit]   [Uzavřít jako výhru]   │
+└───────────────────────────────────┘
+```
+
+- Pruh fází ukazuje otevřené fáze pipeline v pořadí a uzavření jako jeden krok Uzavření na konci (ADR-113). U uzavřeného obchodu je poslední krok Vyhráno nebo Prohráno.
+- Výběr fáze jen označí cíl. Přechod spustí tlačítko pod pruhem: Přesunout do fáze, Uzavřít obchod, Změnit výsledek nebo Znovu otevřít do fáze. Bez práva na znovuotevření se u uzavřeného obchodu ukáže „Uzavřený obchod nemůžete znovu otevřít.“
+- Stav bran se čte z `GET /v1/deals/{id}/gates` (ADR-119). 🔒 má fáze s nesplněnou branou a tooltip „Chybí: …“. Bez přístupu k bránám se ukáže ◆ u fází s branou podle konfigurace a tooltip „Vyžaduje: …“.
+- Seznam nesplněných bran vybrané fáze má odkaz otevřít podproces, pokud brána podproces má.
+- Rychlé akce v souhrnu jsou jen u otevřeného obchodu: Spustit podproces (`crm:processes:write`), Pozastavit nebo Prodloužit pozastavení a Obnovit (`crm:deals:write`), Změnit pipeline (jen nepozastavený obchod).
+- Částka je zamčená, když obchod má položky nebo je uzavřený (`web/features/deals/DealForm.tsx`). Karta Položky a tabulka položek v UI nejsou.
+
+**Stavy:** načítání kostra. 404 `NotFound`. Chybějící pipeline obchodu ukáže obecnou chybu. 409 při přechodu `ProblemAlert` se seznamem `errors` z odpovědi. 412 při přechodu, pozastavení, změně pipeline a úpravě `ConflictAlert`, u úpravy s porovnáním polí. Prázdná historie „Obchod zatím nemá historii.“ Pozastavený obchod má pruh neaktivní. Bez `crm:deals:write` je pruh neaktivní a chybí úpravy a rychlé akce.
+
+**Zkratky:** E úprava (v kartě Podrobnosti), Ctrl+S uložení, Esc zavře dialog. Pruh fází se ovládá Tab a Enter nebo mezerníkem.
+
+**Komponenty:** `web/features/deals/DealPage.tsx`, `web/features/deals/StageBar.tsx`, `web/features/deals/stages.ts`, `web/features/deals/StageDialogs.tsx`, `web/features/deals/HoldDialog.tsx`, `web/features/deals/PipelineChangeDialog.tsx`, `web/features/deals/DealForm.tsx`, `web/components/steps.module.css`. Test: `apps/web/e2e/deals.spec.ts`.
+
+### 2.9 Úkoly
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ Úkoly                                                        │
+│ Otevřené úkoly                                               │
+│  ☐ Zavolat zpět        12. 12. 10:00   Obchod                │
+│  ☐ Poslat nabídku      po termínu      Firma                 │
+│  [Načíst další]                                              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- Otevřené úkoly přidělené uživateli s odkazem na záznam. Zaškrtnutí úkol splní s If-Match.
+- Stejný seznam je panel Úkoly na stránce firmy, leadu a obchodu s tlačítkem Nový úkol.
+
+**Stavy:** kostra, „Žádné otevřené úkoly.“, chyba `ProblemAlert`. Anonymizovaný úkol ukáže Anonymizováno.
+
+**Zkratky:** žádné vlastní.
+
+**Komponenty:** `web/features/tasks/TasksView.tsx`, `web/features/tasks/TaskList.tsx`. Test: `apps/web/e2e/tasks.spec.ts`.
+
+### 2.10 Ke zpracování
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ Ke zpracování                                                        │
+│ [Moje] [Moje role] [Bez řešitele]                                    │
+├─────────────────┬────────────────┬──────────────────┬────────────────┤
+│ Typ             │ Záznam         │ Fáze nebo úroveň │ Lhůta          │
+├─────────────────┼────────────────┼──────────────────┼────────────────┤
+│ Schválení slevy │ Licence Alfa   │ úroveň 1         │ zbývají 4 hod. │
+│ Právní kontrola │ Servis 26      │ Posouzení        │ ⚠ po lhůtě     │
+│ Předprodej      │ Anonymizováno  │ Analýza          │ zbývají 2 dny  │
+└─────────────────┴────────────────┴──────────────────┴────────────────┘
+ [Načíst další]
+```
+
+- Fronta je parametr `queue` u `GET /v1/processes` (ADR-115) a v URL. Záložka Moje role je jen s `crm:processes:write`, Bez řešitele jen s `crm:processes:manage`.
+- Řádek otevře detail podprocesu.
+
+**Stavy:** kostra se čtyřmi řádky. Prázdný stav podle fronty, například „Nemáte žádné přidělené úkoly.“ nebo „Všechny podprocesy mají řešitele.“ Chyba `ProblemAlert`. 409 a 412 nenastávají.
+
+**Zkratky:** G potom Z sem přejde. J, K a Enter v tabulce.
+
+**Komponenty:** `web/features/processes/WorkQueue.tsx`, `web/features/processes/due.ts`, `web/features/processes/useWorkCount.ts`.
+
+### 2.11 Detail podprocesu a schválení slevy
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Podproces                                                                │
+│ Schválení slevy                                                          │
+│ Licence Alfa · [Běží] · řeší P. Svoboda · lhůta 12. 12. 16:00            │
+│ Otevření podprocesu a jeho záznamu mimo váš rozsah dat se zapisuje do    │
+│ auditu.                                                                  │
+├──────────────────────────────────────────────────────────────────────────┤
+│ ✓ Žádost ▸ ● Schvalování ▸ ○ Hotovo                                      │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Úrovně schválení                                                         │
+│  částka 112 500 Kč · před slevou 125 000 Kč · sleva 10 %                 │
+│  úroveň 1 · přiděleno · P. Svoboda                                       │
+│  úroveň 2 · čeká na nižší úroveň · fronta role Manažer                   │
+├──────────────────────────────────────────────────────────────────────────┤
+│ [  Schválit  ] [  Zamítnout  ]  [Zrušit podproces] [Přeřadit]            │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Historie                                                                 │
+│  Kdy | Změna | Podrobnosti | Kdo                                         │
+└──────────────────────────────────────────────────────────────────────────┘
+
+ Předprodej a právní kontrola (bez úrovní):
+ [Posunout do fáze {další}] [Zamítnout]* [Zrušit podproces] [Přeřadit]
+ * jen ve fázi s can_reject
+```
+
+- Schválit a Zamítnout jsou zvětšená tlačítka a vidí je jen schvalovatel aktuální úrovně (`approver_id` je přihlášený uživatel). Vlastník obchodu ani žadatel je tedy nevidí, pokud nejsou schvalovatelem.
+- Schválení má dialog s nepovinným komentářem, zamítnutí s povinným. Text pod polem připomíná, že komentář nemá nést osobní údaje.
+- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`.
+- Úrovně neukazují, kterou podmínkou úroveň vznikla, a to pro nikoho.
+- Upozornění na audit je vidět vždy, ne jen u záznamu mimo rozsah dat.
+
+**Stavy:** kostra. 404 `NotFound`. 409 a jiné chyby akcí `ProblemAlert` se seznamem `errors`, chyby polí u komentáře a řešitele. 412 `ConflictAlert`. Ukončený podproces nemá akce ani řešitele v souhrnu. Bez `crm:processes:write` žádné akce.
+
+**Zkratky:** Esc zavře dialog.
+
+**Komponenty:** `web/features/processes/ProcessPage.tsx` (funkce `ProcessDetail`, `ApprovalLevels`, `History`, `CommentDialog`, `ReassignDialog`), `web/features/processes/Process.module.css`.
+
+### 2.12 Právní kontrola a podpis
+
+```text
+ Spuštění na obchodu (dialog Spustit podproces):
+┌ Spustit podproces ──────────────────────────────────────────┐
+│ Typ [Právní kontrola ▾]                                     │
+│ Verze smlouvy k posouzení [smlouva.pdf · verze 2 ▾]         │
+│ Řešitel [Podle pravidla definice ▾]                         │
+│ [Zrušit]                                         [Spustit]  │
+└─────────────────────────────────────────────────────────────┘
+ Bez přílohy: „Obchod nemá žádnou přílohu. Smlouvu nahrajte na kartě Přílohy.“
+
+ Detail podprocesu ve fázi podpisu:
+┌──────────────────────────────────────────────────────────────┐
+│ Právní kontrola · Licence Alfa · [Běží] · řeší ...           │
+│ ✓ Posouzení ▸ ● Podpis ▸ ○ Hotovo                            │
+│ Fáze čeká na podpis smlouvy. Posune ji dokončená obálka.     │
+│ [Zrušit podproces] [Přeřadit]                                │
+│ Historie: ... Odeslání k podpisu · Stav podpisu ...          │
+└──────────────────────────────────────────────────────────────┘
+```
+
+- Právní kontrolu jde spustit jen na obchodu a jen s vybranou verzí přílohy (`attachment_id`).
+- Detail právní kontroly nemá náhled posuzované smlouvy, stav obálky, tlačítko Odeslat k podpisu ani Nahrát novou verzi. Fáze s dokončením podpisem ukáže jen text o čekání na obálku. Historie umí zobrazit události odeslání k podpisu, stavu podpisu a nové verze smlouvy.
+- Podepsaná smlouva se v Přílohách označí štítkem podepsáno (zdroj docusign).
+
+**Stavy:** jako 2.11. Aktualizace stavu obálky bez obnovení stránky v kódu není, detail se obnoví jen po vlastní akci nebo novém načtení.
+
+**Zkratky:** jako 2.11.
+
+**Komponenty:** `web/features/processes/StartProcessDialog.tsx`, `web/features/processes/ProcessPage.tsx`, `web/features/attachments/Attachments.tsx`.
+
+### 2.13 Přílohy
+
+```text
+┌ Přílohy ────────────────────────────────────────────── [Nahrát soubor] ┐
+│ Název                 │ Verze    │ Velikost │ Nahráno      │ Akce       │
+├───────────────────────┼──────────┼──────────┼──────────────┼────────────┤
+│ smlouva.pdf podepsáno │ verze 3  │ 1,2 MB   │ 9. 12. J. N. │ [Stáhnout] │
+│                       │          │          │              │ [Nová verze│
+│                       │          │          │              │ [Archivovat│
+└───────────────────────┴──────────┴──────────┴──────────────┴────────────┘
+```
+
+- Ukazuje nejnovější verzi každého dokumentu. Nová verze vzniká nahráním k existujícímu dokumentu. Mazání není, jen archivace s potvrzovacím dialogem.
+- Nahrání jde ve třech krocích přes předpodepsanou URL (`web/features/attachments/upload.ts`, ADR-106). Limit 100 MB hlídá prohlížeč.
+- Stažení otevře okno hned při kliknutí a přesměruje ho na krátkodobou URL.
+- Je kartou na stránce kontaktu, leadu a obchodu a sekcí v Souvisejících na stránce firmy.
+
+**Stavy:** kostra, „Zatím žádné přílohy.“, „příliš velký soubor“ jako `role="alert"`, chyba `ProblemAlert`. 412 při archivaci hlásí potvrzovací dialog. Bez `crm:attachments:read` karta chybí, záznam v zámku výmazu nemá nahrání ani archivaci.
+
+**Zkratky:** žádné vlastní.
+
+**Komponenty:** `web/features/attachments/Attachments.tsx`, `web/features/attachments/upload.ts`.
+
+### 2.14 Deduplikace
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Duplicity                                                                │
+│ Přijetí shody záznamy sloučí. Odkazy sloučeného záznamu přejdou na       │
+│ přeživší.                                                                │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Možná duplicita kontaktu, shoda 92 %                                     │
+│ ┌ Existující záznam ───────────┐ ┌ Nový záznam / Příchozí údaje ───────┐ │
+│ │ Jana Alfová                  │ │ Jana Alfova                         │ │
+│ │                              │ │ E-mail  jana@alfa.cz                │ │
+│ └──────────────────────────────┘ └─────────────────────────────────────┘ │
+│ Který záznam zůstane ( ) Existující záznam ( ) Nový záznam               │
+│ [Sloučit] [Není to duplicita]                                            │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- Fronta ukazuje nejvýš 50 otevřených shod bez stránkování. Text úvodu a tlačítka se řídí politikou `dedupe_accept_action` (Sloučit, nebo Propojit).
+- Volba přeživšího je jen při sloučení dvou existujících záznamů.
+
+**Stavy:** kostra, „Fronta je prázdná. Žádné shody nečekají na rozhodnutí.“, chyba `ProblemAlert`. 409 a 412 u rozhodnutí ukáže `ProblemAlert` se seznamem `errors` v kartě shody. Bez `crm:dedupe:decide` chybí položka navigace a API odmítne.
+
+**Zkratky:** žádné vlastní.
+
+**Komponenty:** `web/features/dedupe/DuplicatesPage.tsx`, `web/features/dedupe/Duplicates.module.css`. Vazby bez sloučení: `web/features/links/RecordLinks.tsx`.
+
+### 2.15 Upozornění
+
+```text
+ Lišta: ... [🔔 3] ...
+              │
+              ▼
+┌ Upozornění ─────────────────── [Označit vše jako přečtené] ┐
+│ Čeká na vás schválení slevy, úroveň 1                      │
+│ 10. 12. 9:41 · nové                                        │
+│ Lhůta podprocesu Právní kontrola vypršela                  │
+│ 9. 12. 17:00                                               │
+│ Žádost o změnu citlivých oprávnění role Manažer čeká ...   │
+└────────────────────────────────────────────────────────────┘
+```
+
+- Načítá posledních 20 upozornění a počet nepřečtených jednou za minutu (ADR-122). Odznak ukáže nejvýš 99+.
+- Kliknutí označí upozornění jako přečtené, zavře panel a přejde na záznam. Text skládá UI z kódu upozornění.
+
+**Stavy:** „Žádná upozornění.“, chyba `ProblemAlert` v panelu. Načítání nemá vlastní stav, do načtení panel ukazuje text Žádná upozornění.
+
+**Zkratky:** žádné vlastní, panel zavře Esc.
+
+**Komponenty:** `web/features/notifications/NotificationBell.tsx`, `web/features/notifications/Notifications.module.css`.
+
+### 2.16 Nastavení a jeho sekce
+
+Rozvržení nastavení:
+
+```text
+┌──────────────────────┬───────────────────────────────────────────────────┐
+│ Nastavení  (h1)      │ Název sekce  (h2)                                 │
+│  Politiky            │                                                   │
+│  Soukromí            │ obsah sekce                                       │
+│  Číselníky           │                                                   │
+│  Pipeline            │                                                   │
+│  Pravidla slev       │                                                   │
+│  Definice podprocesů │                                                   │
+│  Role a oprávnění    │                                                   │
+│  Organizace          │                                                   │
+│  Náhled e-mailů      │                                                   │
+│  Audit               │                                                   │
+│  Jazyky              │                                                   │
+└──────────────────────┴───────────────────────────────────────────────────┘
+```
+
+Sekce jsou plochý seznam v pořadí z `SECTIONS`. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
+
+**Politiky** (`PoliciesPage.tsx`)
+
+```text
+ Politiky                                                     [Upravit]
+ Naposledy změnil J. Novák 9. 12. 10:00
+ ┌──────────────────────────────────┬──────────────────┬───────────────┐
+ │ Název politiky (h3)              │ aktuální hodnota │ výchozí ...   │
+ │ popis                            │ (při úpravě      │               │
+ │ [Čte se v okamžiku akce]         │  ovládací prvek) │               │
+ └──────────────────────────────────┴──────────────────┴───────────────┘
+ při úpravě: Důvod změny [               ]  [Zrušit] [Uložit]
+```
+
+Štítek říká, zda se hodnota čte aktuálně, nebo ze snapshotu podprocesu (ADR-74). Uloží se jen změněné politiky s If-Match. 412 `ConflictAlert`.
+
+**Soukromí** viz 2.17.
+
+**Číselníky** (`ReasonCodesPage.tsx`)
+
+```text
+ Číselníky
+ [Důvody diskvalifikace] [Důvody prohry]            [Nová položka]
+ Popisek | Kód | Pořadí | Stav | Změněno | Akce [Upravit]
+```
+
+Kód je neměnný, položka se nemaže, jen deaktivuje. Důvod změny se nevyžaduje.
+
+**Pipeline** (`PipelinesPage.tsx`)
+
+```text
+ Pipeline                                          [Nová pipeline]
+ Název | Fáze | Změněno                 (řádek otevře editor)
+
+ Editor:
+ Název pipeline [             ]
+ Fáze
+ ┌──────────────────────────────────────────────────────────────────┐
+ │ Název [      ] Pravděp. [ ] Forecast [▾] [↑] [↓] [Odebrat]        │
+ │ ☐ Výhra ☐ Prohra ☐ Archivovaná                                    │
+ │ ☐ Brána: předprodej ☐ Brána: schválení slevy ☐ Brána: právní k.   │
+ └──────────────────────────────────────────────────────────────────┘
+ [Přidat fázi]       hlášení pravidel ADR-72 a ADR-87    [Uložit]
+```
+
+Pořadí mění šipky, ne tažení. Pravidla hlídá `pipelineRules.ts` při úpravě. Uložená fáze nejde odebrat, jen archivovat. Důvod změny se nevyžaduje. 412 `ConflictAlert`.
+
+**Pravidla slev** (`DiscountRulesPage.tsx`)
+
+```text
+ Pravidla slev                                       [Nové pravidlo]
+ Úroveň | Podmínky | Schvalovatel | Lhůta | Stav | Změněno | Akce
+   1    | sleva od 10 %, částka od ... CZK, EUR | Manažer | 24 h ...
+   2    | Podmínka marže, skryto | ...
+```
+
+Prahy částek se zadávají pro každou měnu. Bez `crm:products:cost` se maržová podmínka ukáže jako „Podmínka marže, skryto“ a při uložení se neposílá. Důvod změny se nevyžaduje.
+
+**Definice podprocesů** (`DefinitionsPage.tsx`)
+
+```text
+ Definice podprocesů
+ Typ | Název | Fáze | Verze | Změněno        (řádek otevře editor)
+
+ Editor: {typ}, verze {n}                [Zpět na definice podprocesů]
+ Uložení vytvoří novou verzi. Běžící podprocesy dobíhají podle verze...
+ Lze spustit na ☐ Leadu ☐ Obchodu
+ Fáze: Název, Řešitel, Lhůta, ☐ Řešitel může zamítnout,
+       ☐ Fázi dokončí podpis smlouvy, Výsledek po dokončení, [↑] [↓]
+ [Přidat fázi]                                [Uložit novou verzi]
+```
+
+U schválení slevy se fáze neupravují, úrovně určují pravidla slev. Pravidla hlídá `definitionRules.ts`. 412 `ConflictAlert`.
+
+**Role a oprávnění** (`RolesPage.tsx`)
+
+```text
+ Role a oprávnění
+ úvodní text o Terraformu a schválení druhou osobou
+ ┌ Žádost o změnu role Manažer ──────────────────────────────────┐
+ │ přidat ..., odebrat ...   [Schválit] [Zamítnout] | [Stáhnout] │
+ └───────────────────────────────────────────────────────────────┘
+ [Upravit roli Admin] [Upravit roli Manažer] [Upravit roli Obchodník] ...
+ Oprávnění              │ Admin │ Manažer │ Obchodník │ Servis │ ...
+ crm:deals:reopen citlivé│  ✓    │   ✓     │           │        │
+```
+
+Čekající žádosti jsou nad maticí. Editor role je formulář s důvodem. Změna citlivých oprávnění vrátí 202 a vytvoří žádost (ADR-78, ADR-90). Žadatel vidí Stáhnout, jiný správce Schválit a Zamítnout. 412 `ConflictAlert`.
+
+**Organizace** (`OrgPage.tsx`)
+
+```text
+ Organizace
+ Týmy                                                 [Nový tým]
+  Název | Stav | Akce [Upravit]
+ Lidé a hierarchie
+  Uživatel | Tým | Nadřízený | Od | Akce [Změnit přiřazení] [Historie]
+```
+
+Přiřazení platí od data, zpětné datum vyžaduje důvod. Historie je dialog s časovou osou přiřazení a ukončením platného přiřazení s povinným důvodem.
+
+**Náhled e-mailů** (`MailVisibilityPage.tsx`)
+
+```text
+ Náhled e-mailů
+ Zapnutí náhledu metadat e-mailů podřízených podmiňuje stanovisko
+ interního právníka. Do té doby nechte náhled vypnutý.
+ Platí pro | Náhled | Podle | Změněno | Akce [Upravit]
+  Firma    | vypnuto | výchozí | — |
+  Tým A    | ...
+ Dialog: ☐ Manažer vidí metadata e-mailů podřízených, Důvod změny
+```
+
+Zapnutí synchronizace schránek M365 tato sekce nemá.
+
+**Audit** (`AuditPage.tsx`)
+
+```text
+ Audit
+ Audit ukazuje, kdo co změnil, bez hodnot polí. Každé čtení auditu se
+ také zapíše do auditu.
+ Typ záznamu [   ] Id záznamu [   ] Akce [   ] Kdo [Kdokoli ▾]
+ Od [    ] Do [    ]                               [Hledat v auditu]
+ Kdy | Kdo | Akce | Záznam | Pole | Důvod
+ [Načíst další]
+```
+
+**Jazyky a editor překladů** (`LanguagesPage.tsx`)
+
+```text
+ Jazyky                                               [Nový jazyk]
+ Jazyk | Kód | Přeloženo | Fallback | Stav | Změněno | Akce
+ English | en-GB | 85 % | cs-CZ | zapnutý | ... | [Přeložit texty] [Upravit]
+
+ Editor překladů {kód}                                  [Zpět]
+ Hledat podle klíče nebo textu [        ]  ☐ Jen nepřeložené
+ zobrazeno 50 z 1 000
+ klíč | zdrojový text | [překlad            ]  chyba ICU
+ [Načíst další]                                [Uložit překlady]
+```
+
+Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:i18n:translate` a ne u výchozího jazyka firmy. Uložení je blokované, dokud má některý překlad chybu ICU nebo proměnných. 412 `ConflictAlert`.
+
+**Stavy všech sekcí:** kostra, prázdný stav sekce (například „Zatím žádné …“), chyba `ProblemAlert`. Bez oprávnění sekce v navigaci chybí a přímý vstup skončí chybou API 403.
+
+**Zkratky:** Ctrl+S uloží formulář s fokusem, Esc zavře dialog.
+
+**Komponenty:** `web/features/settings/*.tsx`, `web/features/settings/pipelineRules.ts`, `web/features/settings/definitionRules.ts`, `web/features/settings/icu.ts`.
+
+### 2.17 Výmaz osobních údajů
+
+```text
+ Žádost ze stránky kontaktu nebo leadu:
+┌ Žádost o výmaz osobních údajů ─────────────────────────────┐
+│ vysvětlující text                                          │
+│ Důvod [ ▾ ]                                                │
+│ Odkaz na tiket [        ]  nápověda formátu                │
+│ Propojené záznamy                                          │
+│  nápověda                                                  │
+│  ☐ Jana Alfová (lead z konverze)                           │
+│ Do ukončení žádosti budou všechny zahrnuté záznamy zamčené.│
+│ [Zrušit]                               [Podat žádost]      │
+└────────────────────────────────────────────────────────────┘
+
+ Nastavení, Soukromí:
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Soukromí                                                                 │
+│ Výmaz osobních údajů je anonymizace se schválením druhou osobou. ...     │
+│ Stav [Ke schválení ▾]                                                    │
+│ Subjekt       │ Důvod          │ Stav          │ Požádal       │ Lhůta   │
+│ Jana Alfová   │ žádost subjektu│ Ke schválení  │ 9. 12. J. N.  │ 9. 1.   │
+├──────────────────────────────────────────────────────────────────────────┤
+│ Žádost, Ke schválení (h3)                                                │
+│ požádal J. Novák 9. 12. 10:00 · tiket ABC-1                              │
+│ Rozsah výmazu: Kontakt Jana Alfová · subjekt, Lead ... · z konverze      │
+│ Průběh po modulech: Fáze | Modul | Stav | Počty                          │
+│ [Schválit výmaz] [Zamítnout]   nebo   [Stáhnout žádost]  nebo  [Opakovat │
+│                                                                výmaz]    │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- Žádost nemá volný text, jen kód důvodu a odkaz na tiket. Propojené záznamy se zahrnou jen zaškrtnutím.
+- Schvalovatel (`crm:privacy:approve`, ne žadatel) vidí rozsah a Schválit výmaz a Zamítnout. Zamítnutí má povinný komentář. Žadatel vidí Stáhnout žádost a text, že jde o jeho žádost. Selhaný výmaz jde opakovat.
+- Schválit výmaz se odešle hned, bez potvrzovacího dialogu.
+
+**Stavy:** kostra, „Žádné žádosti v tomto stavu.“, chyba `ProblemAlert`. 412 při rozhodnutí `ProblemAlert`. Zamčený subjekt má na své stránce pruh 🔒 (2.6, 2.7).
+
+**Zkratky:** Esc zavře dialog.
+
+**Komponenty:** `web/features/privacy/ErasureRequestDialog.tsx`, `web/features/settings/PrivacyPage.tsx`.
+
+### 2.18 Profil
+
+```text
+ Nabídka profilu: Jazyk | Hustota zobrazení | Klávesové zkratky | Odhlásit
+
+┌ Jazyk aplikace ─────────────────────┐   ┌ Hustota zobrazení ───────────────────────┐
+│ Jazyk [Výchozí jazyk firmy ▾]       │   │ ( ) Kompaktní, víc řádků na obrazovce    │
+│ [Zrušit]                  [Uložit]  │   │ ( ) Pohodlná, větší mezery               │
+└─────────────────────────────────────┘   │                               [Zavřít]   │
+                                          └──────────────────────────────────────────┘
+```
+
+- Jazyk nabízí jen zapnuté jazyky a ukládá se do nastavení uživatele. Po uložení se znovu načtou texty a formáty bez nového přihlášení (`Session.refresh`).
+- Hustota se projeví hned a pamatuje si ji `localStorage`, ne nastavení uživatele na serveru.
+- Samostatná stránka profilu není.
+
+**Stavy:** dialog Jazyk má kostru a `ProblemAlert`. 412 při uložení jazyka hlásí `ProblemAlert`.
+
+**Komponenty:** `web/features/profile/LanguageDialog.tsx`, `web/features/profile/DensityDialog.tsx`, `web/features/profile/density.ts`.
+
+### 2.19 Klávesové zkratky
+
+```text
+┌ Klávesové zkratky ──────────────────────────────────────────┐
+│ [■] Zkratky jedním písmenem zapnuté                         │
+│ Se čtečkou obrazovky může být lepší zkratky vypnout. Volba  │
+│ platí v tomto prohlížeči. Zkratky nefungují při psaní do    │
+│ pole.                                                       │
+│ Klávesa │ Akce                                              │
+│ Ctrl+K  │ Globální hledání                                  │
+│ /       │ Hledat v aktuálním pohledu                        │
+│ N       │ Nový záznam v aktuální oblasti                    │
+│ E       │ Upravit otevřený záznam                           │
+│ Ctrl+S  │ Uložit formulář                                   │
+│ Esc     │ Zavřít dialog nebo zrušit úpravu                  │
+│ J K     │ Další a předchozí řádek v pohledu                 │
+│ Enter   │ Otevřít vybraný řádek                             │
+│ G O     │ Přejít na Obchody                                 │
+│ G L     │ Přejít na Leady                                   │
+│ G Z     │ Přejít na Ke zpracování                           │
+│ ?       │ Přehled zkratek                                   │
+│                                                   [Zavřít]  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+- Obsluha je v `web/features/shortcuts/useShortcuts.ts`. Prvky se označují atributem `data-shortcut` (`search`, `new`, `edit`), zkratka použije viditelný a aktivní prvek, při otevřeném dialogu jen prvek v dialogu.
+- Druhé písmeno po G musí přijít do 1,5 s.
+- Vypnutí platí pro zkratky jedním písmenem i pro Ctrl+S, Ctrl+K funguje vždy. Volbu drží `localStorage`.
+
+**Komponenty:** `web/features/shortcuts/ShortcutsDialog.tsx`, `web/features/shortcuts/shortcuts.ts`, `web/features/shortcuts/useShortcuts.ts`.
+
+Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastavení a jeho sekce.
+
+---
+
+## 3. Porovnání s docs/ux/ux-ui.md
+
+### 3.1 Ve specifikaci, v UI chybí
+
+| ux-ui.md | Co chybí | Soubor |
+|---|---|---|
+| 6.4 Položky | Karta Položky s tabulkou produktů z ERP, ceníkovou a jednotkovou cenou, slevou a součtem. Upozornění na zneplatnění schválení při změně položek. Režim jen pro čtení při 503 z ERP s časem posledních dat. UI jen zamkne částku u obchodu s položkami. | `apps/web/src/features/deals/DealPage.tsx`, `apps/web/src/features/deals/DealForm.tsx` |
+| 7 Právní kontrola | Náhled posuzované verze smlouvy, stav obálky DocuSign, akce Odeslat k podpisu a Nahrát novou verzi v detailu podprocesu, aktualizace stavu obálky bez obnovení stránky. | `apps/web/src/features/processes/ProcessPage.tsx` |
+| 6 Souhrn | Menu ⋯ a rychlé akce Zapsat hovor a Nový úkol v souhrnu. Zápis aktivit a úkolů je v pravém panelu. Změna pipeline je tlačítko v souhrnu, ne položka menu ⋯. | `apps/web/src/features/deals/DealPage.tsx`, `apps/web/src/features/activities/Timeline.tsx` |
+| 6 Karty | Karta Související na stránce kontaktu, leadu a obchodu. Karta Historie na firmě, kontaktu a leadu. | `apps/web/src/features/contacts/ContactPage.tsx`, `apps/web/src/features/leads/LeadPage.tsx`, `apps/web/src/features/accounts/AccountPage.tsx` |
+| 6 Pole jiného systému | Štítek zdroje u IČO a DIČ po spárování s ERP. Souhrn firmy ukazuje jen Spárováno s ERP. | `apps/web/src/features/accounts/AccountPage.tsx` |
+| 6.2 Průběh | Otevření plného těla e-mailu s `crm:mail:body` a auditem. Průběh ukazuje jen úryvek. | `apps/web/src/features/activities/Timeline.tsx` |
+| 5 Ikony stavu | 🔒 zámek výmazu a ⚠ nesplněná brána nebo zneplatněné schválení v řádcích pohledů. V seznamech je jen ⏸ u obchodu a ⚠ u lhůty leadu. | `apps/web/src/features/deals/DealsView.tsx`, `apps/web/src/features/leads/LeadsView.tsx` |
+| 5 Pohledy | Výchozí pohled Můj tým a Nedávno zobrazené jako pohled. Výchozí pohledy jsou jen u Obchodů a Leadů, což odpovídá ADR-121 pro F1. | `apps/web/src/features/deals/DealsView.tsx`, `apps/web/src/features/leads/LeadsView.tsx` |
+| 5 Stránkování | Načítání další stránky při posunu na konec. UI má tlačítko Načíst další. | `apps/web/src/features/deals/DealsView.tsx` a ostatní pohledy |
+| 9 tabulka, 503 | Tlačítko opakování a režim jen pro čtení při 503. `ProblemAlert` umí `onRetry`, ale žádná obrazovka ho nepředává. | `apps/web/src/components/ProblemAlert.tsx` |
+| 9 tabulka, 401 | Uchování rozepsané změny při novém přihlášení. | `apps/web/src/main.tsx` |
+| 8 Potvrzovací dialog | Potvrzení u schválení výmazu. Tlačítko Schválit výmaz odešle rozhodnutí hned. Zrušení podprocesu má dialog s povinným důvodem, který jako potvrzení slouží. | `apps/web/src/features/settings/PrivacyPage.tsx` |
+| 7 Ke zpracování | Upozornění při otevření úkolu mimo rozsah dat. Text o auditu je v detailu podprocesu vždy a karty se neskrývají podle rozsahu, detail podprocesu žádné karty nemá. | `apps/web/src/features/processes/ProcessPage.tsx` |
+| 7 Schválení slevy | Rozlišení, kterou podmínkou úroveň vznikla. Neukazuje se nikomu, takže pravidlo ADR-81 o skrytí bez `crm:products:cost` není potřeba. | `apps/web/src/features/processes/ProcessPage.tsx` |
+| 12 Obecně | Důvod změny u pipeline, definic podprocesů, pravidel slev, číselníků a jazyků. Kontrakt v1.21 ve schématech `PipelineWrite`, `ProcessDefinitionWrite` a `DiscountRuleWrite` pole reason nemá, rozpor je tedy mezi ux-ui.md a kontraktem. | `apps/web/src/features/settings/PipelinesPage.tsx`, `docs/api/crm-openapi-v1.21.yaml` |
+| 12 Pipeline | Přetahování pořadí fází. Editor má šipky nahoru a dolů. | `apps/web/src/features/settings/PipelinesPage.tsx` |
+| 12 Schránky | Zapnutí synchronizace M365 v nastavení. Sekce Náhled e-mailů řeší jen náhled metadat podřízených. | `apps/web/src/features/settings/MailVisibilityPage.tsx` |
+| 3 Telefon | Režim jen čtení a rychlé akce na telefonu. Rozvržení se na úzkém displeji jen přeskládá, všechny akce zůstávají. | `apps/web/src/app/Shell.module.css` |
+| 3 Navigace | Sbalení na ikony. Sbalená navigace ukazuje první dvě písmena názvu. | `apps/web/src/app/Shell.tsx` |
+| 14 Hustota | Hustota jako volba v profilu uživatele na serveru. Je v `localStorage` prohlížeče. | `apps/web/src/features/profile/density.ts` |
+| 11 Vypnutí zkratek | Volba v nastavení profilu. Je v dialogu Klávesové zkratky a drží ji `localStorage`, protože kontrakt pole nemá. | `apps/web/src/features/shortcuts/shortcuts.ts` |
+| 11 Zkratka / | Hledání v pohledu Obchody a Leady. Tyto pohledy pole hledání nemají, / funguje jen u Firem a Kontaktů. | `apps/web/src/features/deals/DealsView.tsx`, `apps/web/src/features/leads/LeadsView.tsx` |
+| 6 Úpravy | Úprava přímo v poli. UI přepne celou kartu Podrobnosti do formuláře tlačítkem Upravit, uložení je jedno pro celý formulář, jak specifikace požaduje. | `apps/web/src/features/deals/DealPage.tsx`, `apps/web/src/features/contacts/ContactPage.tsx` |
+| 6.2 Úkoly | Panel Úkoly na stránce kontaktu. Kontakt má jen Aktivity. | `apps/web/src/features/contacts/ContactPage.tsx` |
+
+### 3.2 V UI navíc oproti specifikaci
+
+| Prvek | Popis | Soubor |
+|---|---|---|
+| Obrazovka Duplicity | Fronta shod s rozhodnutím Sloučit nebo Propojit a volbou přeživšího. ux-ui.md ji nepopisuje, zmiňuje jen upozornění na duplicity při založení leadu. | `apps/web/src/features/dedupe/DuplicatesPage.tsx` |
+| Příbuzné záznamy | Sekce vazeb s Propojit záznam a zrušením vazby s důvodem na firmě a kontaktu (ADR-79). ux-ui.md uvádí jen vazby u firmy. | `apps/web/src/features/links/RecordLinks.tsx` |
+| Sekce Audit | Filtrovaný výpis auditu pro `crm:audit:read`. | `apps/web/src/features/settings/AuditPage.tsx` |
+| Organizace, historie | Dialog historie přiřazení s ukončením platnosti. | `apps/web/src/features/settings/OrgPage.tsx` |
+| Úkoly | Samostatná obrazovka Úkoly s otevřenými úkoly uživatele. ux-ui.md ji uvádí jen v navigaci. | `apps/web/src/features/tasks/TasksView.tsx` |
+| Hustota zobrazení | Dialog v nabídce profilu. ux-ui.md ji uvádí jen jako pravidlo vizuálního stylu. | `apps/web/src/features/profile/DensityDialog.tsx` |
+| Pruh stavů podprocesu | Detail podprocesu má pruh fází ve stylu pruhu obchodu. | `apps/web/src/features/processes/ProcessPage.tsx` |
+| Lhůta první reakce | Sloupec a pruh ⚠ po lhůtě u leadu (ADR-105). | `apps/web/src/features/leads/LeadsView.tsx`, `apps/web/src/features/leads/LeadPage.tsx` |
+| Tabule | Součet sloupce po měnách, tlačítko Přesunout jako alternativa tažení a ◆ u fáze s branou. | `apps/web/src/features/deals/DealsBoard.tsx` |
+| Pohledy | Archivovat pohled přímo z výběru pohledu. | `apps/web/src/features/views/ViewPicker.tsx` |
+| Hromadná změna vlastníka | Výpis přeskočených záznamů s důvodem. | `apps/web/src/components/BulkActions.tsx` |
+| Přílohy | Nová verze dokumentu, archivace a štítek podepsáno. ux-ui.md přílohy jako obrazovku nepopisuje. | `apps/web/src/features/attachments/Attachments.tsx` |
+| Úvodní přesměrování | `/` vede na Firmy. Úvodní obrazovka ve specifikaci není. | `apps/web/src/app/App.tsx` |
+
+### 3.3 Kde se UI a specifikace liší
+
+| ux-ui.md | Specifikace | UI | Soubor |
+|---|---|---|---|
+| 2 a 3 Navigace | Firmy, Kontakty, Leady, Obchody, Úkoly, Ke zpracování (2 uvádí i Schvalování), Nastavení | Ke zpracování, Úkoly, Firmy, Kontakty, Leady, Obchody, Duplicity, Nastavení. Schvalování není samostatná oblast, je ve frontě Ke zpracování. | `apps/web/src/app/Shell.tsx` |
+| 3 Nastavení v navigaci | jen s `crm:settings:admin` nebo `crm:i18n:translate` | také s `crm:privacy:request`, `crm:privacy:approve` nebo `crm:audit:read` | `apps/web/src/app/Shell.tsx` |
+| 2 Průběh | název Průběh | nadpis panelu je Aktivity (`activities.title`) | `i18n/messages/cs-CZ.json`, `apps/web/src/features/activities/Timeline.tsx` |
+| 2 Rychlá akce | pojem Rychlé akce v souhrnu | tlačítka bez nadpisu, jen u obchodu | `apps/web/src/features/deals/DealPage.tsx` |
+| 4 Esc | Esc hledání zavře | první Esc vymaže výraz, druhý zavře | `apps/web/src/features/search/GlobalSearch.tsx` |
+| 4 Výsledky | nejvýš pět na typ | počet na typ určuje API, UI limit nenastavuje | `apps/web/src/features/search/GlobalSearch.tsx` |
+| 5 Pohled Obchody | přepínač [Tabule] [Seznam] u výběru pohledu | odkazy Seznam a Tabule u nadpisu, na tabuli výběr pohledu není | `apps/web/src/features/deals/DealsView.tsx` |
+| 5 Nedávno zobrazené | v prohlížeči po dobu relace (ADR-125, ADR-130) | `sessionStorage`, smazání při odhlášení. ADR-130 je ve stavu navrženo. | `apps/web/src/features/search/recent.ts` |
+| 6 Karty | Podrobnosti, Související, Historie, u obchodu Položky | firma Podrobnosti a Související, kontakt a lead Podrobnosti a Přílohy, obchod Podrobnosti, Historie a Přílohy | stránky v `apps/web/src/features/*/` |
+| 6 Pravý panel | Podprocesy a Průběh | Podprocesy, Úkoly a Aktivity podle záznamu, vpravo až od 1280 px | `apps/web/src/components/record.module.css` |
+| 6.3 Pruh stavů leadu | stavy new až converted včetně disqualified | pruh má čtyři kroky, diskvalifikace je štítek | `apps/web/src/features/leads/status.ts` |
+| 6.4 Pruh fází | kliknutí na fázi nabídne přechod, výhra a prohra jako kroky | výběr označí cíl a přechod spustí tlačítko pod pruhem, uzavření je jeden krok (ADR-113) | `apps/web/src/features/deals/StageBar.tsx`, `apps/web/src/features/deals/DealPage.tsx` |
+| 6.4 Značka brány | 🔒 i podle konfigurace pipeline bez přístupu k bránám | 🔒 jen nesplněná brána z API, podle konfigurace ◆ | `apps/web/src/features/deals/StageBar.tsx` |
+| 6.4 Výhra a prohra | dva dialogy | jeden dialog Uzavřít obchod s volbou výsledku | `apps/web/src/features/deals/StageDialogs.tsx` |
+| 7 Fronta Moje role | bez omezení oprávněním | jen s `crm:processes:write` | `apps/web/src/features/processes/WorkQueue.tsx` |
+| 7 Tlačítka schválení | vlastník obchodu ani žadatel je nevidí | vidí je jen schvalovatel aktuální úrovně, což zahrnuje i pravidlo specifikace | `apps/web/src/features/processes/ProcessPage.tsx` |
+| 9 412 | dialog s porovnáním | vložené hlášení nad formulářem, porovnání jen u formulářů s rozepsanými hodnotami, u firmy bez tabulky | `apps/web/src/components/ConflictAlert.tsx`, `apps/web/src/features/accounts/AccountPage.tsx` |
+| 12 Nastavení | tři skupiny sekcí | plochý seznam 11 sekcí včetně Auditu a Soukromí | `apps/web/src/features/settings/SettingsLayout.tsx` |
+| 12 Nadpisy | nadpis obrazovky | `h1` je Nastavení v navigaci, název sekce je `h2`, titulek karty proto nese Nastavení | `apps/web/src/features/settings/SettingsLayout.tsx`, `apps/web/src/app/useRouteFocus.ts` |
+| 15 Testy | hlavní obrazovky a dialogy s axe a reflow (ADR-134) | `screens.spec.ts` kontroluje 9 rout. Stránka kontaktu, detail podprocesu, Duplicity a Nastavení v něm nejsou. `tasks.spec.ts` odkazuje na UX 6.6, který v ux-ui.md neexistuje. | `apps/web/e2e/screens.spec.ts`, `apps/web/e2e/tasks.spec.ts` |
+
+---
+
+## 4. Kontrola proti ADR-71 a ADR-85
+
+**Názvy a značky.** Prohledány `apps/web` (kód, CSS, `index.html`, `demo.html`, `demo/`, `public/`, testy), `i18n/messages/cs-CZ.json`, `apps/api/src` a `docs/ux`. Výrazy Salesforce, Lightning, Chatter, Einstein, Trailhead, SLDS a SFDC se v nich nevyskytují, bez ohledu na velikost písmen. Výskyty jsou jen v projektové dokumentaci pro vývoj (`CLAUDE.md`, `docs/adr/adr-register.md`), což ADR-85 dovoluje, protože zákaz platí pro UI a dokumentaci pro uživatele.
+
+**České vlastní názvy.** Prvky z názvosloví UX 2 mají v `cs-CZ.json` české názvy: Navigace (`shell.navigation`), Pohled (`views.picker`), Pruh fází (`deals.stage_bar`), Související (`record.tab_related`), Tabule (`deals.view_board`), Ke zpracování (`nav.work`), Podrobnosti, Historie, Přílohy, Příbuzné záznamy, Duplicity. Odchylky:
+
+| Nález | Popis | Soubor |
+|---|---|---|
+| Průběh | Specifikace má Průběh, UI Aktivity. Není to cizí značka, jen jiný název. | `i18n/messages/cs-CZ.json` (`activities.title`) |
+| Lišta, Souhrn, Rychlá akce | Názvy ze specifikace se v UI jako text neobjevují. Lišta a souhrn nemají viditelný nadpis. | `apps/web/src/app/Shell.tsx`, `apps/web/src/features/deals/DealPage.tsx` |
+| Pipeline, Lead, Forecast | Anglické odborné výrazy v UI (Pipeline, Leady, Forecast). Nejsou to značky a ux-ui.md je sama používá. | `i18n/messages/cs-CZ.json` (`settings.pipelines`, `nav.leads`, `deals.field_forecast`) |
+
+**Text natvrdo v kódu (ADR-96).** Jména souborů exportu CSV jsou česky přímo v kódu: `firmy.csv`, `kontakty.csv`, `leady.csv`, `obchody.csv`. V jiném jazyce se nepřeloží.
+
+| Soubor |
+|---|
+| `apps/web/src/features/accounts/AccountsView.tsx` |
+| `apps/web/src/features/contacts/ContactsView.tsx` |
+| `apps/web/src/features/leads/LeadsView.tsx` |
+| `apps/web/src/features/deals/DealsView.tsx` |
+
+Další texty mimo katalog: zkratky kláves v `apps/web/src/features/shortcuts/ShortcutsDialog.tsx` (Ctrl+K, Esc, Enter jsou názvy kláves) a chybová zpráva startu `String(state.error)` v `apps/web/src/app/App.tsx`, která se ukáže jen při chybě mimo API.
+
+**Vzhled.** Komponenty stojí na React Aria Components bez cizího vzhledu a na vlastních tokenech v `apps/web/src/styles/tokens.css` (paleta označená jako provizorní, systémové písmo). Ikony jsou znaky Unicode (✓ ● ○ 🔒 ◆ ⏸ ⚠ 🔔 ☎ ✉), ne převzaté sady. Cizí CSS, fonty ani obrázky v `apps/web` nejsou. Posouzení podobnosti celku obrazovky právníkem (ADR-71) zůstává otevřené.
+
+---
+
+## 5. Otevřené otázky z ux-ui.md sekce 16
+
+| Otázka | Stav v kódu | Soubor |
+|---|---|---|
+| Vizuální návrh a logo od grafika | Neřeší. Tokeny jsou provizorní vlastní paleta se systémovým písmem, logo je text CRM z `app.title`. Tmavý režim není. | `apps/web/src/styles/tokens.css`, `apps/web/src/app/Shell.tsx` |
+| Rozsah mobilního použití po F1 | Neřeší. Rozvržení má zlomy 1024 a 640 px a test reflow při 320 px, ale omezení na čtení a rychlé akce na telefonu v kódu není. | `apps/web/src/app/Shell.module.css`, `apps/web/e2e/screens.spec.ts` |
+| Zda sdílené pohledy pro tým smí vytvářet i manažer, nebo jen admin | Kód řeší ve smyslu jen admin. Volbu Celý tým a úpravu pohledu týmu má jen `crm:settings:admin`, jak stanoví ADR-121. Otázka v ux-ui.md je tedy rozhodnutá ADR, ale ve specifikaci zůstala jako otevřená. | `apps/web/src/features/views/ViewPicker.tsx` |
+
+---
+
+## 6. Pokrytí obrazovek testy v prohlížeči
+
+Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
+
+| Obrazovka | Test |
+|---|---|
+| Firmy, stránka firmy, Kontakty, Leady, stránka leadu, Obchody, stránka obchodu, Úkoly, Ke zpracování | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Globální hledání a Nedávno zobrazené | `search.spec.ts` |
+| Založení leadu a konverze | `leads.spec.ts` |
+| Pruh fází, brána, řazení seznamu | `deals.spec.ts` |
+| Úkol na obchodu a návrat fokusu | `tasks.spec.ts` |
+| Stránka kontaktu, detail podprocesu, Duplicity, Upozornění, Nastavení, výmaz, profil | bez testu v prohlížeči, jen testy v jsdom v `apps/web/test` |
