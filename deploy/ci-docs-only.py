@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Rozhodne, zda změna v PR mění jen dokumentaci, a CI tak může přeskočit build, testy a image (ADR-153).
+
+Použití: git diff --name-only BASE...HEAD | ci-docs-only.py
+
+Vypíše true, když jsou všechny změněné soubory dokumentace, jinak false.
+Kontrakt v docs/api a schémata událostí v docs/events dokumentace nejsou, protože je načítá API a kopíruje image.
+Prázdný seznam vrací false, aby chyba při zjišťování rozdílu nikdy nepřeskočila kontroly.
+"""
+import sys
+
+# Cesty, které načítá API, testy nebo image. Mají přednost před obecným pravidlem pro docs/.
+CODE_PREFIXES = ('docs/api/', 'docs/events/')
+
+
+def is_doc(path: str) -> bool:
+    if path.startswith(CODE_PREFIXES):
+        return False
+    if path.startswith('docs/'):
+        return True
+    # Markdown jen v kořeni repozitáře (CLAUDE.md, README.md). README v aplikacích může být součástí balíčku.
+    return '/' not in path and path.endswith('.md')
+
+
+def docs_only(paths: list[str]) -> bool:
+    files = [p.strip() for p in paths if p.strip()]
+    return bool(files) and all(is_doc(p) for p in files)
+
+
+if __name__ == '__main__':
+    print('true' if docs_only(sys.stdin.read().splitlines()) else 'false')
