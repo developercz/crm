@@ -43,29 +43,48 @@ describe('rozvržení a pohled Firmy', () => {
 })
 
 describe('založení firmy', () => {
-  it('chyba 422 z API se ukáže u pole a opakování pošle týž Idempotency-Key', async () => {
+  // Dva samostatné průchody dialogem místo jednoho dlouhého. Hodnoty, u kterých nejde o psaní po znacích, se vkládají
+  // přes paste, protože každý stisk klávesy překresluje celou aplikaci a test se blížil limitu 5 s.
+  const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Nová firma' }))
+    return screen.findByRole('dialog', { name: 'Nová firma' })
+  }
+  const fill = async (user: ReturnType<typeof userEvent.setup>, field: HTMLElement, value: string) => {
+    await user.clear(field)
+    await user.click(field)
+    await user.paste(value)
+  }
+
+  it('neplatné IČO zastaví odeslání už v prohlížeči a dialog nemá porušení přístupnosti', async () => {
     const fake = fakeApi()
+    const user = userEvent.setup()
     renderApp(fake)
-    await userEvent.click(await screen.findByRole('button', { name: 'Nová firma' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Nová firma' })
+    const dialog = await openDialog(user)
     expect(await axeViolations(dialog)).toEqual([])
-    await userEvent.type(within(dialog).getByRole('textbox', { name: /Název/ }), 'Gama s.r.o.')
-    await userEvent.type(within(dialog).getByRole('textbox', { name: 'IČO' }), '1234')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
+    await fill(user, within(dialog).getByRole('textbox', { name: /Název/ }), 'Gama s.r.o.')
+    await fill(user, within(dialog).getByRole('textbox', { name: 'IČO' }), '1234')
+    await user.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
     expect(await within(dialog).findByText('IČO má 8 číslic')).toBeTruthy()
     expect(fake.calls.some((c) => c.method === 'POST')).toBe(false)
+  })
 
+  it('chyba 422 z API se ukáže u pole a opakování pošle týž Idempotency-Key', async () => {
+    const fake = fakeApi()
+    const user = userEvent.setup()
+    renderApp(fake)
+    const dialog = await openDialog(user)
+    await fill(user, within(dialog).getByRole('textbox', { name: /Název/ }), 'Gama s.r.o.')
     fake.failNext.set('POST /v1/accounts', fake.problem(422, 'validation', 'Neplatný požadavek', [{ field: 'ico', message: 'Aktivní firma se stejným IČO už existuje' }]))
-    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'IČO' }))
-    await userEvent.type(within(dialog).getByRole('textbox', { name: 'IČO' }), '12345678')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
+    await fill(user, within(dialog).getByRole('textbox', { name: 'IČO' }), '12345678')
+    await user.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
     expect(await within(dialog).findByText('Aktivní firma se stejným IČO už existuje')).toBeTruthy()
 
-    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'IČO' }))
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
+    await user.clear(within(dialog).getByRole('textbox', { name: 'IČO' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
     expect(await screen.findByRole('heading', { name: 'Gama s.r.o.', level: 1 })).toBeTruthy()
     const posts = fake.calls.filter((c) => c.method === 'POST')
     expect(posts).toHaveLength(2)
+    expect(posts[0]!.body).toEqual({ name: 'Gama s.r.o.', ico: '12345678', owner_id: fake.ME })
     expect(posts[1]!.body).toEqual({ name: 'Gama s.r.o.', owner_id: fake.ME })
     // Neúspěšný požadavek server vrátí i s rezervací klíče, opakování stejného pokusu tedy nese týž klíč (UX 9).
     expect((posts[0]!.opts as { idempotencyKey: string }).idempotencyKey).toBe((posts[1]!.opts as { idempotencyKey: string }).idempotencyKey)
