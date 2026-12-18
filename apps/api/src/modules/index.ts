@@ -9,11 +9,11 @@ import { orgModule } from './org/index.js'
 import { settingsModule } from './settings/index.js'
 import { createLeadsModule } from './leads/index.js'
 import { createDealsModule } from './deals/index.js'
-import { leadProcesses, processesModule } from './processes/index.js'
+import { processesModule } from './processes/index.js'
 import { tasksModule } from './tasks/index.js'
 import { accessModule } from './access/index.js'
 import { activitiesModule } from './activities/index.js'
-import { dedupeModule, leadDuplicates } from './dedupe/index.js'
+import { dedupeModule } from './dedupe/index.js'
 import { createPrivacyModule } from './privacy/index.js'
 import { createSearchModule } from './search/index.js'
 import { viewsModule } from './views/index.js'
@@ -43,7 +43,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     orgModule,
     coreModule,
     createDealsModule(ports),
-    createLeadsModule(leadProcesses, leadDuplicates),
+    createLeadsModule(ports),
     processesModule,
     tasksModule,
     accessModule,

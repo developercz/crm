@@ -7,7 +7,7 @@ import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
-import { checkImportGraph, checkRegistryImports, readSources, type Source } from './arch-scan.js'
+import { checkImportGraph, checkRegistryImports, importEdges, readSources, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -228,6 +228,23 @@ const reg = (m: Record<string, string[]>) => Object.entries(m).map(([id, depends
 describe('graf skutečných importů (ADR-37, ADR-139)', () => {
   it('produkční zdroje nemají import mimo dependsOn, cyklus ani import platformy z modulu', () => {
     expect(checkImportGraph(readSources(), modules)).toEqual([])
+  })
+
+  it('registr modulů neimportuje implementace portů ani funkce modulů (kontrola 5)', () => {
+    expect(checkRegistryImports(readSources())).toEqual([])
+  })
+
+  it('každý port má jednu implementaci v modulu, který závisí na vlastníkovi a skutečně z něj importuje (kontrola 6)', () => {
+    expect(checkRegistry(modules)).toEqual([])
+    const edges = importEdges(readSources())
+    const owned = modules.flatMap((m) => m.ports ?? [])
+    expect(owned.length).toBeGreaterThan(0)
+    for (const m of modules) {
+      for (const b of m.implements ?? []) {
+        expect(m.dependsOn, `${m.id} implementuje ${b.port.id}`).toContain(b.port.owner)
+        expect(edges.some((e) => e.from === m.id && e.to === b.port.owner), `${m.id} implementuje ${b.port.id}, ale neimportuje z modulu ${b.port.owner}`).toBe(true)
+      }
+    }
   })
 
   it('pozná import mimo dependsOn včetně souboru a řádku', () => {

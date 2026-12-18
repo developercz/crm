@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type PortResolver, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
@@ -14,7 +14,7 @@ import { accountNames, accountState, contactState, insertAccount, insertContact 
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
-import { noProcesses, type LeadProcesses } from './processes.js'
+import { allLeadPorts, leadDuplicatesPort, leadProcessesPort } from './ports.js'
 import { convertedDealIds, eraseLeads } from './erasure.js'
 import { leadSearch } from './search.js'
 
@@ -172,15 +172,13 @@ const firstContact: Handler = {
   },
 }
 
-// Kandidáti duplicit v rozsahu dat uživatele, bez příchozích údajů (ADR-83). Dodá modul deduplikace.
-export type DuplicateFinder = (ctx: RequestContext, leadId: string) => Promise<string[]>
-
-export function createLeadsModule(processes: LeadProcesses = noProcesses, duplicates: DuplicateFinder = async () => []): ModuleDefinition {
+export function createLeadsModule(ports: PortResolver): ModuleDefinition {
   return {
     id: 'leads',
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core', 'deals'],
     migrations: 'leads',
+    ports: allLeadPorts,
     implements: [implement(convertedDealsPort, convertedDealIds)],
     search: [leadSearch],
     personalData: true,
@@ -247,7 +245,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
           audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: Object.keys(b) },
         })
         // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
-        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await duplicates(ctx, id) }, headers: { ETag: etag(1) } }
+        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await ports.get(leadDuplicatesPort)(ctx, id) }, headers: { ETag: etag(1) } }
       },
 
       async getLead(ctx) {
@@ -373,12 +371,12 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         // Aktivní podprocesy při konverzi bez obchodu řídí politika conversion_processes_without_deal (ADR-66).
         let cancelled: string[] = []
         if (!createDeal) {
-          const active = await processes.active(ctx, lead.id)
+          const active = await ports.get(leadProcessesPort).active(ctx, lead.id)
           if (active.length) {
             if ((await ctx.policies.get<string>('conversion_processes_without_deal')) === 'block') {
               throw problems.invalidTransition(msg('api.leads.lead_ma_aktivni_podprocesy'))
             }
-            cancelled = await processes.cancelActive(ctx, lead.id, 'lead_converted_without_deal')
+            cancelled = await ports.get(leadProcessesPort).cancelActive(ctx, lead.id, 'lead_converted_without_deal')
           }
         }
 
@@ -410,7 +408,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
           })
           dealId = deal.id
           // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).
-          transferred = await processes.transfer(ctx, lead.id, deal.id)
+          transferred = await ports.get(leadProcessesPort).transfer(ctx, lead.id, deal.id)
         }
 
         const version = lead.version + 1
