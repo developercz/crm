@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { recordSourceActivity } from '../src/modules/activities/index.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -36,11 +37,15 @@ describe.skipIf(!DATABASE_URL)('náhled metadat e-mailů podřízených (ADR-42)
     await req('POST', '/v1/org/assignments', 'admin', { user_id: SUB, manager_id: MANAGER, team_id: TEAM, valid_from: '2020-01-01', reason: 'nástup' })
     contactId = (await req('POST', '/v1/contacts', 'sub', { last_name: 'Klient', owner_id: SUB })).json().id
     await req('POST', '/v1/activities', 'sub', { kind: 'call', occurred_at: '2026-12-01T09:00:00Z', contact_id: contactId })
-    emailId = randomUUID()
-    await t.db
-      .insertInto('activities.activities')
-      .values({ id: emailId, kind: 'email', occurred_at: new Date('2026-12-01T10:00:00Z'), subject: 'Nabídka', body_snippet: null, account_id: null, contact_id: contactId, deal_id: null, lead_id: null, actor_id: SUB, source_system: 'mail_m365', external_id: 'm-1', duration_seconds: null })
-      .execute()
+    const written = await t.db.transaction().execute((tx) =>
+      recordSourceActivity(
+        tx,
+        { kind: 'email', occurredAt: new Date('2026-12-01T10:00:00Z'), subject: 'Nabídka', contactId, actorId: SUB, sourceSystem: 'mail_m365', externalId: 'm-1' },
+        { events: t.events, actor: { type: 'integration', id: null }, correlationId: 'test' },
+      ),
+    )
+    if (written.result !== 'created') throw new Error('e-mail nevznikl')
+    emailId = written.id
   })
   afterAll(async () => {
     await t?.close()

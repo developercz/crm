@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DESTRUCTIVE_EXCEPTIONS, grantRuntime, migrate, readMigrations, type DbEnvironment, type MigrationFile } from '../src/platform/migrate.js'
 import { migrationOrder } from '../src/platform/modules.js'
 import { createDb } from '../src/platform/db.js'
-import { activityInfo } from '../src/modules/activities/index.js'
+import { activityInfo, partitionsJob } from '../src/modules/activities/index.js'
+import type { JobContext } from '../src/platform/scheduler.js'
 import { createTestDatabase, MIGRATIONS_DIR, modules } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -141,6 +142,29 @@ describe.skipIf(!DATABASE_URL)('přestavba aktivit na partition (ADR-140, ADR-14
       })
     })
   }
+
+  it('chybějící partition okna hlásí stav a úloha ji doplní', async () => {
+    const url = await fresh()
+    await migrate(url, all(), 'test')
+    await withClient(url, async (c) => {
+      await c.query(`ALTER TABLE activities.activities DETACH PARTITION activities.${monthName(0)}`)
+      await c.query(`ALTER TABLE activities.activities DETACH PARTITION activities.${monthName(3)}`)
+      await c.query(`ALTER TABLE activities.${monthName(0)} RENAME TO odpojena_0`)
+      await c.query(`ALTER TABLE activities.${monthName(3)} RENAME TO odpojena_3`)
+      expect((await c.query('SELECT * FROM activities.partition_status()')).rows[0]).toEqual({ missing: 2, default_rows: 0 })
+    })
+    const { db } = createDb(url)
+    try {
+      const run = () => db.transaction().execute((tx) => partitionsJob.run({ tx } as unknown as JobContext))
+      expect(await run()).toBe(2)
+      expect(await run()).toBe(0)
+    } finally {
+      await db.destroy()
+    }
+    await withClient(url, async (c) => {
+      expect((await c.query('SELECT * FROM activities.partition_status()')).rows[0]).toEqual({ missing: 0, default_rows: 0 })
+    })
+  })
 
   it('změněný obsah přestavby se zastaví jako destruktivní, jiný destruktivní soubor také', async () => {
     const url = await fresh()
