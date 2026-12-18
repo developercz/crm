@@ -37,6 +37,19 @@ const FORBIDDEN = [
   /\btruncate\b/i,
 ]
 
+// Jednorázové výjimky z pravidla aditivních migrací. Platí jen pro uvedený soubor s přesně tímto kontrolním součtem,
+// změněný obsah projde běžnou kontrolou a zastaví se. Jedinou povolenou výjimkou je přestavba aktivit na partition
+// podle ADR-140. Podmínka výjimky (značka prostředí, v produkci prázdná tabulka) je v souboru samém, takže ji kontrolní
+// součet chrání spolu s přestavbou. Architektonický test hlídá, že seznam má právě tuto jednu položku.
+export type DestructiveException = { module: string; name: string; checksum: string; adr: string }
+export const DESTRUCTIVE_EXCEPTIONS: readonly DestructiveException[] = [
+  { module: 'activities', name: '0002_partition_activities.sql', checksum: 'fca788de894239133b476d93be297be0a34b4764d33d5045c6422d38c889e201', adr: 'ADR-140' },
+]
+
+export function destructiveException(f: MigrationFile): DestructiveException | null {
+  return DESTRUCTIVE_EXCEPTIONS.find((e) => e.module === f.module && e.name === f.name && e.checksum === f.checksum) ?? null
+}
+
 export function findDestructive(sql: string): string[] {
   const code = sql.replace(/--.*$/gm, '')
   return FORBIDDEN.filter((re) => re.test(code)).map((re) => re.source)
@@ -68,7 +81,12 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
         continue
       }
       const bad = findDestructive(f.sql)
-      if (bad.length) throw new Error(`Migrace ${key} obsahuje destruktivní příkaz: ${bad.join(', ')}`)
+      const exception = bad.length ? destructiveException(f) : null
+      if (bad.length && !exception) throw new Error(`Migrace ${key} obsahuje destruktivní příkaz: ${bad.join(', ')}`)
+      if (exception) log(`migrace ${key} běží jako výjimka podle ${exception.adr} v prostředí ${environment}`)
+      // Hlášení výjimky (počty převedených řádků) jdou do logu jobu migrací.
+      const notice = (n: { message?: string }) => log(`migrace ${key}: ${n.message ?? ''}`)
+      if (exception) client.on('notice', notice)
       await client.query('BEGIN')
       try {
         await client.query(f.sql)
@@ -82,6 +100,8 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
       } catch (e) {
         await client.query('ROLLBACK')
         throw e
+      } finally {
+        client.off('notice', notice)
       }
     }
   } finally {
