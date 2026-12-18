@@ -34,6 +34,16 @@ describe('pravidla oprávnění v kontraktu (ADR-94)', () => {
     doc.paths['/v1/accounts'].get['x-required-permissions'] = ['crm:accounts:nonsense']
     expect(checkPermissionRules(doc)).toContain('listAccounts: oprávnění crm:accounts:nonsense není v katalogu')
   })
+
+  it('x-audit-denied odkazuje na existující parametr cesty a getEmailBody ho má (ADR-149)', () => {
+    expect(contract.operations.get('getEmailBody')?.auditDenied).toEqual({ action: 'mail.body_read', entityType: 'activity', entityParam: 'id' })
+    const doc = raw()
+    doc.paths['/v1/activities/{id}/body'].get['x-audit-denied'].entity_param = 'neexistuje'
+    expect(checkPermissionRules(doc)).toContain('getEmailBody: x-audit-denied odkazuje na neexistující parametr cesty neexistuje')
+    const doc2 = raw()
+    delete doc2.paths['/v1/activities/{id}/body'].get['x-audit-denied'].action
+    expect(checkPermissionRules(doc2)).toContain('getEmailBody: x-audit-denied nemá položku action')
+  })
 })
 
 describe('validace podle kontraktu', () => {

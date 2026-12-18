@@ -18,6 +18,7 @@ export function AuditPage() {
   const { users } = useUsers()
   const [filter, setFilter] = useState<Query>({})
   const [actor, setActor] = useState(ANYONE)
+  const [outcome, setOutcome] = useState(ANYONE)
   return (
     <section aria-labelledby="audit-title">
       <h2 id="audit-title">{t('settings.audit')}</h2>
@@ -33,6 +34,7 @@ export function AuditPage() {
             entity_id: v('entity_id') || undefined,
             action: v('action') || undefined,
             actor_id: actor === ANYONE ? undefined : actor,
+            outcome: outcome === ANYONE ? undefined : outcome,
             from: day('from', false),
             to: day('to', true),
           })
@@ -64,6 +66,21 @@ export function AuditPage() {
                 {users.map((u) => (
                   <ListBoxItem key={u.id} id={u.id} className={ui.option}>
                     {u.display_name}
+                  </ListBoxItem>
+                ))}
+              </ListBox>
+            </Popover>
+          </Select>
+          <Select selectedKey={outcome} onSelectionChange={(k) => setOutcome(String(k))} className={ui.field}>
+            <Label>{t('audit.outcome_filter')}</Label>
+            <Button>
+              <SelectValue />
+            </Button>
+            <Popover className={ui.popover}>
+              <ListBox className={ui.listBox}>
+                {[ANYONE, 'success', 'denied', 'failed'].map((o) => (
+                  <ListBoxItem key={o} id={o} className={ui.option}>
+                    {t(`audit.outcome_${o === ANYONE ? 'any' : o}`)}
                   </ListBoxItem>
                 ))}
               </ListBox>

@@ -18,6 +18,8 @@ export type Operation = {
   anyPermissions: string[] | null
   conditionalPermissions: { permission: string; when: string }[]
   scopeException: boolean
+  // Operace s povinným auditem odmítnutí (x-audit-denied, ADR-149).
+  auditDenied: { action: string; entityType: string; entityParam: string } | null
   parameters: Parameter[]
   bodySchema: unknown | null
 }
@@ -89,6 +91,21 @@ export function checkPermissionRules(doc: Doc): string[] {
       for (const key of Object.keys(op)) {
         if (GUARDED_PREFIXES.some((p) => key.startsWith(p)) && !KNOWN_PERMISSION_KEYS.has(key)) {
           errors.push(`${id}: neznámé rozšíření oprávnění ${key}`)
+        }
+      }
+      const denied = op['x-audit-denied']
+      if (denied !== undefined) {
+        const given = (denied && typeof denied === 'object' ? denied : {}) as Doc
+        for (const k of ['action', 'entity_type', 'entity_param']) {
+          if (typeof given[k] !== 'string' || !given[k]) errors.push(`${id}: x-audit-denied nemá položku ${k}`)
+        }
+        for (const k of Object.keys(given)) if (!['action', 'entity_type', 'entity_param'].includes(k)) errors.push(`${id}: x-audit-denied má neznámou položku ${k}`)
+        const pathParams = [...(item.parameters ?? []), ...(op.parameters ?? [])]
+          .map((p: Doc) => (p.$ref ? resolveRef(doc, p.$ref) : p))
+          .filter((p: Doc) => p?.in === 'path')
+          .map((p: Doc) => p.name)
+        if (typeof given.entity_param === 'string' && !pathParams.includes(given.entity_param)) {
+          errors.push(`${id}: x-audit-denied odkazuje na neexistující parametr cesty ${given.entity_param}`)
         }
       }
       const inbound = Array.isArray(op.security) && op.security.length === 0
@@ -179,6 +196,9 @@ export function loadContract(path: string): Contract {
         anyPermissions: op['x-required-permissions-any'] ?? null,
         conditionalPermissions: op['x-conditional-permissions'] ?? [],
         scopeException: op['x-scope-exception'] !== undefined,
+        auditDenied: op['x-audit-denied']
+          ? { action: op['x-audit-denied'].action, entityType: op['x-audit-denied'].entity_type, entityParam: op['x-audit-denied'].entity_param }
+          : null,
         parameters: params,
         bodySchema,
       }

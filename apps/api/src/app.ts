@@ -122,7 +122,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       url: op.routePath,
       handler: async (req, reply) => {
         const started = performance.now()
-        const result = await handle(deps, module, op, fn, req)
+        const result = await handleAuditingDenied(deps, module, op, fn, req)
         deps.metrics?.observe(op.operationId, result.status, performance.now() - started)
         for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
         reply.status(result.status)
@@ -132,6 +132,43 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     })
   }
   return app
+}
+
+// Odmítnutí 403 přihlášeného uživatele se zapíše do auditu mimo transakci operace, aby ho rollback nevrátil (ADR-149).
+// Audit nenese tělo požadavku, jen operaci, názvy chybějících oprávnění a id korelace. 401 se neaudituje.
+async function handleAuditingDenied(
+  deps: AppDeps,
+  module: ModuleDefinition,
+  op: Operation,
+  fn: (ctx: RequestContext) => Promise<HandlerResult>,
+  req: FastifyRequest,
+): Promise<HandlerResult> {
+  try {
+    return await handle(deps, module, op, fn, req)
+  } catch (err) {
+    const actor = requestUser.get(req)
+    if (!(err instanceof ProblemError) || err.status !== 403 || !actor) throw err
+    try {
+      const rule = op.auditDenied
+      // Id záznamu jde do auditu jen tehdy, když projde schématem parametru z kontraktu.
+      const raw = rule ? (req.params as Record<string, unknown>)[rule.entityParam] : undefined
+      const valid = rule && raw !== undefined && !deps.contract.validateParams(op.operationId, 'path', req.params as Record<string, unknown>).some((e) => e.field === rule.entityParam)
+      await writeAudit(deps.db, {
+        actorType: 'user',
+        actorId: actor,
+        action: rule?.action ?? 'permission.denied',
+        outcome: 'denied',
+        entityType: rule?.entityType ?? 'operation',
+        entityId: rule ? (valid ? String(raw) : null) : op.operationId,
+        changedFields: err.missing,
+        correlationId: String(req.id),
+      })
+    } catch (auditErr) {
+      req.log.error({ err: auditErr }, 'zápis auditu odmítnutí selhal')
+      if (op.auditDenied) throw problems.auditUnavailable()
+    }
+    throw err
+  }
 }
 
 async function handle(
