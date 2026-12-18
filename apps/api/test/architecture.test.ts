@@ -1,11 +1,13 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
 import { checkRegistry, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
 import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
-import { CONTRACT_PATH, MIGRATIONS_DIR, contract } from './helpers.js'
+import { eventHandlersOf } from '../src/platform/erasure.js'
+import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
   id,
@@ -62,5 +64,112 @@ describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
     expect(findDestructive('ALTER TABLE a ALTER COLUMN b TYPE int')).not.toEqual([])
     expect(findDestructive('ALTER TABLE a RENAME TO b')).not.toEqual([])
     expect(findDestructive('-- drop table je jen v komentáři\nCREATE TABLE a (id int)')).toEqual([])
+  })
+})
+
+// ---------- katalog událostí proti kódu (ADR-61, ADR-75) ----------
+
+type CatalogRow = { type: string; producer: string; withoutProducer: boolean; subscribers: string[] }
+
+const SRC_DIR = resolve(import.meta.dirname, '../src')
+const CATALOG_PATH = resolve(EVENTS_DIR, '../README.md')
+
+function loadCatalog(): CatalogRow[] {
+  const lines = readFileSync(CATALOG_PATH, 'utf8').split('\n')
+  const header = lines.findIndex((l) => l.startsWith('| Typ |'))
+  expect(header, 'tabulka událostí v katalogu').toBeGreaterThan(-1)
+  const cols = lines[header]!.split('|').slice(1, -1).map((c) => c.trim())
+  const at = (name: string) => cols.indexOf(name)
+  const [iType, iProducer, iSubs] = [at('Typ'), at('Producent'), at('Odběratelé v kódu')]
+  expect([iType, iProducer, iSubs].every((i) => i >= 0), 'sloupce Typ, Producent a Odběratelé v kódu').toBe(true)
+  const rows: CatalogRow[] = []
+  for (const l of lines.slice(header + 2)) {
+    if (!l.startsWith('|')) break
+    const c = l.split('|').slice(1, -1).map((x) => x.trim())
+    const ids = [...c[iProducer]!.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)
+    expect(ids.length, `producent řádku ${c[iType]} je právě jedno id v zpětných apostrofech`).toBe(1)
+    rows.push({
+      type: c[iType]!.replaceAll('`', ''),
+      producer: ids[0]!,
+      withoutProducer: c[iProducer]!.includes('bez producenta'),
+      subscribers: [...c[iSubs]!.matchAll(/`([^`]+)`/g)].map((m) => m[1]!),
+    })
+  }
+  return rows
+}
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sourceFiles(resolve(dir, e.name)) : e.name.endsWith('.ts') ? [resolve(dir, e.name)] : []))
+}
+
+// Publikování události v kódu: `type: 'x.y'` v zápisu do outboxu nebo pomocná funkce typu `event(ctx, 'x.y', ...)`, `linkEvent(ctx, row, 'x.y', ...)`, `emit(tx, t, row, 'x.y', ...)` nebo `event(ctx, inst, 'x.y', ...)`.
+// Odběr (`types: [...]`) ani audit (`action: ...`) se nepočítá. Typ složený za běhu by test nepoznal, proto se v kódu píše jen literálem.
+const EMIT = /(?:\btype:\s*|\b(?:\w*[eE]vent|emit)\(\s*(?:(?:[^,()']|\([^)]*\))+,\s*){1,3})'([a-z_]+\.[a-z_]+)'/g
+
+// Id modulu, který událost v kódu publikuje: podle adresáře modulu, kód platformy je `platform`.
+function emittersByType(): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>()
+  for (const f of sourceFiles(SRC_DIR)) {
+    const rel = relative(SRC_DIR, f).split(sep)
+    const owner = rel[0] === 'modules' ? rel[1]! : rel[0] === 'platform' ? 'platform' : `(${rel[0]})`
+    for (const m of readFileSync(f, 'utf8').matchAll(EMIT)) found.set(m[1]!, (found.get(m[1]!) ?? new Set()).add(owner))
+  }
+  return found
+}
+
+// Známé výjimky: kód publikuje událost z jiného modulu, než uvádí katalog. Žádná zatím není.
+const KNOWN_EMITTER_EXCEPTIONS: Record<string, string> = {}
+
+describe('katalog událostí odpovídá kódu (ADR-61, ADR-75)', () => {
+  const catalog = loadCatalog()
+  const ids = new Set(modules.map((m) => m.id))
+
+  it('každý typ z katalogu má schéma a naopak', () => {
+    const schemas = readdirSync(EVENTS_DIR).filter((f) => /^[a-z_]+\.[a-z_]+\.v1\.json$/.test(f)).map((f) => f.replace(/\.v1\.json$/, ''))
+    expect(catalog.map((r) => r.type).sort()).toEqual(schemas.sort())
+  })
+
+  it('typy v katalogu jsou jedinečné', () => {
+    expect(new Set(catalog.map((r) => r.type)).size).toBe(catalog.length)
+  })
+
+  it('producent je id modulu z registru nebo platform, plánovaný modul nese poznámku bez producenta', () => {
+    for (const r of catalog) {
+      if (r.producer === 'platform' || ids.has(r.producer)) continue
+      expect(r.withoutProducer, `${r.type}: producent ${r.producer} není v registru modulů`).toBe(true)
+    }
+  })
+
+  it('událost publikuje v kódu právě modul uvedený jako producent', () => {
+    const emitted = emittersByType()
+    for (const r of catalog.filter((x) => !x.withoutProducer)) {
+      const owners = [...(emitted.get(r.type) ?? [])]
+      expect(owners.length, `${r.type}: v kódu se nepublikuje, katalog ji vede s producentem ${r.producer}`).toBeGreaterThan(0)
+      if (KNOWN_EMITTER_EXCEPTIONS[r.type]) continue
+      expect(owners, `${r.type}: katalog uvádí ${r.producer}`).toEqual([r.producer])
+    }
+  })
+
+  it('řádky bez producenta se v kódu nepublikují', () => {
+    const emitted = emittersByType()
+    for (const r of catalog.filter((x) => x.withoutProducer)) expect([...(emitted.get(r.type) ?? [])], `${r.type}: producent v kódu už je, oprav katalog`).toEqual([])
+  })
+
+  it('kód nepublikuje událost, kterou katalog nezná', () => {
+    const known = new Set(catalog.map((r) => r.type))
+    const areas = new Set(catalog.map((r) => r.type.split('.')[0]))
+    const unknown = [...emittersByType().keys()].filter((t) => areas.has(t.split('.')[0]!) && !known.has(t))
+    expect(unknown).toEqual([])
+  })
+
+  it('odběratelé v katalogu jsou právě handlery z registru modulů', () => {
+    const fromCode = eventHandlersOf(modules).flatMap((h) => h.types.map((t) => `${h.name} ${t}`)).sort()
+    const fromCatalog = catalog.flatMap((r) => r.subscribers.map((s) => `${s} ${r.type}`)).sort()
+    expect(fromCatalog).toEqual(fromCode)
+  })
+
+  it('každý odebíraný typ je v katalogu', () => {
+    const known = new Set(catalog.map((r) => r.type))
+    for (const h of eventHandlersOf(modules)) for (const t of h.types) expect(known.has(t), `${h.name} odebírá ${t}, který katalog nezná`).toBe(true)
   })
 })

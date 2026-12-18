@@ -18,11 +18,11 @@ import { eraseLeads } from './erasure.js'
 import { leadSearch } from './search.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
-const LEAD_SORT: SortSpec = { columns: {
-    last_name: { ref: 'last_name', type: 'text' },
-    company_name: { ref: 'company_name', type: 'text' },
-    first_response_due_at: { ref: 'first_response_due_at', type: 'timestamptz' },
-    created_at: { ref: 'created_at', type: 'timestamptz' },
+export const LEAD_SORT: SortSpec = { columns: {
+    last_name: { ref: 'last_name', type: 'text', nullable: false },
+    company_name: { ref: 'company_name', type: 'text', nullable: true },
+    first_response_due_at: { ref: 'first_response_due_at', type: 'timestamptz', nullable: false },
+    created_at: { ref: 'created_at', type: 'timestamptz', nullable: false },
   }, default: '-created_at' }
 
 type Row = Selectable<Database['leads.leads']>

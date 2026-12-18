@@ -15,11 +15,11 @@ import { applicableGates, gatesForCreation, withoutProcessesStatus, type DealHoo
 import { loadStages, toStageInfo } from './pipelines.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
-const DEAL_SORT: SortSpec = { columns: {
-    name: { ref: 'd.name', type: 'text' },
-    amount: { ref: 'd.amount', type: 'numeric' },
-    expected_close_date: { ref: 'd.expected_close_date', type: 'date' },
-    created_at: { ref: 'd.created_at', type: 'timestamptz' },
+export const DEAL_SORT: SortSpec = { columns: {
+    name: { ref: 'd.name', type: 'text', nullable: false },
+    amount: { ref: 'd.amount', type: 'numeric', nullable: false },
+    expected_close_date: { ref: 'd.expected_close_date', type: 'date', nullable: true },
+    created_at: { ref: 'd.created_at', type: 'timestamptz', nullable: false },
   }, default: '-created_at' }
 
 type DealRow = Selectable<Database['deals.deals']>

@@ -72,7 +72,7 @@ describe.skipIf(!DATABASE_URL)('náhled metadat e-mailů podřízených (ADR-42)
 
     const events = await t.db.selectFrom('platform.outbox').select(['aggregate_id', 'data']).where('type', '=', 'settings.mail_visibility_changed').execute()
     expect(events.map((e) => e.aggregate_id)).toEqual(['6f1c2a00-0000-4000-8000-000000000002', TEAM])
-    const audit = await t.db.selectFrom('platform.audit_events').select('reason').where('action', '=', 'settings.mail_visibility_changed').execute()
+    const audit = await t.db.selectFrom('platform.audit_events').select('reason').where('action', '=', 'settings.mail_visibility_changed').orderBy('id').execute()
     expect(audit.map((a) => a.reason)).toEqual(['stanovisko právníka', null])
   })
 })
