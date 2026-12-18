@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
@@ -12,9 +12,10 @@ import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
+import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
 import { noProcesses, type LeadProcesses } from './processes.js'
-import { eraseLeads } from './erasure.js'
+import { convertedDealIds, eraseLeads } from './erasure.js'
 import { leadSearch } from './search.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
@@ -99,7 +100,7 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
 }
 
-export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, erasureDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
+export { leadNode, leadsMergedInto, leadsConvertedTo, erasureDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------
 
@@ -180,6 +181,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core', 'deals'],
     migrations: 'leads',
+    implements: [implement(convertedDealsPort, convertedDealIds)],
     search: [leadSearch],
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).

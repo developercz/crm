@@ -1,4 +1,4 @@
-import type { ModuleDefinition } from '../platform/modules.js'
+import { createPortResolver, type ModuleDefinition } from '../platform/modules.js'
 import type { ObjectStorage } from '../platform/storage.js'
 import type { ShippedMessages } from '../platform/messages.js'
 import { createI18nModule } from './i18n/index.js'
@@ -7,9 +7,9 @@ import { createAttachmentsModule } from './attachments/index.js'
 import { coreModule } from './core/index.js'
 import { orgModule } from './org/index.js'
 import { settingsModule } from './settings/index.js'
-import { convertedDealIds, createLeadsModule } from './leads/index.js'
+import { createLeadsModule } from './leads/index.js'
 import { createDealsModule } from './deals/index.js'
-import { dealApprovals, leadProcesses, processGates, processGateStatus, processesModule } from './processes/index.js'
+import { leadProcesses, processesModule } from './processes/index.js'
 import { tasksModule } from './tasks/index.js'
 import { accessModule } from './access/index.js'
 import { activitiesModule } from './activities/index.js'
@@ -34,6 +34,7 @@ export const platformModule: ModuleDefinition = {
 export type ModuleDeps = { storage: ObjectStorage; messages: ShippedMessages }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
+  const ports = createPortResolver()
   const domain = [
     platformModule,
     auditModule,
@@ -41,7 +42,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     settingsModule,
     orgModule,
     coreModule,
-    createDealsModule({ gates: processGates, gateStatus: processGateStatus, approvals: dealApprovals, convertedDeals: convertedDealIds }),
+    createDealsModule(ports),
     createLeadsModule(leadProcesses, leadDuplicates),
     processesModule,
     tasksModule,
@@ -53,7 +54,10 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     notificationsModule,
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  return [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.storage)]
+  const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.storage)]
+  // Porty se rozlišují zpožděně z vazeb celého registru (ADR-139).
+  ports.fill(all)
+  return all
 }
 
 // Úložiště pro nástroje, které moduly jen registrují, například migrace.

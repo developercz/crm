@@ -83,6 +83,11 @@ describe('porty modulů (ADR-139)', () => {
     expect(checkRegistry([owner, mod('z', [], { ports: [definePort('z', 'q')] }), mod('y', [], { ports: [port] }), impl('b', ['a'])]).join()).toContain('y: port a.runner už vlastní modul a')
   })
 
+  it('odebrání implementace bran z modulu podprocesů zastaví registr produkce', () => {
+    const without = modules.map((m) => (m.id === 'processes' ? { ...m, implements: (m.implements ?? []).filter((b) => b.port.id !== 'deals.gate_evaluator') } : m))
+    expect(checkRegistry(without)).toEqual(['port deals.gate_evaluator nemá implementaci'])
+  })
+
   it('rozlišovač vrací implementaci až po sestavení a bez implementace selže', () => {
     const resolver = createPortResolver()
     expect(() => resolver.get(port)).toThrow('ještě není sestavený')

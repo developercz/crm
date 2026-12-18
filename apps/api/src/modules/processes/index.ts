@@ -1,9 +1,9 @@
-import type { ModuleDefinition, RequestContext, ScopeExceptionProvider } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type RequestContext, type ScopeExceptionProvider } from '../../platform/modules.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons } from '../../platform/audit.js'
 import { sql } from 'kysely'
-import type { GateEvaluator, GateStatusReader } from '../deals/gates.js'
+import { approvalsPort, gateEvaluatorPort, gateStatusPort, type GateEvaluator, type GateStatusReader } from '../deals/ports.js'
 import type { LeadProcesses } from '../leads/processes.js'
 import { erasureDealIds } from '../leads/index.js'
 import { definitionOperations } from './definitions.js'
@@ -153,6 +153,7 @@ export const processesModule: ModuleDefinition = {
   category: 'domain',
   dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
   migrations: 'processes',
+  implements: [implement(gateEvaluatorPort, processGates), implement(gateStatusPort, processGateStatus), implement(approvalsPort, dealApprovals)],
   // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
   personalData: true,
   erasurePhase: 3,
@@ -206,7 +207,7 @@ export const processesModule: ModuleDefinition = {
   },
 }
 
-export { toInstance, dealApprovals }
+export { toInstance }
 
 // Používá roli aktivní pravidlo slev nebo definice podprocesu jako schvalovatele či řešitele? (ADR-76)
 export async function roleInUse(db: Db | Tx, role: string): Promise<boolean> {
