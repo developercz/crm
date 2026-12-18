@@ -7,10 +7,11 @@ import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
 import { eventHandlersOf } from './platform/erasure.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
-import { storedPolicies } from './platform/policies.js'
+import { policyStorePort, storedPolicies } from './platform/policies.js'
 import { Scheduler, housekeepingJob } from './platform/scheduler.js'
 import { UserRegistry } from './platform/users.js'
 import { createModules } from './modules/index.js'
+import { portsOf } from './platform/modules.js'
 import { createLocalization } from './modules/i18n/index.js'
 import { s3Storage } from './platform/storage.js'
 import { loadShippedMessages } from './platform/messages.js'
@@ -23,7 +24,8 @@ const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
-const policies = storedPolicies(contract, db)
+const ports = portsOf(modules)
+const policies = storedPolicies(contract, db, ports.get(policyStorePort))
 const app = await buildApp({
   contract,
   db,
@@ -33,6 +35,7 @@ const app = await buildApp({
   policies,
   users: new UserRegistry(db, contract, events),
   modules,
+  ports,
   metrics,
   localization: createLocalization(db, messages, policies),
   logLevel: config.logLevel,

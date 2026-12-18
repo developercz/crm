@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -61,7 +60,7 @@ async function hiddenMailActors(ctx: RequestContext): Promise<string[]> {
 }
 
 async function ownersOf(ctx: RequestContext) {
-  return visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  return ctx.visibleOwners()
 }
 
 export const activitiesModule: ModuleDefinition = {

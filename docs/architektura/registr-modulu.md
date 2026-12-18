@@ -37,13 +37,40 @@ Soubor `apps/api/test/architecture.test.ts`:
 | modul s osobními údaji musí mít fázi výmazu | 30-34 | chybové hlášky pro chybějící fázi nebo obsluhu výmazu |
 | migrace závislosti běží dřív | 36-38 | pevné pořadí migrací `platform, i18n, org, settings, core, deals, leads, processes, tasks, access, activities, dedupe, attachments, views, notifications, privacy` |
 | hledání pokrývá právě typy z kontraktu | 40-46 | `SEARCH_TYPES` odpovídá výčtu `SearchType` v kontraktu a každý typ má jeden modul (ADR-112) |
+| porty modulů | | `checkRegistry` nad umělým registrem: port bez implementace, implementace bez závislosti na vlastníkovi, víc implementací, port bez vlastníka, vlastník neodpovídá tokenu, duplicitní vlastník, zpožděný rozlišovač (ADR-139) |
 | každá implementovaná operace je v kontraktu | 48-50 | jen směr modul → kontrakt |
 | žádná migrace neobsahuje destruktivní příkaz | 54-58 | `findDestructive` nad všemi migracemi (ADR-34, ADR-103) |
 | kontrola pozná destruktivní příkazy | 60-65 | DROP COLUMN, ALTER COLUMN TYPE, RENAME |
 
 Pravidla oprávnění podle ADR-94 testuje `apps/api/test/contract.test.ts:9-37`.
 
-Testy nehlídají: shodu skutečných importů mezi moduly s `dependsOn`, přístup modulu do cizího schématu, závislosti předané injekcí v `apps/api/src/modules/index.ts:44-45`, ani to, že každá operace kontraktu má implementaci. Viz N2, N9 a N11.
+Architektonický test navíc podle ADR-139 syntakticky prochází všechny zdroje v `apps/api/src` (parser z `typescript5`, pomocné funkce v `apps/api/test/arch-scan.ts`) a hlídá:
+
+- import z modulu do jiného modulu, který není v `dependsOn` (hláška nese modul, cíl, soubor a řádek),
+- cyklus v grafu importů mezi moduly,
+- import z modulů v kódu platformy,
+- import čehokoli jiného než definice nebo továrny modulu v `apps/api/src/modules/index.ts`, takže se nedá vrátit ruční injekce implementací,
+- že každý port má právě jednu implementaci v modulu, který má vlastníka v `dependsOn` a skutečně z něj importuje,
+- odkaz na tabulku cizího schématu v řetězcovém literálu, šabloně `sql` nebo indexovaném typu. Moduly smějí jen své schéma, platforma, registr, spuštění a nástroje jen schéma `platform`, výjimka je `platform/db.ts`.
+
+Umělé zdroje v testu dokazují, že každé porušení test pozná. Mez: jméno tabulky složené za běhu z proměnných test nezachytí, proto se píše jen jako literál.
+
+Test nehlídá, že každá operace kontraktu má implementaci. Viz N9.
+
+### Porty (ADR-139)
+
+Port je pojmenované rozhraní vlastněné modulem, který cizí chování potřebuje. Implementuje ho jiný modul, který proto závisí na vlastníkovi. Porty jsou povinné a jejich implementace se rozlišuje zpožděně z registru, takže chybějící implementace zastaví start (`checkRegistry`) a tiché náhradní chování neexistuje.
+
+| Port | Vlastník | Implementuje |
+|---|---|---|
+| `deals.gate_evaluator`, `deals.gate_status`, `deals.approvals` | `deals` | `processes` |
+| `deals.converted_deals` | `deals` | `leads` |
+| `leads.processes` | `leads` | `processes` |
+| `leads.duplicates` | `leads` | `dedupe` |
+| `platform.policy_store` | `platform` | `settings` |
+| `platform.team_membership` | `platform` | `org` |
+
+Tabulky schématu `platform` (`role_permissions`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `users.ts` a `audit.ts`. Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
 
 ## 2. Moduly v pořadí registrace
 
@@ -98,7 +125,7 @@ Soulad s ADR-67 a ADR-83 (`docs/adr/adr-register.md:52`, `:68`): moduly dohledá
 
 ## 4. Graf závislostí
 
-Plné šipky jsou deklarované `dependsOn`. Čárkované šipky jsou skutečné závislosti mimo `dependsOn`: injekce v `apps/api/src/modules/index.ts:44-45` a nedeklarovaný import `apps/api/src/modules/processes/discounts.ts:12`. Šipka vede od modulu, který závislost používá.
+Šipky jsou deklarované `dependsOn`. Od ADR-139 se shodují se skutečnými importy, hlídá to architektonický test. Obrácené závislosti (brány, schválení, podprocesy, duplicity) jdou přes porty, takže implementující modul závisí na vlastníkovi portu a opačná hrana neexistuje. Šipka vede od modulu, který závislost používá.
 
 ```mermaid
 flowchart TD
@@ -183,14 +210,10 @@ flowchart TD
   privacy --> leads
   privacy --> dedupe
 
-  deals -. injekce brány a schválení .-> processes
-  deals -. injekce convertedDeals .-> leads
-  leads -. injekce leadProcesses .-> processes
-  leads -. injekce leadDuplicates .-> dedupe
-  processes -. import managerChain .-> org
+  processes --> org
 ```
 
-Deklarovaný graf je acyklický a projde `checkRegistry`. S čárkovanými hranami vznikají cykly `deals ↔ processes`, `deals ↔ leads`, `leads ↔ processes` a `leads ↔ dedupe`.
+Graf je acyklický a projde `checkRegistry` i testem skutečných importů.
 
 ## 5. Porovnání se schváleným rozsahem F1
 
@@ -202,7 +225,7 @@ Rozsah F1 podle `CLAUDE.md:67` a ADR-52 (`docs/adr/adr-register.md:37`): jádro,
 |---|---|
 | jádro, firmy, kontakty | `core` |
 | leady | `leads` |
-| obchody a pipeline, brány, pozastavení | `deals` (brány vyhodnocuje přes injekci z `processes`) |
+| obchody a pipeline, brány, pozastavení | `deals` (brány vyhodnocuje přes port implementovaný modulem `processes`) |
 | procesy obchodu D8, schvalování slev, předprodej | `processes` (typy `discount_approval`, `presales`, `legal_review`) |
 | aktivity | `activities` |
 | úkoly | `tasks` |
@@ -250,13 +273,11 @@ Následující moduly ve výčtu F1 (ADR-52, `CLAUDE.md:67`) nejsou, ale každý
 **N1. Feature flagy a kill switch (ADR-34) v registru chybí.**
 ADR-34 (`docs/adr/adr-register.md:19`) a `CLAUDE.md:27` požadují aktivaci modulů feature flagem a kill switch bez nasazení. `ModuleDefinition` (`apps/api/src/platform/modules.ts:68-84`) žádné takové pole nemá a v `apps/api/src` není žádné jiné místo, které modul vypíná. Jediná zmínka je komentář o flagu `margin_rules` (`apps/api/src/modules/processes/discounts.ts:152`), který je v kódu natvrdo vypnutý (`:160`). Přesto na vypnutý modul odkazují ADR-83 (`docs/adr/adr-register.md:68`), `docs/events/README.md:30`, kontrakt (`docs/api/crm-openapi-v1.21.yaml:1619`) a komentář `apps/api/src/platform/erasure.ts:16`.
 
-**N2. Skutečné závislosti se liší od `dependsOn` a test to nepozná (ADR-37).**
-- `processes` importuje `managerChain` z `org` (`apps/api/src/modules/processes/discounts.ts:12`), ale `org` nemá v `dependsOn` (`apps/api/src/modules/processes/index.ts:154`).
-- `deals` dostává brány, stav bran a schválení z `processes` a `convertedDeals` z `leads` (`apps/api/src/modules/index.ts:44`). `leads` dostává `leadProcesses` z `processes` a `leadDuplicates` z `dedupe` (`apps/api/src/modules/index.ts:45`). Přitom `processes`, `leads` i `dedupe` deklarují závislost opačným směrem. Skutečný graf volání je cyklický (kapitola 4).
-- ADR-37 (`docs/adr/adr-register.md:22`) žádá testy vynucující hranice a závislosti. `apps/api/test/architecture.test.ts:22-28` kontroluje jen deklarovaný `dependsOn`.
+**N2. Skutečné závislosti se lišily od `dependsOn` (ADR-37). Vyřešeno.**
+`processes` má `org` v `dependsOn` a injekce v registru nahradily porty (ADR-139). Test skutečných importů selže při importu mimo `dependsOn` i při cyklu.
 
-**N3. Schéma na modul (ADR-35) neplatí pro tabulky ve schématu platform.**
-ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma na modul. Modul `access` zapisuje do `platform.role_permissions` (`apps/api/src/modules/access/index.ts:72`), `i18n` do `platform.user_preferences` (`apps/api/src/modules/i18n/index.ts:304`), `org` čte `platform.users` a `platform.user_preferences` (`apps/api/src/modules/org/index.ts:141`, `:152`). `audit` nemá vlastní schéma ani migrace (`apps/api/src/modules/audit/index.ts:31`) a čte `platform.audit_events` (`:38`). Tabulky vznikají v migracích modulu `platform` (`apps/api/migrations/platform/0001_init.sql:49`, `:66`, `apps/api/migrations/platform/0003_user_preferences.sql:2`). Cizí klíče napříč schématy vedou jen do `core` (`apps/api/migrations/deals/0001_pipelines_deals.sql:33-34`), takže pravidlo o cizích klíčích dodržené je.
+**N3. Schéma na modul (ADR-35) neplatilo pro tabulky ve schématu platform. Vyřešeno.**
+Tabulky zůstávají ve schématu `platform` a v migracích modulu `platform`. Moduly `access`, `i18n`, `org` a `audit` k nim přistupují jen přes funkce platformy a platforma čte `settings.policies` a `org.assignments` přes porty `platform.policy_store` a `platform.team_membership`. Test odkazů na tabulky cizích schémat to hlídá.
 
 **N4. Producent v katalogu neodpovídá modulu.**
 Katalog uvádí oblast, ne id modulu (`docs/events/README.md:37`). Odchylky od oblasti, která by odpovídala modulu:
@@ -305,13 +326,13 @@ ADR-89 (`docs/adr/adr-register.md:74`) a `docs/events/README.md:30` uvádějí, 
 Výchozí definice právní kontroly má fázi s `completion: signature` (`apps/api/migrations/processes/0001_processes.sql:81`, ADR-63 `docs/adr/adr-register.md:48`). Ruční posun takové fáze je zakázaný (`apps/api/src/modules/processes/instances.ts:349`) a konektor DocuSign chybí. Brána `legal_review` s výchozí definicí proto nemůže skončit výsledkem completed, dokud admin definici nezmění podle ADR-54.
 
 **N11. Testy nehlídají vše, co ADR-37 a katalog slibují.**
-`docs/events/README.md:30` správně uvádí, že fázi výmazu hlídá architektonický test (`apps/api/test/architecture.test.ts:30-34`). Test ale nehlídá shodu importů s `dependsOn` (N2), přístup do cizího schématu (N3), ani evidenci publikovaných událostí v registru (N4).
+`docs/events/README.md:30` správně uvádí, že fázi výmazu hlídá architektonický test (`apps/api/test/architecture.test.ts:30-34`). Shodu importů s `dependsOn` (N2) a přístup do cizího schématu (N3) hlídá test od ADR-139. Nehlídá evidenci publikovaných událostí v registru (N4).
 
 ## 7. Otevřené body
 
 1. **ADR-34:** Doplnit do registru feature flag a kill switch, nebo novým ADR změnit ADR-34. Do té doby jsou texty o vypnutém modulu v ADR-83, kontraktu a katalogu bez opory v kódu (N1).
-2. **ADR-37:** Rozhodnout, zda injekce v `apps/api/src/modules/index.ts:44-45` jsou přijatý vzor pro obrácené závislosti. Pokud ano, zapsat to do ADR a do registru. Pokud ne, upravit hranice. Doplnit `org` do `dependsOn` modulu `processes` a test, který porovná importy s `dependsOn` (N2).
-3. **ADR-35:** Rozhodnout, zda tabulky `platform.role_permissions`, `platform.user_preferences`, `platform.users` a `platform.audit_events` patří platformě, nebo modulům `access`, `i18n`, `org` a `audit` (N3).
+2. **ADR-37:** Vyřešeno v ADR-139, porty a test skutečných importů (N2).
+3. **ADR-35:** Vyřešeno v ADR-139, tabulky platformy jen přes funkce platformy (N3).
 4. **Katalog událostí:** Doplnit id modulů do sloupce producent, opravit příjemce podle skutečných odběrů a ADR-109, ADR-122, ADR-133, nebo odběry doplnit. Rozhodnout, zda registr má evidovat publikované události a verze (N4, N6).
 5. **Výmaz:** Dořešit odkládání příchozích dat v deduplikaci při zámku (N7). Rozhodnout, zda audit dostane vlastní fázi před fází 4, nebo se upraví ADR-89 a katalog (N8).
 6. **Rozsah F1:** Konektory M365 a DocuSign, adaptér ERP pro produkty a ceny, položky obchodu a `changeProcessSubject` nejsou v kódu. Závisí na externích krocích z `CLAUDE.md:75-76` a `CLAUDE.md:80` (sandbox ERP, účet DocuSign, admin consent v Entra ID). Bez DocuSign blokuje výchozí právní kontrola (N10).

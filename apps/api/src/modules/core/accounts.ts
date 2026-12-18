@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -38,7 +37,7 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
   if (forUpdate) q = q.forUpdate()
   const row = (await q.executeTakeFirst()) as Row | undefined
   if (!row) throw problems.notFound()
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   if (owners && !owners.includes(row.owner_id)) throw problems.notFound()
   return row
 }
@@ -96,7 +95,7 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
 export const accountOperations: Record<string, OperationHandler> = {
   async listAccounts(ctx) {
     const limit: number = ctx.query.limit
-    const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+    const owners = await ctx.visibleOwners()
     let q = ctx.db.selectFrom('core.accounts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
     if (ctx.query.q) {

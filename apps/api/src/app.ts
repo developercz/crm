@@ -3,9 +3,9 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import type { Contract, Operation } from './platform/contract.js'
 import type { Db, Tx } from './platform/db.js'
 import type { Authenticator } from './platform/auth.js'
-import type { PermissionService } from './platform/permissions.js'
+import { teamMembershipPort, visibleOwners, type PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
-import type { HandlerResult, ModuleDefinition, RequestContext } from './platform/modules.js'
+import type { HandlerResult, ModuleDefinition, PortResolver, RequestContext } from './platform/modules.js'
 import { checkRegistry } from './platform/modules.js'
 import { msg, ProblemError, problems, type Localization } from './platform/problem.js'
 import { parseIfMatch } from './platform/http.js'
@@ -24,6 +24,7 @@ export type AppDeps = {
   policies: PolicyReader
   users?: UserRegistry
   modules: ModuleDefinition[]
+  ports: PortResolver
   metrics?: Metrics
   logLevel?: string
   localization: Localization
@@ -244,8 +245,9 @@ async function handle(
     }
     return false
   }
-  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants'>): RequestContext => {
+  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners'>): RequestContext => {
     const full = ctx as RequestContext
+    full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
     full.mergeParticipants = mergeParticipants(full)
     return full
   }

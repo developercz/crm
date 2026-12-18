@@ -3,7 +3,7 @@ import type { Selectable } from 'kysely'
 import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
-import { ownerInScope, visibleOwners } from '../../platform/permissions.js'
+import { ownerInScope } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -32,7 +32,7 @@ function toTask(t: Row) {
 // Úkol vidí řešitel, autor a uživatelé, v jejichž rozsahu dat je řešitel (ADR-28, ADR-104).
 async function visible(ctx: RequestContext, t: Row) {
   if (t.assignee_id === ctx.principal.id || t.created_by === ctx.principal.id) return true
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   return owners === null || owners.includes(t.assignee_id)
 }
 
@@ -135,7 +135,7 @@ export const tasksModule: ModuleDefinition = {
     async listTasks(ctx) {
       const limit: number = ctx.query.limit
       const cursor = decodeCursor(ctx.query.cursor)
-      const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+      const owners = await ctx.visibleOwners()
       let q = ctx.db.selectFrom('tasks.tasks').selectAll().select(timeText('due_at'))
       if (owners) q = q.where((eb) => eb.or([eb('assignee_id', 'in', owners), eb('created_by', '=', ctx.principal.id)]))
       if (ctx.query.assignee_id) q = q.where('assignee_id', '=', ctx.query.assignee_id)

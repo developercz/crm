@@ -1,10 +1,10 @@
-import type { ModuleDefinition, RequestContext, ScopeExceptionProvider } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type RequestContext, type ScopeExceptionProvider } from '../../platform/modules.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons } from '../../platform/audit.js'
 import { sql } from 'kysely'
-import type { GateEvaluator, GateStatusReader } from '../deals/gates.js'
-import type { LeadProcesses } from '../leads/processes.js'
+import { approvalsPort, gateEvaluatorPort, gateStatusPort, type GateEvaluator, type GateStatusReader } from '../deals/ports.js'
+import { leadProcessesPort, type LeadProcesses } from '../leads/ports.js'
 import { erasureDealIds } from '../leads/index.js'
 import { definitionOperations } from './definitions.js'
 import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
@@ -13,7 +13,7 @@ import { approvalOperations, dealApprovals, discountGate, discountGateStatus, ru
 // Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
 // s požadovaným výsledkem, včetně podprocesu přeneseného z leadu (ADR-73). Schválení slevy je splněné,
 // když ho obchod podle pravidel slev nevyžaduje, nebo má platné schválení se shodným snapshotem (ADR-65).
-export const processGates: GateEvaluator = async (ctx, deal, gates) => {
+const processGates: GateEvaluator = async (ctx, deal, gates) => {
   const unmet = []
   for (const g of gates) {
     if (g.process_type === 'discount_approval') {
@@ -34,7 +34,7 @@ export const processGates: GateEvaluator = async (ctx, deal, gates) => {
 }
 
 // Stav bran pro pruh fází bez vedlejších účinků (ADR-119). Pravidlo splnění je stejné jako v processGates.
-export const processGateStatus: GateStatusReader = async (db, dealId, gates) => {
+const processGateStatus: GateStatusReader = async (db, dealId, gates) => {
   const out = []
   for (const g of gates) {
     if (g.process_type === 'discount_approval') {
@@ -68,7 +68,7 @@ async function event(ctx: RequestContext, i: Instance, data: Record<string, unkn
 }
 
 // Podprocesy leadu při konverzi v téže transakci (ADR-66, ADR-73).
-export const leadProcesses: LeadProcesses = {
+const leadProcesses: LeadProcesses = {
   async active(ctx, leadId) {
     const rows = await ctx.db.selectFrom('processes.instances').select('id').where('parent_type', '=', 'lead').where('parent_id', '=', leadId).where('status', '=', 'active').execute()
     return rows.map((r) => r.id)
@@ -151,8 +151,9 @@ const slaJob: Job = {
 export const processesModule: ModuleDefinition = {
   id: 'processes',
   category: 'domain',
-  dependsOn: ['platform', 'settings', 'leads', 'deals'],
+  dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
   migrations: 'processes',
+  implements: [implement(gateEvaluatorPort, processGates), implement(gateStatusPort, processGateStatus), implement(approvalsPort, dealApprovals), implement(leadProcessesPort, leadProcesses)],
   // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
   personalData: true,
   erasurePhase: 3,
@@ -206,7 +207,7 @@ export const processesModule: ModuleDefinition = {
   },
 }
 
-export { toInstance, dealApprovals }
+export { toInstance }
 
 // Používá roli aktivní pravidlo slev nebo definice podprocesu jako schvalovatele či řešitele? (ADR-76)
 export async function roleInUse(db: Db | Tx, role: string): Promise<boolean> {

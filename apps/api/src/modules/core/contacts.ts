@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { ownerInScope, visibleOwners } from '../../platform/permissions.js'
+import { ownerInScope } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -50,7 +50,7 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
   if (forUpdate) q = q.forUpdate()
   const row = await q.executeTakeFirst()
   if (!row) throw problems.notFound()
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   if (owners && !owners.includes(row.owner_id)) throw problems.notFound()
   return row
 }
@@ -117,7 +117,7 @@ export async function insertContact(
 export const contactOperations: Record<string, OperationHandler> = {
   async listContacts(ctx) {
     const limit: number = ctx.query.limit
-    const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+    const owners = await ctx.visibleOwners()
     let q = ctx.db.selectFrom('core.contacts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
     if (ctx.query.account_id) q = q.where('account_id', '=', ctx.query.account_id)
