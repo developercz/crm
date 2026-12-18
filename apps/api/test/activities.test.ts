@@ -73,7 +73,9 @@ describe.skipIf(!DATABASE_URL)('aktivity (ADR-27, ADR-44, ADR-61, ADR-89)', () =
       const res = await req('GET', `/v1/activities/${id}/body`, 'sales')
       expect(res.statusCode).toBe(503)
       const audit = await t.db.selectFrom('platform.audit_events').select(['outcome', 'actor_id']).where('action', '=', 'mail.body_read').where('entity_id', '=', id).execute()
-      expect(audit).toEqual([{ outcome: 'failed', actor_id: SALES }])
+      // Odmítnutí admina bez crm:mail:body zapsala platforma (ADR-149), pokus sales skončil na konektoru.
+      expect(audit.map((r) => r.outcome).sort()).toEqual(['denied', 'failed'])
+      expect(audit.find((r) => r.outcome === 'failed')?.actor_id).toBe(SALES)
     } finally {
       await t.db.deleteFrom('platform.role_permissions').where('role', '=', 'sales').execute()
     }

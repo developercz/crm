@@ -18,6 +18,8 @@ export class ProblemError extends Error {
     readonly slug: string,
     readonly detail?: Msg,
     readonly errors?: FieldError[],
+    // Chybějící oprávnění z katalogu u 403 pro audit odmítnutí (ADR-149), jen názvy bez hodnot.
+    readonly missing: string[] = [],
   ) {
     super(slug)
   }
@@ -40,7 +42,9 @@ export class ProblemError extends Error {
 
 export const problems = {
   unauthorized: () => new ProblemError(401, 'unauthorized'),
-  forbidden: (missing: string[]) => new ProblemError(403, 'forbidden', msg('api.platform.missing_permissions', { permissions: missing.join(', ') })),
+  forbidden: (missing: string[]) => new ProblemError(403, 'forbidden', msg('api.platform.missing_permissions', { permissions: missing.join(', ') }), undefined, missing),
+  // Odmítnutí se nepodařilo zapsat do auditu u operace s povinným auditem (x-audit-denied, ADR-149).
+  auditUnavailable: () => new ProblemError(503, 'audit-unavailable'),
   // Oprávnění uživatel má, ale akce mu nepřísluší, například schválení vlastní žádosti.
   notAllowed: (detail: Msg) => new ProblemError(403, 'forbidden', detail),
   notFound: () => new ProblemError(404, 'not-found'),

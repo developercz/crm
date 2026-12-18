@@ -163,7 +163,8 @@ export const activitiesModule: ModuleDefinition = {
     },
 
     // Plné tělo e-mailu se čte ze zdrojové schránky přes konektor a nikdy se neukládá (ADR-27).
-    // Každý pokus se audituje, i odmítnutý. Konektor M365 zatím není nasazený, proto 503.
+    // Každý pokus se audituje, i odmítnutý. Odmítnutí bez oprávnění crm:mail:body audituje platforma podle x-audit-denied (ADR-149).
+    // Konektor M365 zatím není nasazený, proto 503.
     async getEmailBody(ctx) {
       const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
       const owners = await ownersOf(ctx)
