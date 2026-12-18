@@ -3,6 +3,7 @@ import type { Contract, Operation } from './contract.js'
 import type { Database, Db, Tx } from './db.js'
 import type { Role, User } from './auth.js'
 import { problems } from './problem.js'
+import { definePort } from './modules.js'
 
 export type RolePermissionsRow = Selectable<Database['platform.role_permissions']>
 
@@ -107,23 +108,22 @@ export class PermissionService {
   }
 }
 
-// Vlastníci, jejichž záznamy uživatel vidí. Null znamená bez omezení (ADR-28, ADR-104).
-export async function visibleOwners(db: Db, principal: Principal, today: string): Promise<string[] | null> {
+// Port platformy (ADR-139): id uživatelů, kteří s daným uživatelem k danému dni sdílejí tým podle platných
+// organizačních přiřazení (ADR-58, ADR-104). Implementuje modul org.
+export type TeamMembership = (db: Db | Tx, userId: string, today: string) => Promise<string[]>
+export const teamMembershipPort = definePort<TeamMembership>('platform', 'team_membership')
+
+// Vlastníci, jejichž záznamy uživatel vidí. Null znamená bez omezení (ADR-28, ADR-104). Moduly ho berou z kontextu požadavku.
+export async function visibleOwners(db: Db | Tx, principal: Principal, today: string, teamMembers: TeamMembership): Promise<string[] | null> {
   if (principal.scope === 'all') return null
   if (principal.scope === 'own') return [principal.id]
-  const rows = await sql<{ user_id: string }>`
-    SELECT DISTINCT m.user_id FROM org.assignments me
-    JOIN org.assignments m ON m.team_id = me.team_id
-    WHERE me.user_id = ${principal.id} AND me.team_id IS NOT NULL
-      AND me.valid_from <= ${today}::date AND (me.valid_to IS NULL OR me.valid_to >= ${today}::date)
-      AND m.valid_from <= ${today}::date AND (m.valid_to IS NULL OR m.valid_to >= ${today}::date)`.execute(db)
-  return [...new Set([principal.id, ...rows.rows.map((r) => r.user_id)])]
+  return [...new Set([principal.id, ...(await teamMembers(db, principal.id, today))])]
 }
 
 // Záznam s daným vlastníkem je v rozsahu dat uživatele. Lead bez vlastníka vidí každý s oprávněním ke čtení (ADR-104).
 // Navázat záznam na jiný smí uživatel jen v rozsahu dat, mimo něj odpověď nerozliší neexistující záznam (ADR-127).
-export async function ownerInScope(ctx: { db: Db; principal: Principal; policies: { today(): Promise<string> } }, ownerId: string | null): Promise<boolean> {
+export async function ownerInScope(ctx: { visibleOwners(): Promise<string[] | null> }, ownerId: string | null): Promise<boolean> {
   if (ownerId === null) return true
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   return owners === null || owners.includes(ownerId)
 }

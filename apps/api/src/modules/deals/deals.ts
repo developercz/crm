@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { OperationHandler, PortResolver, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { ownerInScope, visibleOwners } from '../../platform/permissions.js'
+import { ownerInScope } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -104,7 +104,7 @@ async function loadDeal(ctx: RequestContext, id: string, forUpdate: boolean): Pr
   if (forUpdate) q = q.forUpdate()
   const deal = await q.executeTakeFirst()
   if (!deal) throw problems.notFound()
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   if (owners && !owners.includes(deal.owner_id) && !(await ctx.scopeAllowed('deal', deal.id))) throw problems.notFound()
   const stages = await loadStages(ctx.db, deal.pipeline_id)
   return { deal, stages, stage: stages.find((s) => s.id === deal.stage_id)! }
@@ -265,7 +265,7 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
   return {
     async listDeals(ctx) {
       const limit: number = ctx.query.limit
-      const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+      const owners = await ctx.visibleOwners()
       let q = ctx.db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').selectAll('d')
       if (owners) q = q.where('d.owner_id', 'in', owners)
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)

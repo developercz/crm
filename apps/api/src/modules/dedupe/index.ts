@@ -4,7 +4,6 @@ import { implement, type MergeEntity, type ModuleDefinition, type RequestContext
 import { leadDuplicatesPort } from '../leads/ports.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -66,7 +65,7 @@ async function ownerOf(db: Db | Tx, entity: MergeEntity, id: string): Promise<st
 }
 
 async function inScope(ctx: RequestContext, entity: MergeEntity, ids: (string | null)[]) {
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   for (const id of ids) {
     if (!id) continue
     const owner = await ownerOf(ctx.db, entity, id)

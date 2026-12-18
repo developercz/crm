@@ -9,13 +9,13 @@ import { PermissionService } from '../src/platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from '../src/platform/events.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
 import { grantRuntime, migrate, readMigrations } from '../src/platform/migrate.js'
-import { migrationOrder } from '../src/platform/modules.js'
+import { migrationOrder, portsOf } from '../src/platform/modules.js'
 import { createModules, noStorage } from '../src/modules/index.js'
 import { createLocalization } from '../src/modules/i18n/index.js'
 import { s3Storage } from '../src/platform/storage.js'
 import { loadShippedMessages } from '../src/platform/messages.js'
 import { buildApp } from '../src/app.js'
-import { storedPolicies, type PolicyReader } from '../src/platform/policies.js'
+import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platform/policies.js'
 import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 
@@ -79,6 +79,7 @@ export const testStorage = process.env.TEST_S3_ENDPOINT
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/messages')
 export const MESSAGES = loadShippedMessages(MESSAGES_DIR, 'cs-CZ')
 export const modules = createModules({ storage: testStorage, messages: MESSAGES })
+export const ports = portsOf(modules)
 
 export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -90,7 +91,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const permissions = new PermissionService(db, contract, 0)
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
-  const policies = withOverrides(storedPolicies(contract, db, 0), opts.policies ?? {})
+  const policies = withOverrides(storedPolicies(contract, db, ports.get(policyStorePort), 0), opts.policies ?? {})
   const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
   const app = await buildApp({
     contract,
@@ -101,6 +102,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     policies,
     users: new UserRegistry(db, contract, events),
     modules,
+    ports,
     localization: createLocalization(db, MESSAGES, policies, 0),
     logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
   })

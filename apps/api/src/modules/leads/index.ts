@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import { implement, type ModuleDefinition, type PortResolver, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -70,7 +69,7 @@ function toLead(r: Row) {
 // Lead bez vlastníka vidí všichni s crm:leads:read, aby si ho mohli převzít (ADR-104).
 async function inScope(ctx: RequestContext, ownerId: string | null) {
   if (ownerId === null) return true
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   return owners === null || owners.includes(ownerId)
 }
 
@@ -195,7 +194,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
     operations: {
       async listLeads(ctx) {
         const limit: number = ctx.query.limit
-        const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+        const owners = await ctx.visibleOwners()
         let q = ctx.db.selectFrom('leads.leads').selectAll()
         if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
         // Filtry pohledu Leady (ADR-114). Otevřený lead je ve stavu, ze kterého může ještě přejít dál.
@@ -343,7 +342,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         ]
         if (missing.length) throw problems.forbidden(missing)
         const today = await ctx.policies.today()
-        const owners = await visibleOwners(tx, ctx.principal, today)
+        const owners = await ctx.visibleOwners()
         const visible = (ownerId: string | null) => owners === null || (ownerId !== null && owners.includes(ownerId))
 
         let accountId: string = b.account_id

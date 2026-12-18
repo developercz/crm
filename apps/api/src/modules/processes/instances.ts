@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -87,7 +86,7 @@ export async function parentInfo(db: Db | Tx, type: string, id: string): Promise
 // Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
 export async function parentVisible(ctx: RequestContext, parent: Pick<Parent, 'ownerId'>): Promise<boolean> {
   if (parent.ownerId === null) return true
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   return owners === null || owners.includes(parent.ownerId)
 }
 
@@ -229,7 +228,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
     const rows = await q.orderBy('started_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
     const page = rows.slice(0, limit)
     // Seznam nemá výjimku rozsahu dat (ADR-99), vrací jen podprocesy s rodičem v rozsahu.
-    const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+    const owners = await ctx.visibleOwners()
     const items = []
     const definitions: DefinitionCache = new Map()
     for (const i of page) {

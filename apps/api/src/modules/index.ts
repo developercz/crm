@@ -19,6 +19,8 @@ import { createSearchModule } from './search/index.js'
 import { viewsModule } from './views/index.js'
 import { notificationsModule } from './notifications/index.js'
 import { erasurePlan } from '../platform/erasure.js'
+import { policyStorePort } from '../platform/policies.js'
+import { teamMembershipPort } from '../platform/permissions.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
 export const platformModule: ModuleDefinition = {
@@ -26,6 +28,7 @@ export const platformModule: ModuleDefinition = {
   category: 'platform',
   dependsOn: [],
   migrations: 'platform',
+  ports: [policyStorePort, teamMembershipPort],
   personalData: false,
   erasurePhase: null,
   operations: {},

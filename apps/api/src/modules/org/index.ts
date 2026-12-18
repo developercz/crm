@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { teamMembershipPort, type TeamMembership } from '../../platform/permissions.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
@@ -103,11 +104,23 @@ async function localeOf(ctx: RequestContext, userId: string) {
   return { locale: l.locale, effective_locale: l.effective }
 }
 
+// Uživatelé, kteří s uživatelem k danému dni sdílejí tým podle platných přiřazení (port platform.team_membership, ADR-58, ADR-104).
+const teamMembers: TeamMembership = async (db, userId, today) => {
+  const rows = await sql<{ user_id: string }>`
+    SELECT DISTINCT m.user_id FROM org.assignments me
+    JOIN org.assignments m ON m.team_id = me.team_id
+    WHERE me.user_id = ${userId} AND me.team_id IS NOT NULL
+      AND me.valid_from <= ${today}::date AND (me.valid_to IS NULL OR me.valid_to >= ${today}::date)
+      AND m.valid_from <= ${today}::date AND (m.valid_to IS NULL OR m.valid_to >= ${today}::date)`.execute(db)
+  return rows.rows.map((r) => r.user_id)
+}
+
 export const orgModule: ModuleDefinition = {
   id: 'org',
   category: 'domain',
   dependsOn: ['platform', 'i18n'],
   migrations: 'org',
+  implements: [implement(teamMembershipPort, teamMembers)],
   personalData: false,
   erasurePhase: null,
   operations: {

@@ -4,7 +4,6 @@ import type { ModuleDefinition, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { ObjectStorage } from '../../platform/storage.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, ProblemError, problems, type Msg } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -62,7 +61,7 @@ async function parentOf(db: Db | Tx, type: ParentType, id: string): Promise<Pare
 
 async function parentVisible(ctx: RequestContext, p: Parent) {
   if (!p.exists) return false
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   return owners === null || p.ownerId === null || owners.includes(p.ownerId)
 }
 

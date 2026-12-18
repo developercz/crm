@@ -33,6 +33,8 @@ export type RequestContext = {
   queryParams: { names(operationId: string): string[]; validate(operationId: string, values: Record<string, unknown>): FieldError[] }
   // Spustí účastníky sloučení všech modulů v téže transakci (ADR-68, ADR-82).
   mergeParticipants(entity: MergeEntity, mergedId: string, survivorId: string): Promise<void>
+  // Vlastníci, jejichž záznamy uživatel vidí, podle rozsahu dat nad db téhož kontextu. Null znamená bez omezení (ADR-28, ADR-104).
+  visibleOwners(): Promise<string[] | null>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
 }
@@ -91,6 +93,13 @@ export function createPortResolver(): PortResolver & { fill(modules: ModuleDefin
       return impls.get(port.id) as T
     },
   }
+}
+
+// Rozlišovač portů sestavený z registru modulů, pro platformu a nástroje mimo moduly.
+export function portsOf(modules: ModuleDefinition[]): PortResolver {
+  const resolver = createPortResolver()
+  resolver.fill(modules)
+  return resolver
 }
 
 // Modul v registru (ADR-33). Graf závislostí musí být acyklický (ADR-37).
