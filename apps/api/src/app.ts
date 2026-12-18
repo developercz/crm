@@ -14,6 +14,8 @@ import type { Metrics } from './platform/metrics.js'
 import type { PolicyReader } from './platform/policies.js'
 import { knownUser, type UserRegistry } from './platform/users.js'
 import { writeAudit } from './platform/audit.js'
+import { bodyHash, checkInbound, type InboundReason, type InboundSource } from './platform/inbound.js'
+import type { Config } from './platform/config.js'
 
 export type AppDeps = {
   contract: Contract
@@ -27,7 +29,14 @@ export type AppDeps = {
   metrics?: Metrics
   logLevel?: string
   localization: Localization
+  // Host inbound a zapnuté zdroje (ADR-141).
+  inbound: Config['inbound']
 }
+
+// Nejdelší validationToken, který se odrazí zpět (Graph). Návrh 1024 znaků čeká na ověření v dokumentaci Graph.
+const MAX_VALIDATION_TOKEN = 1024
+
+type RouteConfig = { inbound?: boolean; operationId?: string }
 
 // Přihlášený uživatel požadavku pro jazyk chybové odpovědi.
 const requestUser = new WeakMap<FastifyRequest, string>()
@@ -50,7 +59,7 @@ export function logError(err: unknown): { type: string; message: string; stack: 
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
-  const registryErrors = checkRegistry(deps.modules)
+  const registryErrors = [...checkRegistry(deps.modules), ...checkInbound(deps.contract, deps.modules, deps.inbound)]
   if (registryErrors.length) throw new Error(`Registr modulů je neplatný:\n${registryErrors.join('\n')}`)
 
   const app = Fastify({
@@ -75,6 +84,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (typeof given === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(given)) req.log = req.log.child({ client_request_id: given })
   })
 
+  // Host inbound obsluhuje jen inbound operace a inbound operace jen host inbound (ADR-141). Jinak se chovají jako neexistující trasa.
+  const inboundHost = deps.inbound.host
+  app.addHook('onRequest', async (req) => {
+    const onInbound = (header(req, 'host') ?? '').toLowerCase().replace(/:\d+$/, '') === inboundHost
+    const route = req.routeOptions.config as RouteConfig | undefined
+    const isInbound = route?.inbound === true
+    if (isInbound && !onInbound) deps.metrics?.observeInbound(route.operationId ?? 'unknown', 'rejected', 'wrong_host')
+    if (isInbound !== onInbound) throw problems.notFound()
+  })
+
   // Každá trasa musí být operací kontraktu, jinak start skončí (ADR-94).
   const allowed = new Set([...deps.contract.operations.values()].map((o) => `${o.method.toUpperCase()} ${o.routePath}`))
   app.addHook('onRoute', (route) => {
@@ -83,10 +102,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
   })
 
-  const render = async (req: FastifyRequest, problem: ProblemError) => {
-    const locale = await deps.localization.locale(requestUser.get(req) ?? null, header(req, 'accept-language'))
-    return { locale, body: problem.toBody(await deps.localization.translator(locale), String(req.id)) }
-  }
+  const render = (req: FastifyRequest, problem: ProblemError) => renderProblem(deps, req, problem)
 
   app.setErrorHandler(async (err, req, reply) => {
     let problem: ProblemError
@@ -98,6 +114,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       req.log.error({ err }, 'neočekávaná chyba')
       problem = new ProblemError(500, 'internal')
     }
+    // Chyby platformy na inbound trase (příliš velké tělo, nepodporovaný typ) se počítají jako odmítnuté.
+    const route = req.routeOptions?.config as RouteConfig | undefined
+    if (route?.inbound && !(err instanceof ProblemError)) deps.metrics?.observeInbound(route.operationId ?? 'unknown', 'rejected', problem.status === 413 ? 'too_large' : 'invalid_body')
     const { locale, body } = await render(req, problem)
     return reply.status(problem.status).header('Content-Language', locale).type('application/problem+json').send(body)
   })
@@ -131,7 +150,121 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       },
     })
   }
+
+  // Inbound operace mají vlastní zapouzdřený kontext s parserem, který vrací surové bajty (ADR-141).
+  // Ověřovač podpisu tak pracuje s tělem tak, jak přišlo, a JSON se parsuje až po ověření.
+  const verifiers = new Map<string, InboundSource>(deps.modules.flatMap((m) => m.inboundVerifiers ?? []).map((v) => [v.operationId, v]))
+  const store = deps.modules.find((m) => m.inboundStore)?.inboundStore
+  await app.register(async (scope) => {
+    scope.removeContentTypeParser(['application/json', 'text/plain'])
+    scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'buffer', bodyLimit: deps.inbound.bodyLimitBytes }, (_req, body, done) => done(null, body))
+    for (const op of deps.contract.operations.values()) {
+      if (!op.inbound) continue
+      const source = verifiers.get(op.operationId)!
+      scope.route({
+        method: op.method.toUpperCase() as 'POST',
+        url: op.routePath,
+        bodyLimit: deps.inbound.bodyLimitBytes,
+        config: { inbound: true, operationId: op.operationId } satisfies RouteConfig,
+        handler: async (req, reply) => {
+          const started = performance.now()
+          const out = await handleInbound(deps, op, source, store!, req).catch((err) => {
+            deps.metrics?.observeInbound(op.operationId, 'error', 'internal')
+            throw err
+          })
+          deps.metrics?.observe(op.operationId, out.status, performance.now() - started)
+          for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v)
+          return reply.status(out.status).type(out.type).send(out.body)
+        },
+      })
+    }
+  })
   return app
+}
+
+async function renderProblem(deps: AppDeps, req: FastifyRequest, problem: ProblemError) {
+  const locale = await deps.localization.locale(requestUser.get(req) ?? null, header(req, 'accept-language'))
+  return { locale, body: problem.toBody(await deps.localization.translator(locale), String(req.id)) }
+}
+
+type InboundOutcome = { status: number; type: string; body: unknown; headers?: Record<string, string> }
+
+// Příchozí webhook bez tokenu: podpis nad surovým tělem, teprve potom parsování, uložení a 202 (ADR-25, ADR-141).
+// Tělo ani hodnota podpisu se neloguje a do metriky jde jen kód důvodu.
+async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, store: NonNullable<ModuleDefinition['inboundStore']>, req: FastifyRequest): Promise<InboundOutcome> {
+  const reject = async (problem: ProblemError, reason: InboundReason): Promise<InboundOutcome> => {
+    deps.metrics?.observeInbound(op.operationId, 'rejected', reason)
+    req.log.warn({ operation: op.operationId, reason }, 'příchozí požadavek odmítnut')
+    const { locale, body } = await renderProblem(deps, req, problem)
+    return { status: problem.status, type: 'application/problem+json', body, headers: { 'Content-Language': locale } }
+  }
+  const unverified = () => new ProblemError(401, 'unauthorized', msg('api.inbound.neoverena_zadost'))
+
+  if (!deps.inbound.sources.includes(src.source)) {
+    return reject(src.disabledStatus === 404 ? problems.notFound() : unverified(), 'source_disabled')
+  }
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+  const query = { ...(req.query as Record<string, unknown>) }
+
+  // Ověření odběru Graph: odpověď jen text, omezené délky, bez uložení.
+  if (src.validationToken && typeof query.validationToken === 'string' && rawBody.length === 0) {
+    if (query.validationToken.length > MAX_VALIDATION_TOKEN) return reject(new ProblemError(413, 'too-large', msg('api.inbound.telo_prilis_velke')), 'too_large')
+    deps.metrics?.observeInbound(op.operationId, 'accepted', 'validation_token')
+    return { status: 200, type: 'text/plain', body: query.validationToken, headers: { 'X-Content-Type-Options': 'nosniff' } }
+  }
+
+  const headers: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(req.headers)) headers[k.toLowerCase()] = Array.isArray(v) ? v[0] : v
+  let verdict
+  try {
+    verdict = src.verify({
+      operationId: op.operationId,
+      rawBody,
+      headers,
+      query,
+      now: new Date(),
+      secrets: deps.inbound.secrets[src.source] ?? [],
+      toleranceSeconds: src.usesTimestamp ? await deps.policies.get<number>('inbound_timestamp_tolerance_seconds') : 0,
+    })
+  } catch {
+    // Chyba ověřovače je neověřený požadavek, ne důvod ke zpracování.
+    verdict = { ok: false as const, reason: 'bad_signature' as const }
+  }
+  if (!verdict.ok) return reject(verdict.reason === 'source_disabled' && src.disabledStatus === 404 ? problems.notFound() : unverified(), verdict.reason)
+
+  let body: unknown
+  try {
+    body = verdict.body !== undefined ? verdict.body : rawBody.length ? JSON.parse(rawBody.toString('utf8')) : undefined
+  } catch {
+    return reject(problems.validation([{ field: '(tělo)', message: msg('api.platform.neplatny_format_pozadavku') }]), 'invalid_body')
+  }
+  const errors = [...deps.contract.validateParams(op.operationId, 'query', query)]
+  const headerValues: Record<string, unknown> = {}
+  for (const p of op.parameters.filter((p) => p.in === 'header')) {
+    const value = headers[p.name.toLowerCase()]
+    if (value) headerValues[p.name] = value
+    else if (p.required) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
+  }
+  errors.push(...deps.contract.validateParams(op.operationId, 'header', headerValues))
+  if (op.bodySchema) {
+    if (body === undefined) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
+    else errors.push(...deps.contract.validateBody(op.operationId, body))
+  }
+  if (errors.length) return reject(problems.validation(errors), 'invalid_body')
+
+  if (verdict.dropped) {
+    await writeAudit(deps.db, { actorType: 'integration', actorId: null, action: 'inbound.item_rejected', entityType: 'inbound_source', entityId: null, changedFields: [src.source], reason: `count=${verdict.dropped}`, correlationId: String(req.id) })
+  }
+  if (verdict.store === false) {
+    deps.metrics?.observeInbound(op.operationId, 'accepted', 'nothing_to_store')
+    return { status: 202, type: 'application/json', body: { accepted: false, duplicate: false } }
+  }
+  const { extract, senderEventId } = src.extract(body, headers)
+  const stored = await deps.db.transaction().execute((tx) =>
+    store({ tx, events: deps.events, source: src.source, operationId: op.operationId, bodyHash: bodyHash(rawBody), senderEventId, extract, correlationId: String(req.id) }),
+  )
+  deps.metrics?.observeInbound(op.operationId, stored.duplicate ? 'duplicate' : 'accepted', 'none')
+  return { status: 202, type: 'application/json', body: { accepted: true, duplicate: stored.duplicate, event_id: stored.id } }
 }
 
 // Odmítnutí 403 přihlášeného uživatele se zapíše do auditu mimo transakci operace, aby ho rollback nevrátil (ADR-149).

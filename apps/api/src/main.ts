@@ -36,6 +36,7 @@ const app = await buildApp({
   metrics,
   localization: createLocalization(db, messages, policies),
   logLevel: config.logLevel,
+  inbound: config.inbound,
 })
 const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))
 const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)

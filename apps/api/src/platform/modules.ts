@@ -7,6 +7,7 @@ import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
 import type { Job } from './scheduler.js'
 import type { SearchProvider } from './search.js'
+import type { InboundSource, InboundStore } from './inbound.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -81,6 +82,12 @@ export type ModuleDefinition = {
   gauges?: Gauge[]
   // Poskytovatelé globálního hledání pro typy záznamů modulu (ADR-112).
   search?: SearchProvider[]
+  // Ověřovače podpisu inbound operací podle operationId (ADR-141). Operace s ověřovačem nesmí být v operations.
+  inboundVerifiers?: InboundSource[]
+  // Uložení ověřené příchozí události do inboxu. Dodává právě jeden modul.
+  inboundStore?: InboundStore
+  // Zdroje příchozích událostí, které modul zpracovává. Zdroj lze zapnout, jen když ho některý modul deklaruje a odebírá inbound.event_received.
+  inboundSources?: string[]
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {
@@ -91,6 +98,14 @@ export function checkRegistry(modules: ModuleDefinition[]): string[] {
     if (m.personalData && m.erasurePhase === null) errors.push(`${m.id}: drží osobní údaje bez fáze výmazu`)
     if (m.personalData && !m.erase) errors.push(`${m.id}: drží osobní údaje bez obsluhy výmazu`)
     if (m.erase && m.erasurePhase === null) errors.push(`${m.id}: obsluha výmazu bez fáze`)
+  }
+  const verified = new Map<string, string>()
+  for (const m of modules) {
+    for (const v of m.inboundVerifiers ?? []) {
+      const other = verified.get(v.operationId)
+      if (other) errors.push(`${m.id}: ověřovač operace ${v.operationId} už dodává modul ${other}`)
+      else verified.set(v.operationId, m.id)
+    }
   }
   const searchTypes = new Map<string, string>()
   for (const m of modules) {
