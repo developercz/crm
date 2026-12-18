@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { INBOUND_SOURCE_NAMES } from './inbound.js'
 
 export type Config = {
   port: number
@@ -15,6 +16,8 @@ export type Config = {
   validateEvents: boolean
   logLevel: string
   permissionCacheSeconds: number
+  // Host inbound pro příchozí webhooky, zapnuté zdroje a jejich tajemství ze správce klíčů (ADR-30, ADR-141).
+  inbound: { host: string; sources: string[]; bodyLimitBytes: number; secrets: Record<string, string[]> }
   s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
 }
 
@@ -35,6 +38,16 @@ function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
 // Konfigurace jen z prostředí. Tajemství přichází přes ExternalSecrets, nikdy z gitu (ADR-30).
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const oidcIssuer = required(env, 'OIDC_ISSUER').replace(/\/$/, '')
+  const sources = (env.INBOUND_SOURCES ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+  const secrets: Record<string, string[]> = {}
+  for (const name of INBOUND_SOURCE_NAMES) {
+    const values = (env[`INBOUND_SECRET_${name.toUpperCase()}`] ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+    if (values.length) secrets[name] = values
+  }
+  for (const s of sources) {
+    if (!(INBOUND_SOURCE_NAMES as readonly string[]).includes(s)) throw new Error(`INBOUND_SOURCES obsahuje neznámý zdroj ${s}`)
+    if (!secrets[s]) throw new Error(`Zapnutý zdroj ${s} nemá tajemství INBOUND_SECRET_${s.toUpperCase()}`)
+  }
   return {
     port: int(env, 'PORT', 8080),
     managementPort: int(env, 'MANAGEMENT_PORT', 9000),
@@ -42,7 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.22.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.23.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
     sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
@@ -50,6 +63,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     logLevel: env.LOG_LEVEL ?? 'info',
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),
     // Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
+    inbound: {
+      host: required(env, 'INBOUND_HOST').toLowerCase(),
+      sources,
+      bodyLimitBytes: int(env, 'INBOUND_BODY_LIMIT_BYTES', 256 * 1024),
+      secrets,
+    },
     s3: {
       ...(env.S3_ENDPOINT ? { endpoint: env.S3_ENDPOINT } : {}),
       region: env.S3_REGION ?? 'eu-central-1',
