@@ -40,7 +40,7 @@ describe.skipIf(!DATABASE_URL)('plány dotazů seznamů a výmazu používají i
 
   beforeAll(async () => {
     database = await createTestDatabase(DATABASE_URL!)
-    await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
+    await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)), 'test')
     pool = new pg.Pool({ connectionString: database.url, max: 2 })
     kysely = new Kysely({
       dialect: new PostgresDialect({ pool }),

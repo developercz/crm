@@ -7,6 +7,14 @@ export type MigrationFile = { module: string; name: string; sql: string; checksu
 
 const LOCK_KEY = 815_200_001
 
+// Druh prostředí databáze. Značka se zapíše při prvním běhu migrací a pak se jen ověřuje (ADR-140).
+export const DB_ENVIRONMENTS = ['dev', 'test', 'staging', 'prod'] as const
+export type DbEnvironment = (typeof DB_ENVIRONMENTS)[number]
+
+export function isDbEnvironment(value: unknown): value is DbEnvironment {
+  return typeof value === 'string' && (DB_ENVIRONMENTS as readonly string[]).includes(value)
+}
+
 // Načte migrace modulů v pořadí registru. Soubor NNNN_nazev.sql, pořadí podle čísla.
 export function readMigrations(dir: string, modules: string[]): MigrationFile[] {
   const files: MigrationFile[] = []
@@ -36,7 +44,9 @@ export function findDestructive(sql: string): string[] {
 
 // Spustí neaplikované migrace pod advisory zámkem. Každý soubor ve vlastní transakci.
 // Změněný soubor už aplikované migrace zastaví běh, protože historie se nepřepisuje.
-export async function migrate(connectionString: string, files: MigrationFile[], log: (m: string) => void = () => {}) {
+// Prostředí se porovná se značkou v databázi dřív, než se spustí jakákoli migrace (ADR-140).
+export async function migrate(connectionString: string, files: MigrationFile[], environment: DbEnvironment, log: (m: string) => void = () => {}) {
+  if (!isDbEnvironment(environment)) throw new Error(`Neznámé prostředí databáze ${String(environment)}, povolené jsou ${DB_ENVIRONMENTS.join(', ')}`)
   const client = new pg.Client({ connectionString })
   await client.connect()
   try {
@@ -45,6 +55,7 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
     await client.query(`CREATE TABLE IF NOT EXISTS platform.schema_migrations (
       module text NOT NULL, name text NOT NULL, checksum text NOT NULL,
       applied_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (module, name))`)
+    await checkEnvironment(client, environment, log)
     const applied = new Map<string, string>()
     for (const row of (await client.query('SELECT module, name, checksum FROM platform.schema_migrations')).rows) {
       applied.set(`${row.module}/${row.name}`, row.checksum)
@@ -79,9 +90,25 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
   }
 }
 
+// Značka prostředí má jediný řádek. Chybějící se zapíše z parametru, existující se nikdy nepřepisuje.
+// Neshoda zastaví běh, takže job jednoho prostředí namířený na databázi jiného nic nezmění (ADR-140).
+async function checkEnvironment(client: pg.Client, environment: DbEnvironment, log: (m: string) => void) {
+  await client.query(`CREATE TABLE IF NOT EXISTS platform.database_environment (
+      id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      kind text NOT NULL CHECK (kind IN (${DB_ENVIRONMENTS.map((e) => `'${e}'`).join(', ')})),
+      recorded_at timestamptz NOT NULL DEFAULT now())`)
+  const inserted = await client.query('INSERT INTO platform.database_environment (id, kind) VALUES (1, $1) ON CONFLICT (id) DO NOTHING', [environment])
+  if (inserted.rowCount) log(`značka prostředí databáze zapsána: ${environment}`)
+  const stored = (await client.query('SELECT kind FROM platform.database_environment WHERE id = 1')).rows[0]?.kind as string | undefined
+  if (stored !== environment) throw new Error(`Databáze má značku prostředí ${stored}, migrace běží pro ${environment}. Migrace se nespustí (ADR-140)`)
+}
+
 // Práva role, pod kterou běží API (ADR-131). Migrace běží pod vlastníkem schémat, API jen čte a zapisuje data.
-// Nastaví se po každém běhu migrací, takže nová tabulka práva dostane hned. Audit je jen pro přidávání,
-// změnit jde jen důvod, který výmaz osobních údajů maže (ADR-59). Tabulka migrací je pro API jen ke čtení.
+// Nastaví se po každém běhu migrací. Výchozí práva vlastníka dají tabulce vzniklé příští migrací práva hned při založení,
+// takže ji běžící pody staré verze při rolling deploy vidí ještě před doběhnutím grantRuntime (ADR-140).
+// Funkce schémat smí API spouštět. Funkce s odebraným EXECUTE pro PUBLIC tak spustí jen vlastník a API.
+// Audit je jen pro přidávání, změnit jde jen důvod, který výmaz osobních údajů maže (ADR-59).
+// Tabulka migrací a značka prostředí jsou pro API jen ke čtení.
 export async function grantRuntime(connectionString: string, role: string, log: (m: string) => void = () => {}) {
   const client = new pg.Client({ connectionString })
   await client.connect()
@@ -100,8 +127,12 @@ export async function grantRuntime(connectionString: string, role: string, log: 
       await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${s} TO ${r}`)
       await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${s} TO ${r}`)
       await client.query(`REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA ${s} FROM ${r}`)
+      await client.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ${s} TO ${r}`)
+      await client.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${r}`)
+      await client.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} GRANT USAGE, SELECT ON SEQUENCES TO ${r}`)
     }
     await client.query(`REVOKE INSERT, UPDATE, DELETE ON platform.schema_migrations FROM ${r}`)
+    await client.query(`REVOKE INSERT, UPDATE, DELETE ON platform.database_environment FROM ${r}`)
     await client.query(`REVOKE UPDATE, DELETE ON platform.audit_events FROM ${r}`)
     await client.query(`GRANT UPDATE (reason) ON platform.audit_events TO ${r}`)
     await client.query('COMMIT')

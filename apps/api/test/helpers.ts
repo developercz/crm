@@ -92,7 +92,7 @@ type TestOptions = { policies?: Record<string, unknown>; inbound?: InboundSource
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
-  await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
+  await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)), 'test')
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
   const runtime = await createRuntimeRole(database.url)
   const { db } = createDb(runtime.url)

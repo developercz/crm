@@ -30,6 +30,14 @@ images:
     newName: ghcr.io/developercz/crm-web
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 patches:
+  # Značka prostředí databáze. Zapíše se při prvním běhu migrací a neshoda pak migrace zastaví (ADR-140).
+  - target: { kind: Job, name: crm-api-migrate }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CRM_DB_ENVIRONMENT
+          value: staging
   - target: { kind: HorizontalPodAutoscaler, name: crm-api }
     patch: |-
       - op: replace
