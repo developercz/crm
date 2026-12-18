@@ -530,18 +530,12 @@ Práva rolí (ADR-131): audit je pro API jen pro přidávání a jen `reason` lz
 
 ### 5.1 ADR-35: hranice schémat
 
-Cizí klíč mezi moduly mimo jádro v migracích není. Všechny cizí klíče vedou uvnitř schématu nebo do core. Hranici schémat ale porušuje přímé čtení a zápis do schématu jiného modulu. ADR-113 (`docs/adr/adr-register.md:98`) výslovně uvádí čtení přes veřejné API modulu místo přímého čtení cizího schématu kvůli ADR-35.
+Cizí klíč mezi moduly mimo jádro v migracích není. Všechny cizí klíče vedou uvnitř schématu nebo do core. Přístup k datům cizího schématu řeší ADR-139 a architektonický test `apps/api/test/architecture.test.ts` ho hlídá:
 
-| Místo | Co se děje |
-|---|---|
-| `apps/api/src/modules/access/index.ts:27` a `:72` | modul access čte a zapisuje `platform.role_permissions` |
-| `apps/api/src/modules/audit/index.ts:38` | modul audit čte `platform.audit_events`, sám migrace nemá |
-| `apps/api/src/modules/i18n/index.ts:30`, `:297`, `:304` | modul i18n čte a zapisuje `platform.user_preferences` |
-| `apps/api/src/modules/org/index.ts:141` a `:152` | modul org čte `platform.users` a `platform.user_preferences` |
-| `apps/api/src/platform/policies.ts:36` | platforma čte `settings.policies`, ačkoli platforma nemá závislosti (`apps/api/src/modules/index.ts:27`) |
-| `apps/api/src/platform/permissions.ts:96-97` | platforma čte `org.assignments` přímým SQL |
-
-Tabulky platformy tak fakticky vlastní čtyři moduly. Registr přitom přiřazuje schéma platform jen modulu platform.
+- Moduly smějí odkazovat jen na tabulky svého schématu. Modul bez migrací (`audit`, `search`) schéma nemá.
+- Tabulky schématu `platform` (`role_permissions`, `user_preferences`, `users`, `audit_events`) zůstávají v migracích modulu `platform`. Moduly `access`, `i18n`, `org` a `audit` je čtou a zapisují jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `users.ts` a `audit.ts`.
+- Platforma čte `settings.policies` přes port `platform.policy_store` (implementuje `settings`) a `org.assignments` přes port `platform.team_membership` (implementuje `org`).
+- Výjimka z pravidla je jen `apps/api/src/platform/db.ts`, který tabulky deklaruje.
 
 ### 5.2 Chybějící tabulky a sloupce oproti kontraktu a ADR
 

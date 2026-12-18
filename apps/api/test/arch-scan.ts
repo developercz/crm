@@ -135,3 +135,68 @@ export function checkRegistryImports(sources: Source[]): string[] {
   }
   return errors
 }
+
+// ---------- odkazy na tabulky cizích schémat (ADR-139) ----------
+
+// Jména tabulek `schema.tabulka` z klíčů typu Database v platform/db.ts.
+export function tablesOf(dbText: string): string[] {
+  const sf = parseFile('platform/db.ts', dbText)
+  const out: string[] = []
+  sf.forEachChild((n) => {
+    if (ts.isTypeAliasDeclaration(n) && n.name.text === 'Database' && ts.isTypeLiteralNode(n.type)) {
+      for (const m of n.type.members) if (m.name && ts.isStringLiteral(m.name)) out.push(m.name.text)
+    }
+  })
+  return out
+}
+
+type Literal = { text: string; line: number }
+
+// Řetězcové literály a části šablonových literálů (včetně šablon značky sql) a literály v indexovaných typech.
+// Komentáře se neberou. Jméno tabulky složené za běhu z proměnných test nezachytí, proto se píše jen jako literál.
+function literalsOf(file: string, text: string): Literal[] {
+  const sf = parseFile(file, text)
+  const out: Literal[] = []
+  const visit = (n: ts.Node) => {
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
+      out.push({ text: n.text, line: lineOf(sf, n) })
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
+// Tabulky z množiny, na které literál odkazuje. Povoluje alias (`deals.deals as d`) a uvozovky (`"org"."assignments"`).
+// Typy událostí jako `settings.role_permissions_changed` nejsou tabulky, protože za jménem tabulky nesmí následovat znak identifikátoru.
+export function tableRefs(literal: string, tables: string[]): string[] {
+  const plain = literal.replaceAll('"', '')
+  return tables.filter((t) => {
+    const i = plain.indexOf(t)
+    for (let at = i; at >= 0; at = plain.indexOf(t, at + 1)) {
+      const before = plain[at - 1]
+      const after = plain[at + t.length]
+      if ((before === undefined || !/[A-Za-z0-9_.]/.test(before)) && (after === undefined || !/[A-Za-z0-9_]/.test(after))) return true
+    }
+    return false
+  })
+}
+
+// Modul smí odkazovat jen na tabulky svého schématu (schéma se jménem modulu, modul bez migrací schéma nemá).
+// Platforma, registr, spuštění a nástroje smí odkazovat jen na schéma platform. Výjimka je platform/db.ts, který tabulky deklaruje.
+export function checkSchemaRefs(sources: Source[], tables: string[], registry: { id: string; migrations: string | null }[]): string[] {
+  const errors: string[] = []
+  const own = new Map(registry.map((m) => [m.id, m.migrations === null ? null : m.id]))
+  for (const s of sources) {
+    if (s.file === 'platform/db.ts') continue
+    const owner = ownerOf(s.file)
+    const allowed = owner === null || owner === 'platform' ? 'platform' : (own.get(owner) ?? null)
+    const who = owner ?? s.file
+    for (const l of literalsOf(s.file, s.text)) {
+      for (const t of tableRefs(l.text, tables)) {
+        if (t.split('.')[0] !== allowed) errors.push(`${who}: odkazuje na tabulku ${t} cizího schématu (src/${s.file}:${l.line})`)
+      }
+    }
+  }
+  return errors
+}

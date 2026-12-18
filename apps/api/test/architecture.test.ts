@@ -7,7 +7,7 @@ import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
-import { checkImportGraph, checkRegistryImports, importEdges, readSources, type Source } from './arch-scan.js'
+import { checkImportGraph, checkRegistryImports, checkSchemaRefs, importEdges, readSources, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -285,5 +285,61 @@ describe('graf skutečných importů (ADR-37, ADR-139)', () => {
 
   it('kořeny skládání do grafu modulů nepatří', () => {
     expect(checkImportGraph([src('main.ts', "import { x } from './modules/a/x.js'"), src('reapply-cli.ts', "import { x } from './modules/a/x.js'")], reg({ a: [] }))).toEqual([])
+  })
+})
+
+// ---------- odkazy na tabulky cizích schémat (ADR-35, ADR-139) ----------
+
+describe('moduly a platforma odkazují jen na tabulky svého schématu (ADR-35, ADR-139)', () => {
+  const tables = tablesOf(readFileSync(resolve(import.meta.dirname, '../src/platform/db.ts'), 'utf8'))
+  const sreg = [
+    { id: 'a', migrations: 'a' },
+    { id: 'b', migrations: 'b' },
+    { id: 'audit', migrations: null },
+  ]
+  const stables = ['a.items', 'b.things', 'platform.users', 'org.assignments']
+
+  it('typ Database obsahuje tabulky všech schémat', () => {
+    expect(tables.length).toBeGreaterThan(30)
+    expect(tables).toContain('platform.users')
+    expect(tables).toContain('org.assignments')
+    expect(tables).toContain('settings.policies')
+  })
+
+  it('produkční zdroje neodkazují na tabulky cizích schémat ani platforma na tabulky modulů', () => {
+    expect(checkSchemaRefs(readSources(), tables, modules)).toEqual([])
+  })
+
+  it('pozná odkaz v řetězcovém literálu, šabloně sql, uvozovkách, aliasu i typu', () => {
+    const text = [
+      "const q = db.selectFrom('b.things')",
+      'const r = sql`SELECT 1 FROM "org"."assignments" WHERE id = ${x}`',
+      "const j = db.selectFrom('a.items as i').innerJoin('platform.users as u', 'u.id', 'i.user_id')",
+      "type Row = Selectable<Database['b.things']>",
+    ].join('\n')
+    const errors = checkSchemaRefs([src('modules/a/x.ts', text)], stables, sreg)
+    expect(errors).toEqual([
+      'a: odkazuje na tabulku b.things cizího schématu (src/modules/a/x.ts:1)',
+      'a: odkazuje na tabulku org.assignments cizího schématu (src/modules/a/x.ts:2)',
+      'a: odkazuje na tabulku platform.users cizího schématu (src/modules/a/x.ts:3)',
+      'a: odkazuje na tabulku b.things cizího schématu (src/modules/a/x.ts:4)',
+    ])
+  })
+
+  it('modul bez migrací nemá žádné schéma, platforma smí jen schéma platform', () => {
+    expect(checkSchemaRefs([src('modules/audit/x.ts', "db.selectFrom('platform.users')")], stables, sreg)).toEqual(['audit: odkazuje na tabulku platform.users cizího schématu (src/modules/audit/x.ts:1)'])
+    expect(checkSchemaRefs([src('platform/p.ts', "db.selectFrom('platform.users')")], stables, sreg)).toEqual([])
+    expect(checkSchemaRefs([src('platform/p.ts', "db.selectFrom('org.assignments')")], stables, sreg)).toEqual(['platform: odkazuje na tabulku org.assignments cizího schématu (src/platform/p.ts:1)'])
+    expect(checkSchemaRefs([src('main.ts', "db.selectFrom('a.items')")], stables, sreg)).toEqual(['main.ts: odkazuje na tabulku a.items cizího schématu (src/main.ts:1)'])
+  })
+
+  it('vlastní schéma, typ události, klíč textu a komentář chybu nedávají', () => {
+    const text = ["db.selectFrom('a.items')", "type: 'a.items_changed'", "msg('api.a.items')", '// b.things je jen v komentáři', "const t = 'platform.users_x'"].join('\n')
+    expect(checkSchemaRefs([src('modules/a/x.ts', text)], stables, sreg)).toEqual([])
+  })
+
+  it('platform/db.ts tabulky jen deklaruje', () => {
+    expect(checkSchemaRefs([src('platform/db.ts', "type D = { 'a.items': {} }")], stables, sreg)).toEqual([])
+    expect(tableRefs("a.items as i", stables)).toEqual(['a.items'])
   })
 })
