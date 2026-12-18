@@ -60,11 +60,27 @@ jobs:
       - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm -r test
+      # Testy webu běží ve vlastní úloze web. Souběh s testy API na jednom runneru jim bral procesor a padaly na časových limitech (ADR-154).
+      - run: pnpm -r --filter '!@crm/web' test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
           TEST_S3_ENDPOINT: http://localhost:9090
       - run: pnpm -r build
+
+  web:
+    # Testy komponent webu v jsdom na samostatném runneru (ADR-154).
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crm/web test
 
   e2e:
     needs: changes
