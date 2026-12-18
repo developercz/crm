@@ -40,7 +40,7 @@ export const auditModule: ModuleDefinition = {
       await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'audit.read', entityType: entity_type ?? 'audit', entityId: entity_id ?? null, changedFields: filters, correlationId: ctx.correlationId })
       return {
         status: 200,
-        body: { items: page.map(toAuditEvent), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.occurred_at).toISOString(), id: String(last.id) }) : null },
+        body: { items: page.map(toAuditEvent), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: String(last.id) }) : null },
       }
     },
   },

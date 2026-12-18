@@ -5,7 +5,7 @@ import type { Database, Db } from '../../platform/db.js'
 import type { EventEnvelope, Handler, HandlerTools } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
 import { problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { dealInfo } from '../deals/index.js'
 import { slaRecipients } from '../processes/index.js'
 
@@ -109,10 +109,10 @@ export const notificationsModule: ModuleDefinition = {
     async listNotifications(ctx) {
       const limit: number = ctx.query.limit
       const cursor = decodeCursor(ctx.query.cursor)
-      let q = ctx.db.selectFrom('notifications.notifications').selectAll().where('recipient_id', '=', ctx.principal.id)
+      let q = ctx.db.selectFrom('notifications.notifications').selectAll().select(timeText('created_at')).where('recipient_id', '=', ctx.principal.id)
       if (ctx.query.unread === true) q = q.where('read_at', 'is', null)
       if (cursor) {
-        const t = new Date(cursor.t)
+        const t = cursorTime(cursor.t)
         q = q.where((eb) => eb.or([eb('created_at', '<', t), eb.and([eb('created_at', '=', t), eb('id', '<', cursor.id)])]))
       }
       const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
@@ -122,7 +122,7 @@ export const notificationsModule: ModuleDefinition = {
         status: 200,
         body: {
           items: page.map(toNotification),
-          next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.created_at).toISOString(), id: last.id }) : null,
+          next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null,
           unread_count: await unreadCount(ctx.db as Db, ctx.principal.id),
         },
       }

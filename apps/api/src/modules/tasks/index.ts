@@ -5,7 +5,7 @@ import type { Database, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import { ownerInScope } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { accountState } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
@@ -136,20 +136,20 @@ export const tasksModule: ModuleDefinition = {
       const limit: number = ctx.query.limit
       const cursor = decodeCursor(ctx.query.cursor)
       const owners = await ctx.visibleOwners()
-      let q = ctx.db.selectFrom('tasks.tasks').selectAll()
+      let q = ctx.db.selectFrom('tasks.tasks').selectAll().select(timeText('due_at'))
       if (owners) q = q.where((eb) => eb.or([eb('assignee_id', 'in', owners), eb('created_by', '=', ctx.principal.id)]))
       if (ctx.query.assignee_id) q = q.where('assignee_id', '=', ctx.query.assignee_id)
       // Úkoly záznamu pro jeho stránku (ADR-118).
       for (const k of ['deal_id', 'account_id', 'lead_id'] as const) if (ctx.query[k]) q = q.where(k, '=', ctx.query[k])
       if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
       if (cursor) {
-        const t = new Date(cursor.t)
+        const t = cursorTime(cursor.t)
         q = q.where((eb) => eb.or([eb('due_at', '>', t), eb.and([eb('due_at', '=', t), eb('id', '>', cursor.id)])]))
       }
       const rows = await q.orderBy('due_at').orderBy('id').limit(limit + 1).execute()
       const page = rows.slice(0, limit)
       const last = page.at(-1)
-      return { status: 200, body: { items: page.map(toTask), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.due_at).toISOString(), id: last.id }) : null } }
+      return { status: 200, body: { items: page.map(toTask), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
     },
 
     async createTask(ctx) {

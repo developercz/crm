@@ -1,5 +1,6 @@
 import type { Selectable } from 'kysely'
 import type { Database, Tx, Db } from './db.js'
+import { cursorTime, timeText } from './http.js'
 
 export type AuditEntry = {
   actorType: 'user' | 'system' | 'integration'
@@ -39,7 +40,7 @@ export async function clearAuditReasons(tx: Tx, entityType: string, ids: string[
   return Number(r.numUpdatedRows)
 }
 
-export type AuditRow = Selectable<Database['platform.audit_events']>
+export type AuditRow = Selectable<Database['platform.audit_events']> & { cursor_t: string }
 
 export type AuditFilter = {
   entity_type?: string
@@ -54,7 +55,7 @@ export type AuditFilter = {
 // Čtení auditních záznamů od nejnovějších podle filtrů, kurzoru (čas a id posledního záznamu) a limitu (ADR-139).
 // Vrací o jeden záznam navíc, aby volající poznal další stránku.
 export async function readAuditEvents(db: Db | Tx, filter: AuditFilter, cursor: { t: string; id: string } | null, limit: number): Promise<AuditRow[]> {
-  let q = db.selectFrom('platform.audit_events').selectAll()
+  let q = db.selectFrom('platform.audit_events').selectAll().select(timeText('occurred_at'))
   if (filter.entity_type) q = q.where('entity_type', '=', filter.entity_type)
   if (filter.entity_id) q = q.where('entity_id', '=', filter.entity_id)
   if (filter.action) q = q.where('action', '=', filter.action)
@@ -63,7 +64,7 @@ export async function readAuditEvents(db: Db | Tx, filter: AuditFilter, cursor: 
   if (filter.from) q = q.where('occurred_at', '>=', new Date(filter.from))
   if (filter.to) q = q.where('occurred_at', '<', new Date(filter.to))
   if (cursor) {
-    const t = new Date(cursor.t)
+    const t = cursorTime(cursor.t)
     q = q.where((eb) => eb.or([eb('occurred_at', '<', t), eb.and([eb('occurred_at', '=', t), eb('id', '<', cursor.id as never)])]))
   }
   return q.orderBy('occurred_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
