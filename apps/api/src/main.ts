@@ -15,6 +15,7 @@ import { portsOf } from './platform/modules.js'
 import { createLocalization } from './modules/i18n/index.js'
 import { s3Storage } from './platform/storage.js'
 import { loadShippedMessages } from './platform/messages.js'
+import { SettingsListener } from './platform/settings-listener.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -45,7 +46,14 @@ const management = await buildManagement(db, metrics, modules.flatMap((m) => m.g
 const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
 
 const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+// Zneplatnění cache oprávnění a politik ve všech podech přes pg_notify (ADR-136). Feature flagy se zaregistrují s B3.
+const settingsListener = new SettingsListener(config.databaseUrl, {
+  checkSeconds: config.settingsCheckSeconds,
+  metrics,
+  log: (message, err) => app.log.warn({ err }, message),
+}).register(permissions, policies)
 
+await settingsListener.start()
 relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))
 scheduler.start((job, e) => app.log.error({ err: e, job }, 'chyba úlohy plánovače'))
 await app.listen({ host: '0.0.0.0', port: config.port })
@@ -61,6 +69,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     await app.close()
     await relay.stop()
     await scheduler.stop()
+    await settingsListener.stop()
     await management.close()
     await db.destroy()
     process.exit(0)
