@@ -1,7 +1,7 @@
 import type { Selectable } from 'kysely'
 import type { ModuleDefinition } from '../../platform/modules.js'
 import type { Database } from '../../platform/db.js'
-import { decodeCursor, encodeCursor } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 
 type Row = Selectable<Database['platform.audit_events']>
@@ -35,7 +35,7 @@ export const auditModule: ModuleDefinition = {
     async listAuditEvents(ctx) {
       const { limit, entity_type, entity_id, action, outcome, actor_id, from, to } = ctx.query
       const cursor = decodeCursor(ctx.query.cursor, 'bigint')
-      let q = ctx.db.selectFrom('platform.audit_events').selectAll()
+      let q = ctx.db.selectFrom('platform.audit_events').selectAll().select(timeText('occurred_at'))
       if (entity_type) q = q.where('entity_type', '=', entity_type)
       if (entity_id) q = q.where('entity_id', '=', entity_id)
       if (action) q = q.where('action', '=', action)
@@ -44,7 +44,7 @@ export const auditModule: ModuleDefinition = {
       if (from) q = q.where('occurred_at', '>=', new Date(from))
       if (to) q = q.where('occurred_at', '<', new Date(to))
       if (cursor) {
-        const t = new Date(cursor.t)
+        const t = cursorTime(cursor.t)
         q = q.where((eb) => eb.or([eb('occurred_at', '<', t), eb.and([eb('occurred_at', '=', t), eb('id', '<', cursor.id)])]))
       }
       const rows = await q.orderBy('occurred_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
@@ -54,7 +54,7 @@ export const auditModule: ModuleDefinition = {
       await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'audit.read', entityType: entity_type ?? 'audit', entityId: entity_id ?? null, changedFields: filters, correlationId: ctx.correlationId })
       return {
         status: 200,
-        body: { items: page.map(toAuditEvent), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.occurred_at).toISOString(), id: String(last.id) }) : null },
+        body: { items: page.map(toAuditEvent), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: String(last.id) }) : null },
       }
     },
   },

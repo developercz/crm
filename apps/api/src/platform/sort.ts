@@ -2,7 +2,7 @@ import { sql, type RawBuilder, type SelectQueryBuilder } from 'kysely'
 import type { Db } from './db.js'
 import type { PolicyReader } from './policies.js'
 import { msg, problems } from './problem.js'
-import { UUID } from './http.js'
+import { isTimestamptz, UUID } from './http.js'
 
 // Řazení seznamu podle sloupce s kurzorovým stránkováním (ADR-125).
 // Prázdné hodnoty jsou vždy na konci a shodné hodnoty rozhoduje id ve stejném směru.
@@ -19,6 +19,8 @@ export type SortColumn = {
 
 export type SortSpec = { columns: Record<string, SortColumn>; default: string }
 
+const CURSOR_VALUE = '__cursor_value'
+
 type Cursor = { s: string; v: string | null; id: string }
 
 function encode(c: Cursor): string {
@@ -34,7 +36,7 @@ const VALUE: Record<SortColumn['type'], (v: string) => boolean> = {
   text: () => true,
   numeric: (v) => /^-?[0-9]{1,20}(\.[0-9]{1,10})?$/.test(v),
   date: (v) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v) && !Number.isNaN(Date.parse(v)),
-  timestamptz: (v) => !Number.isNaN(Date.parse(v)),
+  timestamptz: isTimestamptz,
 }
 
 function decode(raw: string, sort: string, column: SortColumn): Cursor {
@@ -50,11 +52,6 @@ function decode(raw: string, sort: string, column: SortColumn): Cursor {
   if (c.v === null && !column.nullable) invalidCursor()
   if (c.s !== sort || !(c.v === null || (typeof c.v === 'string' && c.v.length <= 1000 && VALUE[column.type](c.v)))) invalidCursor()
   return c as Cursor
-}
-
-function valueOf(v: unknown): string | null {
-  if (v === null || v === undefined) return null
-  return v instanceof Date ? v.toISOString() : String(v)
 }
 
 // Řazení textu se řídí jazykem firmy z politiky default_locale, ne jazykem uživatele,
@@ -80,7 +77,6 @@ export async function sortedPage<R extends { id: string }>(
   const key = desc ? sort.slice(1) : sort
   const column = opts.spec.columns[key]
   if (!column) throw problems.validation([{ field: 'sort', message: msg('api.platform.nepodporovane_razeni') }])
-  const field = column.ref.split('.').at(-1)!
   const ref = sql.ref(column.ref)
   const id = sql.ref(opts.idRef)
   const collation = column.type === 'text' ? await collationFor(opts.ctx.db, await opts.ctx.policies.get<string>('default_locale')) : null
@@ -88,7 +84,9 @@ export async function sortedPage<R extends { id: string }>(
   const col: RawBuilder<unknown> = sql`${ref}${collate}`
   const cmp = sql.raw(desc ? '<' : '>')
   const cast = sql.raw(column.type)
-  let q = query
+  // Hodnota řadicího sloupce se načte jako text, aby kurzor nesl přesnou hodnotu včetně mikrosekund.
+  // to_json dává čas a datum vždy v ISO 8601 bez ohledu na nastavení DateStyle v databázi.
+  let q = query.select(sql<string | null>`to_json(${ref}) #>> '{}'`.as(CURSOR_VALUE))
   if (opts.cursor) {
     const c = decode(opts.cursor, sort, column)
     if (c.v === null) q = q.where(sql<boolean>`${ref} IS NULL AND ${id} ${cmp} ${c.id}::uuid`)
@@ -108,8 +106,10 @@ export async function sortedPage<R extends { id: string }>(
     .execute()) as R[]
   const page = rows.slice(0, opts.limit)
   const last = page.at(-1)
+  const nextValue = last ? ((last as Record<string, unknown>)[CURSOR_VALUE] as string | null) : null
+  for (const r of page) delete (r as Record<string, unknown>)[CURSOR_VALUE]
   return {
     page,
-    next_cursor: rows.length > opts.limit && last ? encode({ s: sort, v: valueOf((last as Record<string, unknown>)[field]), id: last.id }) : null,
+    next_cursor: rows.length > opts.limit && last ? encode({ s: sort, v: nextValue, id: last.id }) : null,
   }
 }

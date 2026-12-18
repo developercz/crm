@@ -32,6 +32,7 @@ Odhady jsou v člověkodnech (MD) jako rozpětí a jsou to odhady. Vlastník pod
 | B12 | Deník výmazů v odděleném umístění s jinými klíči a ověřením schématu při čtení | ADR-133 | O12 v threat modelu | Dev A | 2 až 3 |
 | B13 | Opravit CLAUDE.md podle ADR-140: partition zakládá úloha plánovače aplikace, ne CronJob | ADR-140 | CLAUDE.md:19 | vlastník | 0,5 |
 | B14 | Přestavba activities na měsíční partition, tabulka klíčů konektorů, úloha zakládání partition, metrika chybějící partition, jednorázová výjimka v migrate.ts s kontrolou nepřítomnosti produkčních dat, test | ADR-140 | migrace activities 0001 | Dev A | 3 až 5 |
+| B15 | Kurzory stránkování ukládaly čas přes toISOString jen na milisekundy, Postgres drží mikrosekundy, takže řádky shodné na milisekundě se při stránkování přeskakovaly nebo opakovaly. Kurzor nyní nese sloupec načtený jako text v plné přesnosti (sortedPage a seznamy úkolů, auditu, procesů, notifikací, aktivit, žádostí o výmaz a změn oprávnění rolí), starý kurzor s milisekundami dál projde. Hotovo ve větvi fix/b15-kurzor-mikrosekundy | ADR-125 | apps/api/src/platform/sort.ts, platform/http.ts | Dev A | 0,5 |
 
 Součet sekce 2: 31,5 až 54,5 MD.
 

@@ -4,7 +4,7 @@ import type { ModuleDefinition, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { accountState, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
@@ -93,7 +93,7 @@ export const activitiesModule: ModuleDefinition = {
     async listActivities(ctx) {
       const limit: number = ctx.query.limit
       const cursor = decodeCursor(ctx.query.cursor)
-      let q = ctx.db.selectFrom('activities.activities').selectAll()
+      let q = ctx.db.selectFrom('activities.activities').selectAll().select(timeText('occurred_at'))
       const owners = await ownersOf(ctx)
       const filters = LINKS.filter((k) => ctx.query[k])
       for (const k of filters) {
@@ -106,13 +106,13 @@ export const activitiesModule: ModuleDefinition = {
       const hidden = await hiddenMailActors(ctx)
       if (hidden.length) q = q.where((eb) => eb.not(eb.and([eb('kind', '=', 'email'), eb('actor_id', 'in', hidden)])))
       if (cursor) {
-        const t = new Date(cursor.t)
+        const t = cursorTime(cursor.t)
         q = q.where((eb) => eb.or([eb('occurred_at', '<', t), eb.and([eb('occurred_at', '=', t), eb('id', '<', cursor.id)])]))
       }
       const rows = await q.orderBy('occurred_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
       const page = rows.slice(0, limit)
       const last = page.at(-1)
-      return { status: 200, body: { items: page.map(toActivity), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.occurred_at).toISOString(), id: last.id }) : null } }
+      return { status: 200, body: { items: page.map(toActivity), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
     },
 
     async createActivity(ctx) {
