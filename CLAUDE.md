@@ -115,7 +115,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-153 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-154 a historický ADR-11
 docs/api/crm-openapi-v1.21.yaml platný kontrakt (v0.2 až v1.20 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
@@ -132,7 +132,7 @@ apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
 deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security a digestů
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
-.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153)
+.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
 .github/workflows/release.yml  release: podepsané image, digest do overlay dev přes PR, povýšení (ADR-117)
 ```
 
