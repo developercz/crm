@@ -85,7 +85,8 @@ export async function sortedPage<R extends { id: string }>(
   const cmp = sql.raw(desc ? '<' : '>')
   const cast = sql.raw(column.type)
   // Hodnota řadicího sloupce se načte jako text, aby kurzor nesl přesnou hodnotu včetně mikrosekund.
-  let q = query.select(sql<string | null>`${ref}::text`.as(CURSOR_VALUE))
+  // to_json dává čas a datum vždy v ISO 8601 bez ohledu na nastavení DateStyle v databázi.
+  let q = query.select(sql<string | null>`to_json(${ref}) #>> '{}'`.as(CURSOR_VALUE))
   if (opts.cursor) {
     const c = decode(opts.cursor, sort, column)
     if (c.v === null) q = q.where(sql<boolean>`${ref} IS NULL AND ${id} ${cmp} ${c.id}::uuid`)
