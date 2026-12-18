@@ -19,6 +19,7 @@ resources:
   - web-pdb.yaml
   - ingress.yaml
   - ingress-inbound.yaml
+  - prometheusrule.yaml
 configMapGenerator:
   - name: crm-api
     literals:
