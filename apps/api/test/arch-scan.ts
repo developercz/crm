@@ -200,3 +200,67 @@ export function checkSchemaRefs(sources: Source[], tables: string[], registry: {
   }
   return errors
 }
+
+// ---------- zápis nastavení oznamuje změnu (ADR-136) ----------
+
+// Tabulky, jejichž změna musí zneplatnit cache ve všech podech. platform.feature_flags přibude s B3.
+export const SETTINGS_TABLES = ['platform.role_permissions', 'settings.policies', 'platform.feature_flags']
+
+const WRITE_METHODS = new Set(['insertInto', 'updateTable', 'deleteFrom', 'mergeInto', 'replaceInto'])
+
+export type SettingsWriteSite = { file: string; line: number; table: string; notified: boolean }
+
+const isFunctionLike = (n: ts.Node): n is ts.FunctionLikeDeclaration =>
+  ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isMethodDeclaration(n) || ts.isGetAccessor(n) || ts.isSetAccessor(n) || ts.isConstructorDeclaration(n)
+
+function callsSettingsChanged(fn: ts.Node): boolean {
+  let found = false
+  const visit = (n: ts.Node) => {
+    if (found) return
+    if (ts.isCallExpression(n)) {
+      const e = n.expression
+      if ((ts.isIdentifier(e) && e.text === 'settingsChanged') || (ts.isPropertyAccessExpression(e) && e.name.text === 'settingsChanged')) found = true
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(fn)
+  return found
+}
+
+// Tabulka, do které zápis Kysely (`insertInto('x.y as a')`) nebo SQL text (`UPDATE "x"."y"`) zapisuje.
+function writtenTables(n: ts.Node, tables: string[]): string[] {
+  if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && WRITE_METHODS.has(n.expression.name.text)) {
+    const arg = n.arguments[0]
+    if (arg && ts.isStringLiteralLike(arg)) {
+      const name = arg.text.replaceAll('"', '').split(/\s+as\s+/i)[0]!.trim()
+      return tables.filter((t) => t === name)
+    }
+  }
+  if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
+    const text = n.text.replaceAll('"', '')
+    return tables.filter((t) => new RegExp(`\\b(insert\\s+into|update|delete\\s+from|merge\\s+into)\\s+${t.replace('.', '\\.')}(?![A-Za-z0-9_])`, 'i').test(text))
+  }
+  return []
+}
+
+// Místa zápisu do tabulek nastavení a zda stejná funkce volá settingsChanged.
+export function settingsWriteSites(sources: Source[], tables: string[] = SETTINGS_TABLES): SettingsWriteSite[] {
+  const out: SettingsWriteSite[] = []
+  for (const s of sources) {
+    if (s.file === 'platform/db.ts') continue
+    const sf = parseFile(s.file, s.text)
+    const visit = (n: ts.Node, fn: ts.Node | null) => {
+      const scope = isFunctionLike(n) ? n : fn
+      for (const table of writtenTables(n, tables)) out.push({ file: `src/${s.file}`, line: lineOf(sf, n), table, notified: scope !== null && callsSettingsChanged(scope) })
+      ts.forEachChild(n, (c) => visit(c, scope))
+    }
+    visit(sf, null)
+  }
+  return out
+}
+
+export function checkSettingsWrites(sources: Source[], tables: string[] = SETTINGS_TABLES): string[] {
+  return settingsWriteSites(sources, tables)
+    .filter((w) => !w.notified)
+    .map((w) => `${w.file}:${w.line}: zápis do ${w.table} bez volání settingsChanged ve stejné funkci (ADR-136)`)
+}
