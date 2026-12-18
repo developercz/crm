@@ -118,6 +118,27 @@ describe.skipIf(!DATABASE_URL)('řazení seznamů podle sloupce (ADR-125)', () =
     expect((await all('/v1/leads?sort=last_name')).map((c) => c.last_name)).toEqual(['Rybář', 'Řehoř', 'Svoboda', 'Šimek'])
   })
 
+  it('kurzor s prázdnou hodnotou u sloupce NOT NULL vrací 422', async () => {
+    const forged = Buffer.from(JSON.stringify({ s: 'name', v: null, id: accountId })).toString('base64url')
+    expect((await req('GET', `/v1/accounts?sort=name&cursor=${forged}`, sales)).statusCode).toBe(422)
+  })
+
+  it('leady podle názvu firmy mají prázdné hodnoty na konci v obou směrech a shodné rozhoduje id', async () => {
+    const names: [string, string | null][] = [['L1', 'Čech'], ['L2', null], ['L3', 'Adam s.r.o.'], ['L4', 'Čech'], ['L5', null]]
+    for (const [last_name, company_name] of names) {
+      const res = await req('POST', '/v1/leads', sales, { last_name, source: 'web', owner_id: SALES, ...(company_name ? { company_name } : {}) })
+      expect(res.statusCode).toBe(201)
+    }
+    const mine = (items: Record<string, unknown>[]) => items.filter((l) => /^L[1-5]$/.test(String(l.last_name)))
+    const asc = mine(await all('/v1/leads?sort=company_name'))
+    expect(asc.map((l) => l.company_name)).toEqual(['Adam s.r.o.', 'Čech', 'Čech', undefined, undefined])
+    const desc = mine(await all('/v1/leads?sort=-company_name'))
+    expect(desc.map((l) => l.company_name)).toEqual(['Čech', 'Čech', 'Adam s.r.o.', undefined, undefined])
+    const ids = asc.map((l) => l.id as string)
+    expect(ids.slice(1, 3)).toEqual([...ids.slice(1, 3)].sort())
+    expect(new Set(ids).size).toBe(5)
+  })
+
   it('uložený pohled nese řazení jako ostatní parametry seznamu (ADR-121)', async () => {
     const res = await req('POST', '/v1/views', sales, {
       entity_type: 'deal',

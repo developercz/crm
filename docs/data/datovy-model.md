@@ -82,7 +82,7 @@ Partitioning nemá žádná tabulka. Sloupec Part. je proto všude „ne“. Ind
 
 ### 2.1 platform
 
-Migrace: `apps/api/migrations/platform/0001_init.sql` až `0005_unaccent.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
+Migrace: `apps/api/migrations/platform/0001_init.sql` až `0006_audit_action.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
@@ -90,7 +90,7 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0005_unaccent.sql`, t
 | outbox | události ke zveřejnění, zápis v transakci změny (ADR-36) | event_id, type, version, producer, aggregate_type, aggregate_id, aggregate_version, occurred_at, correlation_id, causation_id, actor, data, published_at, lease_until, attempts | event_id | žádné | jen PK | outbox_unpublished (occurred_at), částečný: published_at prázdné<br>outbox_published (published_at), částečný: published_at vyplněné | ne | podle ADR-61 jen identifikátory, schéma `data` hlídá katalog událostí. Mazání zveřejněných po 30 dnech |
 | inbox | stav zpracování události každým odběratelem, dead letter | handler, event_id, status (processed, failed, dead), attempts, last_error, processed_at | handler, event_id | žádné (event_id do outbox bez FK) | jen PK | inbox_dead (handler), částečný: status dead | ne | `last_error` ukládá text výjimky, viz 5.5. Mazání processed po 30 dnech |
 | idempotency_keys | uložené odpovědi pro Idempotency-Key | user_id, operation_id, key, request_hash, status_code, response_body, response_headers, created_at | user_id, operation_id, key | žádné | jen PK | idempotency_created (created_at) | ne | `response_body` je kopie odpovědi a může nést osobní údaje. Neanonymizuje se, maže se po 24 hodinách |
-| audit_events | auditní stopa bez hodnot polí | id (bigserial), occurred_at, actor_type, actor_id, action, outcome, entity_type, entity_id, changed_fields, reason, correlation_id | id | žádné | jen PK | audit_entity (entity_type, entity_id, occurred_at sestupně)<br>audit_actor (actor_id, occurred_at sestupně)<br>audit_time (occurred_at sestupně, id sestupně) | ne | `reason` je volný text. Výmaz ho maže u záznamů subjektu typů contact, lead, deal, process a task (`apps/api/src/platform/audit.ts:35-39`). Retence není |
+| audit_events | auditní stopa bez hodnot polí | id (bigserial), occurred_at, actor_type, actor_id, action, outcome, entity_type, entity_id, changed_fields, reason, correlation_id | id | žádné | jen PK | audit_entity (entity_type, entity_id, occurred_at sestupně)<br>audit_actor (actor_id, occurred_at sestupně)<br>audit_time (occurred_at sestupně, id sestupně)<br>audit_action (action, occurred_at sestupně, id sestupně) | ne | `reason` je volný text. Výmaz ho maže u záznamů subjektu typů contact, lead, deal, process a task (`apps/api/src/platform/audit.ts:35-39`). Retence není |
 | role_permissions | přepsané přiřazení oprávnění rolím, chybějící řádek znamená výchozí z kontraktu | role, permissions (text[]), version, changed_by, changed_at | role | žádné | jen PK | žádné | ne | ne |
 | users | poslední známý stav uživatele z přihlášení (ADR-90) | id, display_name, email, roles, sensitive_permissions, active, version, first_seen_at, last_seen_at | id | žádné | jen PK | users_roles GIN (roles) | ne | ano, jméno a e-mail zaměstnance. Mimo rozsah výmazu ADR-59, anonymizace není |
 | user_preferences | nastavení uživatele, zatím jazyk (ADR-96) | user_id, locale, version, updated_at | user_id | user_id do platform.users | jen PK | žádné | ne | ne |
@@ -128,44 +128,44 @@ Migrace: `apps/api/migrations/org/0001_assignments.sql`, `0002_teams.sql`.
 
 ### 2.5 core
 
-Migrace: `apps/api/migrations/core/0001_accounts.sql`, `0002_contacts.sql`.
+Migrace: `apps/api/migrations/core/0001_accounts.sql` až `0003_list_indexes.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| accounts | firmy (ADR-55, ADR-68) | id, name, ico, dic, erp_id, owner_id, status, merged_into_id, custom, version, created_at, updated_at | id | merged_into_id do core.accounts | accounts_ico_active (ico), částečný: status active a ico vyplněné<br>accounts_erp_id (erp_id), částečný: erp_id vyplněné a merged_into_id prázdné | accounts_owner (owner_id)<br>accounts_list (created_at sestupně, id sestupně)<br>accounts_name_search (lower(name) s text_pattern_ops) | ne | firma se nepovažuje za subjekt výmazu (ADR-59 jmenuje kontakt a lead). Název a `custom` se neanonymizují |
-| contacts | kontakty, subjekt výmazu | id, account_id, first_name, last_name, email, phone, owner_id, master_source, status, merged_into_id, anonymized_at, erasure_pending, custom, version, created_at, updated_at | id | account_id do core.accounts<br>merged_into_id do core.contacts | jen PK | contacts_account (account_id)<br>contacts_owner (owner_id)<br>contacts_list (created_at sestupně, id sestupně)<br>contacts_email (lower(email))<br>contacts_phone (phone)<br>contacts_name_search (lower(last_name) s text_pattern_ops) | ne | ano. Fáze 4: first_name, email, phone null, last_name `anonymized`, custom prázdné, anonymized_at (`apps/api/src/modules/core/erasure.ts:9-23`) |
+| accounts | firmy (ADR-55, ADR-68) | id, name, ico, dic, erp_id, owner_id, status, merged_into_id, custom, version, created_at, updated_at | id | merged_into_id do core.accounts | accounts_ico_active (ico), částečný: status active a ico vyplněné<br>accounts_erp_id (erp_id), částečný: erp_id vyplněné a merged_into_id prázdné | accounts_owner (owner_id)<br>accounts_list (created_at sestupně, id sestupně)<br>accounts_name_search (lower(name) s text_pattern_ops)<br>accounts_sort_name (name s kolací cs-x-icu, id)<br>accounts_ico (ico), částečný: ico vyplněné | ne | firma se nepovažuje za subjekt výmazu (ADR-59 jmenuje kontakt a lead). Název a `custom` se neanonymizují |
+| contacts | kontakty, subjekt výmazu | id, account_id, first_name, last_name, email, phone, owner_id, master_source, status, merged_into_id, anonymized_at, erasure_pending, custom, version, created_at, updated_at | id | account_id do core.accounts<br>merged_into_id do core.contacts | jen PK | contacts_account (account_id)<br>contacts_owner (owner_id)<br>contacts_list (created_at sestupně, id sestupně)<br>contacts_email (lower(email))<br>contacts_phone (phone)<br>contacts_name_search (lower(last_name) s text_pattern_ops)<br>contacts_sort_last_name (last_name s kolací cs-x-icu, id)<br>contacts_merged_into (merged_into_id), částečný: vyplněné | ne | ano. Fáze 4: first_name, email, phone null, last_name `anonymized`, custom prázdné, anonymized_at (`apps/api/src/modules/core/erasure.ts:9-23`) |
 
 ### 2.6 deals
 
-Migrace: `apps/api/migrations/deals/0001_pipelines_deals.sql`, `0002_pipeline_changed_by.sql`.
+Migrace: `apps/api/migrations/deals/0001_pipelines_deals.sql` až `0003_list_indexes.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | pipelines | pipeline obchodů (ADR-54) | id, name, name_translations, team_id, version, created_at, updated_at, changed_by, changed_at | id | žádné (team_id bez FK do org) | jen PK | žádné | ne | ne |
 | stages | fáze pipeline s příznaky výsledku a branami (ADR-45, ADR-49, ADR-72) | id, pipeline_id, name, name_translations, probability, forecast_category, order, is_won, is_lost, archived, gates (jsonb) | id | pipeline_id do deals.pipelines | jen PK | stages_pipeline (pipeline_id, order) | ne | ne |
-| deals | obchody, stav se odvozuje z fáze (ADR-45) | id, name, account_id, primary_contact_id, pipeline_id, stage_id, currency, amount, list_amount, probability, forecast_category, expected_close_date, closed_at, owner_id, actual_amount, loss_reason_code, loss_note, reopened_count, on_hold, on_hold_until, hold_reason, has_line_items, version, created_at, updated_at | id | account_id do core.accounts<br>primary_contact_id do core.contacts<br>pipeline_id do deals.pipelines<br>stage_id do deals.stages | jen PK | deals_owner (owner_id)<br>deals_account (account_id)<br>deals_stage (stage_id)<br>deals_list (created_at sestupně, id sestupně)<br>deals_hold_until (on_hold_until), částečný: on_hold | ne | volný text. Fáze 3: loss_note a hold_reason null u obchodů s hlavním kontaktem z výmazu a obchodů z konverze leadu z výmazu (`apps/api/src/modules/deals/index.ts:73-87`). Název obchodu se neanonymizuje |
+| deals | obchody, stav se odvozuje z fáze (ADR-45) | id, name, account_id, primary_contact_id, pipeline_id, stage_id, currency, amount, list_amount, probability, forecast_category, expected_close_date, closed_at, owner_id, actual_amount, loss_reason_code, loss_note, reopened_count, on_hold, on_hold_until, hold_reason, has_line_items, version, created_at, updated_at | id | account_id do core.accounts<br>primary_contact_id do core.contacts<br>pipeline_id do deals.pipelines<br>stage_id do deals.stages | jen PK | deals_owner (owner_id)<br>deals_account (account_id)<br>deals_stage (stage_id)<br>deals_list (created_at sestupně, id sestupně)<br>deals_hold_until (on_hold_until), částečný: on_hold<br>deals_sort_name (name s kolací cs-x-icu, id)<br>deals_sort_amount (amount, id)<br>deals_sort_close_asc (expected_close_date vzestupně, prázdné na konci, id)<br>deals_sort_close_desc (expected_close_date sestupně, prázdné na konci, id sestupně)<br>deals_pipeline (pipeline_id)<br>deals_primary_contact (primary_contact_id), částečný: vyplněné | ne | volný text. Fáze 3: loss_note a hold_reason null u obchodů s hlavním kontaktem z výmazu a obchodů z konverze leadu z výmazu (`apps/api/src/modules/deals/index.ts:73-87`). Název obchodu se neanonymizuje |
 | history | historie obchodu s hodnotami platnými při změně, vstup forecastu (ADR-32, ADR-40, ADR-100) | id (bigserial), deal_id, occurred_at, actor_id, change_type, cause, from_stage_id, to_stage_id, from_status, to_status, currency, amount, probability, forecast_category, on_hold, on_hold_until, actual_amount, closed_at, loss_reason_code, from_account_id, from_pipeline_id, to_pipeline_id, transient, reason | id | deal_id do deals.deals | jen PK | history_deal (deal_id, id) | ne | `reason` je volný text. Fáze 3 ho maže u stejných obchodů jako výše |
 
 Položky obchodu (ADR-53, ADR-64) tabulku nemají. Obchod nese jen příznak `has_line_items`. Podrobnosti v 5.2.
 
 ### 2.7 leads
 
-Migrace: `apps/api/migrations/leads/0001_leads.sql`, `0002_lead_contact_fields.sql`.
+Migrace: `apps/api/migrations/leads/0001_leads.sql` až `0003_list_indexes.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| leads | leady se stavovým modelem (ADR-31, ADR-44, ADR-69), subjekt výmazu | id, first_name, last_name, company_name, email, phone, source, status, owner_id, disqualification_reason_code, disqualification_note, first_response_due_at, merged_into_id, anonymized_at, erasure_pending, converted_account_id, converted_contact_id, converted_deal_id, version, created_at, updated_at | id | merged_into_id do leads.leads | jen PK | leads_owner (owner_id)<br>leads_list (created_at sestupně, id sestupně)<br>leads_status (status) | ne | ano. Fáze 4: first_name, company_name, email, phone, disqualification_note null, last_name `anonymized`, anonymized_at (`apps/api/src/modules/leads/erasure.ts:8-22`) |
+| leads | leady se stavovým modelem (ADR-31, ADR-44, ADR-69), subjekt výmazu | id, first_name, last_name, company_name, email, phone, source, status, owner_id, disqualification_reason_code, disqualification_note, first_response_due_at, merged_into_id, anonymized_at, erasure_pending, converted_account_id, converted_contact_id, converted_deal_id, version, created_at, updated_at | id | merged_into_id do leads.leads | jen PK | leads_owner (owner_id)<br>leads_list (created_at sestupně, id sestupně)<br>leads_status (status)<br>leads_sort_last_name (last_name s kolací cs-x-icu, id)<br>leads_sort_company_asc (company_name s kolací vzestupně, prázdné na konci, id)<br>leads_sort_company_desc (company_name s kolací sestupně, prázdné na konci, id sestupně)<br>leads_sort_first_response (first_response_due_at, id)<br>leads_converted_account, leads_converted_contact, leads_merged_into (vždy částečný: vyplněné) | ne | ano. Fáze 4: first_name, company_name, email, phone, disqualification_note null, last_name `anonymized`, anonymized_at (`apps/api/src/modules/leads/erasure.ts:8-22`) |
 
 ### 2.8 processes
 
-Migrace: `apps/api/migrations/processes/0001_processes.sql` až `0004_changed_by.sql`.
+Migrace: `apps/api/migrations/processes/0001_processes.sql` až `0005_erasure_indexes.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | definitions | aktuální definice podprocesu, jedna na typ (ADR-54, ADR-63) | id, type, name, name_translations, attachable_to, stages (jsonb), version, updated_at, changed_by, changed_at | id | žádné | type | žádné | ne | ne |
 | definition_versions | neměnné verze definic pro běžící instance (ADR-54) | definition_id, version, name, attachable_to, stages, created_at | definition_id, version | definition_id do processes.definitions | jen PK | žádné | ne | ne |
 | instances | běžící a ukončené podprocesy na leadu nebo obchodu (ADR-49) | id, definition_id, definition_version, type, parent_type, parent_id, transferred_from_lead_id, subject_attachment_id, policy_snapshot, stage_id, status, assignee_id, assignee_role, unassigned, requested_by, due_at, started_at, finished_at, version, approval_snapshot, approval_rules, required_level, sla_breached_at | id | definition_id do processes.definitions<br>definition_id a definition_version do processes.definition_versions | instances_one_active (parent_type, parent_id, type), částečný: status active | instances_parent (parent_type, parent_id)<br>instances_assignee (assignee_id), částečný: active<br>instances_role (assignee_role), částečný: active<br>instances_list (started_at sestupně, id sestupně)<br>instances_due (due_at), částečný: active a sla_breached_at prázdné | ne | ne, jen identifikátory a snapshoty čísel |
-| history | historie podprocesu | id (bigserial), process_id, occurred_at, actor_id, change_type, from_stage_id, to_stage_id, assignee_id, assignment_cause, attachment_id, level, decision, envelope_status, from_parent, comment | id | process_id do processes.instances | jen PK | history_process (process_id, id) | ne | `comment` je volný text. Fáze 3 ho maže u podprocesů leadů z výmazu, podprocesů přenesených z nich a podprocesů zasažených obchodů (`apps/api/src/modules/processes/index.ts:162-189`) |
+| history | historie podprocesu | id (bigserial), process_id, occurred_at, actor_id, change_type, from_stage_id, to_stage_id, assignee_id, assignment_cause, attachment_id, level, decision, envelope_status, from_parent, comment | id | process_id do processes.instances | jen PK | history_process (process_id, id)<br>history_from_parent (from_parent->>'parent_id'), částečný: from_parent vyplněné | ne | `comment` je volný text. Fáze 3 ho maže u podprocesů leadů z výmazu, podprocesů přenesených z nich a podprocesů zasažených obchodů (`apps/api/src/modules/processes/index.ts:162-189`) |
 | discount_rules | pravidla schválení slevy po úrovních (ADR-50, ADR-77, ADR-81) | id, level, combine, min_discount_percent, min_discount_amounts, max_margin_percent, approver (jsonb), sla_hours, active, version, updated_at, changed_by, changed_at | id | žádné | jen PK | žádné | ne | ne |
 | approval_steps | úrovně schválení jedné instance (ADR-76, ADR-86) | process_id, level, approver_kind, manager_level, approver_role, approver_id, assignment_cause, unassigned, triggered_by, sla_hours, assigned_at, due_at, decision, decided_by, decided_at, comment | process_id, level | process_id do processes.instances | jen PK | žádné | ne | `comment` je volný text, fáze 3 ho maže stejně jako historii |
 
@@ -173,11 +173,11 @@ Seed: tři výchozí definice (předprodej, právní kontrola, schválení slevy
 
 ### 2.9 tasks
 
-Migrace: `apps/api/migrations/tasks/0001_tasks.sql`, `0002_tasks_anonymized.sql`.
+Migrace: `apps/api/migrations/tasks/0001_tasks.sql` až `0003_record_indexes.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| tasks | úkoly navázané nejvýš na jeden obchod, firmu nebo lead | id, title, due_at, status, assignee_id, deal_id, account_id, lead_id, created_by, source_ref, anonymized_at, version, created_at, updated_at | id | žádné | source_ref | tasks_assignee (assignee_id, status, due_at)<br>tasks_list (due_at, id) | ne | ano, název. Fáze 2: title `anonymized` a anonymized_at u úkolů leadů z výmazu a zasažených obchodů (`apps/api/src/modules/tasks/index.ts:115-127`) |
+| tasks | úkoly navázané nejvýš na jeden obchod, firmu nebo lead | id, title, due_at, status, assignee_id, deal_id, account_id, lead_id, created_by, source_ref, anonymized_at, version, created_at, updated_at | id | žádné | source_ref | tasks_assignee (assignee_id, status, due_at)<br>tasks_list (due_at, id)<br>tasks_deal, tasks_account, tasks_lead (odkaz, due_at, id), částečné: odkaz vyplněný<br>tasks_created_by (created_by), částečný: vyplněné | ne | ano, název. Fáze 2: title `anonymized` a anonymized_at u úkolů leadů z výmazu a zasažených obchodů (`apps/api/src/modules/tasks/index.ts:115-127`) |
 
 ### 2.10 access
 
@@ -197,11 +197,11 @@ Migrace: `apps/api/migrations/activities/0001_activities.sql`.
 
 ### 2.12 dedupe
 
-Migrace: `apps/api/migrations/dedupe/0001_dedupe.sql`.
+Migrace: `apps/api/migrations/dedupe/0001_dedupe.sql`, `0002_candidate_index.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| candidates | kandidáti na duplicitu s příchozími údaji (ADR-68, ADR-82) | id (bigserial), entity_type, incoming (jsonb), record_id, candidate_id, score, status, resolution, decided_by, decided_at, version, created_at | id | žádné | entity_type, record_id, candidate_id | candidates_open (status, id) | ne | ano, `incoming`. Fáze 1: incoming prázdné a otevřený kandidát rejected u kontaktů a leadů z výmazu (`apps/api/src/modules/dedupe/index.ts:153-172`) |
+| candidates | kandidáti na duplicitu s příchozími údaji (ADR-68, ADR-82) | id (bigserial), entity_type, incoming (jsonb), record_id, candidate_id, score, status, resolution, decided_by, decided_at, version, created_at | id | žádné | entity_type, record_id, candidate_id | candidates_open (status, id)<br>candidates_candidate (entity_type, candidate_id) | ne | ano, `incoming`. Fáze 1: incoming prázdné a otevřený kandidát rejected u kontaktů a leadů z výmazu (`apps/api/src/modules/dedupe/index.ts:153-172`) |
 | record_links | vazby dvou záznamů bez sloučení (ADR-79, ADR-102) | id, entity_type, record_a, record_b, source, dedupe_candidate_id, status, removal_cause, created_by, created_at, removed_at, version | id | dedupe_candidate_id do dedupe.candidates | record_links_active (entity_type, record_a, record_b), částečný: status active | record_links_a (record_a)<br>record_links_b (record_b) | ne | ne, jen identifikátory |
 
 ### 2.13 attachments
@@ -558,24 +558,14 @@ Tabulky platformy tak fakticky vlastní čtyři moduly. Registr přitom přiřaz
 
 Sloupce tabulek ostatních schémat kontraktu odpovídají. Pole jen pro čtení jako `account_name`, `discount_percent`, `margin_percent`, `parent_name` nebo `Deal.status` se odvozují v kódu.
 
-### 5.3 Chybějící indexy pro filtry a řazení z kontraktu
+### 5.3 Indexy pro filtry a řazení z kontraktu
 
-| Tabulka a sloupec | Použití | Místo v kódu | Index |
-|---|---|---|---|
-| `leads.leads.converted_account_id` | filtr listLeads (`crm-openapi-v1.21.yaml:2459`, ADR-124), přesun při sloučení firmy | `apps/api/src/modules/leads/index.ts:204`, `:192` | chybí |
-| `leads.leads.converted_contact_id` | dohledání leadu z konverze při výmazu (ADR-89) | `apps/api/src/modules/leads/erasure.ts:39` | chybí |
-| `deals.deals.pipeline_id` | filtr listDeals (`crm-openapi-v1.21.yaml:2739`) | `apps/api/src/modules/deals/deals.ts:270` | chybí |
-| `deals.deals.primary_contact_id` | filtr contact_id v listDeals (`crm-openapi-v1.21.yaml:2752`, ADR-120), obchody kontaktu ve výmazu, sloučení kontaktu | `deals/deals.ts:273`, `apps/api/src/modules/deals/index.ts:94`, `:111-113` | chybí |
-| `tasks.tasks.deal_id`, `account_id`, `lead_id` | filtry listTasks (`crm-openapi-v1.21.yaml:3593-3601`, ADR-118), výmaz a sloučení | `apps/api/src/modules/tasks/index.ts:121`, `:132`, `:143` | chybí |
-| `tasks.tasks.created_by` | rozsah dat úkolů | `tasks/index.ts:140` | chybí |
-| `platform.audit_events.action` | filtr listAuditEvents (`crm-openapi-v1.21.yaml:5272`) | modul audit | chybí, index jen podle entity, aktéra a času |
-| `core.contacts.merged_into_id`, `leads.leads.merged_into_id` | sloučené záznamy do rozsahu výmazu (ADR-83) | `apps/api/src/modules/core/erasure.ts:35`, `apps/api/src/modules/leads/erasure.ts:34` | chybí |
-| `processes.instances.transferred_from_lead_id` | výmaz podprocesů přenesených z leadu | `apps/api/src/modules/processes/index.ts:175` | chybí |
-| `dedupe.candidates.candidate_id` | výmaz kandidátů | `apps/api/src/modules/dedupe/index.ts:166` | chybí jako samostatný, unikátní index začíná entity_type a record_id |
-| řazení podle textu: `core.accounts.name`, `core.contacts.last_name`, `leads.leads.last_name`, `company_name` | parametr sort (ADR-125) | `apps/api/src/platform/sort.ts:82-100` | řadí se s kolací ICU podle default_locale. Indexy `lower(...)` s text_pattern_ops tuto kolaci nemají, pro leady index chybí úplně |
-| řazení `leads.leads.first_response_due_at`, `deals.deals.name`, `amount`, `expected_close_date` | parametr sort (ADR-125) | `sort.ts:97-100` | chybí |
+Vyřešeno úlohou B8 (ADR-125). Každý filtr operací seznamu, dohledání ve výmazu a sloučení a řazení podle parametru sort má index z migrací `core/0003`, `leads/0003`, `deals/0003`, `tasks/0003`, `platform/0006`, `processes/0005` a `dedupe/0002`. Jejich seznam je v sekci 2 u jednotlivých tabulek.
 
-Řazení v `sortedPage` přidává na začátek klauzule řazení výraz „sloupec je null“ a podmínku kurzoru s OR (`apps/api/src/platform/sort.ts:87-100`). Zda planner použije i existující indexy `*_list` nad created_at, je třeba ověřit EXPLAIN na Postgresu 16.
+- `sortedPage` (`apps/api/src/platform/sort.ts`) u sloupce NOT NULL řadí hodnotou a id a kurzor je porovnání dvojice, takže jeden index slouží oběma směrům. U sloupce s prázdnými hodnotami (`leads.leads.company_name`, `deals.deals.expected_close_date`) řadí s NULLS LAST v obou směrech a každý směr má vlastní index.
+- Indexy textových sloupců mají kolaci `cs-x-icu`, kterou `sortedPage` volí pro výchozí `default_locale` cs-CZ. Migrace bez této kolace skončí chybou. Pro jiný jazyk firmy řazení zůstane správné, jen bez indexu.
+- Plány ověřuje `apps/api/test/indexes.test.ts` přes EXPLAIN na tabulkách s 20000 řádky: žádný uzel Sort nad tabulkou a použitý zamýšlený index.
+- Indexy vznikají bez CONCURRENTLY, protože migrace běží v transakci. U velkých produkčních tabulek bude potřeba podpora v `migrate.ts`.
 
 Hledání podle ADR-112 skládá sloupec funkcemi lower a unaccent (`apps/api/src/platform/search.ts:40`), takže indexy `accounts_name_search`, `contacts_name_search` a `contacts_email` nepoužije. ADR-112 to pro desítky tisíc záznamů přijímá.
 
@@ -622,5 +612,5 @@ Jiná čísla CLAUDE.md ani ADR nemají. Chybí počty firem, kontaktů, leadů 
 - Tabulky, které rostou s každou akcí a nemají retenci: `activities.activities` (e-maily M365 všech zapnutých schránek, ADR-57), `platform.audit_events` (každá změna, každé čtení auditu a každé vydání URL ke stažení přílohy, ADR-106, ADR-108), `deals.history` a `processes.history`. Ty jsou prvními kandidáty na partitioning podle času, pokud to potvrdí měření.
 - `platform.outbox` a `platform.inbox` drží 30 dní provozu. Jejich velikost určuje počet událostí za 30 dní, ne celkový počet záznamů.
 - Partitioning nelze doplnit aditivní migrací. Převod existující tabulky na partitionovanou vyžaduje novou tabulku, přesun dat a přejmenování nebo odebrání staré, což `findDestructive` zakazuje (`apps/api/src/platform/migrate.ts:25-30`). U partitionované tabulky musí primární klíč obsahovat klíč partition, takže například `platform.audit_events` s primárním klíčem jen `id` by se musela změnit. Rozhodnutí o partitioningu proto patří před první produkční data a do nového ADR, které upřesní i `CLAUDE.md:19`.
-- Pro desítky tisíc záznamů z ADR-112 jsou chybějící indexy z 5.3 hlavně otázkou latence seznamů a výmazu, ne kapacity.
+- Pro desítky tisíc záznamů z ADR-112 byly chybějící indexy z 5.3 (nyní doplněné) hlavně otázkou latence seznamů a výmazu, ne kapacity.
 - Pro rozhodnutí chybí metrika. Doporučený vstup do nového ADR je měření počtu řádků a velikosti tabulek během pilotu s 10 uživateli a přepočet na 100 uživatelů.

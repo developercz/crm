@@ -12,6 +12,9 @@ export type SortColumn = {
   ref: string
   // Typ, na který se hodnota z kurzoru přetypuje při porovnání.
   type: 'text' | 'numeric' | 'date' | 'timestamptz'
+  // Sloupec smí být prázdný. Prázdné hodnoty jsou pak na konci v obou směrech (NULLS LAST).
+  // U sloupce NOT NULL se řadí jen hodnotou a id, aby řazení odpovídalo jednomu indexu.
+  nullable: boolean
 }
 
 export type SortSpec = { columns: Record<string, SortColumn>; default: string }
@@ -44,6 +47,7 @@ function decode(raw: string, sort: string, column: SortColumn): Cursor {
   if (typeof c.id !== 'string' || !UUID.test(c.id)) invalidCursor()
   // Kurzor z doby před řazením nese jen čas vytvoření (ADR-125).
   if (!('s' in c) && typeof c.t === 'string') c = { s: '-created_at', v: c.t, id: c.id }
+  if (c.v === null && !column.nullable) invalidCursor()
   if (c.s !== sort || !(c.v === null || (typeof c.v === 'string' && c.v.length <= 1000 && VALUE[column.type](c.v)))) invalidCursor()
   return c as Cursor
 }
@@ -83,20 +87,22 @@ export async function sortedPage<R extends { id: string }>(
   const collate = collation ? sql` COLLATE ${sql.id(collation)}` : sql``
   const col: RawBuilder<unknown> = sql`${ref}${collate}`
   const cmp = sql.raw(desc ? '<' : '>')
+  const cast = sql.raw(column.type)
   let q = query
   if (opts.cursor) {
     const c = decode(opts.cursor, sort, column)
-    q =
-      c.v === null
-        ? q.where(sql<boolean>`${ref} IS NULL AND ${id} ${cmp} ${c.id}`)
-        : q.where(
-            sql<boolean>`(${ref} IS NULL OR ${col} ${cmp} ${c.v}::${sql.raw(column.type)}${collate} OR (${col} = ${c.v}::${sql.raw(column.type)}${collate} AND ${id} ${cmp} ${c.id}))`,
-          )
+    if (c.v === null) q = q.where(sql<boolean>`${ref} IS NULL AND ${id} ${cmp} ${c.id}::uuid`)
+    else if (column.nullable)
+      q = q.where(
+        sql<boolean>`(${ref} IS NULL OR ${col} ${cmp} ${c.v}::${cast}${collate} OR (${col} = ${c.v}::${cast}${collate} AND ${id} ${cmp} ${c.id}::uuid))`,
+      )
+    // Porovnání dvojice hodnoty a id odpovídá klíči indexu, takže ho planner použije jako podmínku indexu.
+    else q = q.where(sql<boolean>`(${col}, ${id}) ${cmp} (${c.v}::${cast}${collate}, ${c.id}::uuid)`)
   }
   const dir = sql.raw(desc ? 'DESC' : 'ASC')
+  // U sloupce NOT NULL výraz „sloupec je null“ na začátku řazení neodpovídá žádnému indexu, proto se vynechá.
   const rows = (await q
-    .orderBy(sql`${ref} IS NULL`)
-    .orderBy(sql`${col} ${dir}`)
+    .orderBy(sql`${col} ${dir}${column.nullable ? sql` NULLS LAST` : sql``}`)
     .orderBy(sql`${id} ${dir}`)
     .limit(opts.limit + 1)
     .execute()) as R[]

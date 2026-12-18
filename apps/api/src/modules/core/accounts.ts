@@ -9,7 +9,7 @@ import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
-const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text' }, created_at: { ref: 'created_at', type: 'timestamptz' } }, default: '-created_at' }
+export const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
 
 type Row = Database['core.accounts'] extends infer T ? { [K in keyof T]: any } : never
 
