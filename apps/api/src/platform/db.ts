@@ -77,6 +77,11 @@ export type Database = {
     first_seen_at: Timestamp
     last_seen_at: Timestamp
   }
+  'platform.settings_version': {
+    id: number
+    version: string
+    changed_at: Timestamp
+  }
   'platform.role_permissions': {
     role: string
     permissions: string[]

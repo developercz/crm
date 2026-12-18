@@ -4,6 +4,7 @@ import type { Database, Db, Tx } from './db.js'
 import type { Role, User } from './auth.js'
 import { problems } from './problem.js'
 import { definePort } from './modules.js'
+import { settingsChanged } from './settings-version.js'
 
 export type RolePermissionsRow = Selectable<Database['platform.role_permissions']>
 
@@ -14,7 +15,8 @@ export async function readRolePermissions(db: Db | Tx, role: string, forUpdate =
   return q.executeTakeFirst()
 }
 
-// Zápis nové sady oprávnění role s verzí a autorem změny.
+// Zápis nové sady oprávnění role s verzí a autorem změny. V téže transakci oznámí změnu nastavení,
+// takže cache oprávnění zahodí po commitu všechny pody (ADR-136). Volající na zneplatnění nemůže zapomenout.
 export async function writeRolePermissions(tx: Tx, e: { role: string; permissions: string[]; version: number; changedBy: string }): Promise<void> {
   const values = { permissions: e.permissions, version: e.version, changed_by: e.changedBy, changed_at: new Date() }
   await tx
@@ -22,6 +24,7 @@ export async function writeRolePermissions(tx: Tx, e: { role: string; permission
     .values({ role: e.role, ...values })
     .onConflict((oc) => oc.column('role').doUpdateSet(values))
     .execute()
+  await settingsChanged(tx, 'permissions')
 }
 
 export type DataScope = 'own' | 'team' | 'all'
@@ -84,6 +87,7 @@ export class PermissionService {
     return rows.map((r) => r.id)
   }
 
+  // Zahodí cache. Volá ji jen posluchač změn nastavení po commitu změny (ADR-136).
   invalidate() {
     this.cache = null
   }

@@ -132,6 +132,9 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   return {
     app,
     db,
+    // Připojení role API a vlastníka schémat k testovací databázi, například pro posluchače nebo pg_terminate_backend.
+    databaseUrl: runtime.url,
+    ownerDatabaseUrl: database.url,
     metrics,
     token,
     scheduler,
