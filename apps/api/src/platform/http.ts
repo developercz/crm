@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import { msg, problems } from './problem.js'
 
 export function etag(version: number): string {
@@ -26,6 +27,28 @@ export function encodeCursor(c: CursorValue): string {
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BIGINT = /^[0-9]{1,18}$/
 
+// Čas v kurzoru je text z Postgresu v plné přesnosti na mikrosekundy (například 2026-12-18 10:00:00.123456+00).
+// Starý kurzor nese ISO čas jen na milisekundy, ten tvar prochází také.
+const TIMESTAMPTZ = /^(\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))[ T]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)$/
+
+export function isTimestamptz(v: string): boolean {
+  const m = TIMESTAMPTZ.exec(v)
+  if (!m) return false
+  // Neexistující den, například 30. únor, by Postgres odmítl chybou 500.
+  const day = new Date(`${m[1]}T00:00:00Z`)
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(m[1]!)
+}
+
+// Čas z kurzoru jako parametr přetypovaný v databázi, bez převodu přes Date, který by zahodil mikrosekundy.
+export function cursorTime(t: string) {
+  return sql<Date>`${t}::timestamptz`
+}
+
+// Sloupec načtený jako text v plné přesnosti pro kurzor. Objekt Date z driveru má jen milisekundy.
+export function timeText(column: string) {
+  return sql<string>`${sql.ref(column)}::text`.as('cursor_t')
+}
+
 // Kurzor přichází od klienta, proto se ověří typ id i čas dřív, než se dostane do SQL. Neplatný kurzor je 422, ne chyba databáze.
 // Seznamy s číselným klíčem, například historie, předají idKind bigint.
 export function decodeCursor(raw: string | undefined, idKind: 'uuid' | 'bigint' = 'uuid'): CursorValue | null {
@@ -33,7 +56,7 @@ export function decodeCursor(raw: string | undefined, idKind: 'uuid' | 'bigint' 
   try {
     const c = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
     const idOk = typeof c.id === 'string' && (idKind === 'uuid' ? UUID : BIGINT).test(c.id)
-    const tOk = typeof c.t === 'string' && (c.t === '' || !Number.isNaN(Date.parse(c.t)))
+    const tOk = typeof c.t === 'string' && (c.t === '' || isTimestamptz(c.t))
     if (idOk && tOk) return { t: c.t, id: c.id }
   } catch {
     // neplatný kurzor se hlásí níže

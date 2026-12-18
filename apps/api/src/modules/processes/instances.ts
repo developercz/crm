@@ -4,7 +4,7 @@ import type { OperationHandler, RequestContext } from '../../platform/modules.js
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { usersWithRole } from '../../platform/users.js'
 import { leadInfo } from '../leads/index.js'
@@ -200,7 +200,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
   async listProcesses(ctx) {
     const limit: number = ctx.query.limit
     const cursor = decodeCursor(ctx.query.cursor)
-    let q = ctx.db.selectFrom('processes.instances').selectAll()
+    let q = ctx.db.selectFrom('processes.instances').selectAll().select(timeText('started_at'))
     if (ctx.query.parent_type) q = q.where('parent_type', '=', ctx.query.parent_type)
     if (ctx.query.parent_id) q = q.where('parent_id', '=', ctx.query.parent_id)
     if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
@@ -223,7 +223,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
       )
     }
     if (cursor) {
-      const t = new Date(cursor.t)
+      const t = cursorTime(cursor.t)
       q = q.where((eb) => eb.or([eb('started_at', '<', t), eb.and([eb('started_at', '=', t), eb('id', '<', cursor.id)])]))
     }
     const rows = await q.orderBy('started_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
@@ -240,7 +240,7 @@ export const instanceOperations: Record<string, OperationHandler> = {
       if (resolverQueue || owners === null || p.ownerId === null || owners.includes(p.ownerId)) items.push(await presentInstance(ctx.db, i, p, definitions))
     }
     const last = page.at(-1)
-    return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.started_at).toISOString(), id: last.id }) : null } }
+    return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
   },
 
   async startProcess(ctx) {

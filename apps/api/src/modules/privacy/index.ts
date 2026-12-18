@@ -6,7 +6,7 @@ import type { Actor, EventInput, Handler } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { journalKey, type ErasureJournalEntry } from '../../platform/erasure.js'
 import type { ObjectStorage } from '../../platform/storage.js'
@@ -327,10 +327,10 @@ export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStora
       async listErasureRequests(ctx) {
         const limit: number = ctx.query.limit
         const cursor = decodeCursor(ctx.query.cursor)
-        let q = ctx.db.selectFrom('privacy.erasure_requests').selectAll()
+        let q = ctx.db.selectFrom('privacy.erasure_requests').selectAll().select(timeText('requested_at'))
         if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
         if (cursor) {
-          const t = new Date(cursor.t)
+          const t = cursorTime(cursor.t)
           q = q.where((eb) => eb.or([eb('requested_at', '<', t), eb.and([eb('requested_at', '=', t), eb('id', '<', cursor.id)])]))
         }
         const rows = await q.orderBy('requested_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
@@ -341,7 +341,7 @@ export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStora
           status: 200,
           body: {
             items: page.map((r) => toRequest(r, runs.get(r.id)!)),
-            next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.requested_at).toISOString(), id: last.id }) : null,
+            next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null,
           },
         }
       },

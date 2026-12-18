@@ -5,7 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import { ROLES } from '../../platform/auth.js'
 import { msg, problems } from '../../platform/problem.js'
-import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
+import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { roleInUse } from '../processes/index.js'
 
@@ -194,16 +194,16 @@ export const accessModule: ModuleDefinition = {
     async listRolePermissionChanges(ctx) {
       const limit: number = ctx.query.limit
       const cursor = decodeCursor(ctx.query.cursor)
-      let q = ctx.db.selectFrom('access.role_permission_changes').selectAll()
+      let q = ctx.db.selectFrom('access.role_permission_changes').selectAll().select(timeText('requested_at'))
       if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
       if (cursor) {
-        const t = new Date(cursor.t)
+        const t = cursorTime(cursor.t)
         q = q.where((eb) => eb.or([eb('requested_at', '<', t), eb.and([eb('requested_at', '=', t), eb('id', '<', cursor.id)])]))
       }
       const rows = await q.orderBy('requested_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
       const page = rows.slice(0, limit)
       const last = page.at(-1)
-      return { status: 200, body: { items: page.map(toChange), next_cursor: rows.length > limit && last ? encodeCursor({ t: new Date(last.requested_at).toISOString(), id: last.id }) : null } }
+      return { status: 200, body: { items: page.map(toChange), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
     },
 
     async getRolePermissionChange(ctx) {
