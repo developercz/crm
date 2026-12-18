@@ -1,8 +1,27 @@
-import { sql } from 'kysely'
+import { sql, type Selectable } from 'kysely'
 import type { Contract, Operation } from './contract.js'
-import type { Db } from './db.js'
+import type { Database, Db, Tx } from './db.js'
 import type { Role, User } from './auth.js'
 import { problems } from './problem.js'
+
+export type RolePermissionsRow = Selectable<Database['platform.role_permissions']>
+
+// Přepsaná oprávnění role, volitelně se zámkem řádku (ADR-139: tabulka schématu platform jen přes funkce platformy).
+export async function readRolePermissions(db: Db | Tx, role: string, forUpdate = false): Promise<RolePermissionsRow | undefined> {
+  let q = db.selectFrom('platform.role_permissions').selectAll().where('role', '=', role)
+  if (forUpdate) q = q.forUpdate()
+  return q.executeTakeFirst()
+}
+
+// Zápis nové sady oprávnění role s verzí a autorem změny.
+export async function writeRolePermissions(tx: Tx, e: { role: string; permissions: string[]; version: number; changedBy: string }): Promise<void> {
+  const values = { permissions: e.permissions, version: e.version, changed_by: e.changedBy, changed_at: new Date() }
+  await tx
+    .insertInto('platform.role_permissions')
+    .values({ role: e.role, ...values })
+    .onConflict((oc) => oc.column('role').doUpdateSet(values))
+    .execute()
+}
 
 export type DataScope = 'own' | 'team' | 'all'
 

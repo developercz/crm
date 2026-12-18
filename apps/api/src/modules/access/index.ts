@@ -7,6 +7,7 @@ import { ROLES } from '../../platform/auth.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
+import { readRolePermissions, writeRolePermissions } from '../../platform/permissions.js'
 import { roleInUse } from '../processes/index.js'
 
 type ChangeRow = Selectable<Database['access.role_permission_changes']>
@@ -24,9 +25,7 @@ function defaults(catalog: Catalog, role: string): Set<string> {
 }
 
 async function roleState(db: Db | Tx, catalog: Catalog, role: string, forUpdate = false) {
-  let q = db.selectFrom('platform.role_permissions').selectAll().where('role', '=', role)
-  if (forUpdate) q = q.forUpdate()
-  const row = await q.executeTakeFirst()
+  const row = await readRolePermissions(db, role, forUpdate)
   const perms = row ? new Set(row.permissions.filter((p) => catalog.has(p))) : defaults(catalog, role)
   return { row, perms, version: row?.version ?? 1 }
 }
@@ -68,11 +67,7 @@ function toChange(c: ChangeRow) {
 async function applyRole(ctx: RequestContext, role: string, next: Set<string>, prev: Set<string>, version: number, changeId: string | null, reason: string) {
   const tx = ctx.db as Tx
   const newVersion = version + 1
-  await tx
-    .insertInto('platform.role_permissions')
-    .values({ role, permissions: [...next].sort(), version: newVersion, changed_by: ctx.principal.id, changed_at: new Date() })
-    .onConflict((oc) => oc.column('role').doUpdateSet({ permissions: [...next].sort(), version: newVersion, changed_by: ctx.principal.id, changed_at: new Date() }))
-    .execute()
+  await writeRolePermissions(tx, { role, permissions: [...next].sort(), version: newVersion, changedBy: ctx.principal.id })
   const added = sortedDiff(next, prev)
   const removed = sortedDiff(prev, next)
   await ctx.events.write(tx, {

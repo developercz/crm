@@ -5,6 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
+import { activeUsers, userLocales } from '../../platform/users.js'
 import { enabledLocales, userLocale } from '../i18n/index.js'
 
 type Assignment = Selectable<Database['org.assignments']>
@@ -138,7 +139,7 @@ export const orgModule: ModuleDefinition = {
     // Slouží k výběru vlastníka, řešitele a schvalovatele, proto vrací všechny aktivní uživatele.
     async listUsers(ctx) {
       const today = await ctx.policies.today()
-      const users = await ctx.db.selectFrom('platform.users').select(['id', 'display_name', 'email', 'roles']).where('active', '=', true).orderBy('display_name').orderBy('id').execute()
+      const users = await activeUsers(ctx.db)
       const assignments = new Map(
         (
           await ctx.db
@@ -149,7 +150,7 @@ export const orgModule: ModuleDefinition = {
             .execute()
         ).map((a) => [a.user_id, a]),
       )
-      const prefs = new Map((await ctx.db.selectFrom('platform.user_preferences').select(['user_id', 'locale']).execute()).map((p) => [p.user_id, p.locale]))
+      const prefs = await userLocales(ctx.db)
       const enabled = await enabledLocales(ctx.db)
       const defaultLocale = await ctx.policies.get<string>('default_locale')
       const items = []
