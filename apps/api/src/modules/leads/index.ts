@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type PortResolver, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -12,9 +11,10 @@ import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
+import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
-import { noProcesses, type LeadProcesses } from './processes.js'
-import { eraseLeads } from './erasure.js'
+import { allLeadPorts, leadDuplicatesPort, leadProcessesPort } from './ports.js'
+import { convertedDealIds, eraseLeads } from './erasure.js'
 import { leadSearch } from './search.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
@@ -69,7 +69,7 @@ function toLead(r: Row) {
 // Lead bez vlastníka vidí všichni s crm:leads:read, aby si ho mohli převzít (ADR-104).
 async function inScope(ctx: RequestContext, ownerId: string | null) {
   if (ownerId === null) return true
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   return owners === null || owners.includes(ownerId)
 }
 
@@ -99,7 +99,7 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
 }
 
-export { leadNode, leadsMergedInto, leadsConvertedTo, convertedDealIds, erasureDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
+export { leadNode, leadsMergedInto, leadsConvertedTo, erasureDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------
 
@@ -171,15 +171,14 @@ const firstContact: Handler = {
   },
 }
 
-// Kandidáti duplicit v rozsahu dat uživatele, bez příchozích údajů (ADR-83). Dodá modul deduplikace.
-export type DuplicateFinder = (ctx: RequestContext, leadId: string) => Promise<string[]>
-
-export function createLeadsModule(processes: LeadProcesses = noProcesses, duplicates: DuplicateFinder = async () => []): ModuleDefinition {
+export function createLeadsModule(ports: PortResolver): ModuleDefinition {
   return {
     id: 'leads',
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core', 'deals'],
     migrations: 'leads',
+    ports: allLeadPorts,
+    implements: [implement(convertedDealsPort, convertedDealIds)],
     search: [leadSearch],
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
@@ -195,7 +194,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
     operations: {
       async listLeads(ctx) {
         const limit: number = ctx.query.limit
-        const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+        const owners = await ctx.visibleOwners()
         let q = ctx.db.selectFrom('leads.leads').selectAll()
         if (owners) q = q.where((eb) => eb.or([eb('owner_id', 'in', owners), eb('owner_id', 'is', null)]))
         // Filtry pohledu Leady (ADR-114). Otevřený lead je ve stavu, ze kterého může ještě přejít dál.
@@ -245,7 +244,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
           audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: Object.keys(b) },
         })
         // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
-        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await duplicates(ctx, id) }, headers: { ETag: etag(1) } }
+        return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await ports.get(leadDuplicatesPort)(ctx, id) }, headers: { ETag: etag(1) } }
       },
 
       async getLead(ctx) {
@@ -343,7 +342,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         ]
         if (missing.length) throw problems.forbidden(missing)
         const today = await ctx.policies.today()
-        const owners = await visibleOwners(tx, ctx.principal, today)
+        const owners = await ctx.visibleOwners()
         const visible = (ownerId: string | null) => owners === null || (ownerId !== null && owners.includes(ownerId))
 
         let accountId: string = b.account_id
@@ -371,12 +370,12 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
         // Aktivní podprocesy při konverzi bez obchodu řídí politika conversion_processes_without_deal (ADR-66).
         let cancelled: string[] = []
         if (!createDeal) {
-          const active = await processes.active(ctx, lead.id)
+          const active = await ports.get(leadProcessesPort).active(ctx, lead.id)
           if (active.length) {
             if ((await ctx.policies.get<string>('conversion_processes_without_deal')) === 'block') {
               throw problems.invalidTransition(msg('api.leads.lead_ma_aktivni_podprocesy'))
             }
-            cancelled = await processes.cancelActive(ctx, lead.id, 'lead_converted_without_deal')
+            cancelled = await ports.get(leadProcessesPort).cancelActive(ctx, lead.id, 'lead_converted_without_deal')
           }
         }
 
@@ -408,7 +407,7 @@ export function createLeadsModule(processes: LeadProcesses = noProcesses, duplic
           })
           dealId = deal.id
           // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).
-          transferred = await processes.transfer(ctx, lead.id, deal.id)
+          transferred = await ports.get(leadProcessesPort).transfer(ctx, lead.id, deal.id)
         }
 
         const version = lead.version + 1

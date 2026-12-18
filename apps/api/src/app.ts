@@ -3,9 +3,9 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import type { Contract, Operation } from './platform/contract.js'
 import type { Db, Tx } from './platform/db.js'
 import type { Authenticator } from './platform/auth.js'
-import type { PermissionService } from './platform/permissions.js'
+import { teamMembershipPort, visibleOwners, type PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
-import type { HandlerResult, ModuleDefinition, RequestContext } from './platform/modules.js'
+import type { HandlerResult, ModuleDefinition, PortResolver, RequestContext } from './platform/modules.js'
 import { checkRegistry } from './platform/modules.js'
 import { msg, ProblemError, problems, type Localization } from './platform/problem.js'
 import { parseIfMatch } from './platform/http.js'
@@ -14,7 +14,7 @@ import type { Metrics } from './platform/metrics.js'
 import type { PolicyReader } from './platform/policies.js'
 import { knownUser, type UserRegistry } from './platform/users.js'
 import { writeAudit } from './platform/audit.js'
-import { bodyHash, checkInbound, type InboundReason, type InboundSource } from './platform/inbound.js'
+import { bodyHash, checkInbound, inboundStorePort, type InboundReason, type InboundSource, type InboundStore } from './platform/inbound.js'
 import type { Config } from './platform/config.js'
 
 export type AppDeps = {
@@ -26,6 +26,7 @@ export type AppDeps = {
   policies: PolicyReader
   users?: UserRegistry
   modules: ModuleDefinition[]
+  ports: PortResolver
   metrics?: Metrics
   logLevel?: string
   localization: Localization
@@ -154,13 +155,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Inbound operace mají vlastní zapouzdřený kontext s parserem, který vrací surové bajty (ADR-141).
   // Ověřovač podpisu tak pracuje s tělem tak, jak přišlo, a JSON se parsuje až po ověření.
   const verifiers = new Map<string, InboundSource>(deps.modules.flatMap((m) => m.inboundVerifiers ?? []).map((v) => [v.operationId, v]))
-  const store = deps.modules.find((m) => m.inboundStore)?.inboundStore
   await app.register(async (scope) => {
     scope.removeContentTypeParser(['application/json', 'text/plain'])
     scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'buffer', bodyLimit: deps.inbound.bodyLimitBytes }, (_req, body, done) => done(null, body))
     for (const op of deps.contract.operations.values()) {
       if (!op.inbound) continue
       const source = verifiers.get(op.operationId)!
+      const store = deps.ports.get(inboundStorePort)
       scope.route({
         method: op.method.toUpperCase() as 'POST',
         url: op.routePath,
@@ -168,7 +169,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         config: { inbound: true, operationId: op.operationId } satisfies RouteConfig,
         handler: async (req, reply) => {
           const started = performance.now()
-          const out = await handleInbound(deps, op, source, store!, req).catch((err) => {
+          const out = await handleInbound(deps, op, source, store, req).catch((err) => {
             deps.metrics?.observeInbound(op.operationId, 'error', 'internal')
             throw err
           })
@@ -191,7 +192,7 @@ type InboundOutcome = { status: number; type: string; body: unknown; headers?: R
 
 // Příchozí webhook bez tokenu: podpis nad surovým tělem, teprve potom parsování, uložení a 202 (ADR-25, ADR-141).
 // Tělo ani hodnota podpisu se neloguje a do metriky jde jen kód důvodu.
-async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, store: NonNullable<ModuleDefinition['inboundStore']>, req: FastifyRequest): Promise<InboundOutcome> {
+async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, store: InboundStore, req: FastifyRequest): Promise<InboundOutcome> {
   const reject = async (problem: ProblemError, reason: InboundReason): Promise<InboundOutcome> => {
     deps.metrics?.observeInbound(op.operationId, 'rejected', reason)
     req.log.warn({ operation: op.operationId, reason }, 'příchozí požadavek odmítnut')
@@ -377,8 +378,9 @@ async function handle(
     }
     return false
   }
-  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants'>): RequestContext => {
+  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners'>): RequestContext => {
     const full = ctx as RequestContext
+    full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
     full.mergeParticipants = mergeParticipants(full)
     return full
   }

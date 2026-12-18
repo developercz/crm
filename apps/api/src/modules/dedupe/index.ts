@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { MergeEntity, ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { implement, type MergeEntity, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { leadDuplicatesPort } from '../leads/ports.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -65,7 +65,7 @@ async function ownerOf(db: Db | Tx, entity: MergeEntity, id: string): Promise<st
 }
 
 async function inScope(ctx: RequestContext, entity: MergeEntity, ids: (string | null)[]) {
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   for (const id of ids) {
     if (!id) continue
     const owner = await ownerOf(ctx.db, entity, id)
@@ -136,7 +136,7 @@ export async function activeLinkedIds(db: Db | Tx, entity: 'contact' | 'lead', i
 }
 
 // Kandidáti duplicit nového leadu v rozsahu dat uživatele, bez příchozích údajů (ADR-83).
-export async function leadDuplicates(ctx: RequestContext, leadId: string): Promise<string[]> {
+async function leadDuplicates(ctx: RequestContext, leadId: string): Promise<string[]> {
   const out: string[] = []
   for (const m of await leadMatches(ctx.db, leadId)) if (await inScope(ctx, 'lead', [m.id])) out.push(m.id)
   return out
@@ -147,6 +147,7 @@ export const dedupeModule: ModuleDefinition = {
   category: 'domain',
   dependsOn: ['platform', 'core', 'leads'],
   migrations: 'dedupe',
+  implements: [implement(leadDuplicatesPort, leadDuplicates)],
   personalData: true,
   erasurePhase: 1,
   // Příchozí údaje kandidátů k zahrnutým záznamům se smažou a otevření kandidáti uzavřou, anonymizovaný záznam sloučit nelze (ADR-83).

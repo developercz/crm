@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { teamMembershipPort, type TeamMembership } from '../../platform/permissions.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { recordChange } from '../../platform/change.js'
+import { activeUsers, userLocales } from '../../platform/users.js'
 import { enabledLocales, userLocale } from '../i18n/index.js'
 
 type Assignment = Selectable<Database['org.assignments']>
@@ -102,11 +104,23 @@ async function localeOf(ctx: RequestContext, userId: string) {
   return { locale: l.locale, effective_locale: l.effective }
 }
 
+// Uživatelé, kteří s uživatelem k danému dni sdílejí tým podle platných přiřazení (port platform.team_membership, ADR-58, ADR-104).
+const teamMembers: TeamMembership = async (db, userId, today) => {
+  const rows = await sql<{ user_id: string }>`
+    SELECT DISTINCT m.user_id FROM org.assignments me
+    JOIN org.assignments m ON m.team_id = me.team_id
+    WHERE me.user_id = ${userId} AND me.team_id IS NOT NULL
+      AND me.valid_from <= ${today}::date AND (me.valid_to IS NULL OR me.valid_to >= ${today}::date)
+      AND m.valid_from <= ${today}::date AND (m.valid_to IS NULL OR m.valid_to >= ${today}::date)`.execute(db)
+  return rows.rows.map((r) => r.user_id)
+}
+
 export const orgModule: ModuleDefinition = {
   id: 'org',
   category: 'domain',
   dependsOn: ['platform', 'i18n'],
   migrations: 'org',
+  implements: [implement(teamMembershipPort, teamMembers)],
   personalData: false,
   erasurePhase: null,
   operations: {
@@ -138,7 +152,7 @@ export const orgModule: ModuleDefinition = {
     // Slouží k výběru vlastníka, řešitele a schvalovatele, proto vrací všechny aktivní uživatele.
     async listUsers(ctx) {
       const today = await ctx.policies.today()
-      const users = await ctx.db.selectFrom('platform.users').select(['id', 'display_name', 'email', 'roles']).where('active', '=', true).orderBy('display_name').orderBy('id').execute()
+      const users = await activeUsers(ctx.db)
       const assignments = new Map(
         (
           await ctx.db
@@ -149,7 +163,7 @@ export const orgModule: ModuleDefinition = {
             .execute()
         ).map((a) => [a.user_id, a]),
       )
-      const prefs = new Map((await ctx.db.selectFrom('platform.user_preferences').select(['user_id', 'locale']).execute()).map((p) => [p.user_id, p.locale]))
+      const prefs = await userLocales(ctx.db)
       const enabled = await enabledLocales(ctx.db)
       const defaultLocale = await ctx.policies.get<string>('default_locale')
       const items = []

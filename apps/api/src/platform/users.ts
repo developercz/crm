@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { Db } from './db.js'
+import type { Selectable } from 'kysely'
+import type { Database, Db, Tx } from './db.js'
 import type { Contract } from './contract.js'
 import type { PermissionService, Principal } from './permissions.js'
 import type { EventWriter } from './events.js'
@@ -67,4 +68,36 @@ export async function knownUser(db: Db, permissions: PermissionService, id: stri
 export async function usersWithRole(db: Db, role: string): Promise<string[]> {
   const rows = await db.selectFrom('platform.users').select('id').where('active', '=', true).where('roles', '@>', [role] as never).execute()
   return rows.map((r) => r.id)
+}
+
+// ---------- preference a seznam uživatelů pro moduly (ADR-139) ----------
+
+export type UserPreferencesRow = Selectable<Database['platform.user_preferences']>
+
+// Preference uživatele, volitelně se zámkem řádku.
+export async function readUserPreferences(db: Db | Tx, userId: string, forUpdate = false): Promise<UserPreferencesRow | undefined> {
+  let q = db.selectFrom('platform.user_preferences').selectAll().where('user_id', '=', userId)
+  if (forUpdate) q = q.forUpdate()
+  return q.executeTakeFirst()
+}
+
+// Zápis zvoleného jazyka uživatele s novou verzí. Null znamená výchozí jazyk firmy.
+export async function writeUserLocale(tx: Tx, userId: string, locale: string | null, version: number): Promise<void> {
+  await tx
+    .insertInto('platform.user_preferences')
+    .values({ user_id: userId, locale, version, updated_at: new Date() })
+    .onConflict((oc) => oc.column('user_id').doUpdateSet({ locale, version, updated_at: new Date() }))
+    .execute()
+}
+
+// Zvolené jazyky všech uživatelů podle id.
+export async function userLocales(db: Db | Tx): Promise<Map<string, string | null>> {
+  return new Map((await db.selectFrom('platform.user_preferences').select(['user_id', 'locale']).execute()).map((p) => [p.user_id, p.locale]))
+}
+
+export type ActiveUser = { id: string; display_name: string; email: string | null; roles: string[] }
+
+// Aktivní uživatelé z registru posledního přihlášení, seřazení podle jména a id.
+export async function activeUsers(db: Db | Tx): Promise<ActiveUser[]> {
+  return db.selectFrom('platform.users').select(['id', 'display_name', 'email', 'roles']).where('active', '=', true).orderBy('display_name').orderBy('id').execute()
 }

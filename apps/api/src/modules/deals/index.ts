@@ -1,13 +1,13 @@
-import type { ModuleDefinition } from '../../platform/modules.js'
+import type { ModuleDefinition, PortResolver } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
 import { clearAuditReasons } from '../../platform/audit.js'
-import { noApprovals, withoutProcesses, type DealHooks } from './gates.js'
+import { allDealPorts, convertedDealsPort } from './ports.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { dealSearch } from './search.js'
 
-// Obchody a pipeline. Vyhodnocení bran dodá modul podprocesů D8, do té doby platí withoutProcesses.
+// Obchody a pipeline. Vyhodnocení bran, schválení a stavu bran dodá přes porty modul podprocesů D8 (ADR-139).
 // Konec pozastavení s politikou auto_resume obnoví obchod systémovou změnou (ADR-69, ADR-84).
 // Hodnotu reminder_task obsluhuje modul úkolů.
 const holdExpiryJob: Job = {
@@ -59,20 +59,21 @@ const holdExpiryJob: Job = {
   },
 }
 
-export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, approvals: noApprovals }): ModuleDefinition {
+export function createDealsModule(ports: PortResolver): ModuleDefinition {
   return {
     id: 'deals',
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core'],
     migrations: 'deals',
     search: [dealSearch],
+    ports: allDealPorts,
     // Obchod nese poznámky a důvody, které mohou obsahovat osobní údaje. Volný text anonymizuje ve své fázi (ADR-89, ADR-98).
     personalData: true,
     erasurePhase: 3,
     // Volný text obchodů, jejichž primary_contact_id je zahrnutý kontakt, a obchodů z konverze zahrnutého leadu (ADR-89, ADR-98).
     async erase(tx, scope) {
       const fromContacts = await dealIdsOfContacts(tx, scope.contactIds)
-      const fromLeads = hooks.convertedDeals ? await hooks.convertedDeals(tx, scope.leadIds) : []
+      const fromLeads = await ports.get(convertedDealsPort)(tx, scope.leadIds)
       const ids = [...new Set([...fromContacts, ...fromLeads])]
       if (!ids.length) return { deals: 0, deal_history: 0 }
       const deals = await tx
@@ -85,7 +86,7 @@ export function createDealsModule(hooks: DealHooks = { gates: withoutProcesses, 
       await clearAuditReasons(tx, 'deal', ids)
       return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows) }
     },
-    operations: { ...pipelineOperations, ...dealOperations(hooks) },
+    operations: { ...pipelineOperations, ...dealOperations(ports) },
     jobs: [holdExpiryJob],
     // Obchody sloučené firmy přejdou na přeživší s historií merged_account a událostí deal.account_changed (ADR-82).
     async mergeParticipant(ctx, entity, mergedId, survivorId) {

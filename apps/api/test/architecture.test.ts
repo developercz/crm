@@ -2,11 +2,12 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
-import { checkRegistry, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
+import { checkRegistry, createPortResolver, definePort, implement, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
 import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
+import { checkImportGraph, checkRegistryImports, checkSchemaRefs, importEdges, readSources, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -49,6 +50,51 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
 
   it('každá implementovaná operace je v kontraktu', () => {
     for (const m of modules) for (const id of Object.keys(m.operations)) expect(contract.operations.has(id), id).toBe(true)
+  })
+})
+
+describe('porty modulů (ADR-139)', () => {
+  const port = definePort<{ run(): number }>('a', 'runner')
+  const owner = mod('a', [], { ports: [port] })
+  const impl = (id: string, dependsOn: string[]) => mod(id, dependsOn, { implements: [implement(port, { run: () => 1 })] })
+
+  it('port s jednou implementací v modulu závislém na vlastníkovi je platný', () => {
+    expect(checkRegistry([owner, impl('b', ['a'])])).toEqual([])
+  })
+
+  it('port bez implementace je chyba', () => {
+    expect(checkRegistry([owner, mod('b', ['a'])])).toEqual(['port a.runner nemá implementaci'])
+  })
+
+  it('implementace musí záviset na vlastníkovi', () => {
+    expect(checkRegistry([owner, impl('b', [])])).toEqual(['b: implementace portu a.runner musí záviset na vlastníkovi a'])
+  })
+
+  it('port nesmí mít víc implementací', () => {
+    expect(checkRegistry([owner, impl('b', ['a']), impl('c', ['a'])])).toEqual(['port a.runner má víc implementací (b, c)'])
+  })
+
+  it('vazba na port, který nikdo nevlastní, je chyba', () => {
+    expect(checkRegistry([mod('a', []), impl('b', ['a'])])).toEqual(['b: implementuje port a.runner, který žádný modul nevlastní'])
+  })
+
+  it('port musí vlastnit modul uvedený v tokenu a jen jednou', () => {
+    expect(checkRegistry([mod('x', [], { ports: [port] }), impl('b', ['x'])]).join()).toContain('x: port a.runner patří modulu a')
+    expect(checkRegistry([owner, mod('z', [], { ports: [definePort('z', 'q')] }), mod('y', [], { ports: [port] }), impl('b', ['a'])]).join()).toContain('y: port a.runner už vlastní modul a')
+  })
+
+  it('odebrání implementace bran z modulu podprocesů zastaví registr produkce', () => {
+    const without = modules.map((m) => (m.id === 'processes' ? { ...m, implements: (m.implements ?? []).filter((b) => b.port.id !== 'deals.gate_evaluator') } : m))
+    expect(checkRegistry(without)).toEqual(['port deals.gate_evaluator nemá implementaci'])
+  })
+
+  it('rozlišovač vrací implementaci až po sestavení a bez implementace selže', () => {
+    const resolver = createPortResolver()
+    expect(() => resolver.get(port)).toThrow('ještě není sestavený')
+    resolver.fill([owner, impl('b', ['a'])])
+    expect(resolver.get(port).run()).toBe(1)
+    resolver.fill([owner])
+    expect(() => resolver.get(port)).toThrow('a.runner nemá implementaci')
   })
 })
 
@@ -171,5 +217,129 @@ describe('katalog událostí odpovídá kódu (ADR-61, ADR-75)', () => {
   it('každý odebíraný typ je v katalogu', () => {
     const known = new Set(catalog.map((r) => r.type))
     for (const h of eventHandlersOf(modules)) for (const t of h.types) expect(known.has(t), `${h.name} odebírá ${t}, který katalog nezná`).toBe(true)
+  })
+})
+
+// ---------- skutečné importy (ADR-37, ADR-139) ----------
+
+const src = (file: string, text: string): Source => ({ file, text })
+const reg = (m: Record<string, string[]>) => Object.entries(m).map(([id, dependsOn]) => ({ id, dependsOn }))
+
+describe('graf skutečných importů (ADR-37, ADR-139)', () => {
+  it('produkční zdroje nemají import mimo dependsOn, cyklus ani import platformy z modulu', () => {
+    expect(checkImportGraph(readSources(), modules)).toEqual([])
+  })
+
+  it('registr modulů neimportuje implementace portů ani funkce modulů (kontrola 5)', () => {
+    expect(checkRegistryImports(readSources())).toEqual([])
+  })
+
+  it('každý port má jednu implementaci v modulu, který závisí na vlastníkovi a skutečně z něj importuje (kontrola 6)', () => {
+    expect(checkRegistry(modules)).toEqual([])
+    const edges = importEdges(readSources())
+    const owned = modules.flatMap((m) => m.ports ?? [])
+    expect(owned.length).toBeGreaterThan(0)
+    for (const m of modules) {
+      for (const b of m.implements ?? []) {
+        expect(m.dependsOn, `${m.id} implementuje ${b.port.id}`).toContain(b.port.owner)
+        expect(edges.some((e) => e.from === m.id && e.to === b.port.owner), `${m.id} implementuje ${b.port.id}, ale neimportuje z modulu ${b.port.owner}`).toBe(true)
+      }
+    }
+  })
+
+  it('pozná import mimo dependsOn včetně souboru a řádku', () => {
+    const errors = checkImportGraph([src('modules/a/x.ts', "import { y } from '../b/y.js'\n\nimport type { Z } from '../c/z.js'\n")], reg({ a: ['platform', 'b'], b: [], c: [] }))
+    expect(errors).toEqual(['a: importuje c (src/modules/a/x.ts:3), dependsOn ho neuvádí'])
+  })
+
+  it('pozná cyklus importů s cestou, souborem a řádkem', () => {
+    const errors = checkImportGraph(
+      [src('modules/a/x.ts', "import { y } from '../b/y.js'"), src('modules/b/y.ts', "// komentář\nexport { x } from '../a/x.js'")],
+      reg({ a: ['b'], b: ['a'] }),
+    )
+    expect(errors.join('\n')).toContain('cyklus importů: a -> b -> a (src/modules/a/x.ts:1, src/modules/b/y.ts:2)')
+  })
+
+  it('pozná dynamický import, import typu i víceřádkový import', () => {
+    const text = "const m = await import('../b/y.js')\nlet t: import('../c/z.js').T\nimport {\n  d,\n} from '../d/q.js'\n"
+    const errors = checkImportGraph([src('modules/a/x.ts', text)], reg({ a: [], b: [], c: [], d: [] }))
+    expect(errors.map((e) => e.replace(/^.*\(/, '('))).toEqual(['(src/modules/a/x.ts:1), dependsOn ho neuvádí', '(src/modules/a/x.ts:2), dependsOn ho neuvádí', '(src/modules/a/x.ts:5), dependsOn ho neuvádí'])
+  })
+
+  it('nehlásí import v komentáři ani v řetězci a import platformy', () => {
+    const text = "// import { y } from '../b/y.js'\nconst s = \"import x from '../b/y.js'\"\nimport { db } from '../../platform/db.js'\nimport { l } from './local.js'\n"
+    expect(checkImportGraph([src('modules/a/x.ts', text)], reg({ a: [], b: [] }))).toEqual([])
+  })
+
+  it('platforma nesmí importovat z modulů', () => {
+    const errors = checkImportGraph([src('platform/p.ts', "import { x } from '../modules/a/x.js'")], reg({ a: [] }))
+    expect(errors).toEqual(['platform: importuje modul a (src/platform/p.ts:1)'])
+  })
+
+  it('registr modulů smí importovat jen definice a továrny modulů', () => {
+    const ok = checkRegistryImports([src('modules/index.ts', "import { aModule } from './a/index.js'\nimport { createBModule } from './b/index.js'\nimport { erasurePlan } from '../platform/erasure.js'")])
+    expect(ok).toEqual([])
+    const bad = checkRegistryImports([src('modules/index.ts', "import { aModule, aImpl } from './a/index.js'")])
+    expect(bad).toEqual(['modules/index.ts: importuje aImpl z modulu a (src/modules/index.ts:1), smí jen definici nebo továrnu modulu'])
+  })
+
+  it('kořeny skládání do grafu modulů nepatří', () => {
+    expect(checkImportGraph([src('main.ts', "import { x } from './modules/a/x.js'"), src('reapply-cli.ts', "import { x } from './modules/a/x.js'")], reg({ a: [] }))).toEqual([])
+  })
+})
+
+// ---------- odkazy na tabulky cizích schémat (ADR-35, ADR-139) ----------
+
+describe('moduly a platforma odkazují jen na tabulky svého schématu (ADR-35, ADR-139)', () => {
+  const tables = tablesOf(readFileSync(resolve(import.meta.dirname, '../src/platform/db.ts'), 'utf8'))
+  const sreg = [
+    { id: 'a', migrations: 'a' },
+    { id: 'b', migrations: 'b' },
+    { id: 'audit', migrations: null },
+  ]
+  const stables = ['a.items', 'b.things', 'platform.users', 'org.assignments']
+
+  it('typ Database obsahuje tabulky všech schémat', () => {
+    expect(tables.length).toBeGreaterThan(30)
+    expect(tables).toContain('platform.users')
+    expect(tables).toContain('org.assignments')
+    expect(tables).toContain('settings.policies')
+  })
+
+  it('produkční zdroje neodkazují na tabulky cizích schémat ani platforma na tabulky modulů', () => {
+    expect(checkSchemaRefs(readSources(), tables, modules)).toEqual([])
+  })
+
+  it('pozná odkaz v řetězcovém literálu, šabloně sql, uvozovkách, aliasu i typu', () => {
+    const text = [
+      "const q = db.selectFrom('b.things')",
+      'const r = sql`SELECT 1 FROM "org"."assignments" WHERE id = ${x}`',
+      "const j = db.selectFrom('a.items as i').innerJoin('platform.users as u', 'u.id', 'i.user_id')",
+      "type Row = Selectable<Database['b.things']>",
+    ].join('\n')
+    const errors = checkSchemaRefs([src('modules/a/x.ts', text)], stables, sreg)
+    expect(errors).toEqual([
+      'a: odkazuje na tabulku b.things cizího schématu (src/modules/a/x.ts:1)',
+      'a: odkazuje na tabulku org.assignments cizího schématu (src/modules/a/x.ts:2)',
+      'a: odkazuje na tabulku platform.users cizího schématu (src/modules/a/x.ts:3)',
+      'a: odkazuje na tabulku b.things cizího schématu (src/modules/a/x.ts:4)',
+    ])
+  })
+
+  it('modul bez migrací nemá žádné schéma, platforma smí jen schéma platform', () => {
+    expect(checkSchemaRefs([src('modules/audit/x.ts', "db.selectFrom('platform.users')")], stables, sreg)).toEqual(['audit: odkazuje na tabulku platform.users cizího schématu (src/modules/audit/x.ts:1)'])
+    expect(checkSchemaRefs([src('platform/p.ts', "db.selectFrom('platform.users')")], stables, sreg)).toEqual([])
+    expect(checkSchemaRefs([src('platform/p.ts', "db.selectFrom('org.assignments')")], stables, sreg)).toEqual(['platform: odkazuje na tabulku org.assignments cizího schématu (src/platform/p.ts:1)'])
+    expect(checkSchemaRefs([src('main.ts', "db.selectFrom('a.items')")], stables, sreg)).toEqual(['main.ts: odkazuje na tabulku a.items cizího schématu (src/main.ts:1)'])
+  })
+
+  it('vlastní schéma, typ události, klíč textu a komentář chybu nedávají', () => {
+    const text = ["db.selectFrom('a.items')", "type: 'a.items_changed'", "msg('api.a.items')", '// b.things je jen v komentáři', "const t = 'platform.users_x'"].join('\n')
+    expect(checkSchemaRefs([src('modules/a/x.ts', text)], stables, sreg)).toEqual([])
+  })
+
+  it('platform/db.ts tabulky jen deklaruje', () => {
+    expect(checkSchemaRefs([src('platform/db.ts', "type D = { 'a.items': {} }")], stables, sreg)).toEqual([])
+    expect(tableRefs("a.items as i", stables)).toEqual(['a.items'])
   })
 })

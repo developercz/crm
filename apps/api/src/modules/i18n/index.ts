@@ -5,6 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems, type Localization, type Translate } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
+import { readUserPreferences, writeUserLocale } from '../../platform/users.js'
 import { checkMessage, type ShippedMessages } from '../../platform/messages.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { IntlMessageFormat } from 'intl-messageformat'
@@ -27,7 +28,7 @@ export async function enabledLocales(db: Db | Tx): Promise<string[]> {
 
 // Zvolený jazyk uživatele a jazyk, ve kterém mu UI odpovídá. Vypnutý jazyk nahradí výchozí jazyk firmy.
 export async function userLocale(db: Db | Tx, userId: string, defaultLocale: string): Promise<{ locale: string | null; effective: string; version: number }> {
-  const p = await db.selectFrom('platform.user_preferences').select(['locale', 'version']).where('user_id', '=', userId).executeTakeFirst()
+  const p = await readUserPreferences(db, userId)
   const locale = p?.locale ?? null
   const enabled = locale ? (await enabledLocales(db)).includes(locale) : false
   return { locale, effective: enabled ? locale! : defaultLocale, version: p?.version ?? 1 }
@@ -294,17 +295,13 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
       // Volba jazyka se projeví v další odpovědi (ADR-96). Null znamená výchozí jazyk firmy.
       async updateMyPreferences(ctx) {
         const tx = ctx.db as Tx
-        const current = await tx.selectFrom('platform.user_preferences').selectAll().where('user_id', '=', ctx.principal.id).forUpdate().executeTakeFirst()
+        const current = await readUserPreferences(tx, ctx.principal.id, true)
         const version = current?.version ?? 1
         requireVersion(ctx.ifMatch, version)
         const locale = (ctx.body as { locale: string | null }).locale
         if (locale !== null && !(await enabledLocales(tx)).includes(locale)) throw problems.validation([{ field: 'locale', message: msg('api.i18n.jazyk_neni_zapnuty') }])
         if (locale === (current?.locale ?? null)) return { status: 200, body: { locale, version }, headers: { ETag: etag(version) } }
-        await tx
-          .insertInto('platform.user_preferences')
-          .values({ user_id: ctx.principal.id, locale, version: version + 1, updated_at: new Date() })
-          .onConflict((oc) => oc.column('user_id').doUpdateSet({ locale, version: version + 1, updated_at: new Date() }))
-          .execute()
+        await writeUserLocale(tx, ctx.principal.id, locale, version + 1)
         await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'user.preferences_changed', entityType: 'user', entityId: ctx.principal.id, changedFields: ['locale'], correlationId: ctx.correlationId })
         return { status: 200, body: { locale, version: version + 1 }, headers: { ETag: etag(version + 1) } }
       },

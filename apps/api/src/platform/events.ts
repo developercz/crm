@@ -218,3 +218,11 @@ export class OutboxRelay {
       .execute()
   }
 }
+
+// Podmínka pro úklid tabulek modulu: k záznamu existuje událost, kterou některý handler odložil do dead letter (ADR-135).
+// Takový záznam zůstává pro replay. Modul tak nepotřebuje číst tabulky platform.outbox a platform.inbox.
+export function hasDeadLetterEvent(aggregateType: string, aggregateId: ReturnType<typeof sql.ref>) {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM platform.outbox o JOIN platform.inbox i ON i.event_id = o.event_id
+    WHERE o.aggregate_type = ${aggregateType} AND o.aggregate_id = ${aggregateId} AND i.status = 'dead')`
+}

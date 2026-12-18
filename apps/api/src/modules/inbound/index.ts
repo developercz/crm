@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
-import type { Gauge, ModuleDefinition } from '../../platform/modules.js'
+import { implement, type Gauge, type ModuleDefinition } from '../../platform/modules.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db } from '../../platform/db.js'
-import { pickPaths, type InboundSource, type InboundStore } from '../../platform/inbound.js'
+import { hasDeadLetterEvent } from '../../platform/events.js'
+import { inboundStorePort, pickPaths, type InboundSource, type InboundStore } from '../../platform/inbound.js'
 
 // Rámec příchozích webhooků (ADR-141). Modul dodává registr ověřovačů, uložení do inboxu příchozích událostí a úklid.
 // Konkrétní konektory (DocuSign, Graph, e-shop, telefonie) ověřovač nahradí svým a zdroj se zapne v konfiguraci prostředí.
@@ -80,9 +81,7 @@ export const cleanupJob: Job = {
     const r = await sql`
       DELETE FROM inbound.events e
       WHERE e.processed_at < now() - interval '30 days'
-        AND NOT EXISTS (
-          SELECT 1 FROM platform.outbox o JOIN platform.inbox i ON i.event_id = o.event_id
-          WHERE o.aggregate_type = 'inbound_event' AND o.aggregate_id = e.id AND i.status = 'dead')`.execute(tx)
+        AND NOT ${hasDeadLetterEvent('inbound_event', sql.ref('e.id'))}`.execute(tx)
     return Number(r.numAffectedRows ?? 0n)
   },
 }
@@ -102,7 +101,9 @@ export async function markProcessed(db: Db, id: string, result: string) {
   await db.updateTable('inbound.events').set({ processed_at: new Date(), result }).where('id', '=', id).execute()
 }
 
-export function createInboundModule(verifiers: InboundSource[] = defaultInboundSources): ModuleDefinition {
+// overrides nahradí výchozí ověřovače se stejným operationId, používá se v testech a pro konektory (ADR-141).
+export function createInboundModule(overrides: InboundSource[] = [], base: InboundSource[] = defaultInboundSources): ModuleDefinition {
+  const verifiers = [...base.filter((d) => !overrides.some((o) => o.operationId === d.operationId)), ...overrides]
   return {
     id: 'inbound',
     category: 'platform',
@@ -112,7 +113,7 @@ export function createInboundModule(verifiers: InboundSource[] = defaultInboundS
     erasurePhase: null,
     operations: {},
     inboundVerifiers: verifiers,
-    inboundStore: store,
+    implements: [implement(inboundStorePort, store)],
     jobs: [cleanupJob],
     gauges: [staleGauge],
   }

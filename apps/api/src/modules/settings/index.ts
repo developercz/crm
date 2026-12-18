@@ -1,5 +1,6 @@
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { policyStorePort, type PolicyStore } from '../../platform/policies.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
@@ -96,11 +97,18 @@ const isTimeZone = (tz: string) => {
   }
 }
 
+// Uložené hodnoty politik firmy pro platformu, bez výchozích hodnot (port platform.policy_store, ADR-139).
+const policyStore: PolicyStore = async (db) => {
+  const row = await db.selectFrom('settings.policies').select('values').where('id', '=', 1).executeTakeFirst()
+  return (row?.values ?? {}) as Record<string, unknown>
+}
+
 export const settingsModule: ModuleDefinition = {
   id: 'settings',
   category: 'platform',
   dependsOn: ['platform', 'i18n', 'org'],
   migrations: 'settings',
+  implements: [implement(policyStorePort, policyStore)],
   personalData: false,
   erasurePhase: null,
   operations: {

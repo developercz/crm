@@ -1,3 +1,4 @@
+import { definePort } from './modules.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Contract } from './contract.js'
 import type { Tx } from './db.js'
@@ -62,6 +63,8 @@ export type InboundStoreInput = {
 }
 // Uloží ověřenou událost a zapíše ji do outboxu v téže transakci. Duplicitu pozná podle otisku těla nebo id odesílatele.
 export type InboundStore = (input: InboundStoreInput) => Promise<{ id: string; duplicate: boolean }>
+// Port platformy (ADR-139): uložení ověřené příchozí události do inboxu. Implementuje modul inbound.
+export const inboundStorePort = definePort<InboundStore>('platform', 'inbound_store')
 
 // Porovnání v konstantním čase bez závislosti na délce vstupu.
 export function safeEqual(a: string | Buffer, b: string | Buffer): boolean {
@@ -115,7 +118,6 @@ export function checkInbound(
       if (contract.operations.get(id)?.inbound) errors.push(`${id}: inbound operaci implementuje modul ${m.id} přes operations, patří jen do rámce inbound`)
     }
   }
-  if (inbound.length && modules.filter((m) => m.inboundStore).length !== 1) errors.push('inbound: právě jeden modul musí dodat uložení příchozích událostí')
   const known = new Set<string>(INBOUND_SOURCE_NAMES)
   for (const s of config.sources) {
     if (!known.has(s)) errors.push(`inbound: neznámý zdroj ${s}`)

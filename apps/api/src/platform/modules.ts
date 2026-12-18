@@ -7,7 +7,7 @@ import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
 import type { Job } from './scheduler.js'
 import type { SearchProvider } from './search.js'
-import type { InboundSource, InboundStore } from './inbound.js'
+import type { InboundSource } from './inbound.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -34,6 +34,8 @@ export type RequestContext = {
   queryParams: { names(operationId: string): string[]; validate(operationId: string, values: Record<string, unknown>): FieldError[] }
   // Spustí účastníky sloučení všech modulů v téže transakci (ADR-68, ADR-82).
   mergeParticipants(entity: MergeEntity, mergedId: string, survivorId: string): Promise<void>
+  // Vlastníci, jejichž záznamy uživatel vidí, podle rozsahu dat nad db téhož kontextu. Null znamená bez omezení (ADR-28, ADR-104).
+  visibleOwners(): Promise<string[] | null>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
 }
@@ -64,6 +66,43 @@ export type Gauge = { name: string; help: string; read(db: Db): Promise<number> 
 export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string> }
 export type OperationHandler = (ctx: RequestContext) => Promise<HandlerResult>
 
+// Port (ADR-139): rozhraní vlastněné modulem, který cizí chování potřebuje. Implementuje ho jiný modul,
+// který proto závisí na vlastníkovi. Typový parametr je typ implementace.
+export type PortToken<T> = { readonly id: string; readonly owner: string; readonly implementation?: T }
+export function definePort<T>(owner: string, name: string): PortToken<T> {
+  return { id: `${owner}.${name}`, owner }
+}
+
+// Vazba portu na implementaci. TypeScript kontroluje, že implementace odpovídá typu portu.
+export type PortBinding = { readonly port: PortToken<any>; readonly impl: unknown }
+export function implement<T>(port: PortToken<T>, impl: T): PortBinding {
+  return { port, impl }
+}
+
+// Rozlišovač portů. Rozlišení je zpožděné: modul implementaci čte až při volání, takže nezáleží na pořadí vytváření modulů.
+export type PortResolver = { get<T>(port: PortToken<T>): T }
+
+export function createPortResolver(): PortResolver & { fill(modules: ModuleDefinition[]): void } {
+  let impls: Map<string, unknown> | null = null
+  return {
+    fill(modules) {
+      impls = new Map(modules.flatMap((m) => (m.implements ?? []).map((b) => [b.port.id, b.impl] as const)))
+    },
+    get<T>(port: PortToken<T>): T {
+      if (!impls) throw new Error(`Port ${port.id}: registr modulů ještě není sestavený`)
+      if (!impls.has(port.id)) throw new Error(`Port ${port.id} nemá implementaci`)
+      return impls.get(port.id) as T
+    },
+  }
+}
+
+// Rozlišovač portů sestavený z registru modulů, pro platformu a nástroje mimo moduly.
+export function portsOf(modules: ModuleDefinition[]): PortResolver {
+  const resolver = createPortResolver()
+  resolver.fill(modules)
+  return resolver
+}
+
 // Modul v registru (ADR-33). Graf závislostí musí být acyklický (ADR-37).
 // Modul s osobními údaji musí mít fázi výmazu (ADR-67).
 export type ModuleDefinition = {
@@ -84,10 +123,11 @@ export type ModuleDefinition = {
   search?: SearchProvider[]
   // Ověřovače podpisu inbound operací podle operationId (ADR-141). Operace s ověřovačem nesmí být v operations.
   inboundVerifiers?: InboundSource[]
-  // Uložení ověřené příchozí události do inboxu. Dodává právě jeden modul.
-  inboundStore?: InboundStore
   // Zdroje příchozích událostí, které modul zpracovává. Zdroj lze zapnout, jen když ho některý modul deklaruje a odebírá inbound.event_received.
   inboundSources?: string[]
+  // Porty, které modul vlastní, a porty jiných modulů, které implementuje (ADR-139).
+  ports?: PortToken<any>[]
+  implements?: PortBinding[]
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {
@@ -115,6 +155,7 @@ export function checkRegistry(modules: ModuleDefinition[]): string[] {
       else searchTypes.set(p.type, m.id)
     }
   }
+  errors.push(...checkPorts(modules))
   const state = new Map<string, 'visiting' | 'done'>()
   const visit = (id: string, path: string[]) => {
     if (state.get(id) === 'done') return
@@ -127,6 +168,34 @@ export function checkRegistry(modules: ModuleDefinition[]): string[] {
     state.set(id, 'done')
   }
   for (const m of modules) visit(m.id, [])
+  return errors
+}
+
+// Porty jsou povinné: každý má vlastníka a právě jednu implementaci v modulu, který závisí na vlastníkovi (ADR-139).
+function checkPorts(modules: ModuleDefinition[]): string[] {
+  const errors: string[] = []
+  const owners = new Map<string, string>()
+  for (const m of modules) {
+    for (const p of m.ports ?? []) {
+      if (p.owner !== m.id) errors.push(`${m.id}: port ${p.id} patří modulu ${p.owner}`)
+      const other = owners.get(p.id)
+      if (other) errors.push(`${m.id}: port ${p.id} už vlastní modul ${other}`)
+      else owners.set(p.id, m.id)
+    }
+  }
+  const impls = new Map<string, string[]>()
+  for (const m of modules) {
+    for (const b of m.implements ?? []) {
+      impls.set(b.port.id, [...(impls.get(b.port.id) ?? []), m.id])
+      if (!owners.has(b.port.id)) errors.push(`${m.id}: implementuje port ${b.port.id}, který žádný modul nevlastní`)
+      else if (!m.dependsOn.includes(b.port.owner)) errors.push(`${m.id}: implementace portu ${b.port.id} musí záviset na vlastníkovi ${b.port.owner}`)
+    }
+  }
+  for (const id of owners.keys()) {
+    const by = impls.get(id) ?? []
+    if (!by.length) errors.push(`port ${id} nemá implementaci`)
+    else if (by.length > 1) errors.push(`port ${id} má víc implementací (${by.join(', ')})`)
+  }
   return errors
 }
 

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { OperationHandler, RequestContext } from '../../platform/modules.js'
+import type { OperationHandler, PortResolver, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { ownerInScope, visibleOwners } from '../../platform/permissions.js'
+import { ownerInScope } from '../../platform/permissions.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
@@ -11,7 +11,8 @@ import { discountPercent, fromCents, toCents, type Money } from '../../platform/
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountNames, accountState, contactState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { applicableGates, gatesForCreation, withoutProcessesStatus, type DealHooks, type Gate, type InvalidationCause } from './gates.js'
+import { applicableGates, gatesForCreation, type Gate } from './gates.js'
+import { approvalsPort, gateEvaluatorPort, gateStatusPort, type InvalidationCause } from './ports.js'
 import { loadStages, toStageInfo } from './pipelines.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
@@ -103,7 +104,7 @@ async function loadDeal(ctx: RequestContext, id: string, forUpdate: boolean): Pr
   if (forUpdate) q = q.forUpdate()
   const deal = await q.executeTakeFirst()
   if (!deal) throw problems.notFound()
-  const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+  const owners = await ctx.visibleOwners()
   if (owners && !owners.includes(deal.owner_id) && !(await ctx.scopeAllowed('deal', deal.id))) throw problems.notFound()
   const stages = await loadStages(ctx.db, deal.pipeline_id)
   return { deal, stages, stage: stages.find((s) => s.id === deal.stage_id)! }
@@ -260,11 +261,11 @@ export async function insertDeal(
     return { deal, stage }
 }
 
-export function dealOperations(hooks: DealHooks): Record<string, OperationHandler> {
+export function dealOperations(ports: PortResolver): Record<string, OperationHandler> {
   return {
     async listDeals(ctx) {
       const limit: number = ctx.query.limit
-      const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+      const owners = await ctx.visibleOwners()
       let q = ctx.db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').selectAll('d')
       if (owners) q = q.where('d.owner_id', 'in', owners)
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
@@ -292,7 +293,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
     // Stav bran pro pruh fází (ADR-119). Fáze, do kterých by přechod brány kontroloval, v pořadí pipeline.
     async getDealGates(ctx) {
       const { deal, stages, stage } = await loadDeal(ctx, ctx.params.id, false)
-      const read = hooks.gateStatus ?? withoutProcessesStatus
+      const read = ports.get(gateStatusPort)
       const infos = stages.map(toStageInfo)
       const result = []
       for (const target of [...infos].sort((a, b) => a.order - b.order)) {
@@ -335,7 +336,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       }
       if (b.owner_id !== undefined) set('owner_id', b.owner_id)
       // Změna vlastníka obchodu s aktivním schválením vyžaduje crm:processes:manage (ADR-86).
-      if ('owner_id' in changes && !ctx.principal.has('crm:processes:manage') && (await hooks.approvals.hasActive(ctx, deal.id))) {
+      if ('owner_id' in changes && !ctx.principal.has('crm:processes:manage') && (await ports.get(approvalsPort).hasActive(ctx, deal.id))) {
         throw problems.forbidden(['crm:processes:manage'])
       }
 
@@ -429,9 +430,9 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       await audit(ctx, 'deal.updated', deal.id, changed, b.reason ?? null)
       // Zneplatnění schválení slevy synchronně v téže transakci (ADR-65, ADR-72).
       let invalidated = false
-      if ('owner_id' in changes) invalidated = (await hooks.approvals.ownerChanged(ctx, deal.id, after.owner_id)) || invalidated
+      if ('owner_id' in changes) invalidated = (await ports.get(approvalsPort).ownerChanged(ctx, deal.id, after.owner_id)) || invalidated
       const cause: InvalidationCause | null = 'currency' in changes ? 'currency_changed' : 'amount' in changes ? 'amount_changed' : 'list_amount' in changes ? 'list_amount_changed' : null
-      if (cause) invalidated = (await hooks.approvals.invalidate(ctx, deal.id, cause)) || invalidated
+      if (cause) invalidated = (await ports.get(approvalsPort).invalidate(ctx, deal.id, cause)) || invalidated
       const final = invalidated ? await revertAfterInvalidation(ctx, updated) : updated
       return { status: 200, body: await present(ctx.db, final, stage.id === final.stage_id ? stage : (await loadStages(tx, final.pipeline_id)).find((s) => s.id === final.stage_id)!), headers: { ETag: etag(final.version) } }
     },
@@ -471,7 +472,7 @@ export function dealOperations(hooks: DealHooks): Record<string, OperationHandle
       }
 
       const required = applicableGates(stages.map(toStageInfo), toStageInfo(from), toStageInfo(to))
-      const unmet = required.length ? await hooks.gates(ctx, deal, required) : []
+      const unmet = required.length ? await ports.get(gateEvaluatorPort)(ctx, deal, required) : []
       // Odpověď 409 bez výjimky: vyhodnocení brány mohlo zneplatnit neshodné schválení slevy a to se musí uložit (ADR-65).
       // Výjimka by transakci vrátila i se zneplatněním. Do tohoto místa přechod nic jiného nezapsal.
       if (unmet.length) return { status: 409, body: gatesProblem(unmet) }

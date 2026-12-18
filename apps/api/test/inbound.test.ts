@@ -69,7 +69,7 @@ describe('rámec inbound: start (ADR-141)', () => {
   })
 
   it('operace kontraktu bez ověřovače zastaví start', async () => {
-    const without = modules.map((m) => (m.id === 'inbound' ? createInboundModule(defaultInboundSources.filter((v) => v.operationId !== 'receiveEshopWebhook')) : m))
+    const without = modules.map((m) => (m.id === 'inbound' ? createInboundModule([], defaultInboundSources.filter((v) => v.operationId !== 'receiveEshopWebhook')) : m))
     expect(checkInbound(contract, without, hostConfig)).toEqual(['receiveEshopWebhook: inbound operace nemá ověřovač podpisu'])
     await expect(buildApp({ contract, modules: without, inbound: { ...hostConfig, bodyLimitBytes: 1024 } } as never)).rejects.toThrow(/nemá ověřovač podpisu/)
   })

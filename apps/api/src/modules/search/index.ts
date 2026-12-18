@@ -1,5 +1,4 @@
 import type { ModuleDefinition } from '../../platform/modules.js'
-import { visibleOwners } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { SEARCH_TYPES, searchQuery, type SearchProvider } from '../../platform/search.js'
 
@@ -31,7 +30,7 @@ export function createSearchModule(modules: ModuleDefinition[]): ModuleDefinitio
           throw problems.validation([{ field: 'q', message: msg('api.search.kratky_vyraz', { min: MIN_TERM_LENGTH }) }])
         }
         const limit: number = ctx.query.limit
-        const owners = await visibleOwners(ctx.db, ctx.principal, await ctx.policies.today())
+        const owners = await ctx.visibleOwners()
         const query = searchQuery(term, owners, limit)
         const wanted = SEARCH_TYPES.filter((t) => !ctx.query.type || ctx.query.type === t)
         const allowed = wanted.flatMap((type) => {
