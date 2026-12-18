@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
-import { checkRegistry, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
+import { checkRegistry, createPortResolver, definePort, implement, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
 import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
@@ -50,6 +50,46 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
 
   it('každá implementovaná operace je v kontraktu', () => {
     for (const m of modules) for (const id of Object.keys(m.operations)) expect(contract.operations.has(id), id).toBe(true)
+  })
+})
+
+describe('porty modulů (ADR-139)', () => {
+  const port = definePort<{ run(): number }>('a', 'runner')
+  const owner = mod('a', [], { ports: [port] })
+  const impl = (id: string, dependsOn: string[]) => mod(id, dependsOn, { implements: [implement(port, { run: () => 1 })] })
+
+  it('port s jednou implementací v modulu závislém na vlastníkovi je platný', () => {
+    expect(checkRegistry([owner, impl('b', ['a'])])).toEqual([])
+  })
+
+  it('port bez implementace je chyba', () => {
+    expect(checkRegistry([owner, mod('b', ['a'])])).toEqual(['port a.runner nemá implementaci'])
+  })
+
+  it('implementace musí záviset na vlastníkovi', () => {
+    expect(checkRegistry([owner, impl('b', [])])).toEqual(['b: implementace portu a.runner musí záviset na vlastníkovi a'])
+  })
+
+  it('port nesmí mít víc implementací', () => {
+    expect(checkRegistry([owner, impl('b', ['a']), impl('c', ['a'])])).toEqual(['port a.runner má víc implementací (b, c)'])
+  })
+
+  it('vazba na port, který nikdo nevlastní, je chyba', () => {
+    expect(checkRegistry([mod('a', []), impl('b', ['a'])])).toEqual(['b: implementuje port a.runner, který žádný modul nevlastní'])
+  })
+
+  it('port musí vlastnit modul uvedený v tokenu a jen jednou', () => {
+    expect(checkRegistry([mod('x', [], { ports: [port] }), impl('b', ['x'])]).join()).toContain('x: port a.runner patří modulu a')
+    expect(checkRegistry([owner, mod('z', [], { ports: [definePort('z', 'q')] }), mod('y', [], { ports: [port] }), impl('b', ['a'])]).join()).toContain('y: port a.runner už vlastní modul a')
+  })
+
+  it('rozlišovač vrací implementaci až po sestavení a bez implementace selže', () => {
+    const resolver = createPortResolver()
+    expect(() => resolver.get(port)).toThrow('ještě není sestavený')
+    resolver.fill([owner, impl('b', ['a'])])
+    expect(resolver.get(port).run()).toBe(1)
+    resolver.fill([owner])
+    expect(() => resolver.get(port)).toThrow('a.runner nemá implementaci')
   })
 })
 
