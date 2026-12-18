@@ -22,6 +22,7 @@ import { Metrics } from '../src/platform/metrics.js'
 import type { Config } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
+import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.23.yaml')
@@ -88,38 +89,66 @@ export const ports = portsOf(modules)
 export const INBOUND_HOST = 'inbound.test'
 
 // inbound nahrazuje výchozí ověřovače testovacími, extraModules přidá modul konektoru, inboundConfig upraví konfiguraci hostu inbound.
-type TestOptions = { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']> }
+// cacheSeconds nastaví dobu platnosti cache oprávnění a politik (výchozí 0, bez cache). settingsListener zapne posluchače
+// změn nastavení jako v běžícím podu (ADR-136).
+type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']> }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
   const runtime = await createRuntimeRole(database.url)
-  const { db } = createDb(runtime.url)
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules = opts.inbound || opts.extraModules ? [...createModules({ storage: testStorage, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}) }), ...(opts.extraModules ?? [])] : modules
-  const metrics = new Metrics()
-  const permissions = new PermissionService(db, contract, 0)
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const appPorts = appModules === modules ? ports : portsOf(appModules)
-  const policies = withOverrides(storedPolicies(contract, db, appPorts.get(policyStorePort), 0), opts.policies ?? {})
+
+  // Jedna instance aplikace jako jeden pod: vlastní pool, cache oprávnění a politik a volitelně posluchač.
+  const instance = async (o: InstanceOptions) => {
+    const { db } = createDb(runtime.url)
+    const metrics = new Metrics()
+    const cacheSeconds = o.cacheSeconds ?? 0
+    const permissions = new PermissionService(db, contract, cacheSeconds)
+    const stored = storedPolicies(contract, db, appPorts.get(policyStorePort), cacheSeconds)
+    const policies = withOverrides(stored, opts.policies ?? {})
+    const app = await buildApp({
+      contract,
+      db,
+      authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
+      permissions,
+      events,
+      policies,
+      users: new UserRegistry(db, contract, events),
+      modules: appModules,
+      ports: appPorts,
+      metrics,
+      localization: createLocalization(db, MESSAGES, policies, 0),
+      logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
+      inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
+    })
+    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored) : null
+    await listener?.start()
+    return {
+      app,
+      db,
+      metrics,
+      permissions,
+      policies,
+      listener,
+      async close() {
+        await app.close()
+        await listener?.stop()
+        await db.destroy()
+      },
+    }
+  }
+
+  const main = await instance(opts)
+  const { app, db, metrics, permissions, policies } = main
+  const extra: Awaited<ReturnType<typeof instance>>[] = []
   const scheduler = new Scheduler(db, [housekeepingJob, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
-  const app = await buildApp({
-    contract,
-    db,
-    authenticate: createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, jwks: createLocalJWKSet({ keys: [jwk] }) }),
-    permissions,
-    events,
-    policies,
-    users: new UserRegistry(db, contract, events),
-    modules: appModules,
-    ports: appPorts,
-    metrics,
-    localization: createLocalization(db, MESSAGES, policies, 0),
-    logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
-    inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
-  })
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
     new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
@@ -140,14 +169,21 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     scheduler,
     events,
     policies,
+    listener: main.listener,
+    // Další instance nad stejnou databází se stejnými klíči tokenů, jako další pod (ADR-136).
+    async instance(o: InstanceOptions = {}) {
+      const i = await instance(o)
+      extra.push(i)
+      return i
+    },
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
       const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
       while ((await relay.tick()) > 0) {}
     },
     async close() {
-      await app.close()
-      await db.destroy()
+      for (const i of extra) await i.close()
+      await main.close()
       await database.dispose()
       await runtime.dispose()
     },
