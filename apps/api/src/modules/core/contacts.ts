@@ -9,7 +9,7 @@ import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
-const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text' }, created_at: { ref: 'created_at', type: 'timestamptz' } }, default: '-created_at' }
+export const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
 
 type Row = Selectable<Database['core.contacts']>
 
