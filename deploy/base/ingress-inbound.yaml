@@ -1,0 +1,25 @@
+# Samostatný host inbound pro příchozí webhooky jen s cestou /v1/inbound (ADR-29, ADR-141).
+# Host crm cestu /v1/inbound sice technicky směruje na API, ale API inbound operace přijaté přes host crm odmítne.
+# Host a certifikát určuje overlay. Kontrola check-ingress.py ověří, že jiný Ingress host inbound nepoužívá.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: crm-inbound
+  annotations:
+    # Dotaz validationToken by šel do přístupového logu ingressu (ADR-132). Požadavky loguje API bez parametrů.
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+    # Limit těla shodný s INBOUND_BODY_LIMIT_BYTES, větší požadavek se zastaví dřív, než dojde k API.
+    nginx.ingress.kubernetes.io/proxy-body-size: 256k
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [inbound.example.invalid]
+      secretName: crm-inbound-tls
+  rules:
+    - host: inbound.example.invalid
+      http:
+        paths:
+          - path: /v1/inbound
+            pathType: Prefix
+            backend:
+              service: { name: crm-api, port: { name: http } }

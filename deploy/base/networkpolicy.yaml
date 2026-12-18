@@ -18,6 +18,7 @@ spec:
       - { key: app.kubernetes.io/name, operator: In, values: [crm-api, crm-api-migrate] }
   policyTypes: [Ingress, Egress]
   ingress:
+    # Ingress controller smí na port API, což pokrývá i host inbound (Ingress crm-inbound vede na stejnou službu, ADR-141).
     - from:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: ingress-nginx }

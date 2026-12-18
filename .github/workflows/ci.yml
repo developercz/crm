@@ -146,6 +146,7 @@ jobs:
               -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               - < "render/$env.yaml"
             python deploy/check-pod-security.py < "render/$env.yaml"
+            python deploy/check-ingress.py < "render/$env.yaml"
           done
       - name: Rozdíl proti cílové větvi
         if: github.event_name == 'pull_request'

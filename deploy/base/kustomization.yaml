@@ -18,6 +18,7 @@ resources:
   - web-service.yaml
   - web-pdb.yaml
   - ingress.yaml
+  - ingress-inbound.yaml
 configMapGenerator:
   - name: crm-api
     literals:
@@ -26,5 +27,8 @@ configMapGenerator:
       - VALIDATE_EVENTS=false
       - S3_REGION=eu-central-1
       - S3_FORCE_PATH_STYLE=true
+      # Host inbound a zapnuté zdroje určuje overlay. Zdroj se zapíná až s konektorem a tajemstvím (ADR-141).
+      - INBOUND_HOST=inbound.example.invalid
+      - INBOUND_SOURCES=
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
 # položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).
