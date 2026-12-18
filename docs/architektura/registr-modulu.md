@@ -69,6 +69,7 @@ Port je pojmenované rozhraní vlastněné modulem, který cizí chování potř
 | `leads.duplicates` | `leads` | `dedupe` |
 | `platform.policy_store` | `platform` | `settings` |
 | `platform.team_membership` | `platform` | `org` |
+| `platform.inbound_store` | `platform` | `inbound` |
 
 Tabulky schématu `platform` (`role_permissions`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `users.ts` a `audit.ts`. Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
 

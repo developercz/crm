@@ -8,6 +8,7 @@ const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500]
 // Metriky pro Prometheus bez osobních údajů. Štítky jen operationId a stavový kód.
 export class Metrics {
   private readonly requests = new Map<string, number>()
+  private readonly inbound = new Map<string, number>()
   private readonly durations = new Map<string, { buckets: number[]; sum: number; count: number }>()
 
   observe(operationId: string, status: number, ms: number) {
@@ -22,9 +23,17 @@ export class Metrics {
     this.durations.set(operationId, d)
   }
 
+  // Příchozí webhooky podle operace, výsledku a kódu důvodu. Odmítnuté požadavky se počítají, ale neukládají (ADR-141).
+  observeInbound(operationId: string, result: 'accepted' | 'duplicate' | 'rejected' | 'error', reason: string) {
+    const key = `operation="${operationId}",result="${result}",reason="${reason}"`
+    this.inbound.set(key, (this.inbound.get(key) ?? 0) + 1)
+  }
+
   render(extra: string[] = []): string {
     const lines = ['# TYPE crm_http_requests_total counter']
     for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
+    lines.push('# TYPE crm_inbound_requests_total counter')
+    for (const [k, v] of this.inbound) lines.push(`crm_inbound_requests_total{${k}} ${v}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))

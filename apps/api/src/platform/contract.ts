@@ -111,6 +111,10 @@ export function checkPermissionRules(doc: Doc): string[] {
       const inbound = Array.isArray(op.security) && op.security.length === 0
       if (inbound) {
         if (op['x-required-permissions'] !== undefined) errors.push(`${id}: veřejná operace s oprávněními`)
+        for (const key of ['x-required-permissions-any', 'x-conditional-permissions', 'x-scope-exception']) {
+          if (op[key] !== undefined) errors.push(`${id}: inbound operace s rozšířením ${key}`)
+        }
+        if (allow.has(id)) errors.push(`${id}: inbound operace v x-authenticated-only`)
         continue
       }
       const required = op['x-required-permissions']

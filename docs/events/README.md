@@ -38,7 +38,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
-- **0.8:** sloupec producent uvádí id modulů z registru a `platform`, příjemci rozdělení na odběratele v kódu a plánované, opravené podle ADR-109, ADR-122, ADR-133 a ADR-136. Doplněný odběratel `privacy.erasure_journal` a účastníci výmazu `erasure:<id>`. Schémata se nemění, nová verze událostí nevzniká (ADR-75).
+- **0.8:** nová událost `inbound.event_received` od modulu `inbound` (C1, ADR-141). Sloupec producent uvádí id modulů z registru a `platform`, příjemci rozdělení na odběratele v kódu a plánované, opravené podle ADR-109, ADR-122, ADR-133 a ADR-136. Doplněný odběratel `privacy.erasure_journal` a účastníci výmazu `erasure:<id>`. Ostatní schémata se nemění, nová verze událostí nevzniká (ADR-75).
 - **0.7:** privacy.erasure_module_finished nese nepovinné counts s počty anonymizovaných záznamů podle typu, které modul soukromí ukazuje v průběhu žádosti (ADR-107).
 - **0.6:** deal.stage_changed s polem transient a podmínkami pro mezistav, discount_approval.invalidated s cause owner_changed, process.assignee_changed s unassigned a dalšími příčinami, user.sensitive_access_changed vyžaduje aspoň jednu změnu, opravené příklady (ADR-97, ADR-100, ADR-102).
 - **0.5:** nové události privacy.erasure_lock_acquired, privacy.erasure_decision_overdue (ADR-95) a settings.locale_changed (ADR-96).
@@ -87,6 +87,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `attachment.available` | 1 | `attachments` | attachment | Verze přílohy je dostupná | — | procesy D8 |
 | `attachment.archived` | 1 | `attachments` | attachment | Verze přílohy archivována | — | procesy D8 |
 | `activity.created` | 1 | `activities` | activity | Aktivita zapsána ručně nebo z konektoru | `leads.first_contact` | — |
+| `inbound.event_received` | 1 | `inbound` | inbound_event | Ověřená příchozí událost z webhooku uložena v inboxu příchozích událostí (ADR-25, ADR-141). Nese jen id řádku, zdroj a id operace, data se dočtou přes API zdroje. | — | konektor DocuSign (C3), konektor M365 (C2) |
 | `mailbox.sync_changed` | 1 | `m365` (bez producenta) | mailbox | Změna synchronizace schránky (ADR-57) | — | aktivity |
 | `org.assignment_changed` | 1 | `org` | org_assignment | Nové, ukončené nebo opravené organizační přiřazení (ADR-58, ADR-70) | — | procesy D8 (schvalovatelé), aktivity (náhled e-mailů) |
 | `org.team_changed` | 1 | `org` | team | Tým vytvořen, přejmenován nebo archivován (ADR-70) | — | obchody (pipeline týmu), nastavení |

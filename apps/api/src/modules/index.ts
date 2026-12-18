@@ -18,6 +18,8 @@ import { createPrivacyModule } from './privacy/index.js'
 import { createSearchModule } from './search/index.js'
 import { viewsModule } from './views/index.js'
 import { notificationsModule } from './notifications/index.js'
+import { createInboundModule } from './inbound/index.js'
+import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
 import { erasurePlan } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
@@ -28,13 +30,14 @@ export const platformModule: ModuleDefinition = {
   category: 'platform',
   dependsOn: [],
   migrations: 'platform',
-  ports: [policyStorePort, teamMembershipPort],
+  ports: [policyStorePort, teamMembershipPort, inboundStorePort],
   personalData: false,
   erasurePhase: null,
   operations: {},
 }
 
-export type ModuleDeps = { storage: ObjectStorage; messages: ShippedMessages }
+// inbound nahrazuje výchozí ověřovače, které odmítají vše. Používá se v testech a pro konektory (ADR-141).
+export type ModuleDeps = { storage: ObjectStorage; messages: ShippedMessages; inbound?: InboundSource[] }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
   const ports = createPortResolver()
@@ -55,6 +58,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     createAttachmentsModule(deps.storage),
     viewsModule,
     notificationsModule,
+    createInboundModule(deps.inbound),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
   const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.storage)]

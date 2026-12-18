@@ -18,9 +18,13 @@ import { buildApp } from '../src/app.js'
 import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platform/policies.js'
 import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
+import { Metrics } from '../src/platform/metrics.js'
+import type { Config } from '../src/platform/config.js'
+import type { InboundSource } from '../src/platform/inbound.js'
+import type { ModuleDefinition } from '../src/platform/modules.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.22.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.23.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -81,7 +85,12 @@ export const MESSAGES = loadShippedMessages(MESSAGES_DIR, 'cs-CZ')
 export const modules = createModules({ storage: testStorage, messages: MESSAGES })
 export const ports = portsOf(modules)
 
-export async function createTestApp(adminUrl: string, opts: { policies?: Record<string, unknown> } = {}) {
+export const INBOUND_HOST = 'inbound.test'
+
+// inbound nahrazuje výchozí ověřovače testovacími, extraModules přidá modul konektoru, inboundConfig upraví konfiguraci hostu inbound.
+type TestOptions = { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']> }
+
+export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
@@ -89,10 +98,13 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
   const { db } = createDb(runtime.url)
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
+  const appModules = opts.inbound || opts.extraModules ? [...createModules({ storage: testStorage, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}) }), ...(opts.extraModules ?? [])] : modules
+  const metrics = new Metrics()
   const permissions = new PermissionService(db, contract, 0)
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
-  const policies = withOverrides(storedPolicies(contract, db, ports.get(policyStorePort), 0), opts.policies ?? {})
-  const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+  const appPorts = appModules === modules ? ports : portsOf(appModules)
+  const policies = withOverrides(storedPolicies(contract, db, appPorts.get(policyStorePort), 0), opts.policies ?? {})
+  const scheduler = new Scheduler(db, [housekeepingJob, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
   const app = await buildApp({
     contract,
     db,
@@ -101,10 +113,12 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
     events,
     policies,
     users: new UserRegistry(db, contract, events),
-    modules,
-    ports,
+    modules: appModules,
+    ports: appPorts,
+    metrics,
     localization: createLocalization(db, MESSAGES, policies, 0),
     logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
+    inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
   })
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
     new SignJWT({ realm_access: { roles }, ...claims })
@@ -118,6 +132,7 @@ export async function createTestApp(adminUrl: string, opts: { policies?: Record<
   return {
     app,
     db,
+    metrics,
     token,
     scheduler,
     events,

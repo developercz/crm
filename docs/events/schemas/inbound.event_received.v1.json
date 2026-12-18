@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/inbound.event_received.v1.json",
+  "title": "inbound.event_received",
+  "description": "Ověřená příchozí událost z webhooku uložená v inboxu příchozích událostí (ADR-25, ADR-141). Nese jen identifikátory, data si příjemce dočte přes API zdroje. Producent modul inbound.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "inbound.event_received"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "inbound_event"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "inbound_event_id",
+        "source",
+        "operation_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "inbound_event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "docusign",
+            "graph",
+            "eshop",
+            "telephony"
+          ]
+        },
+        "operation_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "inbound.event_received",
+      "version": 1,
+      "occurred_at": "2026-12-01T09:30:00Z",
+      "producer": "inbound",
+      "aggregate_type": "inbound_event",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "integration",
+        "id": null
+      },
+      "data": {
+        "inbound_event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "source": "docusign",
+        "operation_id": "receiveDocusignConnect"
+      }
+    }
+  ]
+}

@@ -7,6 +7,17 @@ type Json = ColumnType<unknown, string, string>
 type Num = ColumnType<string, string | number, string | number>
 
 export type Database = {
+  'inbound.events': {
+    id: string
+    source: string
+    operation_id: string
+    received_at: Timestamp
+    body_hash: string
+    sender_event_id: string | null
+    extract: Json
+    processed_at: Timestamp | null
+    result: string | null
+  }
   'platform.outbox': {
     event_id: string
     type: string

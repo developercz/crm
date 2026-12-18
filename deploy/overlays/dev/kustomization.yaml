@@ -16,6 +16,7 @@ configMapGenerator:
     literals:
       - OIDC_ISSUER=https://auth.dev.example.cz/realms/crm
       - OIDC_AUDIENCE=crm-api
+      - INBOUND_HOST=inbound.dev.example.cz
       - S3_BUCKET=crm-dev
       # Adresa úložiště musí být dostupná i z prohlížečů kvůli předpodepsaným URL (ADR-106).
       - S3_ENDPOINT=https://storage.dev.example.cz
@@ -45,3 +46,11 @@ patches:
       - op: replace
         path: /spec/rules/0/host
         value: crm.dev.example.cz
+  - target: { kind: Ingress, name: crm-inbound }
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: inbound.dev.example.cz
+      - op: replace
+        path: /spec/rules/0/host
+        value: inbound.dev.example.cz
