@@ -49,6 +49,9 @@ export type Principal = User & {
 
 export class PermissionService {
   private cache: { at: number; byRole: Map<string, Set<string>> } | null = null
+  // Generace cache. Načtení, které začalo před zneplatněním, výsledek do cache neuloží,
+  // jinak by souběžný požadavek vrátil do cache stav z doby před změnou (ADR-136).
+  private generation = 0
 
   constructor(
     private readonly db: Db,
@@ -61,6 +64,7 @@ export class PermissionService {
   private async byRole(): Promise<Map<string, Set<string>>> {
     const now = Date.now()
     if (this.cache && now - this.cache.at < this.cacheSeconds * 1000) return this.cache.byRole
+    const generation = this.generation
     const byRole = new Map<string, Set<string>>()
     for (const [perm, def] of this.contract.permissions) {
       for (const role of def.roles) {
@@ -70,7 +74,7 @@ export class PermissionService {
     }
     const rows = await this.db.selectFrom('platform.role_permissions').select(['role', 'permissions']).execute()
     for (const row of rows) byRole.set(row.role, new Set(row.permissions.filter((p) => this.contract.permissions.has(p))))
-    this.cache = { at: now, byRole }
+    if (generation === this.generation) this.cache = { at: now, byRole }
     return byRole
   }
 
@@ -89,6 +93,7 @@ export class PermissionService {
 
   // Zahodí cache. Volá ji jen posluchač změn nastavení po commitu změny (ADR-136).
   invalidate() {
+    this.generation += 1
     this.cache = null
   }
 
