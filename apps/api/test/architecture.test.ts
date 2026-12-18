@@ -7,6 +7,7 @@ import { findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
+import { checkImportGraph, checkRegistryImports, readSources, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -171,5 +172,56 @@ describe('katalog událostí odpovídá kódu (ADR-61, ADR-75)', () => {
   it('každý odebíraný typ je v katalogu', () => {
     const known = new Set(catalog.map((r) => r.type))
     for (const h of eventHandlersOf(modules)) for (const t of h.types) expect(known.has(t), `${h.name} odebírá ${t}, který katalog nezná`).toBe(true)
+  })
+})
+
+// ---------- skutečné importy (ADR-37, ADR-139) ----------
+
+const src = (file: string, text: string): Source => ({ file, text })
+const reg = (m: Record<string, string[]>) => Object.entries(m).map(([id, dependsOn]) => ({ id, dependsOn }))
+
+describe('graf skutečných importů (ADR-37, ADR-139)', () => {
+  it('produkční zdroje nemají import mimo dependsOn, cyklus ani import platformy z modulu', () => {
+    expect(checkImportGraph(readSources(), modules)).toEqual([])
+  })
+
+  it('pozná import mimo dependsOn včetně souboru a řádku', () => {
+    const errors = checkImportGraph([src('modules/a/x.ts', "import { y } from '../b/y.js'\n\nimport type { Z } from '../c/z.js'\n")], reg({ a: ['platform', 'b'], b: [], c: [] }))
+    expect(errors).toEqual(['a: importuje c (src/modules/a/x.ts:3), dependsOn ho neuvádí'])
+  })
+
+  it('pozná cyklus importů s cestou, souborem a řádkem', () => {
+    const errors = checkImportGraph(
+      [src('modules/a/x.ts', "import { y } from '../b/y.js'"), src('modules/b/y.ts', "// komentář\nexport { x } from '../a/x.js'")],
+      reg({ a: ['b'], b: ['a'] }),
+    )
+    expect(errors.join('\n')).toContain('cyklus importů: a -> b -> a (src/modules/a/x.ts:1, src/modules/b/y.ts:2)')
+  })
+
+  it('pozná dynamický import, import typu i víceřádkový import', () => {
+    const text = "const m = await import('../b/y.js')\nlet t: import('../c/z.js').T\nimport {\n  d,\n} from '../d/q.js'\n"
+    const errors = checkImportGraph([src('modules/a/x.ts', text)], reg({ a: [], b: [], c: [], d: [] }))
+    expect(errors.map((e) => e.replace(/^.*\(/, '('))).toEqual(['(src/modules/a/x.ts:1), dependsOn ho neuvádí', '(src/modules/a/x.ts:2), dependsOn ho neuvádí', '(src/modules/a/x.ts:5), dependsOn ho neuvádí'])
+  })
+
+  it('nehlásí import v komentáři ani v řetězci a import platformy', () => {
+    const text = "// import { y } from '../b/y.js'\nconst s = \"import x from '../b/y.js'\"\nimport { db } from '../../platform/db.js'\nimport { l } from './local.js'\n"
+    expect(checkImportGraph([src('modules/a/x.ts', text)], reg({ a: [], b: [] }))).toEqual([])
+  })
+
+  it('platforma nesmí importovat z modulů', () => {
+    const errors = checkImportGraph([src('platform/p.ts', "import { x } from '../modules/a/x.js'")], reg({ a: [] }))
+    expect(errors).toEqual(['platform: importuje modul a (src/platform/p.ts:1)'])
+  })
+
+  it('registr modulů smí importovat jen definice a továrny modulů', () => {
+    const ok = checkRegistryImports([src('modules/index.ts', "import { aModule } from './a/index.js'\nimport { createBModule } from './b/index.js'\nimport { erasurePlan } from '../platform/erasure.js'")])
+    expect(ok).toEqual([])
+    const bad = checkRegistryImports([src('modules/index.ts', "import { aModule, aImpl } from './a/index.js'")])
+    expect(bad).toEqual(['modules/index.ts: importuje aImpl z modulu a (src/modules/index.ts:1), smí jen definici nebo továrnu modulu'])
+  })
+
+  it('kořeny skládání do grafu modulů nepatří', () => {
+    expect(checkImportGraph([src('main.ts', "import { x } from './modules/a/x.js'"), src('reapply-cli.ts', "import { x } from './modules/a/x.js'")], reg({ a: [] }))).toEqual([])
   })
 })

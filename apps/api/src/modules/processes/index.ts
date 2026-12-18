@@ -151,7 +151,7 @@ const slaJob: Job = {
 export const processesModule: ModuleDefinition = {
   id: 'processes',
   category: 'domain',
-  dependsOn: ['platform', 'settings', 'leads', 'deals'],
+  dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
   migrations: 'processes',
   // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
   personalData: true,
