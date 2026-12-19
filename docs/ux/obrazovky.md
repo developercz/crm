@@ -19,7 +19,7 @@ Cesty k souborům jsou relativní ke kořeni repozitáře. Zkratka `web/` znamen
 
 ## 1. Mapa navigace a rout
 
-Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
+Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). Oblast, položka tlačítka + Nový a sekce nastavení modulu vypnutého kill switchem se skryje podle flagů z `/v1/settings/features`, které načítá relace (`moduleEnabled`, ADR-137). Skryje se i hledání v liště (modul `search`), zvonek upozornění (`notifications`), počet Ke zpracování (`processes`) a uložené pohledy (`views`, zůstanou výchozí pohledy). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
 
 | Routa | Obrazovka | Komponenta | Oprávnění (viditelnost) | ux-ui.md |
 |---|---|---|---|---|
@@ -49,6 +49,7 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/settings/definitions` | Definice podprocesů | `DefinitionsPage` v `web/features/settings/DefinitionsPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/definitions/:id` | editor definice | `DefinitionEditorPage` v `web/features/settings/DefinitionsPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/roles` | Role a oprávnění | `RolesPage` v `web/features/settings/RolesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/features` | Moduly a funkce | `FeaturesPage` v `web/features/settings/FeaturesPage.tsx` | `crm:settings:admin` | chybí (ADR-137) |
 | `/settings/org` | Organizace | `OrgPage` v `web/features/settings/OrgPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/mail` | Náhled e-mailů | `MailVisibilityPage` v `web/features/settings/MailVisibilityPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/audit` | Audit | `AuditPage` v `web/features/settings/AuditPage.tsx` | `crm:audit:read` | chybí |
@@ -655,6 +656,7 @@ Rozvržení nastavení:
 │  Pravidla slev       │                                                   │
 │  Definice podprocesů │                                                   │
 │  Role a oprávnění    │                                                   │
+│  Moduly a funkce     │                                                   │
 │  Organizace          │                                                   │
 │  Náhled e-mailů      │                                                   │
 │  Audit               │                                                   │
@@ -662,7 +664,7 @@ Rozvržení nastavení:
 └──────────────────────┴───────────────────────────────────────────────────┘
 ```
 
-Sekce jsou plochý seznam v pořadí z `SECTIONS`. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
+Sekce jsou plochý seznam v pořadí z `SECTIONS`. Pipeline (modul `deals`), Pravidla slev a Definice podprocesů (modul `processes`) chybí, když je jejich modul vypnutý. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
 
 **Politiky** (`PoliciesPage.tsx`)
 
@@ -763,6 +765,23 @@ U schválení slevy se fáze neupravují, úrovně určují pravidla slev. Pravi
 ```
 
 Přiřazení platí od data, zpětné datum vyžaduje důvod. Historie je dialog s časovou osou přiřazení a ukončením platného přiřazení s povinným důvodem.
+
+**Moduly a funkce** (`FeaturesPage.tsx`, ADR-137, ADR-151)
+
+```text
+ Moduly a funkce
+ Vypnutý modul je dočasně nedostupný pro všechny uživatele bez nového nasazení. ...
+ Název | Druh | Stav | Naposledy změněno | Akce
+ Organizace a uživatelé | Modul | Zapnuto [Nelze vypnout] | — | —
+ Úkoly | Modul | Zapnuto | — | [Vypnout]
+ Pravidla podle marže | Funkce | Vypnuto | — | [Zapnout]
+ Dialog: Vypnout: Úkoly, důsledky (operace, zpracování a úlohy počkají, výmaz běží dál),
+         Důvod změny (povinný)  [Zrušit] [Vypnout]
+```
+
+Názvy modulů a funkcí jsou přeložené klíče podle id. Nevypnutelné moduly mají štítek Nelze vypnout a žádnou akci. Zapnutí Pravidel podle marže varuje, že bez nákupních cen z ERP se podmínka marže splní u každého obchodu se slevou (ADR-81). První změna flagu jde bez If-Match, změna uloženého s ním a 412 ukáže `ConflictAlert`. Po uložení se relace načte znovu, takže se navigace přepočítá. U Pravidel slev má pravidlo s podmínkou marže štítek „Neaktivní, dokud není zapnuta funkce Pravidla podle marže“, když je funkce vypnutá.
+
+Operace vypnutého modulu vrací 503 `module-disabled` a `ProblemAlert` ukáže „Tato část aplikace je dočasně vypnutá.“ bez tlačítka Zkusit znovu.
 
 **Náhled e-mailů** (`MailVisibilityPage.tsx`)
 
@@ -1029,6 +1048,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Obrazovka | Test |
 |---|---|
 | Firmy, stránka firmy, Kontakty, Leady, stránka leadu, Obchody, stránka obchodu, Úkoly, Ke zpracování | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Moduly a funkce a dialog vypnutí modulu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |
