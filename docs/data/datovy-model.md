@@ -2,7 +2,7 @@
 
 Stav: popis existujícího modelu podle snapshotu větve test/e2e, commit 555eef2. Dokument popisuje výsledný stav po všech migracích v `apps/api/migrations/*/*.sql`. Nic nenavrhuje a nemění. Každé tvrzení vychází z migrací, z kódu v `apps/api/src` nebo z `docs/adr/adr-register.md` a `docs/api/crm-openapi-v1.21.yaml`. Cesty jsou relativní ke kořeni repozitáře.
 
-Souhrn: 16 schémat aplikace, 38 tabulek, žádná partitionovaná tabulka, rozšíření `btree_gist` a `unaccent`.
+Souhrn: 16 schémat aplikace, 40 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
 
 ## 1. Úvod
 
@@ -52,14 +52,18 @@ Podle `apps/api/src/platform/migrate.ts` a `apps/api/src/migrate-cli.ts`:
 - Běh drží advisory zámek 815200001 (`migrate.ts:8`, `migrate.ts:43`), takže dvě repliky Jobu nemigrují souběžně.
 - Tabulku `platform.schema_migrations` a schéma platform zakládá přímo `migrate.ts:44-47`, ne migrační soubor. Klíčem je modul a název souboru, ukládá se SHA-256 obsahu.
 - Změněný už aplikovaný soubor zastaví běh (`migrate.ts:56`). Každý soubor běží ve vlastní transakci spolu se zápisem do historie (`migrate.ts:61-74`).
-- Destruktivní příkazy odmítne `findDestructive` (`migrate.ts:25-35`): odebrání tabulky, sloupce, schématu, indexu, typu, pohledu nebo omezení, změna typu sloupce, nastavení NOT NULL na existující sloupec, přejmenování a vyprázdnění tabulky. Migrace jsou proto jen aditivní (ADR-103).
+- Destruktivní příkazy odmítne `findDestructive`: odebrání tabulky, sloupce, schématu, indexu, typu, pohledu nebo omezení, změna typu sloupce, nastavení NOT NULL na existující sloupec, přejmenování a vyprázdnění tabulky. Migrace jsou proto jen aditivní (ADR-103).
+- Jedinou výjimkou je přestavba aktivit na partition `activities/0002_partition_activities.sql` podle ADR-140. Seznam `DESTRUCTIVE_EXCEPTIONS` v `migrate.ts` ji povoluje jen pro tento soubor s pevným kontrolním součtem SHA-256. Změněný obsah nebo jiný soubor se zastaví jako destruktivní. Architektonický test hlídá, že seznam má právě tuto jednu položku. Podmínka výjimky je v souboru samém: bez značky prostředí se přestavba nespustí a se značkou prod jen nad prázdnou tabulkou aktivit. Při uplatnění výjimky zapíše job do logu prostředí a počty převedených aktivit a klíčů konektorů.
+- Značka prostředí: před první migrací `migrate.ts` založí tabulku `platform.database_environment` s jediným řádkem (dev, test, staging nebo prod). Hodnotu dodá povinná proměnná `CRM_DB_ENVIRONMENT` jobu migrací, kterou nastavuje každé overlay. Chybějící značka se zapíše, existující se nikdy nepřepisuje a neshoda s proměnnou zastaví běh před první migrací (ADR-140).
 
 ### 1.4 Role databáze (ADR-131)
 
 `grantRuntime` (`apps/api/src/platform/migrate.ts:85-115`) po každém běhu migrací nastaví práva role API `crm_app` (proměnná `APP_DB_ROLE` v `deploy/base/migrate-job.yaml`):
 
 - Pro každé schéma, které vlastní uživatel migrací, kromě public a systémových: USAGE na schéma, SELECT, INSERT, UPDATE a DELETE na všechny tabulky, USAGE a SELECT na sekvence. TRUNCATE, REFERENCES a TRIGGER se odebírají.
-- `platform.schema_migrations` je pro API jen ke čtení.
+- EXECUTE na funkce těchto schémat. Funkce s odebraným EXECUTE pro PUBLIC (správa partition aktivit) tak spustí jen vlastník a API.
+- Výchozí práva vlastníka (ALTER DEFAULT PRIVILEGES) pro tabulky a sekvence, takže tabulka vzniklá příští migrací má práva API hned při založení, ještě před doběhnutím `grantRuntime`.
+- `platform.schema_migrations` a `platform.database_environment` jsou pro API jen ke čtení.
 - `platform.audit_events` je pro API jen pro přidávání. UPDATE je povolený jen na sloupec `reason`, který maže výmaz osobních údajů (ADR-59).
 - Neexistující role zastaví nastavení práv (`migrate.ts:90-91`).
 - API se připojuje s poolem nejvýš 10 spojení na proces (`apps/api/src/platform/db.ts:540`).
@@ -78,7 +82,7 @@ Podle `apps/api/src/platform/migrate.ts` a `apps/api/src/migrate-cli.ts`:
 
 ## 2. Tabulky po schématech
 
-Partitioning nemá žádná tabulka. Sloupec Part. je proto všude „ne“. Indexy jsou uvedené mimo indexy primárních klíčů. Popis „částečný“ znamená index jen nad řádky splňujícími uvedenou podmínku.
+Partitionovaná je jen `activities.activities` (2.11). U ostatních tabulek je sloupec Part. „ne“. Indexy jsou uvedené mimo indexy primárních klíčů. Popis „částečný“ znamená index jen nad řádky splňujícími uvedenou podmínku.
 
 ### 2.1 platform
 
@@ -87,6 +91,7 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0006_audit_action.sql
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | schema_migrations | historie aplikovaných migrací | module, name, checksum, applied_at | module, name | žádné | jen PK | žádné | ne | ne |
+| database_environment | značka prostředí databáze, jediný řádek, zakládá ji `migrate.ts` (ADR-140) | id (vždy 1), kind (dev, test, staging, prod), recorded_at | id | žádné | jen PK | žádné | ne | ne |
 | outbox | události ke zveřejnění, zápis v transakci změny (ADR-36) | event_id, type, version, producer, aggregate_type, aggregate_id, aggregate_version, occurred_at, correlation_id, causation_id, actor, data, published_at, lease_until, attempts | event_id | žádné | jen PK | outbox_unpublished (occurred_at), částečný: published_at prázdné<br>outbox_published (published_at), částečný: published_at vyplněné | ne | podle ADR-61 jen identifikátory, schéma `data` hlídá katalog událostí. Mazání zveřejněných po 30 dnech |
 | inbox | stav zpracování události každým odběratelem, dead letter | handler, event_id, status (processed, failed, dead), attempts, last_error, processed_at | handler, event_id | žádné (event_id do outbox bez FK) | jen PK | inbox_dead (handler), částečný: status dead | ne | `last_error` ukládá text výjimky, viz 5.5. Mazání processed po 30 dnech |
 | idempotency_keys | uložené odpovědi pro Idempotency-Key | user_id, operation_id, key, request_hash, status_code, response_body, response_headers, created_at | user_id, operation_id, key | žádné | jen PK | idempotency_created (created_at) | ne | `response_body` je kopie odpovědi a může nést osobní údaje. Neanonymizuje se, maže se po 24 hodinách |
@@ -189,11 +194,21 @@ Migrace: `apps/api/migrations/access/0001_role_changes.sql`.
 
 ### 2.11 activities
 
-Migrace: `apps/api/migrations/activities/0001_activities.sql`.
+Migrace: `apps/api/migrations/activities/0001_activities.sql` a přestavba na partition `0002_partition_activities.sql` (ADR-140, ADR-145).
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| activities | hovory, e-maily (metadata a úryvek, ADR-27), schůzky, poznámky, stavy objednávek | id, kind, occurred_at, subject, body_snippet, account_id, contact_id, deal_id, lead_id, actor_id, source_system, external_id, duration_seconds, created_at | id | žádné | source_system, external_id | activities_account (account_id, occurred_at sestupně)<br>activities_contact (contact_id, occurred_at sestupně)<br>activities_deal (deal_id, occurred_at sestupně)<br>activities_lead (lead_id, occurred_at sestupně)<br>activities_actor (actor_id, occurred_at sestupně) | ne | ano. Fáze 2: subject a body_snippet null u aktivit kontaktů a leadů z výmazu (`apps/api/src/modules/activities/index.ts:76-86`) |
+| activities | hovory, e-maily (metadata a úryvek, ADR-27), schůzky, poznámky, stavy objednávek | id, kind, occurred_at, subject, body_snippet, account_id, contact_id, deal_id, lead_id, actor_id, source_system, external_id, duration_seconds, created_at | id, occurred_at | žádné | jen PK. Unikátnost zdroje drží connector_keys | activities_account (account_id, occurred_at sestupně, id sestupně)<br>activities_contact (contact_id, occurred_at sestupně, id sestupně)<br>activities_deal (deal_id, occurred_at sestupně, id sestupně)<br>activities_lead (lead_id, occurred_at sestupně, id sestupně)<br>activities_actor (actor_id, occurred_at sestupně, id sestupně) | ano, rozsahem podle occurred_at po kalendářních měsících v UTC. Partition `activities_RRRR_MM` a výchozí `activities_default` | ano. Fáze 2: subject a body_snippet null u aktivit kontaktů a leadů z výmazu, změna přímo podle contact_id a lead_id (`erase` v `apps/api/src/modules/activities/index.ts`) |
+| connector_keys | klíč aktivity ze zdroje, drží unikátnost source_system a external_id, kterou partitionovaná tabulka držet nemůže | source_system, external_id, activity_id, occurred_at, created_at | source_system, external_id | žádné (activity_id do aktivit bez FK) | jen PK | žádné | ne | ne. Nese jen zdroj, externí id, id a čas. Výmaz ho ponechává, aby konektor zprávu po výmazu znovu nezaložil (ADR-98) |
+
+Partition a jejich správa:
+
+- Indexy jsou partitionované, každá partition má vlastní kopii s generovaným názvem, například `activities_2026_12_contact_id_occurred_at_id_idx`. Konec `id` sestupně odpovídá řazení `listActivities`, stránka se načte sloučením indexových průchodů partition bez řazení celé množiny.
+- Unikátnost `id` napříč partition databáze nehlídá, protože unikátní index musí obsahovat `occurred_at`. Id generuje aplikace jako náhodné UUID. Aktivita je neměnná, řádek mezi partition nepřechází.
+- Funkce `activities.ensure_partitions(první měsíc, poslední měsíc)` se SECURITY DEFINER, pevným search_path, `lock_timeout` 5 s a advisory zámkem 815200140 založí chybějící měsíční partition, přesune do nich řádky z výchozí partition a připojí je. EXECUTE má jen vlastník a role API. Rozsah je nejvýš 120 měsíců, obrácený rozsah odmítne.
+- Funkce `activities.partition_status()` vrací počet chybějících partition v okně aktuálního a tří následujících měsíců a počet řádků ve výchozí partition omezený na 10 000.
+- Úloha plánovače `activities.partitions` běží po startu a každou hodinu v jedné replice. Zakládá partition okna a měsíců, které mají řádky ve výchozí partition. Ukazatele `crm_activities_partitions_missing` a `crm_activities_default_partition_rows` hlídají alerty v `deploy/base/prometheusrule.yaml`, postup je v `docs/provoz/partition-aktivit.md`.
+- Aktivitu s external_id zapisuje jen `recordSourceActivity` v modulu activities: v jedné transakci klíč s pravidlem „při konfliktu nic“ a jen když vznikl, aktivita a událost.
 
 ### 2.12 dedupe
 
@@ -497,7 +512,7 @@ Unikátní indexy a omezení:
 - Nejvýš jedna čekající žádost o změnu oprávnění na roli.
 - Nejvýš jedna aktivní vazba stejné dvojice záznamů.
 - Jedno upozornění na událost a příjemce (ADR-122).
-- Aktivita ze zdroje jen jednou podle source_system a external_id. Aktivity bez external_id unikátnost nehlídá, protože Postgres považuje null za různé.
+- Aktivita ze zdroje jen jednou podle source_system a external_id přes primární klíč `activities.connector_keys` (ADR-140). Ruční aktivity klíč nemají.
 - Kandidát duplicity jednou na entity_type, record_id a candidate_id. U kandidátů s prázdným record_id unikátnost neplatí ze stejného důvodu.
 - Záznam nejvýš v jedné neukončené žádosti o výmaz přes primární klíč `privacy.locked_records`.
 
@@ -547,7 +562,6 @@ Cizí klíč mezi moduly mimo jádro v migracích není. Všechny cizí klíče 
 | Úložiště příchozích webhooků | ADR-25 (`adr-register.md:10`): uložit do inboxu a vrátit 202 | `platform.inbox` eviduje jen stav odběratele interní události (`apps/api/migrations/platform/0001_init.sql:23-33`). Tabulka pro příchozí webhook není a operace `/v1/inbound/*` nejsou implementované |
 | Odložená příchozí data během výmazu | ADR-89 a ADR-98 (`adr-register.md:74`, `:83`) | žádná tabulka pro odložená data konektorů a deduplikace ani pro jejich počet po zahození |
 | Denní čítače kvót | `CLAUDE.md:34` | žádná tabulka |
-| Měsíční partition | `CLAUDE.md:19` uvádí CronJob pro měsíční partition | žádná partitionovaná tabulka a v `deploy/` žádný CronJob, jen Job migrací |
 | Nákupní ceny a produkty z ERP | ADR-24, ADR-53, schéma `Product` (`crm-openapi-v1.21.yaml:900`) | žádná tabulka, ADR-24 počítá s cache adaptéru. listProducts není implementovaný. Nejde o chybu modelu, ale marže a ceníkové ceny položek nemají kde vzniknout |
 
 Sloupce tabulek ostatních schémat kontraktu odpovídají. Pole jen pro čtení jako `account_name`, `discount_percent`, `margin_percent`, `parent_name` nebo `Deal.status` se odvozují v kódu.
@@ -603,8 +617,8 @@ Jiná čísla CLAUDE.md ani ADR nemají. Chybí počty firem, kontaktů, leadů 
 
 ### 6.2 Co z modelu plyne
 
-- Tabulky, které rostou s každou akcí a nemají retenci: `activities.activities` (e-maily M365 všech zapnutých schránek, ADR-57), `platform.audit_events` (každá změna, každé čtení auditu a každé vydání URL ke stažení přílohy, ADR-106, ADR-108), `deals.history` a `processes.history`. Ty jsou prvními kandidáty na partitioning podle času, pokud to potvrdí měření.
+- Tabulky, které rostou s každou akcí a nemají retenci: `activities.activities` (e-maily M365 všech zapnutých schránek, ADR-57), `platform.audit_events` (každá změna, každé čtení auditu a každé vydání URL ke stažení přílohy, ADR-106, ADR-108), `deals.history` a `processes.history`. Aktivity jsou už partitionované po měsících (ADR-140), ostatní jsou prvními kandidáty na partitioning podle času, pokud to potvrdí měření.
 - `platform.outbox` a `platform.inbox` drží 30 dní provozu. Jejich velikost určuje počet událostí za 30 dní, ne celkový počet záznamů.
-- Partitioning nelze doplnit aditivní migrací. Převod existující tabulky na partitionovanou vyžaduje novou tabulku, přesun dat a přejmenování nebo odebrání staré, což `findDestructive` zakazuje (`apps/api/src/platform/migrate.ts:25-30`). U partitionované tabulky musí primární klíč obsahovat klíč partition, takže například `platform.audit_events` s primárním klíčem jen `id` by se musela změnit. Rozhodnutí o partitioningu proto patří před první produkční data a do nového ADR, které upřesní i `CLAUDE.md:19`.
+- Aktivity jsou od B14 partitionované po měsících (ADR-140). Pro ostatní tabulky platí, že partitioning nelze doplnit aditivní migrací. Převod existující tabulky na partitionovanou vyžaduje novou tabulku, přesun dat a přejmenování nebo odebrání staré, což `findDestructive` zakazuje (`apps/api/src/platform/migrate.ts:25-30`). U partitionované tabulky musí primární klíč obsahovat klíč partition, takže například `platform.audit_events` s primárním klíčem jen `id` by se musela změnit. Rozhodnutí o partitioningu dalších tabulek proto patří před jejich první produkční data a do nového ADR.
 - Pro desítky tisíc záznamů z ADR-112 byly chybějící indexy z 5.3 (nyní doplněné) hlavně otázkou latence seznamů a výmazu, ne kapacity.
 - Pro rozhodnutí chybí metrika. Doporučený vstup do nového ADR je měření počtu řádků a velikosti tabulek během pilotu s 10 uživateli a přepočet na 100 uživatelů.

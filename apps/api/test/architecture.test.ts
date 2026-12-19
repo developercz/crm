@@ -3,7 +3,7 @@ import { relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
 import { checkRegistry, createPortResolver, definePort, implement, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
-import { findDestructive, readMigrations } from '../src/platform/migrate.js'
+import { DESTRUCTIVE_EXCEPTIONS, destructiveException, findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
@@ -99,10 +99,30 @@ describe('porty modulů (ADR-139)', () => {
 })
 
 describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
-  it('žádná migrace neobsahuje destruktivní příkaz', () => {
+  it('žádná migrace neobsahuje destruktivní příkaz kromě jednorázové výjimky', () => {
     for (const f of readMigrations(MIGRATIONS_DIR, migrationOrder(modules))) {
+      if (destructiveException(f)) continue
       expect(findDestructive(f.sql), `${f.module}/${f.name}`).toEqual([])
     }
+  })
+
+  it('seznam výjimek má právě přestavbu aktivit podle ADR-140 s kontrolním součtem souboru', () => {
+    expect(DESTRUCTIVE_EXCEPTIONS.length).toBe(1)
+    const [e] = DESTRUCTIVE_EXCEPTIONS
+    expect(e).toMatchObject({ module: 'activities', name: '0002_partition_activities.sql', adr: 'ADR-140' })
+    const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === e!.module && f.name === e!.name)
+    expect(file?.checksum).toBe(e!.checksum)
+    // Výjimka je skutečně potřeba, jinak by v seznamu neměla být.
+    expect(findDestructive(file!.sql)).not.toEqual([])
+  })
+
+  it('výjimka neplatí pro změněný obsah ani pro jiný soubor', () => {
+    const [e] = DESTRUCTIVE_EXCEPTIONS
+    const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === e!.module && f.name === e!.name)!
+    expect(destructiveException(file)).toBe(e)
+    expect(destructiveException({ ...file, checksum: 'x' })).toBeNull()
+    expect(destructiveException({ ...file, name: '0003_jina.sql' })).toBeNull()
+    expect(destructiveException({ ...file, module: 'deals' })).toBeNull()
   })
 
   it('kontrola pozná destruktivní příkazy', () => {

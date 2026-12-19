@@ -1,0 +1,27 @@
+# Alerty měsíčních partition aktivit (ADR-140, ADR-145). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
+# Pravidlo načte jen Prometheus s operátorem, který čte PrometheusRule. Jinak se musí dodat podle správy Promethea
+# v clusteru, otevřený bod je v CLAUDE.md. Postup při alertu je v docs/provoz/partition-aktivit.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: crm-api
+spec:
+  groups:
+    - name: crm-activities-partitions
+      rules:
+        - alert: CrmActivitiesPartitionsMissing
+          expr: max(crm_activities_partitions_missing) > 0
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: Chybí měsíční partition aktivit v okně aktuálního a tří následujících měsíců
+            runbook: docs/provoz/partition-aktivit.md
+        - alert: CrmActivitiesDefaultPartitionRows
+          expr: max(crm_activities_default_partition_rows) > 0
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: Výchozí partition aktivit obsahuje řádky
+            runbook: docs/provoz/partition-aktivit.md

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { sql, type Selectable } from 'kysely'
+import type { Gauge, ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
+import type { Actor, EventWriter } from '../../platform/events.js'
+import type { Job } from '../../platform/scheduler.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -63,6 +65,42 @@ async function ownersOf(ctx: RequestContext) {
   return ctx.visibleOwners()
 }
 
+// Měsíční partition aktivit (ADR-140, ADR-145). Úloha založí partition pro aktuální a tři následující měsíce v UTC
+// a pro každý měsíc, který má řádky ve výchozí partition (ruční zápis do vzdálené minulosti nebo budoucnosti).
+// DDL dělá funkce ensure_partitions s právy vlastníka schématu, role API schéma měnit nesmí (ADR-131).
+// Plánovač ji spustí jen v jedné replice pod advisory zámkem. Vrací počet založených partition, neaudituje se.
+export const partitionsJob: Job = {
+  name: 'activities.partitions',
+  intervalSeconds: 3600,
+  async run({ tx }) {
+    const ensure = async (first: string, last: string) =>
+      (await sql<{ n: number }>`SELECT activities.ensure_partitions(${first}::date, ${last}::date) AS n`.execute(tx)).rows[0]!.n
+    const window = await sql<{ first: string; last: string }>`
+      SELECT to_char(date_trunc('month', now() AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS first,
+             to_char(date_trunc('month', now() AT TIME ZONE 'UTC') + interval '3 months', 'YYYY-MM-DD') AS last`.execute(tx)
+    let created = await ensure(window.rows[0]!.first, window.rows[0]!.last)
+    const stray = await sql<{ m: string }>`
+      SELECT DISTINCT to_char(date_trunc('month', occurred_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS m FROM activities.activities_default ORDER BY 1`.execute(tx)
+    for (const { m } of stray.rows) created += await ensure(m, m)
+    return created
+  },
+}
+
+// Ukazatele stavu partition bez osobních údajů a bez štítků. Alert hlídá hodnotu větší než nula (ADR-145).
+const partitionStatus = (db: Db) => sql<{ missing: number; default_rows: number }>`SELECT missing, default_rows FROM activities.partition_status()`.execute(db).then((r) => r.rows[0]!)
+export const partitionGauges: Gauge[] = [
+  {
+    name: 'crm_activities_partitions_missing',
+    help: 'Chybějící měsíční partition aktivit v okně aktuálního a tří následujících měsíců',
+    read: async (db) => (await partitionStatus(db)).missing,
+  },
+  {
+    name: 'crm_activities_default_partition_rows',
+    help: 'Řádky ve výchozí partition aktivit, shora omezené',
+    read: async (db) => (await partitionStatus(db)).default_rows,
+  },
+]
+
 export const activitiesModule: ModuleDefinition = {
   id: 'activities',
   category: 'domain',
@@ -72,17 +110,21 @@ export const activitiesModule: ModuleDefinition = {
   personalData: true,
   erasurePhase: 2,
   // Předmět a úryvek aktivit zahrnutého kontaktu nebo leadu (ADR-27, ADR-59). Záznam aktivity zůstává kvůli průběhu obchodu.
+  // Změna jde přímo podle odkazů, takže projde partitionované indexy odkazů a nehledá každé id ve všech partition (ADR-140).
+  // Klíče konektorů se nemění, nesou jen zdroj, externí id, id a čas a brání opětovnému založení zprávy (ADR-98).
   async erase(tx, scope) {
-    const ids = await activityIdsFor(tx, scope.contactIds, scope.leadIds)
-    if (!ids.length) return { activities: 0 }
+    const { contactIds, leadIds } = scope
+    if (!contactIds.length && !leadIds.length) return { activities: 0 }
     const r = await tx
       .updateTable('activities.activities')
       .set({ subject: null, body_snippet: null })
-      .where('id', 'in', ids)
+      .where((eb) => eb.or([...(contactIds.length ? [eb('contact_id', 'in', contactIds)] : []), ...(leadIds.length ? [eb('lead_id', 'in', leadIds)] : [])]))
       .where((eb) => eb.or([eb('subject', 'is not', null), eb('body_snippet', 'is not', null)]))
       .executeTakeFirst()
     return { activities: Number(r.numUpdatedRows) }
   },
+  jobs: [partitionsJob],
+  gauges: partitionGauges,
   async mergeParticipant(ctx, entity, mergedId, survivorId) {
     const column = `${entity}_id` as 'account_id' | 'contact_id' | 'lead_id'
     await (ctx.db as Tx).updateTable('activities.activities').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
@@ -198,4 +240,82 @@ export async function activityIdsFor(db: Db | Tx, contactIds: string[], leadIds:
     .where((eb) => eb.or([...(contactIds.length ? [eb('contact_id', 'in', contactIds)] : []), ...(leadIds.length ? [eb('lead_id', 'in', leadIds)] : [])]))
     .execute()
   return rows.map((r) => r.id)
+}
+
+// Aktivita ze zdroje (konektory e-mailu, telefonie, e-shopu a import, ADR-143). Jediné místo zápisu aktivity s external_id,
+// aby se klíče konektorů a aktivity nerozešly (ADR-140). Běží v transakci volajícího: nejdřív klíč s pravidlem
+// „při konfliktu nic“, a jen když klíč vznikl, aktivita a událost. Souběžné doručení téže zprávy čeká na unikátním
+// klíči, dokud první transakce neskončí, a pak dostane duplicitu s id první aktivity.
+// Na zamčený kontakt nebo lead nic nevznikne (ADR-89, ADR-98), co s daty udělá, rozhodne volající.
+// Import podle ADR-143 událost na záznam nepublikuje, proto events smí být null.
+export type SourceActivityInput = {
+  kind: 'call' | 'email' | 'meeting' | 'note' | 'order_status'
+  occurredAt: Date
+  subject?: string | null
+  bodySnippet?: string | null
+  accountId?: string | null
+  contactId?: string | null
+  dealId?: string | null
+  leadId?: string | null
+  actorId: string
+  sourceSystem: 'mail_m365' | 'mail_gmail' | 'telephony' | 'eshop'
+  externalId: string
+  durationSeconds?: number | null
+}
+export type SourceActivityResult = { result: 'created' | 'duplicate'; id: string } | { result: 'locked' }
+
+export async function recordSourceActivity(
+  tx: Tx,
+  input: SourceActivityInput,
+  opts: { events: EventWriter | null; actor: Actor; correlationId: string },
+): Promise<SourceActivityResult> {
+  const locked = (input.contactId ? (await contactState(tx, input.contactId)).locked : false) || (input.leadId ? !!(await leadInfo(tx, input.leadId))?.locked : false)
+  if (locked) return { result: 'locked' }
+  const id = randomUUID()
+  const key = await tx
+    .insertInto('activities.connector_keys')
+    .values({ source_system: input.sourceSystem, external_id: input.externalId, activity_id: id, occurred_at: input.occurredAt })
+    .onConflict((oc) => oc.columns(['source_system', 'external_id']).doNothing())
+    .returning('activity_id')
+    .executeTakeFirst()
+  if (!key) {
+    const existing = await tx
+      .selectFrom('activities.connector_keys')
+      .select('activity_id')
+      .where('source_system', '=', input.sourceSystem)
+      .where('external_id', '=', input.externalId)
+      .executeTakeFirstOrThrow()
+    return { result: 'duplicate', id: existing.activity_id }
+  }
+  const row = await tx
+    .insertInto('activities.activities')
+    .values({
+      id,
+      kind: input.kind,
+      occurred_at: input.occurredAt,
+      subject: input.subject ?? null,
+      body_snippet: input.bodySnippet ?? null,
+      account_id: input.accountId ?? null,
+      contact_id: input.contactId ?? null,
+      deal_id: input.dealId ?? null,
+      lead_id: input.leadId ?? null,
+      actor_id: input.actorId,
+      source_system: input.sourceSystem,
+      external_id: input.externalId,
+      duration_seconds: input.durationSeconds ?? null,
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  if (opts.events) {
+    await opts.events.write(tx, {
+      type: 'activity.created',
+      aggregateType: 'activity',
+      aggregateId: id,
+      aggregateVersion: 1,
+      actor: opts.actor,
+      correlationId: opts.correlationId,
+      data: { activity_id: id, kind: row.kind, source_system: row.source_system, occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
+    })
+  }
+  return { result: 'created', id }
 }

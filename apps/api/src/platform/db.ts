@@ -376,6 +376,13 @@ export type Database = {
     duration_seconds: number | null
     created_at: Timestamp
   }
+  'activities.connector_keys': {
+    source_system: string
+    external_id: string
+    activity_id: string
+    occurred_at: Timestamp
+    created_at: Timestamp
+  }
   'dedupe.candidates': {
     id: Generated<string>
     entity_type: string

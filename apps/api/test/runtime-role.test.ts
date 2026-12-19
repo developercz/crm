@@ -16,7 +16,7 @@ describe.skipIf(!DATABASE_URL)('práva role API', () => {
 
   beforeAll(async () => {
     database = await createTestDatabase(DATABASE_URL!)
-    await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)))
+    await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)), 'test')
     const admin = new pg.Client({ connectionString: database.url })
     await admin.connect()
     await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`)
@@ -69,6 +69,13 @@ describe.skipIf(!DATABASE_URL)('práva role API', () => {
     await denied('ALTER TABLE core.accounts ADD COLUMN navic int')
     await denied('DROP TABLE core.accounts')
     await denied(`INSERT INTO platform.schema_migrations (module, name, checksum) VALUES ('x', 'y', 'z')`)
+  })
+
+  it('značku prostředí jen čte (ADR-140)', async () => {
+    expect((await app.query('SELECT kind FROM platform.database_environment')).rows).toEqual([{ kind: 'test' }])
+    await denied(`UPDATE platform.database_environment SET kind = 'prod'`)
+    await denied('DELETE FROM platform.database_environment')
+    await denied(`INSERT INTO platform.database_environment (id, kind) VALUES (1, 'prod')`)
   })
 
   it('neexistující role zastaví migraci', async () => {

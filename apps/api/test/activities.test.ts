@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { recordSourceActivity } from '../src/modules/activities/index.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -65,8 +66,11 @@ describe.skipIf(!DATABASE_URL)('aktivity (ADR-27, ADR-44, ADR-61, ADR-89)', () =
 
   it('plné tělo e-mailu bez crm:mail:body 403, bez konektoru 503 a každý pokus v auditu (ADR-27)', async () => {
     const lead = await newLead()
-    const id = randomUUID()
-    await t.db.insertInto('activities.activities').values({ id, kind: 'email', occurred_at: new Date(), subject: 'x', body_snippet: null, account_id: null, contact_id: null, deal_id: null, lead_id: lead.id, actor_id: SALES, source_system: 'mail_m365', external_id: 'm1', duration_seconds: null }).execute()
+    const written = await t.db.transaction().execute((tx) =>
+      recordSourceActivity(tx, { kind: 'email', occurredAt: new Date(), subject: 'x', leadId: lead.id, actorId: SALES, sourceSystem: 'mail_m365', externalId: 'm1' }, { events: t.events, actor: { type: 'integration', id: null }, correlationId: 'test' }),
+    )
+    if (written.result !== 'created') throw new Error('aktivita nevznikla')
+    const id = written.id
     expect((await req('GET', `/v1/activities/${id}/body`, 'admin')).statusCode).toBe(403)
     await t.db.insertInto('platform.role_permissions').values({ role: 'sales', permissions: ['crm:activities:read', 'crm:mail:body', 'crm:leads:read', 'crm:leads:write'], version: 2, changed_by: null, changed_at: new Date() }).execute()
     try {
