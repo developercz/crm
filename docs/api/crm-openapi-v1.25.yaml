@@ -69,7 +69,8 @@ info:
     Verze 1.21: oprávnění crm:deals:close_edit a crm:dedupe:decide jsou citlivá (ADR-132).
     Verze 1.23: host inbound bez /api a ověření podpisu nad surovými bajty, odpovědi 404 a 413 u inbound operací, politika inbound_timestamp_tolerance_seconds (ADR-141, C1).
     Verze 1.25: owner_id a assignee_id jen známý aktivní uživatel, jinak 422, konverze leadu s neaktivním vlastníkem vrací 422,
-    seznam uživatelů jen aktivní podle Keycloaku (ADR-138), příčina přidělení assignee_inactive u kroků neaktivního uživatele (ADR-150).
+    seznam uživatelů jen aktivní podle Keycloaku (ADR-138), příčina přidělení assignee_inactive u kroků neaktivního uživatele
+    a filtr owner_inactive seznamů firem, kontaktů, leadů a obchodů pro frontu záznamů neaktivních vlastníků (ADR-150).
     Verze 1.22: audit odmítnutí 403 jako permission.denied, rozšíření operace x-audit-denied, filtr outcome u auditu (ADR-149).
     Verze 1.12: seznam úkolů filtruje podle obchodu, firmy a leadu pro úkoly na stránce záznamu (ADR-118).
     Verze 1.11: fronta Ke zpracování v parametru queue, fronta řešitele i mimo rozsah dat, název rodiče a fáze u podprocesu,
@@ -225,6 +226,13 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    OwnerInactive:
+      name: owner_inactive
+      in: query
+      description: |
+        true vrátí záznamy v rozsahu dat uživatele, jejichž vlastník je podle Keycloaku neaktivní, false ostatní včetně záznamů bez vlastníka.
+        Neaktivní vlastník zůstává vlastníkem a manažer záznamy najde v této frontě k přeřazení, například jako uložený pohled (ADR-150).
+      schema: { type: boolean }
     Limit:
       name: limit
       in: query
@@ -2232,6 +2240,7 @@ paths:
       operationId: listAccounts
       x-required-permissions: [crm:accounts:read]
       parameters:
+        - $ref: '#/components/parameters/OwnerInactive'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
         - name: sort
@@ -2351,6 +2360,7 @@ paths:
       operationId: listContacts
       x-required-permissions: [crm:contacts:read]
       parameters:
+        - $ref: '#/components/parameters/OwnerInactive'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
         - name: sort
@@ -2474,6 +2484,7 @@ paths:
       operationId: listLeads
       x-required-permissions: [crm:leads:read]
       parameters:
+        - $ref: '#/components/parameters/OwnerInactive'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
         - name: sort
@@ -2764,6 +2775,7 @@ paths:
       x-conditional-permissions:
         - { permission: 'crm:products:cost', when: 'Bez oprávnění vrací margin_percent null (ADR-64)' }
       parameters:
+        - $ref: '#/components/parameters/OwnerInactive'
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
         - name: sort

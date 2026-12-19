@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { sql, type Selectable } from 'kysely'
+import { sql, type RawBuilder, type Selectable } from 'kysely'
 import type { Database, Db, Tx } from './db.js'
 import type { Contract } from './contract.js'
 import type { PermissionService, Principal } from './permissions.js'
@@ -92,6 +92,14 @@ export async function requireActiveUsers(db: Db | Tx, fields: UserField[]): Prom
 // Id neaktivních uživatelů pro frontu záznamů k přeřazení (ADR-150). Registr má nejvýš stovky řádků.
 export async function inactiveUserIds(db: Db | Tx): Promise<string[]> {
   return (await db.selectFrom('platform.users').select('id').where('active', '=', false).execute()).map((r) => r.id)
+}
+
+// Podmínka filtru owner_inactive seznamů záznamů (ADR-150). true vrací záznamy, jejichž vlastník je neaktivní,
+// false ostatní včetně záznamů bez vlastníka. column je sloupec vlastníka v tabulce modulu, modul čte jen své schéma.
+export async function ownerInactiveCondition(db: Db | Tx, column: string, inactive: boolean): Promise<RawBuilder<boolean>> {
+  const ids = await inactiveUserIds(db)
+  if (inactive) return sql<boolean>`coalesce(${sql.ref(column)} = ANY(${ids}::uuid[]), false)`
+  return sql<boolean>`coalesce(${sql.ref(column)} <> ALL(${ids}::uuid[]), true)`
 }
 
 // ---------- preference a seznam uživatelů pro moduly (ADR-139) ----------

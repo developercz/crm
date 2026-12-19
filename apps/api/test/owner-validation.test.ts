@@ -129,4 +129,32 @@ describe.skipIf(!DATABASE_URL)('ověření vlastníka a řešitele (ADR-138, ADR
     expect((await req('PATCH', `/v1/leads/${lead.id}`, { owner_id: ACTIVE }, '"2"')).statusCode).toBe(200)
     expect((await req('POST', `/v1/leads/${lead.id}/convert`, { deal_amount: czk('100.00'), pipeline_id: pipeline.id }, '"3"')).statusCode).toBe(200)
   })
+  it('fronta záznamů neaktivních vlastníků: filtr owner_inactive v seznamech firem, kontaktů, leadů a obchodů (ADR-150)', async () => {
+    const owner = randomUUID()
+    await t.signIn(owner, ['sales'])
+    const account = (await req('POST', '/v1/accounts', { name: `Fronta ${randomUUID()}`, owner_id: owner })).json()
+    const contact = (await req('POST', '/v1/contacts', { last_name: 'Frontový', owner_id: owner })).json()
+    const lead = (await req('POST', '/v1/leads', { last_name: 'Frontový', source: 'web', owner_id: owner })).json().lead
+    const ownerless = (await req('POST', '/v1/leads', { last_name: 'Bez vlastníka', source: 'web' })).json().lead
+    const deal = (await req('POST', '/v1/deals', dealBody(owner))).json()
+    const active = (await req('POST', '/v1/accounts', { name: `Aktivní ${randomUUID()}`, owner_id: ACTIVE })).json()
+    await deactivate(owner)
+    const ids = async (url: string) => (await req('GET', url)).json().items.map((i: { id: string }) => i.id) as string[]
+
+    const inactiveAccounts = await ids('/v1/accounts?owner_inactive=true&limit=200')
+    expect(inactiveAccounts).toContain(account.id)
+    expect(inactiveAccounts).not.toContain(active.id)
+    expect(await ids('/v1/accounts?owner_inactive=false&limit=200')).not.toContain(account.id)
+    expect(await ids('/v1/contacts?owner_inactive=true&limit=200')).toContain(contact.id)
+    const inactiveLeads = await ids('/v1/leads?owner_inactive=true&limit=200')
+    expect(inactiveLeads).toContain(lead.id)
+    expect(inactiveLeads).not.toContain(ownerless.id)
+    const otherLeads = await ids('/v1/leads?owner_inactive=false&limit=200')
+    expect(otherLeads).toContain(ownerless.id)
+    expect(otherLeads).not.toContain(lead.id)
+    expect(await ids('/v1/deals?owner_inactive=true&limit=200')).toContain(deal.id)
+    expect(await ids('/v1/deals?owner_inactive=false&limit=200')).not.toContain(deal.id)
+    // Neplatná hodnota filtru vrací 422 jako u ostatních parametrů.
+    expect((await req('GET', '/v1/accounts?owner_inactive=ano')).statusCode).toBe(422)
+  })
 })

@@ -7,7 +7,7 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 import { writeAudit } from '../../platform/audit.js'
-import { requireActiveUsers } from '../../platform/users.js'
+import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
@@ -203,6 +203,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         // Leady z konverze pro stránku firmy (ADR-124).
         if (ctx.query.converted_account_id) q = q.where('converted_account_id', '=', ctx.query.converted_account_id)
         if (ctx.query.active !== undefined) q = q.where('status', ctx.query.active ? 'in' : 'not in', OPEN_STATUSES)
+        // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
+        if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'owner_id', ctx.query.owner_inactive))
         const { page, next_cursor } = await sortedPage(q, { spec: LEAD_SORT, sort: ctx.query.sort, cursor: ctx.query.cursor, limit, idRef: 'id', ctx })
         return { status: 200, body: { items: page.map(toLead), next_cursor } }
       },

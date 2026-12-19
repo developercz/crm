@@ -6,7 +6,7 @@ import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
-import { requireActiveUsers } from '../../platform/users.js'
+import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -101,6 +101,8 @@ export const accountOperations: Record<string, OperationHandler> = {
     const owners = await ctx.visibleOwners()
     let q = ctx.db.selectFrom('core.accounts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
+    // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
+    if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'owner_id', ctx.query.owner_inactive))
     if (ctx.query.q) {
       const term = String(ctx.query.q)
       q = q.where((eb) =>

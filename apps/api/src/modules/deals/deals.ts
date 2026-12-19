@@ -7,7 +7,7 @@ import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
-import { requireActiveUsers } from '../../platform/users.js'
+import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountNames, accountState, contactState } from '../core/index.js'
@@ -273,6 +273,8 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       if (owners) q = q.where('d.owner_id', 'in', owners)
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
       if (ctx.query.owner_id) q = q.where('d.owner_id', '=', ctx.query.owner_id)
+      // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
+      if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'd.owner_id', ctx.query.owner_inactive))
       if (ctx.query.account_id) q = q.where('d.account_id', '=', ctx.query.account_id)
       if (ctx.query.contact_id) q = q.where('d.primary_contact_id', '=', ctx.query.contact_id)
       if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
