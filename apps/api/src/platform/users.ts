@@ -6,6 +6,7 @@ import type { PermissionService, Principal } from './permissions.js'
 import type { EventWriter } from './events.js'
 import type { Role } from './auth.js'
 import { writeAudit } from './audit.js'
+import { msg, problems } from './problem.js'
 
 type Seen = { key: string; at: number }
 
@@ -33,8 +34,10 @@ export class UserRegistry {
       await tx
         .insertInto('platform.users')
         .values({ id: p.id, display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, active: true, version, last_seen_at: new Date() })
+        // Stav active při konfliktu nemění. Spravuje ho jen úloha platform.user_status_sync podle Keycloaku,
+        // takže přihlášení s platným tokenem neaktivního uživatele nevrátí do stavu aktivní (ADR-138).
         .onConflict((oc) =>
-          oc.column('id').doUpdateSet({ display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, active: true, version, last_seen_at: new Date() }),
+          oc.column('id').doUpdateSet({ display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, version, last_seen_at: new Date() }),
         )
         .execute()
       if (gained.length || lost.length) {
@@ -68,6 +71,26 @@ export async function knownUser(db: Db, permissions: PermissionService, id: stri
 export async function usersWithRole(db: Db, role: string): Promise<string[]> {
   const rows = await db.selectFrom('platform.users').select('id').where('active', '=', true).where('roles', '@>', [role] as never).execute()
   return rows.map((r) => r.id)
+}
+
+// ---------- ověření vlastníka a řešitele (ADR-138) ----------
+
+export type UserField = { field: string; id: string }
+
+// Zápis owner_id nebo assignee_id smí odkazovat jen na známého aktivního uživatele, jinak 422 u každého takového pole.
+// Známý znamená přihlášený aspoň jednou, tedy v registru. Jeden dotaz pro všechna pole.
+export async function requireActiveUsers(db: Db | Tx, fields: UserField[]): Promise<void> {
+  if (!fields.length) return
+  const ids = [...new Set(fields.map((f) => f.id))]
+  const rows = await db.selectFrom('platform.users').select('id').where('id', 'in', ids).where('active', '=', true).execute()
+  const active = new Set(rows.map((r) => r.id))
+  const errors = fields.filter((f) => !active.has(f.id)).map((f) => ({ field: f.field, message: msg('api.platform.uzivatel_neni_aktivni') }))
+  if (errors.length) throw problems.validation(errors)
+}
+
+// Id neaktivních uživatelů pro frontu záznamů k přeřazení (ADR-150). Registr má nejvýš stovky řádků.
+export async function inactiveUserIds(db: Db | Tx): Promise<string[]> {
+  return (await db.selectFrom('platform.users').select('id').where('active', '=', false).execute()).map((r) => r.id)
 }
 
 // ---------- preference a seznam uživatelů pro moduly (ADR-139) ----------

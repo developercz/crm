@@ -76,6 +76,9 @@ export type Database = {
     version: number
     first_seen_at: Timestamp
     last_seen_at: Timestamp
+    status_checked_at: Timestamp | null
+    deactivated_at: Timestamp | null
+    deactivation_cause: ColumnType<'disabled' | 'deleted' | null, 'disabled' | 'deleted' | null | undefined, 'disabled' | 'deleted' | null>
   }
   'platform.settings_version': {
     id: number

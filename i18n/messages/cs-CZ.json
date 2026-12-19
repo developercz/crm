@@ -179,6 +179,7 @@
   "api.platform.nepodporovane_razeni": "podle tohoto sloupce seznam řadit nejde",
   "api.platform.povinna_hlavicka": "povinná hlavička",
   "api.platform.povinne_telo": "povinné tělo",
+  "api.platform.uzivatel_neni_aktivni": "uživatel neexistuje nebo není aktivní (ADR-138)",
   "api.privacy.duvod_other_vyzaduje_ticket": "důvod other vyžaduje ticket_ref",
   "api.privacy.o_vlastni_zadosti_o": "O vlastní žádosti o výmaz rozhoduje jiný uživatel (ADR-59)",
   "api.privacy.o_zadosti_uz_bylo": "O žádosti už bylo rozhodnuto nebo byla stažena",
