@@ -60,7 +60,7 @@ describe('feature flagy a kill switch (ADR-137, ADR-151, ADR-155)', () => {
 
   it('nevypnutelné moduly existují v registru, modul a schopnost každého funkčního flagu jsou známé', () => {
     expect(checkFeatures(modules, contract.featureCatalog, contract.capabilities)).toEqual([])
-    expect([...LOCKED_MODULES].sort()).toEqual(['access', 'audit', 'i18n', 'inbound', 'org', 'platform', 'privacy', 'settings'])
+    expect([...LOCKED_MODULES].sort()).toEqual(['access', 'audit', 'core', 'deals', 'dedupe', 'i18n', 'inbound', 'leads', 'org', 'platform', 'privacy', 'processes', 'settings'])
   })
 
   it('kontrola pozná chybějící nevypnutelný modul, neznámý modul flagu, zdvojený flag a neznámou schopnost', () => {
@@ -110,12 +110,14 @@ describe('feature flagy a kill switch (ADR-137, ADR-151, ADR-155)', () => {
     for (const j of jobs) expect(j.name.split('.')[0], j.name).toBe(j.module)
   })
 
-  it('každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 a inbound operace ji nemají (ADR-155)', () => {
-    const missing = modules
-      .filter((m) => !LOCKED_MODULES.includes(m.id))
-      .flatMap((m) => Object.keys(m.operations))
-      .filter((id) => !contract.operations.get(id)!.responses.includes('503'))
+  it('503 mají právě operace vypnutelných modulů, nevypnutelné moduly a inbound operace ho nemají (ADR-155)', () => {
+    const ops = (locked: boolean) => modules.filter((m) => LOCKED_MODULES.includes(m.id) === locked).flatMap((m) => Object.keys(m.operations))
+    const missing = ops(false).filter((id) => !contract.operations.get(id)!.responses.includes('503'))
     expect(missing).toEqual([])
+    // 503 u nevypnutelného modulu nikdy nenastane, výjimkou je selhání auditu odmítnutí u x-audit-denied (ADR-149).
+    const extra = ops(true).filter((id) => contract.operations.get(id)!.responses.includes('503') && !contract.operations.get(id)!.auditDenied)
+    expect(extra).toEqual([])
+    expect(ops(false).length).toBeGreaterThan(0)
     const inbound = [...contract.operations.values()].filter((o) => o.inbound)
     expect(inbound.length).toBeGreaterThan(0)
     expect(inbound.filter((o) => o.responses.includes('503')).map((o) => o.operationId)).toEqual([])

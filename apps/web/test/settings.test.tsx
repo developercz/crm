@@ -459,21 +459,28 @@ describe('moduly a funkce (ADR-137, ADR-151)', () => {
     expect((fake.calls.find((c) => c.method === 'PUT')!.opts as { ifMatch: number }).ifMatch).toBe(1)
   })
 
-  it('sekce vypnutého modulu se v nastavení nezobrazí a maržové pravidlo má štítek neaktivní', async () => {
-    renderApp(fakeApi({ permissions: ADMIN, disabledModules: ['deals'] }), '/settings/discount-rules')
+  it('sekce modulů jádra jsou vidět vždy a maržové pravidlo má štítek neaktivní (ADR-155)', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/discount-rules')
     const nav = await screen.findByRole('navigation', { name: 'Sekce nastavení' })
-    expect(within(nav).queryByRole('link', { name: 'Pipeline' })).toBeNull()
-    expect(within(nav).getByRole('link', { name: 'Moduly a funkce' })).toBeTruthy()
+    for (const name of ['Pipeline', 'Pravidla slev', 'Definice podprocesů', 'Moduly a funkce']) expect(within(nav).getByRole('link', { name })).toBeTruthy()
     const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
     expect(within(row).getByText(/Neaktivní, dokud není zapnuta funkce Pravidla podle marže/)).toBeTruthy()
     const plain = screen.getByRole('rowheader', { name: 'Úroveň 1' }).closest('tr')!
     expect(within(plain).queryByText(/Neaktivní, dokud/)).toBeNull()
   })
 
-  it('se zapnutou funkcí maržové pravidlo štítek nemá a sekce procesů zmizí s vypnutým modulem', async () => {
-    renderApp(fakeApi({ permissions: ADMIN, marginRules: true, disabledModules: ['processes'] }), '/settings/features')
-    const nav = await screen.findByRole('navigation', { name: 'Sekce nastavení' })
-    expect(within(nav).queryByRole('link', { name: 'Pravidla slev' })).toBeNull()
-    expect(within(nav).queryByRole('link', { name: 'Definice podprocesů' })).toBeNull()
+  it('se zapnutou funkcí maržové pravidlo štítek nemá', async () => {
+    renderApp(fakeApi({ permissions: ADMIN, marginRules: true, costPrices: true }), '/settings/discount-rules')
+    const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
+    expect(within(row).queryByText(/Neaktivní, dokud/)).toBeNull()
+  })
+
+  it('moduly doménového jádra mají štítek Nelze vypnout a žádnou akci (ADR-155)', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/features')
+    for (const name of ['Firmy a kontakty', 'Obchody', 'Leady', 'Procesy obchodu', 'Duplicity', 'Příchozí integrace']) {
+      const row = (await screen.findByRole('rowheader', { name })).closest('tr')!
+      expect(within(row).getByText('Nelze vypnout'), name).toBeTruthy()
+      expect(within(row).queryByRole('button'), name).toBeNull()
+    }
   })
 })

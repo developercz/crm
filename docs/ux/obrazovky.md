@@ -19,7 +19,7 @@ Cesty k souborům jsou relativní ke kořeni repozitáře. Zkratka `web/` znamen
 
 ## 1. Mapa navigace a rout
 
-Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). Oblast, položka tlačítka + Nový a sekce nastavení modulu vypnutého kill switchem se skryje podle flagů z `/v1/settings/features`, které načítá relace (`moduleEnabled`, ADR-137). Skryje se i hledání v liště (modul `search`), zvonek upozornění (`notifications`), počet Ke zpracování (`processes`) a uložené pohledy (`views`, zůstanou výchozí pohledy). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
+Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). Oblast nebo sekce nastavení s uvedeným modulem se skryje, když je modul vypnutý kill switchem, podle flagů z `/v1/settings/features`, které načítá relace (`moduleEnabled`, ADR-137). Modul je uvedený jen u modulů, které vypnout jde, dnes u oblasti Úkoly. Oblasti, položky tlačítka + Nový a sekce jádra (core, deals, leads, processes, dedupe) se neskrývají, jádro vypnout nejde (ADR-155). Skryje se i hledání v liště (modul `search`), zvonek upozornění (`notifications`) a uložené pohledy (`views`, zůstanou výchozí pohledy). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
 
 | Routa | Obrazovka | Komponenta | Oprávnění (viditelnost) | ux-ui.md |
 |---|---|---|---|---|
@@ -664,7 +664,7 @@ Rozvržení nastavení:
 └──────────────────────┴───────────────────────────────────────────────────┘
 ```
 
-Sekce jsou plochý seznam v pořadí z `SECTIONS`. Pipeline (modul `deals`), Pravidla slev a Definice podprocesů (modul `processes`) chybí, když je jejich modul vypnutý. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
+Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a skrýt se při jeho vypnutí. Dnešní sekce patří nevypnutelným modulům, proto se neskrývají. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
 
 **Politiky** (`PoliciesPage.tsx`)
 
@@ -781,7 +781,7 @@ Přiřazení platí od data, zpětné datum vyžaduje důvod. Historie je dialog
          závisí: Přílohy. Vypněte nejdřív je.  [Vypnout] zakázané
 ```
 
-Názvy modulů a funkcí jsou přeložené klíče podle id. Nevypnutelné moduly mají štítek Nelze vypnout a žádnou akci. Dialog vyjmenuje moduly, které na modulu závisí. Dokud je některý zapnutý, vypnutí nedovolí, a zapnutí nedovolí, dokud je vypnutá závislost (ADR-155). Funkce, jejíž předpoklad nedodává žádný zapnutý modul, nemá akci, jen vysvětlení. Pravidla podle marže tak nejde zapnout, dokud adaptér ERP nedodává nákupní ceny (ADR-81, ADR-155). První změna flagu jde bez If-Match, změna uloženého s ním a 412 ukáže `ConflictAlert`. Po uložení se relace načte znovu, takže se navigace přepočítá. U Pravidel slev má pravidlo s podmínkou marže štítek „Neaktivní, dokud není zapnuta funkce Pravidla podle marže“, když je funkce vypnutá.
+Názvy modulů a funkcí jsou přeložené klíče podle id. Nevypnutelné moduly včetně doménového jádra mají štítek Nelze vypnout a žádnou akci (ADR-155). Dialog vyjmenuje moduly, které na modulu závisí. Dokud je některý zapnutý, vypnutí nedovolí, a zapnutí nedovolí, dokud je vypnutá závislost (ADR-155). Funkce, jejíž předpoklad nedodává žádný zapnutý modul, nemá akci, jen vysvětlení. Pravidla podle marže tak nejde zapnout, dokud adaptér ERP nedodává nákupní ceny (ADR-81, ADR-155). První změna flagu jde bez If-Match, změna uloženého s ním a 412 ukáže `ConflictAlert`. Po uložení se relace načte znovu, takže se navigace přepočítá. U Pravidel slev má pravidlo s podmínkou marže štítek „Neaktivní, dokud není zapnuta funkce Pravidla podle marže“, když je funkce vypnutá.
 
 Operace vypnutého modulu vrací 503 `module-disabled` a `ProblemAlert` ukáže „Tato část aplikace je dočasně vypnutá.“ bez tlačítka Zkusit znovu.
 

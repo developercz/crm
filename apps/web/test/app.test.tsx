@@ -204,14 +204,14 @@ describe('hlášení chyb (UX 9)', () => {
 })
 
 describe('vypnutý modul (ADR-137)', () => {
-  it('oblast a položka Nový vypnutého modulu chybí, hledání a upozornění se skryjí s modulem', async () => {
+  it('oblast vypnutého modulu chybí, oblasti a položky Nový jádra zůstanou, hledání a upozornění se skryjí s modulem', async () => {
     const permissions = ['crm:accounts:read', 'crm:deals:read', 'crm:deals:write', 'crm:accounts:write', 'crm:tasks:read', 'crm:users:read']
-    renderApp(fakeApi({ permissions, disabledModules: ['deals', 'search', 'notifications'] }), '/accounts')
+    renderApp(fakeApi({ permissions, disabledModules: ['tasks', 'search', 'notifications'] }), '/accounts')
     const nav = await screen.findByRole('navigation', { name: 'Navigace' })
-    expect(within(nav).queryByRole('link', { name: 'Obchody' })).toBeNull()
-    expect(within(nav).getByRole('link', { name: 'Úkoly' })).toBeTruthy()
+    expect(within(nav).queryByRole('link', { name: 'Úkoly' })).toBeNull()
+    expect(within(nav).getByRole('link', { name: 'Obchody' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: '+ Nový' }))
-    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Firma'])
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Firma', 'Obchod'])
     expect(screen.queryByRole('button', { name: /^Hledat/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Upozornění/ })).toBeNull()
   })

@@ -58,10 +58,10 @@ Umělé zdroje v testu dokazují, že každé porušení test pozná. Mez: jmén
 
 Feature flagy (ADR-137, ADR-151) hlídá test:
 
-- nevypnutelné moduly `platform`, `audit`, `access`, `settings`, `privacy`, `org`, `i18n` a `inbound` existují v registru, modul každého funkčního flagu z `x-feature-catalog` je registrovaný a schopnosti flagů i modulů (`provides`) jsou v katalogu schopností (`checkFeatures`, běží i při startu aplikace),
+- nevypnutelné moduly `platform`, `audit`, `access`, `settings`, `privacy`, `org`, `i18n`, `inbound`, `core`, `deals`, `leads`, `processes` a `dedupe` existují v registru, modul každého funkčního flagu z `x-feature-catalog` je registrovaný a schopnosti flagů i modulů (`provides`) jsou v katalogu schopností (`checkFeatures`, běží i při startu aplikace),
 - závislosti modulů pro kill switch zahrnují `dependsOn` i implementace portů, které modul používá, a jsou symetrické se seznamem závislých modulů (ADR-155),
 - každý modul má kill switch a funkční flagy odpovídají katalogu kontraktu,
-- každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 a inbound operace ji nemají (ADR-155),
+- odpověď 503 v kontraktu mají právě operace modulů, které lze vypnout. Operace nevypnutelných modulů ji nemají (kromě selhání auditu odmítnutí u `x-audit-denied`) a inbound operace také ne (ADR-155),
 - každý odběratel a každá úloha nese modul z registru, úloha patří modulu podle prefixu názvu a příznak „běží vždy“ mají právě účastníci výmazu.
 
 Test nehlídá, že každá operace kontraktu má implementaci. Viz N9.
@@ -86,11 +86,11 @@ Tabulky schématu `platform` (`role_permissions`, `settings_version`, `feature_f
 
 ### Feature flagy a kill switch (ADR-34, ADR-137, ADR-151, ADR-155)
 
-Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feature_flags` s cache, kterou zahazuje posluchač změn nastavení. Chybějící řádek znamená výchozí hodnotu: modul zapnutý, funkční flag podle `x-feature-catalog` v kontraktu. Zápis jde jen přes `writeFeatureFlag`, která ve stejné transakci volá `settingsChanged`. Operace `listFeatureFlags` a `setFeatureFlag` patří modulu `settings`, který publikuje `settings.feature_flag_changed` a zapisuje audit s důvodem. Nevypnutelné moduly jsou konstanta `LOCKED_MODULES` v kódu platformy, od ADR-155 včetně `inbound`.
+Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feature_flags` s cache, kterou zahazuje posluchač změn nastavení. Chybějící řádek znamená výchozí hodnotu: modul zapnutý, funkční flag podle `x-feature-catalog` v kontraktu. Zápis jde jen přes `writeFeatureFlag`, která ve stejné transakci volá `settingsChanged`. Operace `listFeatureFlags` a `setFeatureFlag` patří modulu `settings`, který publikuje `settings.feature_flag_changed` a zapisuje audit s důvodem. Nevypnutelné moduly jsou konstanta `LOCKED_MODULES` v kódu platformy, od ADR-155 včetně `inbound` a doménového jádra `core`, `deals`, `leads`, `processes` a `dedupe` (bod 4). Problém v jádru se řeší vrácením nasazení.
 
 Závislosti (ADR-155): modul potřebuje moduly z `dependsOn` a moduly, které implementují porty, jež sám vlastní a používá. Modul nejde vypnout, dokud je zapnutý modul, který ho potřebuje, a nejde zapnout, dokud je vypnutý modul, který potřebuje (409 `module-dependency`). Funkční flag s `x-requires-capability` nejde zapnout, dokud schopnost nedodává zapnutý modul (`provides` v registru, 409 `capability-missing`), a modul, který ji jako jediný dodává zapnutému flagu, nejde vypnout (409 `capability-in-use`). Změny flagů řadí transakční zámek `pg_advisory_xact_lock`, takže dvě souběžné změny kontrolu neobejdou.
 
-Důsledek podle registru dnes: zapnuté nevypnutelné moduly `access` (závisí na `processes`) a `privacy` (závisí na `core`, `leads`, `dedupe`) a vzájemné vazby přes porty (`deals` a `processes`, `deals` a `leads`, `leads` a `processes`, `leads` a `dedupe`) znamenají, že `core`, `deals`, `leads`, `processes` a `dedupe` vypnout nejde. Vypnout jde `tasks`, `notifications`, `views`, `search`, `attachments` a po něm `activities`.
+Doménové jádro je nevypnutelné výslovně (ADR-155 bod 4), protože na něm závisí nevypnutelné `access` a `privacy` a jeho moduly jsou navzájem propojené porty. Kontrola závislostí platí pro ostatní moduly. Vypnout dnes jde `tasks`, `notifications`, `views`, `search`, `attachments` a po něm `activities`.
 
 | Vstup do modulu | Chování vypnutého modulu |
 |---|---|

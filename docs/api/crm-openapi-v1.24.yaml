@@ -70,7 +70,8 @@ info:
     Verze 1.23: host inbound bez /api a ověření podpisu nad surovými bajty, odpovědi 404 a 413 u inbound operací, politika inbound_timestamp_tolerance_seconds (ADR-141, C1).
     Verze 1.24: feature flagy a kill switch modulů v /v1/settings/features, katalog funkčních flagů x-feature-catalog s margin_rules,
     odpověď 503 module-disabled u operací modulů, které lze vypnout, závislosti modulů a předpoklady funkcí s odpovědí 409,
-    inbound nelze vypnout a webhook se uloží i při vypnutém konektoru (ADR-34, ADR-137, ADR-151, ADR-155).
+    inbound a doménové jádro (core, deals, leads, processes, dedupe) nelze vypnout a webhook se uloží i při vypnutém konektoru
+    (ADR-34, ADR-137, ADR-151, ADR-155).
     Verze 1.22: audit odmítnutí 403 jako permission.denied, rozšíření operace x-audit-denied, filtr outcome u auditu (ADR-149).
     Verze 1.12: seznam úkolů filtruje podle obchodu, firmy a leadu pro úkoly na stránce záznamu (ADR-118).
     Verze 1.11: fronta Ke zpracování v parametru queue, fronta řešitele i mimo rozsah dat, název rodiče a fáze u podprocesu,
@@ -218,8 +219,8 @@ x-feature-catalog:
   description: |
     Katalog funkčních flagů (ADR-34, ADR-137). Každá položka má klíč, modul, výchozí hodnotu x-default a popis.
     Kill switch modulu se do katalogu nepíše. Má ho každý registrovaný modul pod klíčem module.<id modulu> s výchozí hodnotou zapnuto,
-    aby nový modul nevyžadoval změnu kontraktu. Moduly platform, audit, access, settings, privacy, org, i18n a inbound vypnout nejde
-    (ADR-137, ADR-151, ADR-155). Seznam nevypnutelných modulů drží platforma jako konstantu, změna znamená nový ADR.
+    aby nový modul nevyžadoval změnu kontraktu. Moduly platform, audit, access, settings, privacy, org, i18n, inbound, core, deals,
+    leads, processes a dedupe vypnout nejde (ADR-137, ADR-151, ADR-155). Jejich operace odpověď 503 module-disabled nemají. Seznam nevypnutelných modulů drží platforma jako konstantu, změna znamená nový ADR.
     Modul nelze vypnout, dokud je zapnutý modul, který na něm závisí podle registru (dependsOn) nebo používá port, který modul implementuje.
     Zapnout ho nelze, dokud je vypnutý modul, na kterém závisí. Vypíná se od závislých modulů a zapíná od závislostí (ADR-155).
     Funkční flag s x-requires-capability nelze zapnout, dokud schopnost nedodává žádný zapnutý modul. Modul, který dodává schopnost
@@ -2320,7 +2321,6 @@ paths:
                       items: { type: array, items: { $ref: '#/components/schemas/Account' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [accounts]
       operationId: createAccount
@@ -2344,7 +2344,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/accounts/{id}:
     parameters:
@@ -2364,7 +2363,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     patch:
       tags: [accounts]
       operationId: updateAccount
@@ -2390,7 +2388,6 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/accounts/{id}/archive:
     parameters:
@@ -2416,7 +2413,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/contacts:
     get:
@@ -2448,7 +2444,6 @@ paths:
                       items: { type: array, items: { $ref: '#/components/schemas/Contact' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [contacts]
       operationId: createContact
@@ -2472,7 +2467,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/contacts/{id}:
     parameters:
@@ -2492,7 +2486,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     patch:
       tags: [contacts]
       operationId: updateContact
@@ -2518,7 +2511,6 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/contacts/{id}/archive:
     parameters:
@@ -2544,7 +2536,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/leads:
     get:
@@ -2583,7 +2574,6 @@ paths:
                       items: { type: array, items: { $ref: '#/components/schemas/Lead' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [leads]
       operationId: createLead
@@ -2614,7 +2604,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/leads/{id}:
     parameters:
@@ -2635,7 +2624,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     patch:
       tags: [leads]
       operationId: updateLead
@@ -2661,7 +2649,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/leads/{id}/status:
     parameters:
@@ -2694,7 +2681,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/leads/{id}/convert:
     parameters:
@@ -2749,7 +2735,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/pipelines:
     get:
@@ -2769,7 +2754,6 @@ paths:
                     items: { $ref: '#/components/schemas/Pipeline' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [pipelines]
       operationId: createPipeline
@@ -2793,7 +2777,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/pipelines/{id}:
     parameters:
@@ -2813,7 +2796,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     put:
       tags: [pipelines]
       operationId: replacePipeline
@@ -2840,7 +2822,6 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals:
     get:
@@ -2886,7 +2867,6 @@ paths:
                       items: { type: array, items: { $ref: '#/components/schemas/Deal' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [deals]
       operationId: createDeal
@@ -2911,7 +2891,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}:
     parameters:
@@ -2934,7 +2913,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     patch:
       tags: [deals]
       operationId: updateDeal
@@ -2965,7 +2943,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}/stage:
     parameters:
@@ -3000,7 +2977,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}/gates:
     parameters:
@@ -3023,7 +2999,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}/pipeline:
     parameters:
@@ -3057,7 +3032,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}/history:
     parameters:
@@ -3084,7 +3058,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}/hold:
     parameters:
@@ -3118,7 +3091,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/deals/{id}/line-items:
     parameters:
@@ -3217,7 +3189,6 @@ paths:
                     items: { $ref: '#/components/schemas/ProcessDefinition' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [processes]
       operationId: createProcessDefinition
@@ -3241,7 +3212,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/process-definitions/{id}:
     parameters:
@@ -3266,7 +3236,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     put:
       tags: [processes]
       operationId: replaceProcessDefinition
@@ -3293,7 +3262,6 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes:
     get:
@@ -3342,7 +3310,6 @@ paths:
                       items: { type: array, items: { $ref: '#/components/schemas/ProcessInstance' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [processes]
       operationId: startProcess
@@ -3378,7 +3345,6 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}:
     parameters:
@@ -3401,7 +3367,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}/history:
     parameters:
@@ -3429,7 +3394,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}/transition:
     parameters:
@@ -3461,7 +3425,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}/cancel:
     parameters:
@@ -3495,7 +3458,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}/assignee:
     parameters:
@@ -3529,7 +3491,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}/subject:
     parameters:
@@ -3601,7 +3562,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/processes/{id}/signature:
     parameters:
@@ -4305,7 +4265,6 @@ paths:
                       items: { type: array, items: { $ref: '#/components/schemas/DedupeCandidate' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/dedupe/candidates/{id}/decision:
     parameters:
@@ -4346,7 +4305,6 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/record-links:
     get:
@@ -4385,7 +4343,6 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { description: 'Chybí entity_type nebo record_id', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [dedupe]
       operationId: createRecordLink
@@ -4411,7 +4368,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/record-links/{id}/remove:
     parameters:
@@ -4443,7 +4399,6 @@ paths:
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/attachments:
     post:
@@ -4719,7 +4674,6 @@ paths:
                     items: { $ref: '#/components/schemas/DiscountRule' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     post:
       tags: [settings]
       operationId: createDiscountRule
@@ -4745,7 +4699,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/settings/discount-rules/{id}:
     parameters:
@@ -4767,7 +4720,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
     put:
       tags: [settings]
       operationId: replaceDiscountRule
@@ -4795,7 +4747,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/settings/policies:
     get:

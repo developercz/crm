@@ -10,8 +10,9 @@ import { settingsChanged } from './settings-version.js'
 // znamená výchozí hodnotu: modul zapnutý, funkční flag podle x-feature-catalog v kontraktu.
 
 // Moduly, které vypnout nejde (ADR-137, ADR-151, ADR-155). Konstanta v kódu platformy, ne v databázi, aby je nešlo
-// vypnout přes API. Změna seznamu znamená nový ADR.
-export const LOCKED_MODULES: readonly string[] = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n', 'inbound']
+// vypnout přes API. Změna seznamu znamená nový ADR. Doménové jádro (core, deals, leads, processes, dedupe) je uvedené
+// výslovně podle ADR-155 bodu 4, problém v něm se řeší vrácením nasazení. Kontrola závislostí platí pro ostatní moduly.
+export const LOCKED_MODULES: readonly string[] = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n', 'inbound', 'core', 'deals', 'leads', 'processes', 'dedupe']
 
 const KEY = /^(module|feature)\.[a-z][a-z0-9_]*$/
 

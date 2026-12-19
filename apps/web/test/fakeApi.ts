@@ -135,7 +135,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     version: 3,
   }
   // Moduly registru API a moduly, které vypnout nejde (ADR-137, ADR-151).
-  const LOCKED = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n', 'inbound']
+  const LOCKED = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n', 'inbound', 'core', 'deals', 'leads', 'processes', 'dedupe']
   // Závislosti modulů podle registru API, dependsOn i implementace portů (ADR-155).
   const REQUIRES: Record<string, string[]> = {
     access: ['platform', 'processes'],

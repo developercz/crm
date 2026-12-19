@@ -24,7 +24,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Architektura
 
-- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34, ADR-137, nevypnutelné jsou platform, audit, access, settings, privacy, org, i18n a inbound podle ADR-151 a ADR-155), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
+- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34, ADR-137, nevypnutelné jsou platform, audit, access, settings, privacy, org, i18n, inbound, core, deals, leads, processes a dedupe podle ADR-151 a ADR-155), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
 - Oprávnění se vyhodnocují fail-closed. Prázdný seznam oprávnění jen u operací z x-authenticated-only, neznámé rozšíření nebo trasa mimo kontrakt zastaví start. Hlídá to architektonický test (ADR-94).
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).

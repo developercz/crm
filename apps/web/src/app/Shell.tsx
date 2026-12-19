@@ -17,23 +17,25 @@ import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
 // Položka se zobrazí s kterýmkoli z uvedených oprávnění. Oblast modulu vypnutého kill switchem se skryje (ADR-137).
+// Modul se uvádí jen u oblastí modulů, které lze vypnout. Doménové jádro vypnout nejde (ADR-155).
 const AREAS: { path: string; key: string; permissions: string[]; module?: string }[] = [
-  { path: '/work', key: 'nav.work', permissions: ['crm:processes:read'], module: 'processes' },
+  { path: '/work', key: 'nav.work', permissions: ['crm:processes:read'] },
   { path: '/tasks', key: 'nav.tasks', permissions: ['crm:tasks:read'], module: 'tasks' },
-  { path: '/accounts', key: 'nav.accounts', permissions: ['crm:accounts:read'], module: 'core' },
-  { path: '/contacts', key: 'nav.contacts', permissions: ['crm:contacts:read'], module: 'core' },
-  { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'], module: 'leads' },
-  { path: '/deals', key: 'nav.deals', permissions: ['crm:deals:read'], module: 'deals' },
-  { path: '/duplicates', key: 'nav.duplicates', permissions: ['crm:dedupe:decide'], module: 'dedupe' },
+  { path: '/accounts', key: 'nav.accounts', permissions: ['crm:accounts:read'] },
+  { path: '/contacts', key: 'nav.contacts', permissions: ['crm:contacts:read'] },
+  { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'] },
+  { path: '/deals', key: 'nav.deals', permissions: ['crm:deals:read'] },
+  { path: '/duplicates', key: 'nav.duplicates', permissions: ['crm:dedupe:decide'] },
   { path: '/settings', key: 'nav.settings', permissions: ['crm:settings:admin', 'crm:i18n:translate', 'crm:privacy:request', 'crm:privacy:approve', 'crm:audit:read'] },
 ]
 
-// Položky tlačítka Nový v liště. Nabídnou se podle oprávnění k zápisu a jen u zapnutého modulu (UX 3, ADR-137).
+// Položky tlačítka Nový v liště. Nabídnou se podle oprávnění k zápisu (UX 3). Patří doménovému jádru, které vypnout
+// nejde (ADR-155), proto flag modulu nepotřebují.
 const CREATE = [
-  { path: '/accounts', type: 'accounts', permission: 'crm:accounts:write', module: 'core' },
-  { path: '/contacts', type: 'contacts', permission: 'crm:contacts:write', module: 'core' },
-  { path: '/leads', type: 'leads', permission: 'crm:leads:write', module: 'leads' },
-  { path: '/deals', type: 'deals', permission: 'crm:deals:write', module: 'deals' },
+  { path: '/accounts', type: 'accounts', permission: 'crm:accounts:write' },
+  { path: '/contacts', type: 'contacts', permission: 'crm:contacts:write' },
+  { path: '/leads', type: 'leads', permission: 'crm:leads:write' },
+  { path: '/deals', type: 'deals', permission: 'crm:deals:write' },
 ]
 const COLLAPSED_KEY = 'crm.nav.collapsed'
 
@@ -53,7 +55,7 @@ export function Shell() {
     window.localStorage.setItem(COLLAPSED_KEY, String(!collapsed))
     setCollapsed(!collapsed)
   }
-  const creatable = CREATE.filter((c) => can(c.permission) && moduleEnabled(c.module))
+  const creatable = CREATE.filter((c) => can(c.permission))
   const mainRef = useRef<HTMLElement>(null)
   useRouteFocus(mainRef, t('app.title'))
   useShortcuts(useCallback(() => setHelp(true), []))

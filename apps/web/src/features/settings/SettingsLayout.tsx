@@ -4,15 +4,16 @@ import { useSession } from '../../app/Session'
 import styles from './Settings.module.css'
 
 // Nastavení je samostatná oblast s vlastní navigací (UX 12). Sekce se zobrazí jen s oprávněním
-// a sekce modulu vypnutého kill switchem se skryje (ADR-137). Organizace a jazyky patří nevypnutelným modulům (ADR-151).
+// a sekce modulu vypnutého kill switchem se skryje (ADR-137). Dnešní sekce patří nevypnutelným modulům (ADR-151, ADR-155),
+// modul se uvede u sekce modulu, který vypnout jde.
 type Section = { path: string; key: string; permission: string | string[]; module?: string }
 const SECTIONS: Section[] = [
   { path: 'policies', key: 'settings.policies', permission: 'crm:settings:admin' },
   { path: 'privacy', key: 'settings.privacy', permission: ['crm:privacy:request', 'crm:privacy:approve'] },
   { path: 'reason-codes', key: 'settings.reason_codes', permission: 'crm:settings:admin' },
-  { path: 'pipelines', key: 'settings.pipelines', permission: 'crm:settings:admin', module: 'deals' },
-  { path: 'discount-rules', key: 'settings.discount_rules', permission: 'crm:settings:admin', module: 'processes' },
-  { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin', module: 'processes' },
+  { path: 'pipelines', key: 'settings.pipelines', permission: 'crm:settings:admin' },
+  { path: 'discount-rules', key: 'settings.discount_rules', permission: 'crm:settings:admin' },
+  { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin' },
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
   { path: 'features', key: 'settings.features', permission: 'crm:settings:admin' },
   { path: 'org', key: 'settings.org', permission: 'crm:settings:admin' },

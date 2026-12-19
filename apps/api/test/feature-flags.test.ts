@@ -252,13 +252,21 @@ describe.skipIf(!DATABASE_URL)('závislosti modulů a předpoklady funkcí (ADR-
     for (const f of await flags()) expect(contract.validateSchema('FeatureFlag', f), f.key).toEqual([])
   })
 
-  it('processes nejde vypnout, dokud jsou zapnuté deals, odpověď 409 vyjmenuje závislé moduly', async () => {
-    const res = await put('module.processes', false)
+  it('každý z pěti modulů doménového jádra API vypnout odmítne (ADR-155 bod 4)', async () => {
+    for (const id of ['core', 'deals', 'leads', 'processes', 'dedupe']) {
+      const res = await put(`module.${id}`, false)
+      expect(res.statusCode, id).toBe(422)
+      expect(res.json().errors[0].field).toBe('key')
+      expect((await flag(`module.${id}`)).enabled).toBe(true)
+    }
+    expect(await t.db.selectFrom('platform.feature_flags').select('key').where('key', 'in', ['module.core', 'module.deals', 'module.leads', 'module.processes', 'module.dedupe']).execute()).toEqual([])
+  })
+
+  it('vypnutelný modul se zapnutými závislými moduly nejde vypnout, odpověď 409 je vyjmenuje', async () => {
+    const res = await put('module.activities', false)
     expect(res.statusCode).toBe(409)
     expect(res.json().type).toMatch(/\/module-dependency$/)
-    const fields = res.json().errors.map((e: { field: string }) => e.field)
-    expect(fields).toEqual(expect.arrayContaining(['module.deals', 'module.access']))
-    expect(await t.db.selectFrom('platform.feature_flags').select('key').where('key', '=', 'module.processes').execute()).toEqual([])
+    expect(res.json().errors.map((e: { field: string }) => e.field)).toEqual(['module.attachments'])
   })
 
   it('vypíná se od závislých modulů a zapíná od závislostí', async () => {
