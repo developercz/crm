@@ -7,6 +7,7 @@ import { ownerInScope } from '../../platform/permissions.js'
 import { msg, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
+import { requireActiveUsers } from '../../platform/users.js'
 import { accountState } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
 import { erasureDealIds, leadInfo } from '../leads/index.js'
@@ -155,6 +156,8 @@ export const tasksModule: ModuleDefinition = {
     async createTask(ctx) {
       const b = ctx.body
       await checkRelated(ctx, b.related)
+      // Zadaný řešitel musí být známý aktivní uživatel. Bez assignee_id je řešitelem autor (ADR-138).
+      if (b.assignee_id) await requireActiveUsers(ctx.db, [{ field: 'assignee_id', id: b.assignee_id }])
       const id = randomUUID()
       const row = await (ctx.db as Tx)
         .insertInto('tasks.tasks')
@@ -190,6 +193,8 @@ export const tasksModule: ModuleDefinition = {
       if (b.title !== undefined && b.title !== t.title) changes.title = b.title
       if (b.due_at !== undefined && new Date(b.due_at).getTime() !== new Date(t.due_at).getTime()) changes.due_at = new Date(b.due_at)
       if (b.assignee_id !== undefined && b.assignee_id !== t.assignee_id) changes.assignee_id = b.assignee_id
+      // Ověřuje se jen nový řešitel (ADR-138).
+      if (changes.assignee_id) await requireActiveUsers(ctx.db, [{ field: 'assignee_id', id: b.assignee_id }])
       if (b.status !== undefined && b.status !== t.status) changes.status = b.status
       const changed = Object.keys(changes)
       if (!changed.length) return { status: 200, body: toTask(t), headers: { ETag: etag(t.version) } }

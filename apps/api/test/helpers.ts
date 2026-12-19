@@ -25,7 +25,7 @@ import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.23.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.25.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -166,6 +166,13 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     ownerDatabaseUrl: database.url,
     metrics,
     token,
+    // Přihlášení uživatele: požadavek ho zapíše do registru uživatelů jako aktivního (ADR-90, ADR-138).
+    async signIn(sub: string, roles: Role[], claims: Record<string, unknown> = {}) {
+      const authorization = `Bearer ${await token(sub, roles, claims)}`
+      const res = await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization } })
+      if (res.statusCode !== 200) throw new Error(`přihlášení selhalo: ${res.statusCode}`)
+      return authorization
+    },
     scheduler,
     events,
     policies,
