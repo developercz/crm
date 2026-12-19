@@ -8,7 +8,7 @@ import { eventHandlersOf } from './platform/erasure.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
 import { policyStorePort, storedPolicies } from './platform/policies.js'
-import { Scheduler, housekeepingJob } from './platform/scheduler.js'
+import { Scheduler, jobsOf } from './platform/scheduler.js'
 import { UserRegistry } from './platform/users.js'
 import { createModules } from './modules/index.js'
 import { portsOf } from './platform/modules.js'
@@ -46,9 +46,9 @@ const app = await buildApp({
   inbound: config.inbound,
 })
 const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))
-const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
+const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, features, permissions)
 
-const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+const scheduler = new Scheduler(db, jobsOf(modules), events, policies, features)
 // Zneplatnění cache oprávnění, politik a feature flagů ve všech podech přes pg_notify (ADR-136, ADR-137).
 const settingsListener = new SettingsListener(config.databaseUrl, {
   checkSeconds: config.settingsCheckSeconds,

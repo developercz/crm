@@ -16,7 +16,7 @@ import { s3Storage } from '../src/platform/storage.js'
 import { loadShippedMessages } from '../src/platform/messages.js'
 import { buildApp } from '../src/app.js'
 import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platform/policies.js'
-import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
+import { Scheduler, jobsOf } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 import { Metrics } from '../src/platform/metrics.js'
 import type { Config } from '../src/platform/config.js'
@@ -152,7 +152,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const main = await instance(opts)
   const { app, db, metrics, permissions, policies, features } = main
   const extra: Awaited<ReturnType<typeof instance>>[] = []
-  const scheduler = new Scheduler(db, [housekeepingJob, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
+  const scheduler = new Scheduler(db, jobsOf(appModules), events, policies, features)
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
     new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
@@ -183,7 +183,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     },
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
-      const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
+      const relay = new OutboxRelay(db, eventHandlersOf(appModules), events, policies, features, permissions)
       while ((await relay.tick()) > 0) {}
     },
     async close() {

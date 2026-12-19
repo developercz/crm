@@ -236,6 +236,34 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect(counts.tasks).toEqual({ tasks: 1 })
   })
 
+  it('výmaz projde všemi fázemi i s vypnutými moduly úkolů, aktivit a obchodů (ADR-83, ADR-137)', async () => {
+    const subject = await contact({ last_name: 'Vypnutá' })
+    const accountId = (await req('POST', '/v1/accounts', 'sales', { name: `Zeta ${randomUUID()}`, owner_id: SALES })).json().id
+    const deal = (
+      await req('POST', '/v1/deals', 'sales', { name: 'Údržba', account_id: accountId, primary_contact_id: subject.id, pipeline_id: pipeline.id, stage_id: pipeline.stages[0]!.id, amount: czk('10.00'), owner_id: SALES })
+    ).json()
+    const task = (await req('POST', '/v1/tasks', 'sales', { title: 'Zavolat paní Vypnuté', due_at: '2027-01-10T09:00:00Z', related: { deal_id: deal.id } })).json()
+    await req('POST', '/v1/activities', 'sales', { kind: 'call', occurred_at: '2026-12-01T10:00:00Z', subject: 'Hovor s paní Vypnutou', contact_id: subject.id })
+    const flag = (key: string, enabled: boolean, ifMatch?: string) =>
+      t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: auth.approver!, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test výmazu' } })
+    for (const m of ['tasks', 'activities', 'deals']) expect((await flag(`module.${m}`, false)).statusCode).toBe(200)
+    try {
+      const r = (await request({ subject_type: 'contact', subject_id: subject.id, reason_code: 'subject_request' })).json()
+      expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
+      await t.deliver()
+      const done = await get(r.id)
+      expect(done.status).toBe('completed')
+      const counts = Object.fromEntries(done.modules.map((m: { module_id: string; counts: object }) => [m.module_id, m.counts]))
+      expect(counts.tasks).toEqual({ tasks: 1 })
+      expect(counts.activities).toEqual({ activities: 1 })
+      // Modul obchodů se fáze účastnil, i když je vypnutý.
+      expect(done.modules.find((m: { module_id: string }) => m.module_id === 'deals').status).toBe('completed')
+      expect((await t.db.selectFrom('tasks.tasks').select('title').where('id', '=', task.id).executeTakeFirstOrThrow()).title).toBe('anonymized')
+    } finally {
+      for (const m of ['tasks', 'activities', 'deals']) expect((await flag(`module.${m}`, true, '"1"')).statusCode).toBe(200)
+    }
+  })
+
   it('konverze bez názvu obchodu a firmy leadu pojmenuje obchod podle firmy, ne podle osoby (ADR-128)', async () => {
     const accountId = (await req('POST', '/v1/accounts', 'sales', { name: 'Epsilon a.s.', owner_id: SALES })).json().id
     const lead = (await req('POST', '/v1/leads', 'sales', { last_name: 'Procházková', source: 'web', owner_id: SALES })).json().lead

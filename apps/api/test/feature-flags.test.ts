@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readSettingsVersion } from '../src/platform/settings-version.js'
 import { LOCKED_MODULES } from '../src/platform/features.js'
+import { sql } from 'kysely'
+import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -145,5 +147,81 @@ describe.skipIf(!DATABASE_URL)('vypnutý modul vrací 503 module-disabled (ADR-1
     const again = await create()
     expect(again.statusCode).toBe(201)
     expect(again.headers['idempotent-replayed']).toBeUndefined()
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('handlery a úlohy vypnutého modulu (ADR-137)', () => {
+  let t: TestApp
+  let admin: string
+  let sales: string
+  const flag = (key: string, enabled: boolean, ifMatch?: string) =>
+    t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test' } })
+  const expireLeases = () => sql`UPDATE platform.outbox SET lease_until = now() - interval '1 second' WHERE published_at IS NULL`.execute(t.db)
+  const inbox = (handler: string, eventId: string) => t.db.selectFrom('platform.inbox').select(['status', 'attempts', 'last_error']).where('handler', '=', handler).where('event_id', '=', eventId).executeTakeFirst()
+  const outbox = (eventId: string) => t.db.selectFrom('platform.outbox').select(['published_at', 'attempts', 'lease_until']).where('event_id', '=', eventId).executeTakeFirstOrThrow()
+  const lastEvent = async (type: string, aggregateId: string) =>
+    (await t.db.selectFrom('platform.outbox').select('event_id').where('type', '=', type).where('aggregate_id', '=', aggregateId).executeTakeFirstOrThrow()).event_id
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    const salesId = randomUUID()
+    sales = `Bearer ${await t.token(salesId, ['sales'])}`
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('handler vypnutého modulu čeká ve failed bez pokusů, ostatní handlery téže události běží, po zapnutí doběhne', async () => {
+    const seen: string[] = []
+    const handler = (name: string, module: string): ModuleHandler => ({ name, module, types: ['account.created'], handle: async (e) => void seen.push(`${name}:${e.event_id}`) })
+    const relay = new OutboxRelay(t.db, [handler('test.off', 'tasks'), handler('test.on', 'core')], t.events, t.policies, t.features)
+    expect((await flag('module.tasks', false)).statusCode).toBe(200)
+    const account = (await t.app.inject({ method: 'POST', url: '/v1/accounts', headers: { authorization: sales, 'idempotency-key': randomUUID() }, payload: { name: 'Relay', owner_id: randomUUID() } })).json()
+    const eventId = await lastEvent('account.created', account.id)
+    for (let i = 0; i < 10; i++) {
+      await expireLeases()
+      await relay.tick()
+    }
+    expect(await inbox('test.off', eventId)).toEqual({ status: 'failed', attempts: 0, last_error: 'module_disabled' })
+    expect(await inbox('test.on', eventId)).toMatchObject({ status: 'processed' })
+    expect(seen.filter((s) => s.endsWith(eventId))).toEqual([`test.on:${eventId}`])
+    const waiting = await outbox(eventId)
+    expect(waiting.published_at).toBeNull()
+    expect(waiting.attempts).toBe(0)
+    // Další pokus s pevným odstupem bez zvýšení pokusů.
+    await relay.tick()
+    expect(new Date((await outbox(eventId)).lease_until!).getTime()).toBeGreaterThan(Date.now() + 30_000)
+
+    expect((await flag('module.tasks', true, '"1"')).statusCode).toBe(200)
+    await expireLeases()
+    while ((await relay.tick()) > 0) {}
+    expect(await inbox('test.off', eventId)).toMatchObject({ status: 'processed' })
+    expect(seen.filter((s) => s.endsWith(eventId))).toEqual([`test.on:${eventId}`, `test.off:${eventId}`])
+    expect((await outbox(eventId)).published_at).not.toBeNull()
+  })
+
+  it('handler deduplikace se při vypnutí nedostane do dead a po zapnutí zpracuje kontakt', async () => {
+    expect((await flag('module.dedupe', false)).statusCode).toBe(200)
+    const contact = (await t.app.inject({ method: 'POST', url: '/v1/contacts', headers: { authorization: sales, 'idempotency-key': randomUUID() }, payload: { last_name: 'Dedupe', owner_id: randomUUID() } })).json()
+    const eventId = await lastEvent('contact.created', contact.id)
+    for (let i = 0; i < 6; i++) {
+      await expireLeases()
+      await t.deliver()
+    }
+    expect(await inbox('dedupe.detect', eventId)).toEqual({ status: 'failed', attempts: 0, last_error: 'module_disabled' })
+    expect((await flag('module.dedupe', true, '"1"')).statusCode).toBe(200)
+    await expireLeases()
+    await t.deliver()
+    expect(await inbox('dedupe.detect', eventId)).toMatchObject({ status: 'processed' })
+    expect((await outbox(eventId)).published_at).not.toBeNull()
+  })
+
+  it('úloha vypnutého modulu neběží, po zapnutí poběží, úloha platformy běží vždy', async () => {
+    expect((await flag('module.deals', false)).statusCode).toBe(200)
+    expect(await t.scheduler.run('deals.hold_expiry')).toBeNull()
+    expect(await t.scheduler.run('platform.housekeeping')).not.toBeNull()
+    expect((await flag('module.deals', true, '"1"')).statusCode).toBe(200)
+    expect(await t.scheduler.run('deals.hold_expiry')).not.toBeNull()
   })
 })

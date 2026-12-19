@@ -8,6 +8,7 @@ import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
 import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platform/features.js'
+import { jobsOf } from '../src/platform/scheduler.js'
 import { SETTINGS_TABLES, checkImportGraph, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
@@ -79,6 +80,18 @@ describe('feature flagy a kill switch (ADR-137, ADR-151)', () => {
     expect(defs.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort()).toEqual([...ids].sort())
     expect(defs.filter((d) => d.kind === 'feature').map((d) => d.key)).toEqual(contract.featureCatalog.map((f) => `feature.${f.key}`))
     expect(contract.featureCatalog).toContainEqual({ key: 'margin_rules', module: 'processes', defaultEnabled: false })
+  })
+
+  it('každý handler a úloha mají modul z registru, běží vždy jen účastníci výmazu', () => {
+    const handlers = eventHandlersOf(modules)
+    for (const h of handlers) expect(ids, h.name).toContain(h.module)
+    expect(handlers.filter((h) => h.always).map((h) => h.name).sort()).toEqual(modules.filter((m) => m.erase).map((m) => `erasure:${m.id}`).sort())
+    for (const h of handlers.filter((x) => x.name.startsWith('erasure:'))) expect(h.module).toBe(h.name.slice('erasure:'.length))
+    const jobs = jobsOf(modules)
+    for (const j of jobs) expect(ids, j.name).toContain(j.module)
+    expect(jobs.find((j) => j.name === 'platform.housekeeping')!.module).toBe('platform')
+    // Úloha patří modulu, jehož jménem začíná, aby se kill switch vztahoval na správný modul.
+    for (const j of jobs) expect(j.name.split('.')[0], j.name).toBe(j.module)
   })
 
   it('každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 (module-disabled)', () => {

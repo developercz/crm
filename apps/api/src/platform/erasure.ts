@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Handler } from './events.js'
+import type { Handler, ModuleHandler } from './events.js'
 import type { ErasureRecord, ErasureScope, ModuleDefinition } from './modules.js'
 import type { Db } from './db.js'
 import type { ObjectStorage } from './storage.js'
@@ -55,9 +55,13 @@ export function erasureParticipant(m: ModuleDefinition): Handler {
   }
 }
 
-// Všichni odběratelé událostí: obsluhy modulů a účastníci výmazu.
-export function eventHandlersOf(modules: ModuleDefinition[]): Handler[] {
-  return [...modules.flatMap((m) => m.eventHandlers ?? []), ...modules.filter((m) => m.erase).map(erasureParticipant)]
+// Všichni odběratelé událostí s modulem z registru: obsluhy modulů a účastníci výmazu.
+// Účastníci výmazu běží i u vypnutého modulu (ADR-83, ADR-137), relay je pozná podle příznaku always, ne podle jména.
+export function eventHandlersOf(modules: ModuleDefinition[]): ModuleHandler[] {
+  return [
+    ...modules.flatMap((m) => (m.eventHandlers ?? []).map((h) => ({ ...h, module: m.id }))),
+    ...modules.filter((m) => m.erase).map((m) => ({ ...erasureParticipant(m), module: m.id, always: true })),
+  ]
 }
 
 // Fáze výmazu a moduly v nich podle registru, vzestupně (ADR-67).
