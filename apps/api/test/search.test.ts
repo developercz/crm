@@ -11,11 +11,11 @@ type Group = { type: string; items: { id: string; title: string; subtitle: strin
 describe.skipIf(!DATABASE_URL)('globální hledání (ADR-112)', () => {
   let t: TestApp
   const auth: Record<string, string> = {}
-  const req = (method: string, url: string, who: string, payload?: object) =>
+  const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
     t.app.inject({
       method: method as 'POST',
       url,
-      headers: { authorization: auth[who]!, ...(method === 'POST' ? { 'idempotency-key': randomUUID() } : {}) },
+      headers: { authorization: auth[who]!, ...(method === 'POST' ? { 'idempotency-key': randomUUID() } : {}), ...(ifMatch ? { 'if-match': ifMatch } : {}) },
       ...(payload ? { payload } : {}),
     })
   const search = async (q: string, who = 'sales', extra = '') => {
@@ -92,6 +92,18 @@ describe.skipIf(!DATABASE_URL)('globální hledání (ADR-112)', () => {
     expect((await search('stastn', 'service')).map((g) => g.type)).toEqual(['account', 'contact', 'deal'])
     const one = await search('stastn', 'admin', '&type=account&limit=1')
     expect(one).toEqual([{ type: 'account', items: [expect.objectContaining({ title: 'Šťastná Strojírna' })], has_more: true }])
+  })
+
+  it('skupina vypnutého modulu chybí, ostatní skupiny zůstávají (ADR-137)', async () => {
+    const flag = (enabled: boolean, ifMatch?: string) => req('PUT', '/v1/settings/features/module.deals', 'admin', { enabled, reason: 'test hledání' }, ifMatch)
+    expect((await flag(false)).statusCode).toBe(200)
+    try {
+      expect((await search('stastn')).map((g) => g.type)).toEqual(['account', 'contact', 'lead'])
+      expect(await search('stastn', 'sales', '&type=deal')).toEqual([])
+    } finally {
+      expect((await flag(true, '"1"')).statusCode).toBe(200)
+    }
+    expect((await search('stastn')).map((g) => g.type)).toEqual(['account', 'contact', 'lead', 'deal'])
   })
 
   it('zvláštní znaky výrazu se hledají doslova a krátký výraz vrací 422', async () => {

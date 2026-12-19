@@ -211,3 +211,61 @@ describe.skipIf(!DATABASE_URL)('politika revert_to_gate_stage (ADR-65, ADR-72, A
     expect(hist).toMatchObject({ change_type: 'stage_changed', cause: 'approval_invalidated', actor_id: null })
   })
 })
+
+describe.skipIf(!DATABASE_URL)('funkční flag margin_rules řídí maržová pravidla (ADR-50, ADR-81, ADR-93, ADR-137)', () => {
+  let t: TestApp
+  let s: Awaited<ReturnType<typeof setup>>
+  const audits = async (dealId: string) =>
+    (await t.db.selectFrom('platform.audit_events').select('reason').where('action', '=', 'discount_rules.evaluated').where('entity_id', '=', dealId).execute()).map((a) => a.reason)
+  const nabidka = async (dealId: string) => {
+    const res = await s.req('GET', `/v1/deals/${dealId}/gates`, 'owner')
+    expect(res.statusCode).toBe(200)
+    return res.json().stages.find((x: { stage_id: string }) => x.stage_id === s.stage('Nabídka')).gates[0]
+  }
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    s = await setup(t)
+    // Jediné pravidlo je maržové. Nákupní ceny zatím nejsou, marži nelze spočítat (ADR-81).
+    expect((await s.req('POST', '/v1/settings/discount-rules', 'admin', { level: 1, active: true, max_margin_percent: 5, approver: { kind: 'manager_level', manager_level: 1 } })).statusCode).toBe(201)
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('s vypnutým flagem se maržové pravidlo neuplatní a průchod branou se neaudituje', async () => {
+    const deal = await s.newDeal('100000.00', '85000.00')
+    expect(await nabidka(deal.id)).toMatchObject({ reason: 'not_required', satisfied: true })
+    const res = await s.startApproval(deal.id)
+    expect(res.statusCode).toBe(422)
+    expect(res.json().type).toContain('approval-not-required')
+    expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(200)
+    // Průchod branou bez aktivního maržového pravidla se neaudituje.
+    expect(await audits(deal.id)).toEqual([])
+  })
+
+  it('se zapnutým flagem chybějící marže podmínku splní, úroveň se vyžaduje a brána i čtení se shodují', async () => {
+    expect((await s.req('PUT', '/v1/settings/features/feature.margin_rules', 'admin', { enabled: true, reason: 'test marže' })).statusCode).toBe(200)
+    const deal = await s.newDeal('100000.00', '85000.00')
+    expect(await nabidka(deal.id)).toMatchObject({ reason: 'missing', satisfied: false })
+    expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(409)
+    // Průchod branou s aktivním maržovým pravidlem bez crm:products:cost se audituje (ADR-93).
+    expect(await audits(deal.id)).toEqual(['required_level=1'])
+
+    const started = await s.startApproval(deal.id)
+    expect(started.statusCode).toBe(201)
+    const inst = started.json()
+    expect(inst.approval.required_level).toBe(1)
+    expect(inst.approval.snapshot.margin_percent).toBeNull()
+    // Bez crm:products:cost se nepozná, že úroveň vyvolala marže (ADR-81).
+    expect(inst.approval.steps[0]).toMatchObject({ level: 1, approver_id: s.ids.M1, triggered_by: null })
+    expect((await s.req('GET', `/v1/processes/${inst.id}`, 'm1')).json().approval.steps[0].triggered_by).toEqual(['margin'])
+    await s.req('POST', `/v1/processes/${inst.id}/decision`, 'm1', { decision: 'approve' }, `"${inst.version}"`)
+    expect(await nabidka(deal.id)).toMatchObject({ reason: 'satisfied', satisfied: true })
+    expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(200)
+
+    // Obchod bez slevy schválení nevyžaduje ani se zapnutým flagem (ADR-72).
+    const plain = await s.newDeal(null, '1000.00')
+    expect(await nabidka(plain.id)).toMatchObject({ reason: 'not_required', satisfied: true })
+  })
+})
