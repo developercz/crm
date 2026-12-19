@@ -58,9 +58,10 @@ Umělé zdroje v testu dokazují, že každé porušení test pozná. Mez: jmén
 
 Feature flagy (ADR-137, ADR-151) hlídá test:
 
-- nevypnutelné moduly `platform`, `audit`, `access`, `settings`, `privacy`, `org` a `i18n` existují v registru a modul každého funkčního flagu z `x-feature-catalog` je registrovaný (`checkFeatures`, běží i při startu aplikace),
+- nevypnutelné moduly `platform`, `audit`, `access`, `settings`, `privacy`, `org`, `i18n` a `inbound` existují v registru, modul každého funkčního flagu z `x-feature-catalog` je registrovaný a schopnosti flagů i modulů (`provides`) jsou v katalogu schopností (`checkFeatures`, běží i při startu aplikace),
+- závislosti modulů pro kill switch zahrnují `dependsOn` i implementace portů, které modul používá, a jsou symetrické se seznamem závislých modulů (ADR-155),
 - každý modul má kill switch a funkční flagy odpovídají katalogu kontraktu,
-- každá operace modulu, který lze vypnout, včetně inbound operací jeho ověřovačů, má v kontraktu odpověď 503,
+- každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 a inbound operace ji nemají (ADR-155),
 - každý odběratel a každá úloha nese modul z registru, úloha patří modulu podle prefixu názvu a příznak „běží vždy“ mají právě účastníci výmazu.
 
 Test nehlídá, že každá operace kontraktu má implementaci. Viz N9.
@@ -83,14 +84,18 @@ Zneplatnění cache oprávnění a politik ve všech podech (ADR-136): změna za
 
 Tabulky schématu `platform` (`role_permissions`, `settings_version`, `feature_flags`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `settings`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `features.ts`, `users.ts` a `audit.ts`.
 
-### Feature flagy a kill switch (ADR-34, ADR-137, ADR-151)
+### Feature flagy a kill switch (ADR-34, ADR-137, ADR-151, ADR-155)
 
-Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feature_flags` s cache, kterou zahazuje posluchač změn nastavení. Chybějící řádek znamená výchozí hodnotu: modul zapnutý, funkční flag podle `x-feature-catalog` v kontraktu. Zápis jde jen přes `writeFeatureFlag`, která ve stejné transakci volá `settingsChanged`. Operace `listFeatureFlags` a `setFeatureFlag` patří modulu `settings`, který publikuje `settings.feature_flag_changed` a zapisuje audit s důvodem. Nevypnutelné moduly jsou konstanta `LOCKED_MODULES` v kódu platformy.
+Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feature_flags` s cache, kterou zahazuje posluchač změn nastavení. Chybějící řádek znamená výchozí hodnotu: modul zapnutý, funkční flag podle `x-feature-catalog` v kontraktu. Zápis jde jen přes `writeFeatureFlag`, která ve stejné transakci volá `settingsChanged`. Operace `listFeatureFlags` a `setFeatureFlag` patří modulu `settings`, který publikuje `settings.feature_flag_changed` a zapisuje audit s důvodem. Nevypnutelné moduly jsou konstanta `LOCKED_MODULES` v kódu platformy, od ADR-155 včetně `inbound`.
+
+Závislosti (ADR-155): modul potřebuje moduly z `dependsOn` a moduly, které implementují porty, jež sám vlastní a používá. Modul nejde vypnout, dokud je zapnutý modul, který ho potřebuje, a nejde zapnout, dokud je vypnutý modul, který potřebuje (409 `module-dependency`). Funkční flag s `x-requires-capability` nejde zapnout, dokud schopnost nedodává zapnutý modul (`provides` v registru, 409 `capability-missing`), a modul, který ji jako jediný dodává zapnutému flagu, nejde vypnout (409 `capability-in-use`). Změny flagů řadí transakční zámek `pg_advisory_xact_lock`, takže dvě souběžné změny kontrolu neobejdou.
+
+Důsledek podle registru dnes: zapnuté nevypnutelné moduly `access` (závisí na `processes`) a `privacy` (závisí na `core`, `leads`, `dedupe`) a vzájemné vazby přes porty (`deals` a `processes`, `deals` a `leads`, `leads` a `processes`, `leads` a `dedupe`) znamenají, že `core`, `deals`, `leads`, `processes` a `dedupe` vypnout nejde. Vypnout jde `tasks`, `notifications`, `views`, `search`, `attachments` a po něm `activities`.
 
 | Vstup do modulu | Chování vypnutého modulu |
 |---|---|
 | Operace API | 503 `module-disabled` po ověření tokenu a oprávnění, před validací a transakcí (`apps/api/src/app.ts`, funkce `handle`). Klíč idempotence se nerezervuje. |
-| Inbound operace ověřovače modulu | 503 `module-disabled` až po ověření podpisu, nic se neukládá, metrika s důvodem `module_disabled`. |
+| Inbound operace pro zdroj vypnutého konektoru | Po ověření podpisu se uloží a vrátí 202 (ADR-155). Odběratel konektoru čeká v inboxu, úklid `inbound.events` maže jen zpracované řádky. |
 | Odběratel události | Relay ho nevolá. Inbox `failed` s kódem `module_disabled` bez započítání pokusu, outbox další pokus s pevným odstupem 60 s bez zvýšení pokusů. Do dead letter se kvůli vypnutí nedostane. |
 | Úloha plánovače | Neběží a čas běhu se nezapíše, po zapnutí poběží v nejbližším cyklu. |
 | Účastník výmazu `erasure:<id>` | Běží vždy (příznak `always`, ADR-83). Nástroj `reapply-erasures` flagy nečte. |
@@ -98,7 +103,7 @@ Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feat
 | Účastník sloučení, porty a veřejné funkce volané jinými moduly v jejich transakci | Běží dál, aby se nerozpadla konzistence sloučení, konverze a bran (ADR-66, ADR-68, ADR-72). U vypnutého `processes` obchod bránou neprojde, protože podproces nejde spustit. |
 | Ukazatele metrik | Běží dál. |
 
-Funkční flag `margin_rules` (modul `processes`, výchozí vypnuto) řídí uplatnění pravidel slev s `max_margin_percent` při spuštění schválení, při přechodu branou i při čtení bran (port `deals.gate_status` dostává čtečku flagů). Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
+Funkční flag `margin_rules` (modul `processes`, výchozí vypnuto, vyžaduje schopnost `product_cost_prices`, kterou dodá adaptér ERP C4) řídí uplatnění pravidel slev s `max_margin_percent` při spuštění schválení, při přechodu branou i při čtení bran (port `deals.gate_status` dostává čtečku flagů). Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
 
 ## 2. Moduly v pořadí registrace
 
@@ -359,7 +364,7 @@ Výchozí definice právní kontroly má fázi s `completion: signature` (`apps/
 
 ## 7. Otevřené body
 
-1. **ADR-34:** Vyřešeno v ADR-137 a ADR-151, implementace B3 (N1). Chování hledání, sloučení a portů u vypnutého modulu (OB-3 zadání) a zapnutí `margin_rules` před nákupními cenami z ERP (OB-4) čeká na potvrzení vlastníkem.
+1. **ADR-34:** Vyřešeno v ADR-137, ADR-151 a ADR-155, implementace B3 (N1). Zapnutí `margin_rules` před nákupními cenami z ERP rozhodl ADR-155 (OB-4). Chování hledání, sloučení a portů u vypnutého modulu (OB-3 zadání) čeká na potvrzení vlastníkem.
 2. **ADR-37:** Vyřešeno v ADR-139, porty a test skutečných importů (N2).
 3. **ADR-35:** Vyřešeno v ADR-139, tabulky platformy jen přes funkce platformy (N3).
 4. **Katalog událostí:** Doplnit id modulů do sloupce producent, opravit příjemce podle skutečných odběrů a ADR-109, ADR-122, ADR-133, nebo odběry doplnit. Rozhodnout, zda registr má evidovat publikované události a verze (N4, N6).

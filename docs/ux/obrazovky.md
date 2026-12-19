@@ -774,12 +774,14 @@ Přiřazení platí od data, zpětné datum vyžaduje důvod. Historie je dialog
  Název | Druh | Stav | Naposledy změněno | Akce
  Organizace a uživatelé | Modul | Zapnuto [Nelze vypnout] | — | —
  Úkoly | Modul | Zapnuto | — | [Vypnout]
- Pravidla podle marže | Funkce | Vypnuto | — | [Zapnout]
+ Pravidla podle marže | Funkce | Vypnuto | — | Nejde zapnout, chybí předpoklad: nákupní ceny produktů z ERP
  Dialog: Vypnout: Úkoly, důsledky (operace, zpracování a úlohy počkají, výmaz běží dál),
-         Důvod změny (povinný)  [Zrušit] [Vypnout]
+         Na modulu závisí: ..., Důvod změny (povinný)  [Zrušit] [Vypnout]
+ Dialog: Vypnout: Aktivity, Modul nejde vypnout, dokud jsou zapnuté moduly, které na něm
+         závisí: Přílohy. Vypněte nejdřív je.  [Vypnout] zakázané
 ```
 
-Názvy modulů a funkcí jsou přeložené klíče podle id. Nevypnutelné moduly mají štítek Nelze vypnout a žádnou akci. Zapnutí Pravidel podle marže varuje, že bez nákupních cen z ERP se podmínka marže splní u každého obchodu se slevou (ADR-81). První změna flagu jde bez If-Match, změna uloženého s ním a 412 ukáže `ConflictAlert`. Po uložení se relace načte znovu, takže se navigace přepočítá. U Pravidel slev má pravidlo s podmínkou marže štítek „Neaktivní, dokud není zapnuta funkce Pravidla podle marže“, když je funkce vypnutá.
+Názvy modulů a funkcí jsou přeložené klíče podle id. Nevypnutelné moduly mají štítek Nelze vypnout a žádnou akci. Dialog vyjmenuje moduly, které na modulu závisí. Dokud je některý zapnutý, vypnutí nedovolí, a zapnutí nedovolí, dokud je vypnutá závislost (ADR-155). Funkce, jejíž předpoklad nedodává žádný zapnutý modul, nemá akci, jen vysvětlení. Pravidla podle marže tak nejde zapnout, dokud adaptér ERP nedodává nákupní ceny (ADR-81, ADR-155). První změna flagu jde bez If-Match, změna uloženého s ním a 412 ukáže `ConflictAlert`. Po uložení se relace načte znovu, takže se navigace přepočítá. U Pravidel slev má pravidlo s podmínkou marže štítek „Neaktivní, dokud není zapnuta funkce Pravidla podle marže“, když je funkce vypnutá.
 
 Operace vypnutého modulu vrací 503 `module-disabled` a `ProblemAlert` ukáže „Tato část aplikace je dočasně vypnutá.“ bez tlačítka Zkusit znovu.
 

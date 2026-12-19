@@ -26,7 +26,7 @@ Cache textů jazykových verzí (`apps/api/src/modules/i18n/index.ts`) ADR-136 n
 
 ## Kill switch modulu (ADR-137)
 
-- Modul se vypíná a zapíná v nastavení Moduly a funkce nebo přes `PUT /v1/settings/features/module.<id>` s důvodem. Moduly platform, audit, access, settings, privacy, org a i18n vypnout nejde (ADR-151).
+- Modul se vypíná a zapíná v nastavení Moduly a funkce nebo přes `PUT /v1/settings/features/module.<id>` s důvodem. Moduly platform, audit, access, settings, privacy, org, i18n a inbound vypnout nejde (ADR-151, ADR-155). Vypíná se od závislých modulů a zapíná od závislostí, jinak API vrátí 409 se seznamem modulů. Příchozí webhooky se ukládají i při vypnutém konektoru a zpracují se po jeho zapnutí.
 - Vypnutý modul vrací 503 `module-disabled`. Jeho handlery čekají v inboxu ve stavu `failed` s `last_error = module_disabled` a nulovým počtem pokusů, outbox je zkouší znovu po 60 s. Úlohy plánovače neběží. Výmaz osobních údajů běží dál.
 - Kill switch je dočasný. Nepublikované události vypnutého modulu úklid nemaže, ale po 30 dnech už k nim nemusí existovat PITR. Po zapnutí se nahromaděné události zpracují v pořadí outboxu a úlohy poběží v nejbližším cyklu.
 - Čekající položky zjistí dotaz `SELECT handler, count(*) FROM platform.inbox WHERE last_error = 'module_disabled' AND status = 'failed' GROUP BY handler`.
