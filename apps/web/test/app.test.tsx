@@ -203,6 +203,36 @@ describe('hlášení chyb (UX 9)', () => {
   })
 })
 
+describe('vypnutý modul (ADR-137)', () => {
+  it('oblast a položka Nový vypnutého modulu chybí, hledání a upozornění se skryjí s modulem', async () => {
+    const permissions = ['crm:accounts:read', 'crm:deals:read', 'crm:deals:write', 'crm:accounts:write', 'crm:tasks:read', 'crm:users:read']
+    renderApp(fakeApi({ permissions, disabledModules: ['deals', 'search', 'notifications'] }), '/accounts')
+    const nav = await screen.findByRole('navigation', { name: 'Navigace' })
+    expect(within(nav).queryByRole('link', { name: 'Obchody' })).toBeNull()
+    expect(within(nav).getByRole('link', { name: 'Úkoly' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: '+ Nový' }))
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['Firma'])
+    expect(screen.queryByRole('button', { name: /^Hledat/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Upozornění/ })).toBeNull()
+  })
+
+  it('se zapnutými moduly hledání i upozornění v liště jsou', async () => {
+    renderApp(fakeApi(), '/accounts')
+    expect(await screen.findByRole('button', { name: /^Hledat/ })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /^Upozornění/ })).toBeTruthy()
+  })
+
+  it('503 module-disabled řekne, že je část aplikace vypnutá, bez opakování', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
+    fake.failNext.set('GET /v1/accounts', new ApiError(503, { type: 'https://crm.example.cz/problems/module-disabled', title: 'Modul je vypnutý', status: 503, detail: 'Modul core je dočasně vypnutý.' }))
+    renderApp(fake)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Tato část aplikace je dočasně vypnutá.')
+    expect(alert.textContent).not.toContain('core')
+    expect(within(alert).queryByRole('button', { name: 'Zkusit znovu' })).toBeNull()
+  })
+})
+
 describe('hustota zobrazení (UX 14)', () => {
   it('volba v profilu přepne pohodlnou hustotu a zapamatuje si ji', async () => {
     renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] }))

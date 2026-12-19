@@ -14,8 +14,9 @@ const QUEUES = [
 // Seznam nemá počítadlo, proto se načte první stránka každé fronty a nad limit se ukáže „50+“. Obnovuje se po minutě.
 export function useWorkCount(): { count: number; more: boolean } | null {
   const api = useApi()
-  const { can } = useSession()
-  const visible = QUEUES.filter((q) => can(q.permission))
+  const { can, moduleEnabled } = useSession()
+  // Vypnutý modul podprocesů se nedotazuje, jeho operace vrací 503 (ADR-137).
+  const visible = moduleEnabled('processes') ? QUEUES.filter((q) => can(q.permission)) : []
   const results = useQueries({
     queries: visible.map((q) => ({
       queryKey: ['processes', 'queue-count', q.queue],

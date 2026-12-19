@@ -6,7 +6,8 @@ import styles from './ui.module.css'
 
 // Hlášení chyby z API (UX 9). Titulek a detail jsou už přeložené (ADR-110). Neznámá chyba dostane obecný text.
 // 403 říká, že akce není povolená, název chybějícího oprávnění vidí jen správce. 404 nerozlišuje neexistenci
-// a nedostupnost (ADR-28). 503 nabídne opakování, když ho obrazovka umí.
+// a nedostupnost (ADR-28). 503 nabídne opakování, když ho obrazovka umí. Výjimkou je 503 module-disabled:
+// část aplikace je vypnutá kill switchem a opakování nepomůže, dokud ji správce nezapne (ADR-137).
 // S listErrors ukáže i položky errors, například nesplněné brány u přechodu obchodu (UX 6.4).
 export function ProblemAlert({ error, listErrors = false, onRetry }: { error: unknown; listErrors?: boolean; onRetry?: () => void }) {
   const t = useT()
@@ -14,8 +15,9 @@ export function ProblemAlert({ error, listErrors = false, onRetry }: { error: un
   if (!error) return null
   const p = error instanceof ApiError ? error.problem : null
   const status = error instanceof ApiError ? error.status : null
-  const title = status === 403 ? t('error.forbidden') : status === 404 ? t('error.not_found') : status === 503 ? t('error.unavailable') : (p?.title ?? t('error.generic'))
-  const detail = status === 403 ? (session?.can('crm:settings:admin') ? p?.detail : null) : status === 404 ? null : p?.detail
+  const disabled = status === 503 && !!p?.type?.endsWith('/module-disabled')
+  const title = disabled ? t('error.module_disabled') : status === 403 ? t('error.forbidden') : status === 404 ? t('error.not_found') : status === 503 ? t('error.unavailable') : (p?.title ?? t('error.generic'))
+  const detail = disabled ? null : status === 403 ? (session?.can('crm:settings:admin') ? p?.detail : null) : status === 404 ? null : p?.detail
   return (
     <div role="alert" className={styles.alert}>
       <strong>{title}</strong>
@@ -27,7 +29,7 @@ export function ProblemAlert({ error, listErrors = false, onRetry }: { error: un
           ))}
         </ul>
       ) : null}
-      {status === 503 && onRetry ? (
+      {status === 503 && !disabled && onRetry ? (
         <Button className={styles.button} onPress={onRetry}>
           {t('error.retry')}
         </Button>

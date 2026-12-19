@@ -28,7 +28,8 @@ export type Api = {
   // Idempotency-Key drží volající po dobu jednoho pokusu o akci, opakované odeslání tedy nic nezdvojí (UX 9).
   post<T>(path: string, body: unknown, opts: { idempotencyKey: string; ifMatch?: number }): Promise<T>
   patch<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
-  put<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
+  // If-Match chybí jen u prvního nastavení záznamu, který ještě neexistuje, například feature flagu (ADR-137).
+  put<T>(path: string, body: unknown, opts: { ifMatch?: number }): Promise<T>
   // Odpověď s revizí z hlavičky ETag u agregátů, které revizi nenesou v těle, například metadata přílohy (ADR-106).
   versioned<T>(method: 'GET' | 'POST', path: string, opts?: { body?: unknown; idempotencyKey?: string; ifMatch?: number }): Promise<{ body: T; etag: number | null }>
   // Nahrání souboru do úložiště předpodepsanou URL s hlavičkami z API. Jde mimo API, bez tokenu (ADR-106).
@@ -73,7 +74,7 @@ export function createApi(deps: ApiDeps): Api {
     get: (path, query) => request('GET', path, { ...(query ? { query } : {}) }),
     post: (path, body, opts) => request('POST', path, { body, headers: { 'Idempotency-Key': opts.idempotencyKey, ...(opts.ifMatch !== undefined ? { 'If-Match': `"${opts.ifMatch}"` } : {}) } }),
     patch: (path, body, opts) => request('PATCH', path, { body, headers: { 'If-Match': `"${opts.ifMatch}"` } }),
-    put: (path, body, opts) => request('PUT', path, { body, headers: { 'If-Match': `"${opts.ifMatch}"` } }),
+    put: (path, body, opts) => request('PUT', path, { body, headers: opts.ifMatch !== undefined ? { 'If-Match': `"${opts.ifMatch}"` } : {} }),
     versioned: (method, path, opts = {}) =>
       requestFull(method, path, {
         ...(opts.body !== undefined ? { body: opts.body } : {}),

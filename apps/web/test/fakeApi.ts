@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -13,7 +13,8 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 export type Call = { method: string; path: string; query?: Query; body?: unknown; opts?: unknown }
 
 // API v paměti pro testy obrazovek. Odpovídá tvarem kontraktu, chyby jsou problem+json jako z API.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = {}) {
+// disabledModules vypne moduly kill switchem, marginRules zapne funkci pravidel podle marže (ADR-137).
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -128,6 +129,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     changed_at: '2026-11-20T08:00:00Z' as string | null,
     version: 3,
   }
+  // Moduly registru API a moduly, které vypnout nejde (ADR-137, ADR-151).
+  const LOCKED = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n']
+  const MODULES = ['access', 'activities', 'attachments', 'audit', 'core', 'deals', 'dedupe', 'i18n', 'inbound', 'leads', 'notifications', 'org', 'platform', 'privacy', 'processes', 'search', 'settings', 'tasks', 'views']
+  const features: FeatureFlag[] = [
+    ...MODULES.map((id) => ({ key: `module.${id}`, kind: 'module' as const, module_id: id, enabled: !(opts.disabledModules ?? []).includes(id), default_enabled: true, locked: LOCKED.includes(id), changed_by: null, changed_at: null, version: 0 })),
+    { key: 'feature.margin_rules', kind: 'feature', module_id: 'processes', enabled: opts.marginRules ?? false, default_enabled: false, locked: false, changed_by: null, changed_at: null, version: 0 },
+  ]
+  for (const f of features) if (!f.enabled && f.kind === 'module') Object.assign(f, { changed_by: OTHER, changed_at: '2026-12-02T08:00:00Z', version: 1 })
   const roleNames = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const
   const roles: RolePermissions[] = roleNames.map((role) => ({ role, permissions: PERMISSIONS.filter((p) => p.roles.includes(role)).map((p) => p.name), is_default: true, pending_change_id: null, version: 1 }))
   const roleChanges: RolePermissionChange[] = [
@@ -300,6 +309,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path === '/v1/users/me/preferences') return { ...preferences } as T
       if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
+      if (path === '/v1/settings/features') return { items: structuredClone(features) } as T
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
       if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
@@ -742,8 +752,21 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     async upload(url: string, headers: Record<string, string>, file: Blob) {
       uploads.push({ url, headers, size: file.size })
     },
-    async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
+    async put<T>(path: string, body: unknown, o: { ifMatch?: number }): Promise<T> {
       calls.push({ method: 'PUT', path, body, opts: o })
+      const fail = failNext.get(`PUT ${path}`)
+      if (fail) {
+        failNext.delete(`PUT ${path}`)
+        throw fail
+      }
+      const ff = features.find((x) => `/v1/settings/features/${x.key}` === path)
+      if (ff) {
+        if (ff.locked) throw problem(422, 'validation', 'Neplatný požadavek')
+        if (ff.version > 0 && o.ifMatch === undefined) throw problem(428, 'precondition-required', 'Změna existujícího záznamu vyžaduje If-Match')
+        if (ff.version > 0 && o.ifMatch !== ff.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        Object.assign(ff, { enabled: (body as { enabled: boolean }).enabled, changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: ff.version + 1 })
+        return { ...ff } as T
+      }
       const lc = locales.find((x) => `/v1/settings/locales/${x.code}` === path)
       if (lc) {
         if (o.ifMatch !== lc.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
