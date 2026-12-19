@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
 import type { Db } from './db.js'
 import type { Gauge } from './modules.js'
-import type { Job } from './scheduler.js'
+import type { JobContext, OwnTransactionJob } from './scheduler.js'
 import { DirectoryError, type DirectoryStatus, type UserDirectory } from './keycloak.js'
 
 export type UserStatusSyncOptions = {
@@ -10,6 +10,8 @@ export type UserStatusSyncOptions = {
   batchSize: number
   // Souběžná čtení z Keycloaku. Drží běh úlohy krátký i při vypršení limitu u více uživatelů.
   concurrency?: number
+  // Limit jednoho volání Keycloaku, podle něj se počítá délka lease.
+  timeoutMs?: number
   // Neúspěšná kontrola s kódem chyby, nikdy s tělem odpovědi nebo údaji uživatele.
   onFailure?: (code: string) => void
 }
@@ -34,66 +36,73 @@ async function inParallel<T, R>(items: T[], limit: number, fn: (item: T) => Prom
 // a publikuje user.status_changed, podle které modul procesů přeřadí přidělené kroky (ADR-150).
 // Chyba čtení nic nemění a nezapíše čas kontroly, takže se uživatel zkontroluje v dalším běhu. Výpadek Keycloaku
 // tak nikoho nedeaktivuje a je vidět na stáří nejstarší kontroly.
-export function userStatusJob(opts: UserStatusSyncOptions): Job {
+// Volání Keycloaku neběží v otevřené transakci: dávka se přečte mimo transakci, stav se čte z Keycloaku a výsledky
+// se zapíší jednou krátkou transakcí. Exkluzivitu mezi pody drží lease plánovače, který pokryje nejdelší běh.
+export function userStatusJob(opts: UserStatusSyncOptions): OwnTransactionJob {
+  const concurrency = opts.concurrency ?? 10
+  const timeoutSeconds = Math.ceil((opts.timeoutMs ?? 5000) / 1000)
   return {
     name: 'platform.user_status_sync',
     intervalSeconds: opts.intervalSeconds,
-    async run(ctx) {
-      const batch = await ctx.tx
+    transactions: 'own',
+    // Token a jedno čtení na uživatele, každé nejvýš s limitem, ve vlnách podle souběhu, s rezervou na zápis.
+    leaseSeconds: (Math.ceil(opts.batchSize / concurrency) + 1) * 2 * timeoutSeconds + 60,
+    async run(job) {
+      const batch = await job.db
         .selectFrom('platform.users')
         .select('id')
         .orderBy(sql`status_checked_at NULLS FIRST`)
         .orderBy('id')
         .limit(opts.batchSize)
         .execute()
-      const outcomes = await inParallel<{ id: string }, Outcome>(batch, opts.concurrency ?? 10, async ({ id }) => {
+      const outcomes = await inParallel<{ id: string }, Outcome>(batch, concurrency, async ({ id }) => {
         try {
           return { id, status: await opts.directory.status(id) }
         } catch (e) {
           return { id, error: e instanceof DirectoryError ? e.code : 'unexpected' }
         }
       })
-      let changed = 0
-      for (const o of outcomes) {
-        if ('error' in o) {
-          opts.onFailure?.(o.error)
-          continue
-        }
-        const now = new Date()
-        const row =
-          o.status === 'enabled'
-            ? await ctx.tx
-                .updateTable('platform.users')
-                .set({ active: true, deactivated_at: null, deactivation_cause: null, status_checked_at: now, version: sql`version + 1` as never })
-                .where('id', '=', o.id)
-                .where('active', '=', false)
-                .returning('version')
-                .executeTakeFirst()
-            : await ctx.tx
-                .updateTable('platform.users')
-                .set({ active: false, deactivated_at: now, deactivation_cause: o.status, status_checked_at: now, version: sql`version + 1` as never })
-                .where('id', '=', o.id)
-                .where('active', '=', true)
-                .returning('version')
-                .executeTakeFirst()
-        if (!row) {
-          await ctx.tx.updateTable('platform.users').set({ status_checked_at: now }).where('id', '=', o.id).execute()
-          continue
-        }
-        changed++
-        const active = o.status === 'enabled'
-        await ctx.audit(active ? 'user.reactivated' : 'user.deactivated', 'user', o.id, ['active'], `keycloak:${o.status}`)
-        await ctx.event({
-          type: 'user.status_changed',
-          aggregateType: 'user',
-          aggregateId: o.id,
-          aggregateVersion: row.version,
-          data: { user_id: o.id, active, cause: o.status },
-        })
-      }
-      return changed
+      for (const o of outcomes) if ('error' in o) opts.onFailure?.(o.error)
+      const done = outcomes.filter((o): o is { id: string; status: DirectoryStatus } => !('error' in o))
+      if (!done.length) return 0
+      return job.transaction(async (ctx) => {
+        let changed = 0
+        for (const o of done) if (await applyStatus(ctx, o.id, o.status)) changed++
+        return changed
+      })
     },
   }
+}
+
+// Zápis stavu jednoho uživatele v transakci zápisu. Podmínka na active dělá zápis idempotentní a odolný vůči
+// souběžné změně mezi čtením z Keycloaku a zápisem. Vrací true, když se stav změnil.
+async function applyStatus(ctx: JobContext, id: string, status: DirectoryStatus): Promise<boolean> {
+  const now = new Date()
+  const active = status === 'enabled'
+  const row = await ctx.tx
+    .updateTable('platform.users')
+    .set(
+      active
+        ? { active: true, deactivated_at: null, deactivation_cause: null, status_checked_at: now, version: sql`version + 1` as never }
+        : { active: false, deactivated_at: now, deactivation_cause: status, status_checked_at: now, version: sql`version + 1` as never },
+    )
+    .where('id', '=', id)
+    .where('active', '=', !active)
+    .returning('version')
+    .executeTakeFirst()
+  if (!row) {
+    await ctx.tx.updateTable('platform.users').set({ status_checked_at: now }).where('id', '=', id).execute()
+    return false
+  }
+  await ctx.audit(active ? 'user.reactivated' : 'user.deactivated', 'user', id, ['active'], `keycloak:${status}`)
+  await ctx.event({
+    type: 'user.status_changed',
+    aggregateType: 'user',
+    aggregateId: id,
+    aggregateVersion: row.version,
+    data: { user_id: id, active, cause: status },
+  })
+  return true
 }
 
 // Stáří nejstarší úspěšné kontroly stavu v sekundách. Uživatel bez kontroly se počítá od prvního přihlášení.

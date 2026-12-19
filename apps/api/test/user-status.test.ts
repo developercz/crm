@@ -5,6 +5,7 @@ import { DirectoryError, type DirectoryStatus, type UserDirectory } from '../src
 import { Scheduler } from '../src/platform/scheduler.js'
 import { userStatusGauge, userStatusJob } from '../src/platform/user-status.js'
 import { usersWithRole } from '../src/platform/users.js'
+import { sql } from 'kysely'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 
@@ -136,5 +137,62 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
     expect(holders).not.toContain(inactive)
     // Dotaz funguje i v transakci, jak ho volá přidělení fronty role.
     expect(await t.db.transaction().execute((tx) => usersWithRole(tx, 'bi'))).toEqual(holders)
+  })
+  it('během volání Keycloaku není otevřená transakce a druhý běh úlohy nezačne (lease)', async () => {
+    const id = randomUUID()
+    await me(id, 'Zdržený')
+    // Zdržený adresář: čtení počká, dokud ho test neuvolní.
+    let release!: () => void
+    let asked!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const started = new Promise<void>((r) => (asked = r))
+    const slow: UserDirectory = {
+      async status(userId) {
+        asked()
+        await gate
+        return userId === id ? 'disabled' : 'enabled'
+      },
+    }
+    const scheduler = new Scheduler(t.db, [userStatusJob({ directory: slow, intervalSeconds: 300, batchSize: 500 })], t.events, t.policies)
+    const running = scheduler.run('platform.user_status_sync')
+    await started
+    try {
+      // Žádné jiné spojení s databází testu nemá otevřenou transakci.
+      const open = await sql<{ n: string }>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL`.execute(t.db)
+      expect(Number(open.rows[0]!.n)).toBe(0)
+      // Řádek uživatele jde zamknout bez čekání, úloha nad ním nic nedrží.
+      await t.db.transaction().execute(async (tx) => {
+        await sql`SET LOCAL lock_timeout = '1ms'`.execute(tx)
+        await sql`SELECT id FROM platform.users WHERE id = ${id} FOR UPDATE NOWAIT`.execute(tx)
+      })
+      // Druhý běh téže úlohy v jiné replice lease nedostane.
+      const other = new Scheduler(t.db, [userStatusJob({ directory: slow, intervalSeconds: 300, batchSize: 500 })], t.events, t.policies)
+      expect(await other.run('platform.user_status_sync')).toBeNull()
+    } finally {
+      release()
+    }
+    expect(await running).toBeGreaterThanOrEqual(1)
+    expect((await userRow(id)).active).toBe(false)
+    // Lease se po běhu uvolní a další běh proběhne.
+    expect(await t.db.selectFrom('platform.job_leases').selectAll().execute()).toEqual([])
+    expect(await scheduler.run('platform.user_status_sync')).not.toBeNull()
+  })
+
+  it('úloha, která ztratí lease, výsledky nezapíše', async () => {
+    const id = randomUUID()
+    await me(id, 'Bez lease')
+    const steal: UserDirectory = {
+      async status(userId) {
+        // Lease mezitím propadl a převzal ho jiný pod.
+        await t.db.updateTable('platform.job_leases').set({ holder: randomUUID() }).where('name', '=', 'platform.user_status_sync').execute()
+        return userId === id ? 'disabled' : 'enabled'
+      },
+    }
+    const scheduler = new Scheduler(t.db, [userStatusJob({ directory: steal, intervalSeconds: 300, batchSize: 500 })], t.events, t.policies)
+    await expect(scheduler.run('platform.user_status_sync')).rejects.toThrow(/ztratila lease/)
+    expect((await userRow(id)).active).toBe(true)
+    await t.db.deleteFrom('platform.job_leases').execute()
   })
 })

@@ -58,6 +58,7 @@ const platformJobs = sync.enabled
         directory: keycloakDirectory({ baseUrl: sync.baseUrl, realm: sync.realm, clientId: sync.clientId, clientSecret: sync.clientSecret, timeoutMs: sync.timeoutMs }),
         intervalSeconds: sync.intervalSeconds,
         batchSize: sync.batchSize,
+        timeoutMs: sync.timeoutMs,
         onFailure: (code) => {
           metrics.userStatusCheckFailed(code)
           app.log.warn({ code }, 'kontrola stavu uživatele v Keycloaku selhala')

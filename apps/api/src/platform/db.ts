@@ -80,6 +80,12 @@ export type Database = {
     deactivated_at: Timestamp | null
     deactivation_cause: ColumnType<'disabled' | 'deleted' | null, 'disabled' | 'deleted' | null | undefined, 'disabled' | 'deleted' | null>
   }
+  'platform.job_leases': {
+    name: string
+    holder: string
+    lease_until: Timestamp
+    acquired_at: Timestamp
+  }
   'platform.settings_version': {
     id: number
     version: string

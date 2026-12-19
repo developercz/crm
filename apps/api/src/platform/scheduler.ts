@@ -16,7 +16,30 @@ export type JobContext = {
 
 export type Job = { name: string; intervalSeconds: number; run(ctx: JobContext): Promise<number> }
 
-// Plánovač úloh v procesu. Běh drží transakční advisory zámek, takže úloha běží jen v jedné replice (ADR-103).
+// Kontext úlohy, která si transakce řídí sama. Mimo transakci smí volat síť, například Keycloak (ADR-138),
+// a změny zapisuje krátkými transakcemi přes transaction. Ta nejdřív ověří, že úloha lease ještě drží,
+// jinak skončí chybou a nic nezapíše, protože úlohu mezitím mohl převzít jiný pod.
+export type OwnTransactionContext = {
+  db: Db
+  policies: PolicyReader
+  correlationId: string
+  transaction<T>(fn: (ctx: JobContext) => Promise<T>): Promise<T>
+}
+
+// Úloha bez obalující transakce. Exkluzivitu mezi pody drží lease v platform.job_leases na leaseSeconds.
+// leaseSeconds musí pokrýt nejdelší běh úlohy včetně limitů síťových volání.
+export type OwnTransactionJob = {
+  name: string
+  intervalSeconds: number
+  transactions: 'own'
+  leaseSeconds: number
+  run(ctx: OwnTransactionContext): Promise<number>
+}
+
+export type AnyJob = Job | OwnTransactionJob
+
+// Plánovač úloh v procesu, úloha běží jen v jedné replice (ADR-103). Běžná úloha běží v jedné transakci
+// s transakčním advisory zámkem. Úloha s vlastními transakcemi drží lease a mezi transakcemi nemá otevřenou žádnou.
 export class Scheduler {
   private timer: NodeJS.Timeout | null = null
   private running = false
@@ -24,7 +47,7 @@ export class Scheduler {
 
   constructor(
     private readonly db: Db,
-    private readonly jobs: Job[],
+    private readonly jobs: AnyJob[],
     private readonly events: EventWriter,
     private readonly policies: PolicyReader,
   ) {
@@ -57,21 +80,56 @@ export class Scheduler {
   async run(name: string): Promise<number | null> {
     const job = this.jobs.find((j) => j.name === name)
     if (!job) throw new Error(`Neznámá úloha ${name}`)
+    const correlationId = `job:${name}:${randomUUID()}`
+    if ('transactions' in job) return this.runOwn(job, correlationId)
     return this.db.transaction().execute(async (tx) => {
       const lock = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(hashtext(${'job:' + name})) AS ok`.execute(tx)
       if (!lock.rows[0]?.ok) return null
-      const correlationId = `job:${name}:${randomUUID()}`
-      return job.run({
-        tx,
+      return job.run(this.context(tx, correlationId))
+    })
+  }
+
+  private context(tx: Tx, correlationId: string): JobContext {
+    return {
+      tx,
+      policies: this.policies,
+      correlationId,
+      event: async (input) => {
+        await this.events.write(tx, { ...input, actor: { type: 'system', id: null }, correlationId })
+      },
+      audit: (action, entityType, entityId, changedFields = [], reason = null) =>
+        writeAudit(tx, { actorType: 'system', actorId: null, action, entityType, entityId, changedFields, reason, correlationId }),
+    }
+  }
+
+  // Běh úlohy s vlastními transakcemi pod lease. Lease se bere i uvolňuje krátkou transakcí.
+  // Prošlý lease po pádu podu převezme další běh kteréhokoli podu.
+  private async runOwn(job: OwnTransactionJob, correlationId: string): Promise<number | null> {
+    const holder = randomUUID()
+    const acquired = await sql<{ holder: string }>`
+      INSERT INTO platform.job_leases (name, holder, lease_until)
+      VALUES (${job.name}, ${holder}, now() + make_interval(secs => ${job.leaseSeconds}))
+      ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, lease_until = excluded.lease_until, acquired_at = now()
+      WHERE platform.job_leases.lease_until < now()
+      RETURNING holder`.execute(this.db)
+    if (acquired.rows[0]?.holder !== holder) return null
+    try {
+      return await job.run({
+        db: this.db,
         policies: this.policies,
         correlationId,
-        event: async (input) => {
-          await this.events.write(tx, { ...input, actor: { type: 'system', id: null }, correlationId })
-        },
-        audit: (action, entityType, entityId, changedFields = [], reason = null) =>
-          writeAudit(tx, { actorType: 'system', actorId: null, action, entityType, entityId, changedFields, reason, correlationId }),
+        transaction: (fn) =>
+          this.db.transaction().execute(async (tx) => {
+            const held = await sql<{ ok: boolean }>`
+              SELECT true AS ok FROM platform.job_leases
+              WHERE name = ${job.name} AND holder = ${holder} AND lease_until > now() FOR UPDATE`.execute(tx)
+            if (!held.rows[0]?.ok) throw new Error(`Úloha ${job.name} ztratila lease, změny se nezapíší`)
+            return fn(this.context(tx, correlationId))
+          }),
       })
-    })
+    } finally {
+      await sql`DELETE FROM platform.job_leases WHERE name = ${job.name} AND holder = ${holder}`.execute(this.db)
+    }
   }
 }
 

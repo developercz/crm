@@ -4,7 +4,7 @@ Nastavení realmu a postup při alertu synchronizace stavu uživatelů. Řídí 
 
 ## Jak to funguje
 
-Zdrojem stavu uživatele je Keycloak. Úloha plánovače `platform.user_status_sync` v procesu API běží každých 300 sekund jen v jedné replice. Vezme dávku 50 uživatelů z registru `platform.users` s nejstarší úspěšnou kontrolou (nezkontrolovaní napřed) a pro každého přečte `GET /admin/realms/{realm}/users/{id}` přes Admin API s účtem služby.
+Zdrojem stavu uživatele je Keycloak. Úloha plánovače `platform.user_status_sync` v procesu API běží každých 300 sekund jen v jedné replice. Neběží v obalující transakci, exkluzivitu mezi pody drží lease v `platform.job_leases` (délka podle dávky, souběhu a limitu volání, pro výchozí hodnoty 120 s). Volání Keycloaku probíhá bez otevřené transakce a výsledky se zapíší jednou krátkou transakcí, která nejdřív ověří, že úloha lease ještě drží. Vezme dávku 50 uživatelů z registru `platform.users` s nejstarší úspěšnou kontrolou (nezkontrolovaní napřed) a pro každého přečte `GET /admin/realms/{realm}/users/{id}` přes Admin API s účtem služby.
 
 - Odpověď 200 s `enabled` false (zakázaný) nebo 404 (smazaný) u aktivního uživatele: `active` false, `deactivated_at`, `deactivation_cause`, nová verze řádku, audit `user.deactivated` a událost `user.status_changed`.
 - Odpověď 200 s `enabled` true u neaktivního uživatele: `active` true, audit `user.reactivated` a `user.status_changed`.
@@ -61,6 +61,7 @@ Alert `CrmUserStatusSyncStale` se spustí, když stáří nejstarší kontroly p
 3. `user_http_403`: účet služby nemá roli `view-users`.
 4. `token_network`, `user_network`, `*_timeout`: Keycloak není dostupný z podu. Ověřit `KEYCLOAK_URL`, NetworkPolicy a stav Keycloaku.
 5. `user_http_401` po novém tokenu: Keycloak odmítá token vydaný přes interní adresu, viz pevný hostname výše.
-6. Stáří roste bez chyb v logu: úloha neběží. Zkontrolovat, že API běží a že `USER_STATUS_SYNC` není `disabled`.
+6. Stáří roste bez chyb v logu: úloha neběží. Zkontrolovat, že API běží a že `USER_STATUS_SYNC` není `disabled`. Řádek `platform.job_leases` s `name` `platform.user_status_sync` a `lease_until` v budoucnosti znamená běh v jiném podu. Po pádu podu lease vyprší sám.
+7. „Úloha platform.user_status_sync ztratila lease“: běh trval déle než lease a výsledky se nezapsaly. Hledat pomalé odpovědi Keycloaku a případně snížit `USER_STATUS_SYNC_BATCH`.
 
 Dokud alert trvá, zakázaný uživatel zůstává v CRM aktivní a jde vybrat jako vlastník nebo schvalovatel. Přístup do CRM mu i tak skončí s tokenem do 5 minut. Deaktivace jednoho ze dvou pilotních adminů zablokuje schvalování druhou osobou (ADR-59, ADR-78).
