@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
-import { OutboxRelay, type EventEnvelope, type Handler } from '../src/platform/events.js'
+import { OutboxRelay, type EventEnvelope, type ModuleHandler } from '../src/platform/events.js'
 import { createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -31,9 +31,9 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
 
   it('doručí událost každému odběrateli jednou a označí ji jako publikovanou', async () => {
     const received: EventEnvelope[] = []
-    const handler: Handler = { name: 'test.once', types: ['account.created'], handle: async (e) => void received.push(e) }
+    const handler: ModuleHandler = { name: 'test.once', module: 'core', types: ['account.created'], handle: async (e) => void received.push(e) }
     await createAccount()
-    const relay = new OutboxRelay(t.db, [handler], t.events, t.policies)
+    const relay = new OutboxRelay(t.db, [handler], t.events, t.policies, t.features)
     while ((await relay.tick()) > 0) {}
     const count = received.length
     expect(count).toBeGreaterThan(0)
@@ -45,7 +45,8 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
 
   it('selhání se opakuje a po vyčerpání pokusů skončí v dead letter', async () => {
     let calls = 0
-    const failing: Handler = {
+    const failing: ModuleHandler = {
+      module: 'core',
       name: 'test.failing',
       types: ['account.created'],
       handle: async () => {
@@ -54,7 +55,7 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
       },
     }
     const res = await createAccount()
-    const relay = new OutboxRelay(t.db, [failing], t.events, t.policies, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 3 })
+    const relay = new OutboxRelay(t.db, [failing], t.events, t.policies, t.features, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 3 })
     for (let i = 0; i < 3; i++) {
       await expireLeases()
       await relay.tick()

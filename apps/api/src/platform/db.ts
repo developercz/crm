@@ -82,6 +82,13 @@ export type Database = {
     version: string
     changed_at: Timestamp
   }
+  'platform.feature_flags': {
+    key: string
+    enabled: boolean
+    version: number
+    changed_by: string | null
+    changed_at: Timestamp | null
+  }
   'platform.role_permissions': {
     role: string
     permissions: string[]

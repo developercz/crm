@@ -380,3 +380,107 @@ describe('poslední změna v nastavení (UX 12, ADR-123)', () => {
     expect(screen.getByRole('columnheader', { name: 'Naposledy změněno' })).toBeTruthy()
   })
 })
+
+describe('moduly a funkce (ADR-137, ADR-151)', () => {
+  it('výpis s nevypnutelnými moduly, vypnutí s povinným důvodem a důsledky, první změna bez If-Match', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const { container } = renderApp(fake, '/settings/features')
+    expect(await screen.findByRole('heading', { name: 'Moduly a funkce', level: 2 })).toBeTruthy()
+    const org = (await screen.findByRole('rowheader', { name: 'Organizace a uživatelé' })).closest('tr')!
+    expect(within(org).getByText('Nelze vypnout')).toBeTruthy()
+    expect(within(org).queryByRole('button')).toBeNull()
+    const margin = screen.getByRole('rowheader', { name: 'Pravidla podle marže' }).closest('tr')!
+    expect(within(margin).getByText('Funkce')).toBeTruthy()
+    expect(within(margin).getByText('Vypnuto')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Vypnout: Úkoly' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Vypnout: Úkoly' })
+    expect(within(dialog).getByText(/Výmaz osobních údajů běží dál/)).toBeTruthy()
+    expect(within(dialog).getByText(/počkají a po zapnutí doběhnou/)).toBeTruthy()
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Vypnout' }))
+    expect(fake.calls.some((c) => c.method === 'PUT')).toBe(false)
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Údržba úkolů')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Vypnout' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const put = fake.calls.find((c) => c.method === 'PUT' && c.path === '/v1/settings/features/module.tasks')!
+    expect([put.body, put.opts]).toEqual([{ enabled: false, reason: 'Údržba úkolů' }, {}])
+    const tasks = (await screen.findByRole('rowheader', { name: 'Úkoly' })).closest('tr')!
+    await waitFor(() => expect(within(tasks).getByText('Vypnuto')).toBeTruthy())
+  })
+
+  it('bez nákupních cen z ERP je vypínač pravidel podle marže zablokovaný s vysvětlením, s nimi jde zapnout (ADR-155)', async () => {
+    const blocked = renderApp(fakeApi({ permissions: ADMIN }), '/settings/features')
+    const row = (await screen.findByRole('rowheader', { name: 'Pravidla podle marže' })).closest('tr')!
+    expect(within(row).queryByRole('button')).toBeNull()
+    expect(within(row).getByText('Nejde zapnout, chybí předpoklad: nákupní ceny produktů z ERP')).toBeTruthy()
+    blocked.unmount()
+
+    const fake = fakeApi({ permissions: ADMIN, costPrices: true })
+    renderApp(fake, '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Pravidla podle marže' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Zapnout: Pravidla podle marže' })
+    expect(within(dialog).queryByRole('note')).toBeNull()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Nákupní ceny z ERP běží')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Zapnout' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fake.calls.find((c) => c.method === 'PUT')!.path).toBe('/v1/settings/features/feature.margin_rules')
+  })
+
+  it('modul se zapnutými závislými moduly nejde vypnout a dialog je vyjmenuje (ADR-155)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Vypnout: Aktivity' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Vypnout: Aktivity' })
+    expect(within(dialog).getByRole('note').textContent).toBe('Modul nejde vypnout, dokud jsou zapnuté moduly, které na něm závisí: Přílohy. Vypněte nejdřív je.')
+    expect(within(dialog).getByText('Na modulu závisí: Přílohy')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Vypnout' }).hasAttribute('disabled')).toBe(true)
+    expect(await axeViolations(dialog)).toEqual([])
+    expect(fake.calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('modul s vypnutou závislostí nejde zapnout, změna uloženého flagu jde s If-Match a 412 ukáže konflikt', async () => {
+    const blocked = renderApp(fakeApi({ permissions: ADMIN, disabledModules: ['activities', 'attachments'] }), '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Přílohy' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Zapnout: Přílohy' })
+    expect(within(dialog).getByRole('note').textContent).toBe('Modul nejde zapnout, dokud jsou vypnuté moduly, na kterých závisí: Aktivity. Zapněte nejdřív je.')
+    expect(within(dialog).getByRole('button', { name: 'Zapnout' }).hasAttribute('disabled')).toBe(true)
+    blocked.unmount()
+
+    const fake = fakeApi({ permissions: ADMIN, disabledModules: ['notifications'] })
+    renderApp(fake, '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Upozornění' }))
+    const again = await screen.findByRole('dialog', { name: 'Zapnout: Upozornění' })
+    fake.failNext.set('PUT /v1/settings/features/module.notifications', fake.problem(412, 'precondition-failed', 'Verze neodpovídá If-Match'))
+    await userEvent.type(within(again).getByRole('textbox', { name: /Důvod změny/ }), 'Konec údržby')
+    await userEvent.click(within(again).getByRole('button', { name: 'Zapnout' }))
+    expect(await within(again).findByText(/Záznam mezitím změnil někdo jiný/)).toBeTruthy()
+    expect((fake.calls.find((c) => c.method === 'PUT')!.opts as { ifMatch: number }).ifMatch).toBe(1)
+  })
+
+  it('sekce modulů jádra jsou vidět vždy a maržové pravidlo má štítek neaktivní (ADR-155)', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/discount-rules')
+    const nav = await screen.findByRole('navigation', { name: 'Sekce nastavení' })
+    for (const name of ['Pipeline', 'Pravidla slev', 'Definice podprocesů', 'Moduly a funkce']) expect(within(nav).getByRole('link', { name })).toBeTruthy()
+    const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
+    expect(within(row).getByText(/Neaktivní, dokud není zapnuta funkce Pravidla podle marže/)).toBeTruthy()
+    const plain = screen.getByRole('rowheader', { name: 'Úroveň 1' }).closest('tr')!
+    expect(within(plain).queryByText(/Neaktivní, dokud/)).toBeNull()
+  })
+
+  it('se zapnutou funkcí maržové pravidlo štítek nemá', async () => {
+    renderApp(fakeApi({ permissions: ADMIN, marginRules: true, costPrices: true }), '/settings/discount-rules')
+    const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
+    expect(within(row).queryByText(/Neaktivní, dokud/)).toBeNull()
+  })
+
+  it('moduly doménového jádra mají štítek Nelze vypnout a žádnou akci (ADR-155)', async () => {
+    renderApp(fakeApi({ permissions: ADMIN }), '/settings/features')
+    for (const name of ['Firmy a kontakty', 'Obchody', 'Leady', 'Procesy obchodu', 'Duplicity', 'Příchozí integrace']) {
+      const row = (await screen.findByRole('rowheader', { name })).closest('tr')!
+      expect(within(row).getByText('Nelze vypnout'), name).toBeTruthy()
+      expect(within(row).queryByRole('button'), name).toBeNull()
+    }
+  })
+})

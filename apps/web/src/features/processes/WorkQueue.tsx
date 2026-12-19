@@ -57,36 +57,39 @@ function QueueTable({ queue }: { queue: Queue }) {
   if (!list.items.length) return <EmptyState text={t('work.empty', { queue })} />
   return (
     <>
-      <Table aria-label={t('work.queue', { queue })} className={ui.table}>
-        <TableHeader>
-          <Column isRowHeader>{t('work.field_type')}</Column>
-          <Column>{t('work.field_record')}</Column>
-          <Column>{t('work.field_stage')}</Column>
-          <Column>{t('work.field_due')}</Column>
-        </TableHeader>
-        <TableBody items={list.items}>
-          {(p) => {
-            const due = dueOf(p.due_at)
-            return (
-              <Row id={p.id} href={`/processes/${p.id}`}>
-                <Cell>{t('processes.type', { type: p.type })}</Cell>
-                <Cell>{p.parent_name ?? t('common.anonymized')}</Cell>
-                <Cell>{localized(p.stage_name ?? '', p.stage_name_translations, i18n.locale)}</Cell>
-                <Cell>
-                  {due === null ? '—' : due.overdue ? (
-                    <>
-                      <span aria-hidden="true">⚠ </span>
-                      {t('work.overdue')}
-                    </>
-                  ) : (
-                    due.hours < 24 ? t('work.remaining_hours', { hours: due.hours }) : t('work.remaining_days', { days: due.days })
-                  )}
-                </Cell>
-              </Row>
-            )
-          }}
-        </TableBody>
-      </Table>
+      {/* Tabulka se při úzkém displeji posouvá ve vlastním kontejneru, ne celá stránka (WCAG 1.4.10). */}
+      <div className={ui.tableContainer}>
+        <Table aria-label={t('work.queue', { queue })} className={ui.table}>
+          <TableHeader>
+            <Column isRowHeader>{t('work.field_type')}</Column>
+            <Column>{t('work.field_record')}</Column>
+            <Column>{t('work.field_stage')}</Column>
+            <Column>{t('work.field_due')}</Column>
+          </TableHeader>
+          <TableBody items={list.items}>
+            {(p) => {
+              const due = dueOf(p.due_at)
+              return (
+                <Row id={p.id} href={`/processes/${p.id}`}>
+                  <Cell>{t('processes.type', { type: p.type })}</Cell>
+                  <Cell>{p.parent_name ?? t('common.anonymized')}</Cell>
+                  <Cell>{localized(p.stage_name ?? '', p.stage_name_translations, i18n.locale)}</Cell>
+                  <Cell>
+                    {due === null ? '—' : due.overdue ? (
+                      <>
+                        <span aria-hidden="true">⚠ </span>
+                        {t('work.overdue')}
+                      </>
+                    ) : (
+                      due.hours < 24 ? t('work.remaining_hours', { hours: due.hours }) : t('work.remaining_days', { days: due.days })
+                    )}
+                  </Cell>
+                </Row>
+              )
+            }}
+          </TableBody>
+        </Table>
+      </div>
       {list.hasNextPage ? (
         <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>
           {t('common.load_more')}

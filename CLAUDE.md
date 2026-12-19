@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.23.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.24.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -24,7 +24,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Architektura
 
-- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34, ADR-137, nevypnutelné jsou platform, audit, access, settings, privacy, org a i18n podle ADR-151), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
+- **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34, ADR-137, nevypnutelné jsou platform, audit, access, settings, privacy, org, i18n, inbound, core, deals, leads, processes a dedupe podle ADR-151 a ADR-155), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
 - Oprávnění se vyhodnocují fail-closed. Prázdný seznam oprávnění jen u operací z x-authenticated-only, neznámé rozšíření nebo trasa mimo kontrakt zastaví start. Hlídá to architektonický test (ADR-94).
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
@@ -115,8 +115,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-154 a historický ADR-11
-docs/api/crm-openapi-v1.23.yaml platný kontrakt (v0.2 až v1.22 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-155 a historický ADR-11
+docs/api/crm-openapi-v1.24.yaml platný kontrakt (v0.2 až v1.23 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)

@@ -16,10 +16,11 @@ import { useRouteFocus } from './useRouteFocus'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
-// Položka se zobrazí s kterýmkoli z uvedených oprávnění.
-const AREAS = [
+// Položka se zobrazí s kterýmkoli z uvedených oprávnění. Oblast modulu vypnutého kill switchem se skryje (ADR-137).
+// Modul se uvádí jen u oblastí modulů, které lze vypnout. Doménové jádro vypnout nejde (ADR-155).
+const AREAS: { path: string; key: string; permissions: string[]; module?: string }[] = [
   { path: '/work', key: 'nav.work', permissions: ['crm:processes:read'] },
-  { path: '/tasks', key: 'nav.tasks', permissions: ['crm:tasks:read'] },
+  { path: '/tasks', key: 'nav.tasks', permissions: ['crm:tasks:read'], module: 'tasks' },
   { path: '/accounts', key: 'nav.accounts', permissions: ['crm:accounts:read'] },
   { path: '/contacts', key: 'nav.contacts', permissions: ['crm:contacts:read'] },
   { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'] },
@@ -28,7 +29,8 @@ const AREAS = [
   { path: '/settings', key: 'nav.settings', permissions: ['crm:settings:admin', 'crm:i18n:translate', 'crm:privacy:request', 'crm:privacy:approve', 'crm:audit:read'] },
 ]
 
-// Položky tlačítka Nový v liště. Nabídnou se podle oprávnění k zápisu (UX 3).
+// Položky tlačítka Nový v liště. Nabídnou se podle oprávnění k zápisu (UX 3). Patří doménovému jádru, které vypnout
+// nejde (ADR-155), proto flag modulu nepotřebují.
 const CREATE = [
   { path: '/accounts', type: 'accounts', permission: 'crm:accounts:write' },
   { path: '/contacts', type: 'contacts', permission: 'crm:contacts:write' },
@@ -39,7 +41,7 @@ const COLLAPSED_KEY = 'crm.nav.collapsed'
 
 export function Shell() {
   const t = useT()
-  const { user, can, logout } = useSession()
+  const { user, can, moduleEnabled, logout } = useSession()
   const navigate = useNavigate()
   const [language, setLanguage] = useState(false)
   const [help, setHelp] = useState(false)
@@ -69,7 +71,7 @@ export function Shell() {
             {t('shell.menu')}
           </Button>
           <span className={styles.logo}>{t('app.title')}</span>
-          <GlobalSearch />
+          {moduleEnabled('search') ? <GlobalSearch /> : null}
           <div className={styles.barEnd}>
             {creatable.length ? (
               <MenuTrigger>
@@ -85,7 +87,7 @@ export function Shell() {
                 </Popover>
               </MenuTrigger>
             ) : null}
-            <NotificationBell />
+            {moduleEnabled('notifications') ? <NotificationBell /> : null}
             <MenuTrigger>
               <Button className={styles.profile} aria-label={t('shell.profile_menu', { name: user.display_name })}>
                 {user.display_name}
@@ -115,7 +117,7 @@ export function Shell() {
             <span className={collapsed ? 'visually-hidden' : undefined}>{t('shell.collapse')}</span>
           </Button>
           <ul>
-            {AREAS.filter((a) => a.permissions.some(can)).map((a) => (
+            {AREAS.filter((a) => a.permissions.some(can) && (!a.module || moduleEnabled(a.module))).map((a) => (
               <li key={a.path}>
                 <NavLink
                   to={a.path}

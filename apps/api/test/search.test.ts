@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createSearchModule } from '../src/modules/search/index.js'
+import type { ModuleDefinition, RequestContext } from '../src/platform/modules.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -11,11 +13,11 @@ type Group = { type: string; items: { id: string; title: string; subtitle: strin
 describe.skipIf(!DATABASE_URL)('globální hledání (ADR-112)', () => {
   let t: TestApp
   const auth: Record<string, string> = {}
-  const req = (method: string, url: string, who: string, payload?: object) =>
+  const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
     t.app.inject({
       method: method as 'POST',
       url,
-      headers: { authorization: auth[who]!, ...(method === 'POST' ? { 'idempotency-key': randomUUID() } : {}) },
+      headers: { authorization: auth[who]!, ...(method === 'POST' ? { 'idempotency-key': randomUUID() } : {}), ...(ifMatch ? { 'if-match': ifMatch } : {}) },
       ...(payload ? { payload } : {}),
     })
   const search = async (q: string, who = 'sales', extra = '') => {
@@ -111,5 +113,30 @@ describe.skipIf(!DATABASE_URL)('globální hledání (ADR-112)', () => {
     const survivor = await t.db.selectFrom('core.accounts').select('id').where('name', '=', 'Nová Šťastná').executeTakeFirstOrThrow()
     await t.db.updateTable('core.accounts').set({ merged_into_id: survivor.id }).where('id', '=', merged.id).execute()
     expect(titles(await search('zrusena'), 'account')).toEqual([])
+  })
+})
+
+// Obecný mechanismus bez databáze: skupina poskytovatele z vypnutého modulu chybí (ADR-137). Moduly hledání v registru
+// (core, deals, leads) jsou nevypnutelné podle ADR-155, proto poskytovatele dodá vypnutelný testovací modul.
+describe('hledání vynechá poskytovatele vypnutého modulu (ADR-137, ADR-155)', () => {
+  const hit = (type: 'account' | 'deal') => ({ id: randomUUID(), type, title: `${type} hit`, subtitle: null, status: 'open' })
+  const provider = (type: 'account' | 'deal') => ({ type, permission: `crm:${type}s:read`, find: async () => [hit(type)] })
+  const ext = (id: string, type: 'account' | 'deal'): ModuleDefinition => ({ id, category: 'extension', dependsOn: [], migrations: null, personalData: false, erasurePhase: null, operations: {}, search: [provider(type)] })
+  const run = async (disabled: string[]) => {
+    const search = createSearchModule([ext('extaccounts', 'account'), ext('extdeals', 'deal')])
+    const ctx = {
+      query: { q: 'abc', limit: 5 },
+      db: {},
+      principal: { has: () => true },
+      visibleOwners: async () => null,
+      features: { moduleEnabled: async (id: string) => !disabled.includes(id), featureEnabled: async () => false },
+    } as unknown as RequestContext
+    const res = await search.operations.searchRecords!(ctx)
+    return (res.body as { groups: { type: string }[] }).groups.map((g) => g.type)
+  }
+
+  it('vypnutý modul poskytovatele skupinu nevrátí, ostatní skupiny zůstanou', async () => {
+    expect(await run([])).toEqual(['account', 'deal'])
+    expect(await run(['extdeals'])).toEqual(['account'])
   })
 })

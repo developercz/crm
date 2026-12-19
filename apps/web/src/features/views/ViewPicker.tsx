@@ -66,9 +66,11 @@ export function ViewPicker({
   const t = useT()
   const { locale } = useI18n()
   const api = useApi()
-  const { user, can } = useSession()
+  const { user, can, moduleEnabled } = useSession()
   const queryClient = useQueryClient()
-  const views = useQuery({ queryKey: ['views', entity], queryFn: () => api.get<{ items: SavedView[] }>('/v1/views', { entity_type: entity }) })
+  // S vypnutým modulem uložených pohledů zůstanou jen výchozí pohledy a ukládání se nenabízí (ADR-137).
+  const viewsEnabled = moduleEnabled('views')
+  const views = useQuery({ queryKey: ['views', entity], enabled: viewsEnabled, queryFn: () => api.get<{ items: SavedView[] }>('/v1/views', { entity_type: entity }) })
   const [saving, setSaving] = useState(false)
   const saved = views.data?.items ?? []
   const own = saved.filter((v) => v.visibility === 'private')
@@ -150,7 +152,7 @@ export function ViewPicker({
         </Popover>
       </Select>
       {/* Uložit jde neuložený filtr i výchozí pohled s vlastními sloupci. */}
-      {selected === CUSTOM || (builtin && columns && !columns.isDefault) ? (
+      {viewsEnabled && (selected === CUSTOM || (builtin && columns && !columns.isDefault)) ? (
         <Button className={ui.button} onPress={() => setSaving(true)}>
           {t('views.save')}
         </Button>

@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
@@ -13,7 +13,11 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 export type Call = { method: string; path: string; query?: Query; body?: unknown; opts?: unknown }
 
 // API v paměti pro testy obrazovek. Odpovídá tvarem kontraktu, chyby jsou problem+json jako z API.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = {}) {
+// disabledModules vypne moduly kill switchem, marginRules zapne funkci pravidel podle marže a costPrices řekne,
+// že nákupní ceny dodává zapnutý modul (ADR-137, ADR-155).
+// accountCount určuje počet firem, výchozích 60 je potřeba pro stránkování. Testy, které stránkování nepotřebují,
+// mohou vzít méně firem, protože každá změna výběru překresluje všechny řádky tabulky.
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -24,7 +28,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     effective_locale: 'cs-CZ',
   }
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
-  const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
+  // Kontakty, obchody a leady odkazují na firmy 0 až 7, méně firem by vytvořilo neplatná data.
+  if ((opts.accountCount ?? 60) < 8) throw new Error('fakeApi: accountCount musí být aspoň 8')
+  const accounts: Account[] = Array.from({ length: opts.accountCount ?? 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [
     { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
@@ -128,6 +134,51 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     changed_at: '2026-11-20T08:00:00Z' as string | null,
     version: 3,
   }
+  // Moduly registru API a moduly, které vypnout nejde (ADR-137, ADR-151).
+  const LOCKED = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n', 'inbound', 'core', 'deals', 'leads', 'processes', 'dedupe']
+  // Závislosti modulů podle registru API, dependsOn i implementace portů (ADR-155).
+  const REQUIRES: Record<string, string[]> = {
+    access: ['platform', 'processes'],
+    activities: ['core', 'deals', 'leads', 'org', 'platform', 'settings'],
+    attachments: ['activities', 'core', 'deals', 'leads', 'platform', 'processes'],
+    audit: ['platform'],
+    core: ['org', 'platform'],
+    deals: ['core', 'leads', 'org', 'platform', 'processes', 'settings'],
+    dedupe: ['core', 'leads', 'platform'],
+    i18n: ['platform'],
+    inbound: ['platform'],
+    leads: ['core', 'deals', 'dedupe', 'org', 'platform', 'processes', 'settings'],
+    notifications: ['deals', 'platform', 'processes'],
+    org: ['i18n', 'platform'],
+    platform: ['inbound', 'org', 'settings'],
+    privacy: ['core', 'dedupe', 'leads', 'platform'],
+    processes: ['deals', 'leads', 'org', 'platform', 'settings'],
+    search: ['core', 'deals', 'leads', 'platform'],
+    settings: ['i18n', 'org', 'platform'],
+    tasks: ['core', 'deals', 'leads', 'platform'],
+    views: ['org', 'platform', 'settings'],
+  }
+  const MODULES = Object.keys(REQUIRES).sort()
+  const features: FeatureFlag[] = [
+    ...MODULES.map((id) => ({
+      key: `module.${id}`,
+      kind: 'module' as const,
+      module_id: id,
+      enabled: !(opts.disabledModules ?? []).includes(id),
+      default_enabled: true,
+      locked: LOCKED.includes(id),
+      depends_on: REQUIRES[id]!,
+      dependents: MODULES.filter((m) => REQUIRES[m]!.includes(id)),
+      requires_capability: null,
+      capability_available: true,
+      changed_by: null,
+      changed_at: null,
+      version: 0,
+    })),
+    // Nákupní ceny z ERP zatím nedodává žádný modul, volba costPrices to v testech změní (ADR-155).
+    { key: 'feature.margin_rules', kind: 'feature', module_id: 'processes', enabled: opts.marginRules ?? false, default_enabled: false, locked: false, depends_on: [], dependents: [], requires_capability: 'product_cost_prices', capability_available: opts.costPrices ?? false, changed_by: null, changed_at: null, version: 0 },
+  ]
+  for (const f of features) if (!f.enabled && f.kind === 'module') Object.assign(f, { changed_by: OTHER, changed_at: '2026-12-02T08:00:00Z', version: 1 })
   const roleNames = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const
   const roles: RolePermissions[] = roleNames.map((role) => ({ role, permissions: PERMISSIONS.filter((p) => p.roles.includes(role)).map((p) => p.name), is_default: true, pending_change_id: null, version: 1 }))
   const roleChanges: RolePermissionChange[] = [
@@ -300,6 +351,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
       if (path === '/v1/users/me/preferences') return { ...preferences } as T
       if (path === '/v1/settings/locales') return { items: locales.filter((l) => l.enabled || query?.include_disabled).map((l) => ({ ...l })) } as T
       if (path === '/v1/settings/policies') return structuredClone(policies) as T
+      if (path === '/v1/settings/features') return { items: structuredClone(features) } as T
       if (path === '/v1/pipelines') return { items: structuredClone(pipelines) } as T
       if (path === '/v1/settings/discount-rules') return { items: structuredClone(discountRules) } as T
       if (path === '/v1/process-definitions') return { items: structuredClone(definitions) } as T
@@ -742,8 +794,28 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean } = 
     async upload(url: string, headers: Record<string, string>, file: Blob) {
       uploads.push({ url, headers, size: file.size })
     },
-    async put<T>(path: string, body: unknown, o: { ifMatch: number }): Promise<T> {
+    async put<T>(path: string, body: unknown, o: { ifMatch?: number }): Promise<T> {
       calls.push({ method: 'PUT', path, body, opts: o })
+      const fail = failNext.get(`PUT ${path}`)
+      if (fail) {
+        failNext.delete(`PUT ${path}`)
+        throw fail
+      }
+      const ff = features.find((x) => `/v1/settings/features/${x.key}` === path)
+      if (ff) {
+        if (ff.locked) throw problem(422, 'validation', 'Neplatný požadavek')
+        if (ff.version > 0 && o.ifMatch === undefined) throw problem(428, 'precondition-required', 'Změna existujícího záznamu vyžaduje If-Match')
+        if (ff.version > 0 && o.ifMatch !== ff.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        // Závislosti a předpoklady jako v API (ADR-155).
+        const want = (body as { enabled: boolean }).enabled
+        const on = (id: string) => features.find((x) => x.key === `module.${id}`)!.enabled
+        if (ff.kind === 'module') {
+          const blocking = want ? ff.depends_on.filter((id) => !on(id)) : ff.dependents.filter(on)
+          if (blocking.length) throw problem(409, 'module-dependency', 'Změna porušuje závislosti modulů', blocking.map((id) => ({ field: `module.${id}`, message: id })))
+        } else if (want && !ff.capability_available) throw problem(409, 'capability-missing', 'Funkci chybí předpoklad')
+        Object.assign(ff, { enabled: (body as { enabled: boolean }).enabled, changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: ff.version + 1 })
+        return { ...ff } as T
+      }
       const lc = locales.find((x) => `/v1/settings/locales/${x.code}` === path)
       if (lc) {
         if (o.ifMatch !== lc.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
