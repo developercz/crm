@@ -1,6 +1,6 @@
 # Katalog událostí – CRM
 
-Verze katalogu 0.8. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95 a ADR-107.
+Verze katalogu 0.9. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95 a ADR-107.
 
 Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v1 ještě měnit bez nové verze (ADR-75). Schémata jsou v `schemas/` ve formátu JSON Schema 2020-12.
 
@@ -38,6 +38,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.9:** nová událost `user.status_changed` od platformy, publikuje ji úloha platform.user_status_sync při změně stavu uživatele v Keycloaku (ADR-138). Odebírá ji modul procesů, který přeřadí přidělené kroky neaktivního uživatele (ADR-150). Při deaktivaci se `user.sensitive_access_changed` nepublikuje, protože role se nezměnily, ztrátu přístupu nese `user.status_changed` a audit (B4, OB-8).
 - **0.8:** nová událost `inbound.event_received` od modulu `inbound` (C1, ADR-141). Sloupec producent uvádí id modulů z registru a `platform`, příjemci rozdělení na odběratele v kódu a plánované, opravené podle ADR-109, ADR-122, ADR-133 a ADR-136. Doplněný odběratel `privacy.erasure_journal` a účastníci výmazu `erasure:<id>`. Ostatní schémata se nemění, nová verze událostí nevzniká (ADR-75).
 - **0.7:** privacy.erasure_module_finished nese nepovinné counts s počty anonymizovaných záznamů podle typu, které modul soukromí ukazuje v průběhu žádosti (ADR-107).
 - **0.6:** deal.stage_changed s polem transient a podmínkami pro mezistav, discount_approval.invalidated s cause owner_changed, process.assignee_changed s unassigned a dalšími příčinami, user.sensitive_access_changed vyžaduje aspoň jednu změnu, opravené příklady (ADR-97, ADR-100, ADR-102).
@@ -98,6 +99,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `settings.role_change_requested` | 1 | `access` | role_permission_change | Žádost o změnu citlivých oprávnění čeká na schválení (ADR-78). Agregátem je žádost. | `notifications.notify` | — |
 | `settings.role_change_decided` | 1 | `access` | role_permission_change | Žádost o změnu citlivých oprávnění ukončena (ADR-78, ADR-90). Agregátem je žádost. Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | — |
 | `user.sensitive_access_changed` | 1 | `platform` | user | Uživatel získal nebo ztratil citlivé oprávnění změnou rolí v Keycloaku (ADR-90) Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | alerting |
+| `user.status_changed` | 1 | `platform` | user | Uživatel zakázaný nebo smazaný v Keycloaku se stal neaktivním, nebo znovu povolený aktivním (ADR-138). Publikuje úloha platform.user_status_sync. Nese jen id, příznak active a příčinu. | — | procesy D8 (přeřazení kroků podle ADR-150), alerting |
 | `dedupe.records_linked` | 1 | `dedupe` | record_link | Dva záznamy propojeny vazbou (ADR-79) | — | — |
 | `dedupe.link_updated` | 1 | `dedupe` | record_link | Vazba přesunuta na přeživší záznam při sloučení (ADR-89) | — | — |
 | `dedupe.link_removed` | 1 | `dedupe` | record_link | Vazba záznamů zrušena (ADR-79) | — | — |

@@ -103,7 +103,7 @@ describe('rámec inbound: start (ADR-141)', () => {
     expect(() => loadConfig(base)).toThrow(/INBOUND_HOST/)
     expect(() => loadConfig({ ...base, INBOUND_HOST: 'i.example', INBOUND_SOURCES: 'docusign' })).toThrow(/tajemství/)
     expect(() => loadConfig({ ...base, INBOUND_HOST: 'i.example', INBOUND_SOURCES: 'foo' })).toThrow(/neznámý zdroj/)
-    const c = loadConfig({ ...base, INBOUND_HOST: 'Inbound.Example', INBOUND_SOURCES: 'docusign', INBOUND_SECRET_DOCUSIGN: 'a, b' })
+    const c = loadConfig({ ...base, INBOUND_HOST: 'Inbound.Example', INBOUND_SOURCES: 'docusign', INBOUND_SECRET_DOCUSIGN: 'a, b', USER_STATUS_SYNC: 'disabled' })
     expect(c.inbound).toMatchObject({ host: 'inbound.example', sources: ['docusign'], secrets: { docusign: ['a', 'b'] } })
   })
 

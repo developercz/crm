@@ -16,6 +16,8 @@ import { createLocalization } from './modules/i18n/index.js'
 import { s3Storage } from './platform/storage.js'
 import { loadShippedMessages } from './platform/messages.js'
 import { SettingsListener } from './platform/settings-listener.js'
+import { keycloakDirectory } from './platform/keycloak.js'
+import { userStatusGauge, userStatusJob } from './platform/user-status.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -42,10 +44,26 @@ const app = await buildApp({
   logLevel: config.logLevel,
   inbound: config.inbound,
 })
-const management = await buildManagement(db, metrics, modules.flatMap((m) => m.gauges ?? []))
+// Stav uživatelů z Keycloaku (ADR-138). Vypnutá synchronizace je jen výslovná volba lokálního vývoje.
+const sync = config.userStatusSync
+const platformJobs = sync.enabled
+  ? [
+      userStatusJob({
+        directory: keycloakDirectory({ baseUrl: sync.baseUrl, realm: sync.realm, clientId: sync.clientId, clientSecret: sync.clientSecret, timeoutMs: sync.timeoutMs }),
+        intervalSeconds: sync.intervalSeconds,
+        batchSize: sync.batchSize,
+        onFailure: (code) => {
+          metrics.userStatusCheckFailed(code)
+          app.log.warn({ code }, 'kontrola stavu uživatele v Keycloaku selhala')
+        },
+      }),
+    ]
+  : []
+if (!sync.enabled) app.log.warn('synchronizace stavu uživatelů z Keycloaku je vypnutá (USER_STATUS_SYNC=disabled)')
+const management = await buildManagement(db, metrics, [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])])
 const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
 
-const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
+const scheduler = new Scheduler(db, [housekeepingJob, ...platformJobs, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
 // Zneplatnění cache oprávnění a politik ve všech podech přes pg_notify (ADR-136). Feature flagy se zaregistrují s B3.
 const settingsListener = new SettingsListener(config.databaseUrl, {
   checkSeconds: config.settingsCheckSeconds,

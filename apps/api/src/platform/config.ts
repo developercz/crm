@@ -21,6 +21,37 @@ export type Config = {
   // Host inbound pro příchozí webhooky, zapnuté zdroje a jejich tajemství ze správce klíčů (ADR-30, ADR-141).
   inbound: { host: string; sources: string[]; bodyLimitBytes: number; secrets: Record<string, string[]> }
   s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
+  // Stav uživatelů z Keycloaku přes Admin API s účtem služby jen s view-users (ADR-138). Vypnout jde jen výslovně.
+  userStatusSync: UserStatusSyncConfig
+}
+
+export type UserStatusSyncConfig =
+  | { enabled: false }
+  | { enabled: true; baseUrl: string; realm: string; clientId: string; clientSecret: string; intervalSeconds: number; batchSize: number; timeoutMs: number }
+
+// Bez konfigurace účtu služby aplikace nenastartuje. Vypnutí musí prostředí nastavit výslovně přes USER_STATUS_SYNC=disabled,
+// jen pro lokální vývoj a testy. Tiché přeskočení by nechalo zakázané uživatele aktivní (ADR-138).
+// Adresa a realm se odvodí z OIDC_ISSUER a KEYCLOAK_URL je přepíše interní adresou Keycloaku v clusteru.
+function userStatusSync(env: NodeJS.ProcessEnv, issuer: string): UserStatusSyncConfig {
+  const mode = env.USER_STATUS_SYNC ?? 'enabled'
+  if (mode === 'disabled') return { enabled: false }
+  if (mode !== 'enabled') throw new Error('USER_STATUS_SYNC musí být enabled nebo disabled')
+  const m = /^(.*)\/realms\/([^/]+)$/.exec(issuer)
+  const baseUrl = (env.KEYCLOAK_URL ?? m?.[1] ?? '').replace(/\/$/, '')
+  const realm = env.KEYCLOAK_REALM ?? m?.[2] ?? ''
+  if (!baseUrl || !realm) throw new Error('Adresu a realm Keycloaku nejde odvodit z OIDC_ISSUER, nastavte KEYCLOAK_URL a KEYCLOAK_REALM')
+  const batchSize = int(env, 'USER_STATUS_SYNC_BATCH', 50)
+  if (batchSize < 1) throw new Error('USER_STATUS_SYNC_BATCH musí být aspoň 1')
+  return {
+    enabled: true,
+    baseUrl,
+    realm,
+    clientId: required(env, 'KEYCLOAK_SYNC_CLIENT_ID'),
+    clientSecret: required(env, 'KEYCLOAK_SYNC_CLIENT_SECRET'),
+    intervalSeconds: int(env, 'USER_STATUS_SYNC_INTERVAL_SECONDS', 300),
+    batchSize,
+    timeoutMs: int(env, 'USER_STATUS_SYNC_TIMEOUT_MS', 5000),
+  }
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -80,5 +111,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...(env.S3_ACCESS_KEY_ID ? { accessKeyId: env.S3_ACCESS_KEY_ID } : {}),
       ...(env.S3_SECRET_ACCESS_KEY ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY } : {}),
     },
+    userStatusSync: userStatusSync(env, oidcIssuer),
   }
 }

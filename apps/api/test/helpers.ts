@@ -23,6 +23,8 @@ import type { Config } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
+import { userStatusJob } from '../src/platform/user-status.js'
+import type { UserDirectory } from '../src/platform/keycloak.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.25.yaml')
@@ -92,7 +94,8 @@ export const INBOUND_HOST = 'inbound.test'
 // cacheSeconds nastaví dobu platnosti cache oprávnění a politik (výchozí 0, bez cache). settingsListener zapne posluchače
 // změn nastavení jako v běžícím podu (ADR-136).
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']> }
+// userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -148,7 +151,21 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const main = await instance(opts)
   const { app, db, metrics, permissions, policies } = main
   const extra: Awaited<ReturnType<typeof instance>>[] = []
-  const scheduler = new Scheduler(db, [housekeepingJob, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
+  const userStatusFailures: string[] = []
+  const platformJobs = opts.userDirectory
+    ? [
+        userStatusJob({
+          directory: opts.userDirectory,
+          intervalSeconds: 300,
+          batchSize: 50,
+          onFailure: (code) => {
+            userStatusFailures.push(code)
+            metrics.userStatusCheckFailed(code)
+          },
+        }),
+      ]
+    : []
+  const scheduler = new Scheduler(db, [housekeepingJob, ...platformJobs, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
     new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
@@ -174,6 +191,8 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       return authorization
     },
     scheduler,
+    // Kódy neúspěšných kontrol stavu uživatele z úlohy platform.user_status_sync.
+    userStatusFailures,
     events,
     policies,
     listener: main.listener,

@@ -1,4 +1,4 @@
-# Alerty měsíčních partition aktivit (ADR-140, ADR-145). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
+# Alerty měsíčních partition aktivit (ADR-140, ADR-145) a synchronizace stavu uživatelů z Keycloaku (ADR-138). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
 # Pravidlo načte jen Prometheus s operátorem, který čte PrometheusRule. Jinak se musí dodat podle správy Promethea
 # v clusteru, otevřený bod je v CLAUDE.md. Postup při alertu je v docs/provoz/partition-aktivit.md.
 apiVersion: monitoring.coreos.com/v1
@@ -25,3 +25,23 @@ spec:
           annotations:
             summary: Výchozí partition aktivit obsahuje řádky
             runbook: docs/provoz/partition-aktivit.md
+    # Stav všech uživatelů se kontroluje do 10 minut (100 uživatelů, dávka 50, interval 300 s). Půl hodiny bez úspěšné
+    # kontroly některého uživatele znamená zastavenou úlohu, nedostupný Keycloak nebo chybu účtu služby (ADR-138).
+    - name: crm-user-status
+      rules:
+        - alert: CrmUserStatusSyncStale
+          expr: max(crm_user_status_oldest_check_age_seconds) > 1800
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Stav některého uživatele CRM se z Keycloaku nepodařilo zkontrolovat déle než 30 minut
+            runbook: docs/provoz/stav-uzivatelu.md
+        - alert: CrmUserStatusCheckFailures
+          expr: sum(increase(crm_user_status_check_failures_total[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Kontroly stavu uživatelů v Keycloaku selhávají
+            runbook: docs/provoz/stav-uzivatelu.md
