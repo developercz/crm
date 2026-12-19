@@ -7,7 +7,7 @@ import type { ModuleDefinition } from './modules.js'
 
 // Příchozí webhooky na hostu inbound (ADR-25, ADR-29, ADR-141).
 // Kódy důvodů odmítnutí jsou jediné, co jde do metriky a logu. Tělo ani hodnota podpisu se nikdy neloguje.
-export const INBOUND_REASONS = ['missing_signature', 'bad_signature', 'stale_timestamp', 'source_disabled', 'bad_client_state', 'wrong_host', 'too_large', 'invalid_body'] as const
+export const INBOUND_REASONS = ['missing_signature', 'bad_signature', 'stale_timestamp', 'source_disabled', 'bad_client_state', 'wrong_host', 'too_large', 'invalid_body', 'module_disabled'] as const
 export type InboundReason = (typeof INBOUND_REASONS)[number]
 
 // Známé zdroje. Zdroj se zapíná v konfiguraci až s konektorem, který jeho události zpracuje.

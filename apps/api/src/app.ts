@@ -164,6 +164,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Inbound operace mají vlastní zapouzdřený kontext s parserem, který vrací surové bajty (ADR-141).
   // Ověřovač podpisu tak pracuje s tělem tak, jak přišlo, a JSON se parsuje až po ověření.
   const verifiers = new Map<string, InboundSource>(deps.modules.flatMap((m) => m.inboundVerifiers ?? []).map((v) => [v.operationId, v]))
+  const verifierModule = new Map<string, string>(deps.modules.flatMap((m) => (m.inboundVerifiers ?? []).map((v) => [v.operationId, m.id] as const)))
   await app.register(async (scope) => {
     scope.removeContentTypeParser(['application/json', 'text/plain'])
     scope.addContentTypeParser(['application/json', 'text/plain'], { parseAs: 'buffer', bodyLimit: deps.inbound.bodyLimitBytes }, (_req, body, done) => done(null, body))
@@ -178,7 +179,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         config: { inbound: true, operationId: op.operationId } satisfies RouteConfig,
         handler: async (req, reply) => {
           const started = performance.now()
-          const out = await handleInbound(deps, op, source, store, req).catch((err) => {
+          const out = await handleInbound(deps, op, source, verifierModule.get(op.operationId)!, store, req).catch((err) => {
             deps.metrics?.observeInbound(op.operationId, 'error', 'internal')
             throw err
           })
@@ -201,7 +202,7 @@ type InboundOutcome = { status: number; type: string; body: unknown; headers?: R
 
 // Příchozí webhook bez tokenu: podpis nad surovým tělem, teprve potom parsování, uložení a 202 (ADR-25, ADR-141).
 // Tělo ani hodnota podpisu se neloguje a do metriky jde jen kód důvodu.
-async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, store: InboundStore, req: FastifyRequest): Promise<InboundOutcome> {
+async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, moduleId: string, store: InboundStore, req: FastifyRequest): Promise<InboundOutcome> {
   const reject = async (problem: ProblemError, reason: InboundReason): Promise<InboundOutcome> => {
     deps.metrics?.observeInbound(op.operationId, 'rejected', reason)
     req.log.warn({ operation: op.operationId, reason }, 'příchozí požadavek odmítnut')
@@ -241,6 +242,9 @@ async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, s
     verdict = { ok: false as const, reason: 'bad_signature' as const }
   }
   if (!verdict.ok) return reject(verdict.reason === 'source_disabled' && src.disabledStatus === 404 ? problems.notFound() : unverified(), verdict.reason)
+  // Vypnutý modul ověřovače (ADR-137) až po ověření podpisu, aby stav modulu nepoznal neověřený odesílatel.
+  // Nic se neukládá a 503 vede odesílatele k opakování doručení.
+  if (!(await deps.features.moduleEnabled(moduleId))) return reject(problems.moduleDisabled(moduleId), 'module_disabled')
 
   let body: unknown
   try {
@@ -326,6 +330,9 @@ async function handle(
   requestUser.set(req, principal.id)
   await deps.users?.touch(principal)
   deps.permissions.authorize(op, principal)
+  // Kill switch (ADR-137): po ověření tokenu a oprávnění, aby odpověď nic neprozradila nepřihlášenému,
+  // a před validací a transakcí, takže se nerezervuje klíč idempotence a opakování po zapnutí projde.
+  if (!(await deps.features.moduleEnabled(module.id))) throw problems.moduleDisabled(module.id)
 
   const params = { ...(req.params as Record<string, unknown>) }
   const query = { ...(req.query as Record<string, unknown>) }

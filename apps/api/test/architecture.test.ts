@@ -80,6 +80,14 @@ describe('feature flagy a kill switch (ADR-137, ADR-151)', () => {
     expect(defs.filter((d) => d.kind === 'feature').map((d) => d.key)).toEqual(contract.featureCatalog.map((f) => `feature.${f.key}`))
     expect(contract.featureCatalog).toContainEqual({ key: 'margin_rules', module: 'processes', defaultEnabled: false })
   })
+
+  it('každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 (module-disabled)', () => {
+    const missing = modules
+      .filter((m) => !LOCKED_MODULES.includes(m.id))
+      .flatMap((m) => [...Object.keys(m.operations), ...(m.inboundVerifiers ?? []).map((v) => v.operationId)])
+      .filter((id) => !contract.operations.get(id)!.responses.includes('503'))
+    expect(missing).toEqual([])
+  })
 })
 
 describe('porty modulů (ADR-139)', () => {

@@ -186,6 +186,24 @@ describe.skipIf(!DATABASE_URL)('příchozí webhooky: host inbound, ověření, 
     expect(metric('receiveDocusignConnect', 'duplicate', 'none')).toBe(true)
   })
 
+  it('vypnutý modul ověřovače vrací po ověření podpisu 503 module-disabled a nic neuloží (ADR-137)', async () => {
+    const admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    const flag = (enabled: boolean, ifMatch?: string) =>
+      t.app.inject({ method: 'PUT', url: '/v1/settings/features/module.inbound', headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test' } })
+    expect((await flag(false)).statusCode).toBe(200)
+    const own = JSON.stringify({ event: 'envelope-sent', data: { accountId: 'a', envelopeId: 'vypnuto' } })
+    const before = { rows: await count(), events: await outboxCount() }
+    // Neověřený odesílatel stav modulu nepozná, dostane 401 jako jindy.
+    expect((await post('/v1/inbound/docusign', own, { 'x-docusign-signature-1': sign('cizi-klic', own) })).statusCode).toBe(401)
+    const off = await post('/v1/inbound/docusign', own, { 'x-docusign-signature-1': sign('klic-1', own) })
+    expect(off.statusCode).toBe(503)
+    expect(off.json().type).toMatch(/\/module-disabled$/)
+    expect({ rows: await count(), events: await outboxCount() }).toEqual(before)
+    expect(metric('receiveDocusignConnect', 'rejected', 'module_disabled')).toBe(true)
+    expect((await flag(true, '"1"')).statusCode).toBe(200)
+    expect((await post('/v1/inbound/docusign', own, { 'x-docusign-signature-1': sign('klic-1', own) })).statusCode).toBe(202)
+  })
+
   it('chybějící a neplatný podpis je 401, nic se neuloží a metrika roste', async () => {
     const before = { rows: await count(), events: await outboxCount(), missing: metricValue('receiveDocusignConnect', 'rejected', 'missing_signature'), bad: metricValue('receiveDocusignConnect', 'rejected', 'bad_signature') }
     const missing = await post('/v1/inbound/docusign', body)

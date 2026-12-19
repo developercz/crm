@@ -22,6 +22,8 @@ export type Operation = {
   auditDenied: { action: string; entityType: string; entityParam: string } | null
   parameters: Parameter[]
   bodySchema: unknown | null
+  // Dokumentované kódy odpovědí, například pro kontrolu 503 module-disabled (ADR-137).
+  responses: string[]
 }
 
 // Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
@@ -222,6 +224,7 @@ export function loadContract(path: string): Contract {
           : null,
         parameters: params,
         bodySchema,
+        responses: Object.keys(op.responses ?? {}),
       }
       operations.set(operation.operationId, operation)
       if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(forRequest(rewrite(bodySchema))))

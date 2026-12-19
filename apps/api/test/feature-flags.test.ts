@@ -101,3 +101,49 @@ describe.skipIf(!DATABASE_URL)('nastavení feature flagů (ADR-137)', () => {
     await put('feature.margin_rules', { enabled: false, reason: 'zpět' }, '"1"')
   })
 })
+
+describe.skipIf(!DATABASE_URL)('vypnutý modul vrací 503 module-disabled (ADR-137)', () => {
+  let t: TestApp
+  let admin: string
+  let sales: string
+  let bi: string
+  const flag = (key: string, enabled: boolean, ifMatch?: string) =>
+    t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test' } })
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    sales = `Bearer ${await t.token(randomUUID(), ['sales'])}`
+    bi = `Bearer ${await t.token(randomUUID(), ['bi'])}`
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('čtení i zápis vrací 503, 401 a 403 mají přednost, klíč idempotence se nerezervuje', async () => {
+    expect((await flag('module.tasks', false)).statusCode).toBe(200)
+    const list = await t.app.inject({ method: 'GET', url: '/v1/tasks', headers: { authorization: sales } })
+    expect(list.statusCode).toBe(503)
+    expect(list.headers['content-type']).toContain('application/problem+json')
+    expect(list.json()).toMatchObject({ type: 'https://crm.example.cz/problems/module-disabled', status: 503, title: 'Modul je vypnutý' })
+    expect(list.json().detail).toContain('tasks')
+
+    // Nepřihlášený dostane 401 a uživatel bez oprávnění 403, stav modulu se nedozví.
+    expect((await t.app.inject({ method: 'GET', url: '/v1/tasks' })).statusCode).toBe(401)
+    expect((await t.app.inject({ method: 'GET', url: '/v1/tasks', headers: { authorization: bi } })).statusCode).toBe(403)
+
+    const key = randomUUID()
+    const create = () =>
+      t.app.inject({ method: 'POST', url: '/v1/tasks', headers: { authorization: sales, 'idempotency-key': key }, payload: { title: 'Zavolat', due_at: '2027-01-10T09:00:00Z' } })
+    expect((await create()).statusCode).toBe(503)
+    expect(await t.db.selectFrom('platform.idempotency_keys').select('key').where('key', '=', key).execute()).toEqual([])
+
+    // Ostatní moduly běží dál.
+    expect((await t.app.inject({ method: 'GET', url: '/v1/accounts', headers: { authorization: sales } })).statusCode).toBe(200)
+
+    expect((await flag('module.tasks', true, '"1"')).statusCode).toBe(200)
+    const again = await create()
+    expect(again.statusCode).toBe(201)
+    expect(again.headers['idempotent-replayed']).toBeUndefined()
+  })
+})
