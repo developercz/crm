@@ -410,17 +410,49 @@ describe('moduly a funkce (ADR-137, ADR-151)', () => {
     await waitFor(() => expect(within(tasks).getByText('Vypnuto')).toBeTruthy())
   })
 
-  it('zapnutí pravidel podle marže varuje před chybějícími nákupními cenami, změna uloženého flagu s If-Match a 412', async () => {
-    const fake = fakeApi({ permissions: ADMIN, disabledModules: ['dedupe'] })
+  it('bez nákupních cen z ERP je vypínač pravidel podle marže zablokovaný s vysvětlením, s nimi jde zapnout (ADR-155)', async () => {
+    const blocked = renderApp(fakeApi({ permissions: ADMIN }), '/settings/features')
+    const row = (await screen.findByRole('rowheader', { name: 'Pravidla podle marže' })).closest('tr')!
+    expect(within(row).queryByRole('button')).toBeNull()
+    expect(within(row).getByText('Nejde zapnout, chybí předpoklad: nákupní ceny produktů z ERP')).toBeTruthy()
+    blocked.unmount()
+
+    const fake = fakeApi({ permissions: ADMIN, costPrices: true })
     renderApp(fake, '/settings/features')
     await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Pravidla podle marže' }))
     const dialog = await screen.findByRole('dialog', { name: 'Zapnout: Pravidla podle marže' })
-    expect(within(dialog).getByRole('note').textContent).toMatch(/podmínka marže se splní u každého obchodu se slevou/)
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Zrušit' }))
+    expect(within(dialog).queryByRole('note')).toBeNull()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: /Důvod změny/ }), 'Nákupní ceny z ERP běží')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Zapnout' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fake.calls.find((c) => c.method === 'PUT')!.path).toBe('/v1/settings/features/feature.margin_rules')
+  })
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Duplicity' }))
-    const again = await screen.findByRole('dialog', { name: 'Zapnout: Duplicity' })
-    fake.failNext.set('PUT /v1/settings/features/module.dedupe', fake.problem(412, 'precondition-failed', 'Verze neodpovídá If-Match'))
+  it('modul se zapnutými závislými moduly nejde vypnout a dialog je vyjmenuje (ADR-155)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Vypnout: Aktivity' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Vypnout: Aktivity' })
+    expect(within(dialog).getByRole('note').textContent).toBe('Modul nejde vypnout, dokud jsou zapnuté moduly, které na něm závisí: Přílohy. Vypněte nejdřív je.')
+    expect(within(dialog).getByText('Na modulu závisí: Přílohy')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Vypnout' }).hasAttribute('disabled')).toBe(true)
+    expect(await axeViolations(dialog)).toEqual([])
+    expect(fake.calls.some((c) => c.method === 'PUT')).toBe(false)
+  })
+
+  it('modul s vypnutou závislostí nejde zapnout, změna uloženého flagu jde s If-Match a 412 ukáže konflikt', async () => {
+    const blocked = renderApp(fakeApi({ permissions: ADMIN, disabledModules: ['activities', 'attachments'] }), '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Přílohy' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Zapnout: Přílohy' })
+    expect(within(dialog).getByRole('note').textContent).toBe('Modul nejde zapnout, dokud jsou vypnuté moduly, na kterých závisí: Aktivity. Zapněte nejdřív je.')
+    expect(within(dialog).getByRole('button', { name: 'Zapnout' }).hasAttribute('disabled')).toBe(true)
+    blocked.unmount()
+
+    const fake = fakeApi({ permissions: ADMIN, disabledModules: ['notifications'] })
+    renderApp(fake, '/settings/features')
+    await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Upozornění' }))
+    const again = await screen.findByRole('dialog', { name: 'Zapnout: Upozornění' })
+    fake.failNext.set('PUT /v1/settings/features/module.notifications', fake.problem(412, 'precondition-failed', 'Verze neodpovídá If-Match'))
     await userEvent.type(within(again).getByRole('textbox', { name: /Důvod změny/ }), 'Konec údržby')
     await userEvent.click(within(again).getByRole('button', { name: 'Zapnout' }))
     expect(await within(again).findByText(/Záznam mezitím změnil někdo jiný/)).toBeTruthy()

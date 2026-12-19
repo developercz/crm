@@ -12,14 +12,17 @@ import { Skeleton } from '../../components/Skeleton'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 
-// Moduly a funkce (UX 12, ADR-34, ADR-137, ADR-151). Kill switch každého modulu a funkční flagy. Moduly, které vypnout
-// nejde, mají štítek a žádnou akci. Změna vyžaduje důvod, který se zapíše do auditu, a projeví se během několika sekund.
+// Moduly a funkce (UX 12, ADR-34, ADR-137, ADR-151, ADR-155). Kill switch každého modulu a funkční flagy. Moduly, které
+// vypnout nejde, mají štítek a žádnou akci. Funkce bez předpokladu má vypínač zablokovaný s vysvětlením. Změna vyžaduje
+// důvod, který se zapíše do auditu, a projeví se během několika sekund.
 export function FeaturesPage() {
   const t = useT()
   const api = useApi()
   const flags = useQuery({ queryKey: ['features'], queryFn: () => api.get<{ items: FeatureFlag[] }>('/v1/settings/features') })
   const [edited, setEdited] = useState<FeatureFlag | null>(null)
   const name = (f: FeatureFlag) => (f.kind === 'module' ? t('features.module_name', { module: f.module_id }) : t('features.feature_name', { feature: f.key.slice('feature.'.length) }))
+  // Zapnutí funkce bez předpokladu API odmítne, proto ho UI ani nenabídne (ADR-155).
+  const blockedFeature = (f: FeatureFlag) => f.kind === 'feature' && !f.enabled && !f.capability_available
   return (
     <section aria-labelledby="features-title">
       <h2 id="features-title">{t('settings.features')}</h2>
@@ -53,6 +56,8 @@ export function FeaturesPage() {
                   <Cell>
                     {f.locked ? (
                       '—'
+                    ) : blockedFeature(f) ? (
+                      <span className={ui.hint}>{t('features.capability_missing', { capability: t('features.capability_name', { capability: f.requires_capability ?? '' }) })}</span>
                     ) : (
                       <Button className={ui.button} onPress={() => setEdited(f)} aria-label={t(f.enabled ? 'features.disable_named' : 'features.enable_named', { name: name(f) })}>
                         {f.enabled ? t('features.disable') : t('features.enable')}
@@ -65,19 +70,23 @@ export function FeaturesPage() {
           </Table>
         </div>
       )}
-      {edited ? <FeatureDialog flag={edited} name={name(edited)} onClose={() => setEdited(null)} /> : null}
+      {edited && flags.data ? <FeatureDialog flag={edited} all={flags.data.items} name={name(edited)} onClose={() => setEdited(null)} /> : null}
     </section>
   )
 }
 
-// Potvrzení změny s povinným důvodem. Vypnutí modulu vyjmenuje důsledky, zapnutí pravidel podle marže varuje,
-// že bez nákupních cen z ERP se podmínka marže splní u každého obchodu se slevou (ADR-81).
-function FeatureDialog({ flag, name, onClose }: { flag: FeatureFlag; name: string; onClose(): void }) {
+// Potvrzení změny s povinným důvodem. Vypnutí modulu vyjmenuje důsledky a závislé moduly. Dokud je některý závislý
+// modul zapnutý, nebo je při zapnutí vypnutá některá závislost, dialog změnu nedovolí a řekne, co udělat dřív (ADR-155).
+function FeatureDialog({ flag, all, name, onClose }: { flag: FeatureFlag; all: FeatureFlag[]; name: string; onClose(): void }) {
   const t = useT()
   const api = useApi()
   const session = useSession()
   const queryClient = useQueryClient()
   const enabling = !flag.enabled
+  const moduleOn = (id: string) => all.find((f) => f.key === `module.${id}`)?.enabled ?? true
+  const moduleNames = (ids: string[]) => ids.map((id) => t('features.module_name', { module: id })).join(', ')
+  // Moduly, které změnu blokují: při vypnutí zapnuté závislé moduly, při zapnutí vypnuté závislosti.
+  const blocking = flag.kind !== 'module' ? [] : enabling ? flag.depends_on.filter((id) => !moduleOn(id)) : flag.dependents.filter(moduleOn)
   const save = useMutation({
     mutationFn: (reason: string) =>
       api.put<FeatureFlag>(`/v1/settings/features/${flag.key}`, { enabled: enabling, reason } satisfies FeatureFlagUpdate, flag.version > 0 ? { ifMatch: flag.version } : {}),
@@ -105,6 +114,11 @@ function FeatureDialog({ flag, name, onClose }: { flag: FeatureFlag; name: strin
             }}
           >
             {conflict ? <ConflictAlert onReload={() => void reload()} /> : <ProblemAlert error={save.error} listErrors />}
+            {blocking.length ? (
+              <p role="note" className={ui.alert}>
+                {t(enabling ? 'features.requires_blocking' : 'features.dependents_blocking', { modules: moduleNames(blocking) })}
+              </p>
+            ) : null}
             {flag.kind === 'module' && !enabling ? (
               <>
                 <p>{t('features.disable_consequences')}</p>
@@ -113,12 +127,8 @@ function FeatureDialog({ flag, name, onClose }: { flag: FeatureFlag; name: strin
                   <li>{t('features.consequence_handlers')}</li>
                   <li>{t('features.consequence_erasure')}</li>
                 </ul>
+                {flag.dependents.length ? <p className={ui.hint}>{t('features.dependents_list', { modules: moduleNames(flag.dependents) })}</p> : null}
               </>
-            ) : null}
-            {flag.key === 'feature.margin_rules' && enabling ? (
-              <p role="note" className={ui.alert}>
-                {t('features.margin_warning')}
-              </p>
             ) : null}
             <p className={ui.hint}>{t('features.propagation')}</p>
             <TextField name="reason" isRequired maxLength={500} className={ui.field}>
@@ -131,7 +141,7 @@ function FeatureDialog({ flag, name, onClose }: { flag: FeatureFlag; name: strin
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || blocking.length > 0}>
                 {enabling ? t('features.enable') : t('features.disable')}
               </Button>
             </div>

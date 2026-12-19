@@ -806,6 +806,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (ff.locked) throw problem(422, 'validation', 'Neplatný požadavek')
         if (ff.version > 0 && o.ifMatch === undefined) throw problem(428, 'precondition-required', 'Změna existujícího záznamu vyžaduje If-Match')
         if (ff.version > 0 && o.ifMatch !== ff.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        // Závislosti a předpoklady jako v API (ADR-155).
+        const want = (body as { enabled: boolean }).enabled
+        const on = (id: string) => features.find((x) => x.key === `module.${id}`)!.enabled
+        if (ff.kind === 'module') {
+          const blocking = want ? ff.depends_on.filter((id) => !on(id)) : ff.dependents.filter(on)
+          if (blocking.length) throw problem(409, 'module-dependency', 'Změna porušuje závislosti modulů', blocking.map((id) => ({ field: `module.${id}`, message: id })))
+        } else if (want && !ff.capability_available) throw problem(409, 'capability-missing', 'Funkci chybí předpoklad')
         Object.assign(ff, { enabled: (body as { enabled: boolean }).enabled, changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: ff.version + 1 })
         return { ...ff } as T
       }
