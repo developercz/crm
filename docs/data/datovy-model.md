@@ -86,7 +86,7 @@ Partitionovaná je jen `activities.activities` (2.11). U ostatních tabulek je s
 
 ### 2.1 platform
 
-Migrace: `apps/api/migrations/platform/0001_init.sql` až `0006_audit_action.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
+Migrace: `apps/api/migrations/platform/0001_init.sql` až `0007_settings_version.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
@@ -97,6 +97,7 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0006_audit_action.sql
 | idempotency_keys | uložené odpovědi pro Idempotency-Key | user_id, operation_id, key, request_hash, status_code, response_body, response_headers, created_at | user_id, operation_id, key | žádné | jen PK | idempotency_created (created_at) | ne | `response_body` je kopie odpovědi a může nést osobní údaje. Neanonymizuje se, maže se po 24 hodinách |
 | audit_events | auditní stopa bez hodnot polí | id (bigserial), occurred_at, actor_type, actor_id, action, outcome, entity_type, entity_id, changed_fields, reason, correlation_id | id | žádné | jen PK | audit_entity (entity_type, entity_id, occurred_at sestupně)<br>audit_actor (actor_id, occurred_at sestupně)<br>audit_time (occurred_at sestupně, id sestupně)<br>audit_action (action, occurred_at sestupně, id sestupně) | ne | `reason` je volný text. Výmaz ho maže u záznamů subjektu typů contact, lead, deal, process a task (`apps/api/src/platform/audit.ts:35-39`). Retence není |
 | role_permissions | přepsané přiřazení oprávnění rolím, chybějící řádek znamená výchozí z kontraktu | role, permissions (text[]), version, changed_by, changed_at | role | žádné | jen PK | žádné | ne | ne |
+| settings_version | čítač verze nastavení pro zneplatnění cache oprávnění, politik a flagů ve všech podech (ADR-136). Zvyšuje ho jen `settingsChanged` (`apps/api/src/platform/settings-version.ts`) v transakci změny spolu s `pg_notify` na kanál `crm_settings` | id (smallint, jen 1), version (bigint), changed_at | id | žádné | jen PK, kontrola id = 1 | žádné | ne | ne |
 | users | poslední známý stav uživatele z přihlášení (ADR-90) | id, display_name, email, roles, sensitive_permissions, active, version, first_seen_at, last_seen_at | id | žádné | jen PK | users_roles GIN (roles) | ne | ano, jméno a e-mail zaměstnance. Mimo rozsah výmazu ADR-59, anonymizace není |
 | user_preferences | nastavení uživatele, zatím jazyk (ADR-96) | user_id, locale, version, updated_at | user_id | user_id do platform.users | jen PK | žádné | ne | ne |
 

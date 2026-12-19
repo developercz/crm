@@ -16,6 +16,8 @@ export type Config = {
   validateEvents: boolean
   logLevel: string
   permissionCacheSeconds: number
+  // Odstup kontrolního dotazu posluchače změn nastavení na čítač verze (ADR-136).
+  settingsCheckSeconds: number
   // Host inbound pro příchozí webhooky, zapnuté zdroje a jejich tajemství ze správce klíčů (ADR-30, ADR-141).
   inbound: { host: string; sources: string[]; bodyLimitBytes: number; secrets: Record<string, string[]> }
   s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     validateEvents: env.VALIDATE_EVENTS === 'true',
     logLevel: env.LOG_LEVEL ?? 'info',
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),
+    settingsCheckSeconds: int(env, 'SETTINGS_CHECK_SECONDS', 30),
     // Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
     inbound: {
       host: required(env, 'INBOUND_HOST').toLowerCase(),

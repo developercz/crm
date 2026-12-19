@@ -4,6 +4,7 @@ import type { Database, Db, Tx } from './db.js'
 import type { Role, User } from './auth.js'
 import { problems } from './problem.js'
 import { definePort } from './modules.js'
+import { settingsChanged } from './settings-version.js'
 
 export type RolePermissionsRow = Selectable<Database['platform.role_permissions']>
 
@@ -14,7 +15,8 @@ export async function readRolePermissions(db: Db | Tx, role: string, forUpdate =
   return q.executeTakeFirst()
 }
 
-// Zápis nové sady oprávnění role s verzí a autorem změny.
+// Zápis nové sady oprávnění role s verzí a autorem změny. V téže transakci oznámí změnu nastavení,
+// takže cache oprávnění zahodí po commitu všechny pody (ADR-136). Volající na zneplatnění nemůže zapomenout.
 export async function writeRolePermissions(tx: Tx, e: { role: string; permissions: string[]; version: number; changedBy: string }): Promise<void> {
   const values = { permissions: e.permissions, version: e.version, changed_by: e.changedBy, changed_at: new Date() }
   await tx
@@ -22,6 +24,7 @@ export async function writeRolePermissions(tx: Tx, e: { role: string; permission
     .values({ role: e.role, ...values })
     .onConflict((oc) => oc.column('role').doUpdateSet(values))
     .execute()
+  await settingsChanged(tx, 'permissions')
 }
 
 export type DataScope = 'own' | 'team' | 'all'
@@ -46,6 +49,9 @@ export type Principal = User & {
 
 export class PermissionService {
   private cache: { at: number; byRole: Map<string, Set<string>> } | null = null
+  // Generace cache. Načtení, které začalo před zneplatněním, výsledek do cache neuloží,
+  // jinak by souběžný požadavek vrátil do cache stav z doby před změnou (ADR-136).
+  private generation = 0
 
   constructor(
     private readonly db: Db,
@@ -58,6 +64,7 @@ export class PermissionService {
   private async byRole(): Promise<Map<string, Set<string>>> {
     const now = Date.now()
     if (this.cache && now - this.cache.at < this.cacheSeconds * 1000) return this.cache.byRole
+    const generation = this.generation
     const byRole = new Map<string, Set<string>>()
     for (const [perm, def] of this.contract.permissions) {
       for (const role of def.roles) {
@@ -67,7 +74,7 @@ export class PermissionService {
     }
     const rows = await this.db.selectFrom('platform.role_permissions').select(['role', 'permissions']).execute()
     for (const row of rows) byRole.set(row.role, new Set(row.permissions.filter((p) => this.contract.permissions.has(p))))
-    this.cache = { at: now, byRole }
+    if (generation === this.generation) this.cache = { at: now, byRole }
     return byRole
   }
 
@@ -84,7 +91,9 @@ export class PermissionService {
     return rows.map((r) => r.id)
   }
 
+  // Zahodí cache. Volá ji jen posluchač změn nastavení po commitu změny (ADR-136).
   invalidate() {
+    this.generation += 1
     this.cache = null
   }
 

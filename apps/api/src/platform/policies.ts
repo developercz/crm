@@ -33,16 +33,23 @@ export function contractPolicies(contract: Contract): PolicyReader {
   return base(contract, async () => ({}))
 }
 
-// Politiky z /v1/settings/policies s cache. Změna se projeví do cacheSeconds, výchozí je 60 s (ADR-62).
+// Politiky z /v1/settings/policies s cache. Cache zahazuje posluchač změn nastavení po commitu změny (ADR-136),
+// doba platnosti cacheSeconds, výchozí 60 s, zůstává jen jako pojistka (ADR-62).
 export function storedPolicies(contract: Contract, db: Db, store: PolicyStore, cacheSeconds = 60): PolicyReader {
   let cache: { at: number; values: Record<string, unknown> } | null = null
+  // Načtení, které začalo před zneplatněním, výsledek do cache neuloží (stejně jako u oprávnění).
+  let generation = 0
   const stored = async () => {
     if (cache && Date.now() - cache.at < cacheSeconds * 1000) return cache.values
-    cache = { at: Date.now(), values: await store(db) }
-    return cache.values
+    const started = generation
+    const at = Date.now()
+    const values = await store(db)
+    if (started === generation) cache = { at, values }
+    return values
   }
   const reader = base(contract, stored)
   reader.invalidate = () => {
+    generation += 1
     cache = null
   }
   return reader

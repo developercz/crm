@@ -7,7 +7,7 @@ import { DESTRUCTIVE_EXCEPTIONS, destructiveException, findDestructive, readMigr
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
-import { checkImportGraph, checkRegistryImports, checkSchemaRefs, importEdges, readSources, tableRefs, tablesOf, type Source } from './arch-scan.js'
+import { SETTINGS_TABLES, checkImportGraph, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -361,5 +361,51 @@ describe('moduly a platforma odkazují jen na tabulky svého schématu (ADR-35, 
   it('platform/db.ts tabulky jen deklaruje', () => {
     expect(checkSchemaRefs([src('platform/db.ts', "type D = { 'a.items': {} }")], stables, sreg)).toEqual([])
     expect(tableRefs("a.items as i", stables)).toEqual(['a.items'])
+  })
+})
+
+// ---------- zápis nastavení oznamuje změnu (ADR-136) ----------
+
+describe('zápis oprávnění rolí, politik a flagů volá settingsChanged (ADR-136)', () => {
+  const tables = tablesOf(readFileSync(resolve(import.meta.dirname, '../src/platform/db.ts'), 'utf8'))
+
+  it('produkční zdroje zapisují nastavení jen s oznámením změny', () => {
+    expect(checkSettingsWrites(readSources())).toEqual([])
+  })
+
+  it('kontrola najde skutečná místa zápisu oprávnění rolí a politik', () => {
+    const sites = settingsWriteSites(readSources()).map((w) => `${w.file} ${w.table}`)
+    expect(sites).toContain('src/platform/permissions.ts platform.role_permissions')
+    expect(sites).toContain('src/modules/settings/index.ts settings.policies')
+  })
+
+  it('tabulky nastavení kromě flagů z B3 existují v typu Database', () => {
+    for (const t of SETTINGS_TABLES.filter((x) => x !== 'platform.feature_flags')) expect(tables).toContain(t)
+  })
+
+  it('pozná zápis Kysely i SQL bez oznámení a čtení nehlásí', () => {
+    const text = [
+      'async function a(tx) {',
+      "  await tx.updateTable('settings.policies').set({}).execute()",
+      '}',
+      'async function b(tx) {',
+      "  await tx.insertInto('platform.role_permissions as r').values({}).execute()",
+      '  await settingsChanged(tx, "permissions")',
+      '}',
+      'const c = async (tx) => sql`UPDATE "platform"."feature_flags" SET enabled = ${x}`.execute(tx)',
+      "const d = async (tx) => tx.selectFrom('settings.policies').selectAll().execute()",
+      "const e = async (tx) => tx.deleteFrom('settings.policies_x').execute()",
+    ].join('\n')
+    expect(checkSettingsWrites([src('modules/x/y.ts', text)])).toEqual([
+      'src/modules/x/y.ts:2: zápis do settings.policies bez volání settingsChanged ve stejné funkci (ADR-136)',
+      'src/modules/x/y.ts:8: zápis do platform.feature_flags bez volání settingsChanged ve stejné funkci (ADR-136)',
+    ])
+  })
+
+  it('volání v jiné funkci nestačí, ani ve vnější funkci pro zápis ve vnořené funkci', () => {
+    const other = ["async function w(tx) { await tx.deleteFrom('settings.policies').execute() }", 'async function n(tx) { await settingsChanged(tx, "policies") }'].join('\n')
+    expect(checkSettingsWrites([src('modules/x/y.ts', other)])).toHaveLength(1)
+    const nested = ["async function w(tx) {", "  const run = () => tx.deleteFrom('settings.policies').execute()", '  await run()', '  await settingsChanged(tx, "policies")', '}'].join('\n')
+    expect(checkSettingsWrites([src('modules/x/y.ts', nested)])).toHaveLength(1)
   })
 })

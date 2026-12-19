@@ -125,7 +125,7 @@ docs/architektura/             registr modulů podle kódu
 docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133)
+docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133) a zneplatnění cache (ADR-136)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111

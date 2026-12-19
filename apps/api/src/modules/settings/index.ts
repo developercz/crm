@@ -7,6 +7,7 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { enabledLocales, registeredLocales } from '../i18n/index.js'
 import { isActiveTeam } from '../org/index.js'
 import { writeAudit } from '../../platform/audit.js'
+import { settingsChanged } from '../../platform/settings-version.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
 export type ReasonList = 'lead_disqualification' | 'deal_loss'
@@ -117,7 +118,7 @@ export const settingsModule: ModuleDefinition = {
       return { status: 200, body, headers: { ETag: etag(body.version) } }
     },
 
-    // Změna nepůsobí zpětně a projeví se do 60 sekund (ADR-62). Audituje se s důvodem.
+    // Změna nepůsobí zpětně a projeví se do 60 sekund (ADR-62), běžně do několika sekund (ADR-136). Audituje se s důvodem.
     async updatePolicies(ctx) {
       const tx = ctx.db as Tx
       const row = await tx.selectFrom('settings.policies').selectAll().where('id', '=', 1).forUpdate().executeTakeFirstOrThrow()
@@ -151,7 +152,8 @@ export const settingsModule: ModuleDefinition = {
         data: { version, changed_keys: changed },
       })
       await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.policies_changed', entityType: 'policies', entityId: POLICIES_AGGREGATE, changedFields: changed, reason: ctx.body.reason, correlationId: ctx.correlationId })
-      ctx.policies.invalidate()
+      // Zneplatnění cache ve všech podech až po commitu přes pg_notify, i ve vlastním podu (ADR-136).
+      await settingsChanged(tx, 'policies')
       const { body } = await policiesBody(ctx)
       return { status: 200, body, headers: { ETag: etag(version) } }
     },

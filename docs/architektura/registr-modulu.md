@@ -51,7 +51,8 @@ Architektonický test navíc podle ADR-139 syntakticky prochází všechny zdroj
 - import z modulů v kódu platformy,
 - import čehokoli jiného než definice nebo továrny modulu v `apps/api/src/modules/index.ts`, takže se nedá vrátit ruční injekce implementací,
 - že každý port má právě jednu implementaci v modulu, který má vlastníka v `dependsOn` a skutečně z něj importuje,
-- odkaz na tabulku cizího schématu v řetězcovém literálu, šabloně `sql` nebo indexovaném typu. Moduly smějí jen své schéma, platforma, registr, spuštění a nástroje jen schéma `platform`, výjimka je `platform/db.ts`.
+- odkaz na tabulku cizího schématu v řetězcovém literálu, šabloně `sql` nebo indexovaném typu. Moduly smějí jen své schéma, platforma, registr, spuštění a nástroje jen schéma `platform`, výjimka je `platform/db.ts`,
+- že každá funkce, která zapisuje do `platform.role_permissions`, `settings.policies` nebo `platform.feature_flags` (zápis Kysely i text SQL), volá ve stejné funkci `settingsChanged`, takže změna zneplatní cache ve všech podech (ADR-136).
 
 Umělé zdroje v testu dokazují, že každé porušení test pozná. Mez: jméno tabulky složené za běhu z proměnných test nezachytí, proto se píše jen jako literál.
 
@@ -71,7 +72,9 @@ Port je pojmenované rozhraní vlastněné modulem, který cizí chování potř
 | `platform.team_membership` | `platform` | `org` |
 | `platform.inbound_store` | `platform` | `inbound` |
 
-Tabulky schématu `platform` (`role_permissions`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `users.ts` a `audit.ts`. Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
+Zneplatnění cache oprávnění a politik ve všech podech (ADR-136): změna zavolá v téže transakci `settingsChanged` (`apps/api/src/platform/settings-version.ts`), která zvýší `platform.settings_version` a pošle `pg_notify` na kanál `crm_settings`. Zápis oprávnění rolí to dělá uvnitř `writeRolePermissions`, modul `settings` při změně politik. Každý pod drží `SettingsListener` (`apps/api/src/platform/settings-listener.ts`) s vlastním spojením mimo pool, který na notifikaci, po každém připojení a při rozdílu verze z kontrolního dotazu zahodí cache. Feature flagy (B3) se zaregistrují stejně.
+
+Tabulky schématu `platform` (`role_permissions`, `settings_version`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `users.ts` a `audit.ts`. Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
 
 ## 2. Moduly v pořadí registrace
 
@@ -85,7 +88,7 @@ Vysvětlivky:
 
 | # | id | kategorie | dependsOn | schéma a migrace | OÚ | fáze výmazu | hlavní operace a cesty API | publikuje | odebírá | vývojář |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (5 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent) | ne | – | žádné | `user.sensitive_access_changed` z kódu platformy (`apps/api/src/platform/users.ts:41`), ne z modulu | – | Dev A |
+| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (7 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení) | ne | – | žádné | `user.sensitive_access_changed` z kódu platformy (`apps/api/src/platform/users.ts:41`), ne z modulu | – | Dev A |
 | 2 | `audit` (`apps/api/src/modules/audit/index.ts:28`) | platform | platform | bez vlastního schématu, čte `platform.audit_events`, `migrations: null` | ne | – | GET /v1/audit | – | – | Dev A |
 | 3 | `i18n` (`apps/api/src/modules/i18n/index.ts:196`) | platform | platform | `i18n`, `migrations/i18n` (2) | ne | – | /v1/users/me/preferences (GET, PUT), /v1/settings/locales (3 operace), /v1/i18n/messages/{code} (GET, PUT) | `settings.locale_changed` | – | Dev A |
 | 4 | `settings` (`apps/api/src/modules/settings/index.ts:100`) | platform | platform, i18n, org | `settings`, `migrations/settings` (4) | ne | – | /v1/settings/reason-codes (3), /v1/settings/policies (GET, PATCH), /v1/settings/mail-visibility (GET, POST) | `settings.policies_changed`, `settings.mail_visibility_changed` | – | Dev A |

@@ -10,6 +10,10 @@ export class Metrics {
   private readonly requests = new Map<string, number>()
   private readonly inbound = new Map<string, number>()
   private readonly durations = new Map<string, { buckets: number[]; sum: number; count: number }>()
+  // Posluchač změn nastavení (ADR-136): stav připojení, zneplatnění cache podle důvodu a nová připojení.
+  private listenerConnected = 0
+  private readonly invalidations = new Map<string, number>()
+  private listenerReconnects = 0
 
   observe(operationId: string, status: number, ms: number) {
     const key = `operation="${operationId}",status="${status}"`
@@ -29,11 +33,27 @@ export class Metrics {
     this.inbound.set(key, (this.inbound.get(key) ?? 0) + 1)
   }
 
+  settingsListenerConnected(connected: boolean) {
+    this.listenerConnected = connected ? 1 : 0
+  }
+
+  settingsInvalidated(reason: string) {
+    this.invalidations.set(reason, (this.invalidations.get(reason) ?? 0) + 1)
+  }
+
+  settingsListenerReconnected() {
+    this.listenerReconnects += 1
+  }
+
   render(extra: string[] = []): string {
     const lines = ['# TYPE crm_http_requests_total counter']
     for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
     lines.push('# TYPE crm_inbound_requests_total counter')
     for (const [k, v] of this.inbound) lines.push(`crm_inbound_requests_total{${k}} ${v}`)
+    lines.push('# TYPE crm_settings_listener_connected gauge', `crm_settings_listener_connected ${this.listenerConnected}`)
+    lines.push('# TYPE crm_settings_cache_invalidations_total counter')
+    for (const [reason, v] of this.invalidations) lines.push(`crm_settings_cache_invalidations_total{reason="${reason}"} ${v}`)
+    lines.push('# TYPE crm_settings_listener_reconnects_total counter', `crm_settings_listener_reconnects_total ${this.listenerReconnects}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))
