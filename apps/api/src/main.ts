@@ -32,7 +32,13 @@ const policies = storedPolicies(contract, db, ports.get(policyStorePort))
 const app = await buildApp({
   contract,
   db,
-  authenticate: createAuthenticator({ issuer: config.oidcIssuer, audience: config.oidcAudience, jwksUrl: config.oidcJwksUrl }),
+  authenticate: createAuthenticator({
+    issuer: config.oidcIssuer,
+    audience: config.oidcAudience,
+    jwksUrl: config.oidcJwksUrl,
+    maxLifetimeSeconds: config.accessTokenMaxSeconds,
+    onLongLifetime: () => metrics.accessTokenTooLong(),
+  }),
   permissions,
   events,
   policies,

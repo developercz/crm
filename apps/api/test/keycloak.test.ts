@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DirectoryError, keycloakDirectory } from '../src/platform/keycloak.js'
 import { loadConfig } from '../src/platform/config.js'
+import { createAuthenticator } from '../src/platform/auth.js'
+import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose'
 
 const ENABLED = '11111111-1111-4111-8111-111111111111'
 const DISABLED = '22222222-2222-4222-8222-222222222222'
@@ -144,5 +146,27 @@ describe('konfigurace synchronizace stavu uživatelů (ADR-138)', () => {
     })
     expect(loadConfig({ ...env, KEYCLOAK_URL: 'https://keycloak.keycloak.svc:8443/' })).toMatchObject({ userStatusSync: { baseUrl: 'https://keycloak.keycloak.svc:8443', realm: 'crm' } })
     expect(() => loadConfig({ ...env, OIDC_ISSUER: 'https://auth.example.cz' })).toThrow(/KEYCLOAK_URL/)
+  })
+})
+
+describe('platnost přístupového tokenu (ADR-152)', () => {
+  it('token platný déle než 5 minut se přijme a započítá, token na 5 minut ne', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256')
+    const jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'RS256' }
+    let long = 0
+    const authenticate = createAuthenticator({ issuer: 'https://auth.test/realms/crm', audience: 'crm-api', jwks: createLocalJWKSet({ keys: [jwk] }), maxLifetimeSeconds: 300, onLongLifetime: () => long++ })
+    const token = (exp: string) =>
+      new SignJWT({ realm_access: { roles: ['sales'] } })
+        .setProtectedHeader({ alg: 'RS256', kid: 'k' })
+        .setSubject('11111111-1111-4111-8111-111111111111')
+        .setIssuer('https://auth.test/realms/crm')
+        .setAudience('crm-api')
+        .setIssuedAt()
+        .setExpirationTime(exp)
+        .sign(privateKey)
+    expect((await authenticate(`Bearer ${await token('5m')}`)).roles).toEqual(['sales'])
+    expect(long).toBe(0)
+    expect((await authenticate(`Bearer ${await token('30m')}`)).roles).toEqual(['sales'])
+    expect(long).toBe(1)
   })
 })

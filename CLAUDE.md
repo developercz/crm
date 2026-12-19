@@ -95,6 +95,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Ověřit, zda Prometheus v clusteru načítá pravidla PrometheusRule, jinak alerty neplatí.
 - Stanovisko právníka k uchování původního id po výmazu a k anonymizaci názvu obchodu (ADR-142, ADR-143).
 - Účty jen pro čtení v HubSpotu (token privátní aplikace) a v Salesforce (propojená aplikace) pro import (ADR-143).
+- Důvěrný klient crm-user-status v realmu jen s rolí view-users a jeho tajemství crm/keycloak-sync ve správci klíčů v každém prostředí, přístupový token 5 minut a ukončení relací při zakázání uživatele, vše přes Terraform (ADR-138, ADR-152). KEYCLOAK_URL na interní adresu Keycloaku propuštěnou NetworkPolicy a pevný hostname realmu ověřit ve staging. Postup v `docs/provoz/stav-uzivatelu.md`.
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
 ## Vývoj (ADR-103)
@@ -125,7 +126,7 @@ docs/architektura/             registr modulů podle kódu
 docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133) a zneplatnění cache (ADR-136)
+docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
