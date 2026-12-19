@@ -4,6 +4,7 @@ import { readSettingsVersion } from '../src/platform/settings-version.js'
 import { LOCKED_MODULES } from '../src/platform/features.js'
 import { sql } from 'kysely'
 import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
+import type { ModuleDefinition } from '../src/platform/modules.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -91,16 +92,6 @@ describe.skipIf(!DATABASE_URL)('nastavení feature flagů (ADR-137)', () => {
       { entity_type: 'feature_flag', entity_id: 'module.tasks', reason: 'údržba', changed_fields: ['enabled'] },
       { entity_type: 'feature_flag', entity_id: 'module.tasks', reason: 'konec údržby', changed_fields: ['enabled'] },
     ])
-  })
-
-  it('funkční flag se zapne a projeví se ve výpisu se jménem autora změny', async () => {
-    const res = await put('feature.margin_rules', { enabled: true, reason: 'nákupní ceny z ERP běží' })
-    expect(res.statusCode).toBe(200)
-    const flag = (await req('GET', '/v1/settings/features', 'sales')).json().items.find((i: { key: string }) => i.key === 'feature.margin_rules')
-    expect(flag).toMatchObject({ enabled: true, version: 1 })
-    expect(flag.changed_by).toEqual(expect.any(String))
-    expect(await t.features.featureEnabled('margin_rules')).toBe(true)
-    await put('feature.margin_rules', { enabled: false, reason: 'zpět' }, '"1"')
   })
 })
 
@@ -201,27 +192,142 @@ describe.skipIf(!DATABASE_URL)('handlery a úlohy vypnutého modulu (ADR-137)', 
     expect((await outbox(eventId)).published_at).not.toBeNull()
   })
 
-  it('handler deduplikace se při vypnutí nedostane do dead a po zapnutí zpracuje kontakt', async () => {
-    expect((await flag('module.dedupe', false)).statusCode).toBe(200)
-    const contact = (await t.app.inject({ method: 'POST', url: '/v1/contacts', headers: { authorization: sales, 'idempotency-key': randomUUID() }, payload: { last_name: 'Dedupe', owner_id: randomUUID() } })).json()
-    const eventId = await lastEvent('contact.created', contact.id)
+  it('handler upozornění se při vypnutí nedostane do dead a po zapnutí upozornění vytvoří', async () => {
+    const admin2 = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    for (const who of [admin, admin2]) await t.app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: who } })
+    expect((await flag('module.notifications', false)).statusCode).toBe(200)
+    const sensitive = [...contract.permissions].find(([, d]) => d.sensitive && !d.roles.includes('sales'))![0]
+    const role = (await t.app.inject({ method: 'GET', url: '/v1/settings/roles', headers: { authorization: admin } })).json().items.find((r: { role: string }) => r.role === 'sales')
+    const change = await t.app.inject({ method: 'PUT', url: '/v1/settings/roles/sales', headers: { authorization: admin, 'if-match': `"${role.version}"` }, payload: { permissions: [...role.permissions, sensitive], reason: 'test' } })
+    expect(change.statusCode).toBe(202)
+    const eventId = await lastEvent('settings.role_change_requested', change.json().id)
     for (let i = 0; i < 6; i++) {
       await expireLeases()
       await t.deliver()
     }
-    expect(await inbox('dedupe.detect', eventId)).toEqual({ status: 'failed', attempts: 0, last_error: 'module_disabled' })
-    expect((await flag('module.dedupe', true, '"1"')).statusCode).toBe(200)
+    expect(await inbox('notifications.notify', eventId)).toEqual({ status: 'failed', attempts: 0, last_error: 'module_disabled' })
+    expect(await t.db.selectFrom('notifications.notifications').select('id').where('source_event_id', '=', eventId).execute()).toEqual([])
+    expect((await flag('module.notifications', true, '"1"')).statusCode).toBe(200)
     await expireLeases()
     await t.deliver()
-    expect(await inbox('dedupe.detect', eventId)).toMatchObject({ status: 'processed' })
+    expect(await inbox('notifications.notify', eventId)).toMatchObject({ status: 'processed' })
+    expect((await t.db.selectFrom('notifications.notifications').select('id').where('source_event_id', '=', eventId).execute()).length).toBe(1)
     expect((await outbox(eventId)).published_at).not.toBeNull()
   })
 
   it('úloha vypnutého modulu neběží, po zapnutí poběží, úloha platformy běží vždy', async () => {
-    expect((await flag('module.deals', false)).statusCode).toBe(200)
-    expect(await t.scheduler.run('deals.hold_expiry')).toBeNull()
+    expect((await flag('module.tasks', false, '"2"')).statusCode).toBe(200)
+    expect(await t.scheduler.run('tasks.hold_reminders')).toBeNull()
     expect(await t.scheduler.run('platform.housekeeping')).not.toBeNull()
-    expect((await flag('module.deals', true, '"1"')).statusCode).toBe(200)
-    expect(await t.scheduler.run('deals.hold_expiry')).not.toBeNull()
+    expect((await flag('module.tasks', true, '"3"')).statusCode).toBe(200)
+    expect(await t.scheduler.run('tasks.hold_reminders')).not.toBeNull()
+  })
+})
+
+// Závislosti modulů a předpoklady funkcí (ADR-155).
+describe.skipIf(!DATABASE_URL)('závislosti modulů a předpoklady funkcí (ADR-155)', () => {
+  let t: TestApp
+  let admin: string
+  // Testovací modul, který dodává nákupní ceny z ERP jako budoucí adaptér C4.
+  const erp: ModuleDefinition = { id: 'erpstub', category: 'connector', dependsOn: ['platform'], migrations: null, personalData: false, erasurePhase: null, operations: {}, provides: ['product_cost_prices'] }
+  const put = (key: string, enabled: boolean, ifMatch?: string) =>
+    t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test závislostí' } })
+  const flags = async () => (await t.app.inject({ method: 'GET', url: '/v1/settings/features', headers: { authorization: admin } })).json().items as { key: string; enabled: boolean; version: number; depends_on: string[]; dependents: string[]; requires_capability: string | null; capability_available: boolean }[]
+  const flag = async (key: string) => (await flags()).find((f) => f.key === key)!
+  const etag = async (key: string) => `"${(await flag(key)).version}"`
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!, { extraModules: [erp] })
+    admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('výpis nese závislosti a závislé moduly, funkce předpoklad a jeho dostupnost', async () => {
+    const processes = await flag('module.processes')
+    expect(processes.dependents).toEqual(expect.arrayContaining(['access', 'deals', 'attachments', 'notifications']))
+    expect((await flag('module.deals')).depends_on).toContain('processes')
+    expect(await flag('feature.margin_rules')).toMatchObject({ requires_capability: 'product_cost_prices', capability_available: true, depends_on: [], dependents: [] })
+    for (const f of await flags()) expect(contract.validateSchema('FeatureFlag', f), f.key).toEqual([])
+  })
+
+  it('processes nejde vypnout, dokud jsou zapnuté deals, odpověď 409 vyjmenuje závislé moduly', async () => {
+    const res = await put('module.processes', false)
+    expect(res.statusCode).toBe(409)
+    expect(res.json().type).toMatch(/\/module-dependency$/)
+    const fields = res.json().errors.map((e: { field: string }) => e.field)
+    expect(fields).toEqual(expect.arrayContaining(['module.deals', 'module.access']))
+    expect(await t.db.selectFrom('platform.feature_flags').select('key').where('key', '=', 'module.processes').execute()).toEqual([])
+  })
+
+  it('vypíná se od závislých modulů a zapíná od závislostí', async () => {
+    // attachments závisí na activities.
+    const early = await put('module.activities', false)
+    expect(early.statusCode).toBe(409)
+    expect(early.json().errors.map((e: { field: string }) => e.field)).toEqual(['module.attachments'])
+    expect((await put('module.attachments', false)).statusCode).toBe(200)
+    expect((await put('module.activities', false)).statusCode).toBe(200)
+
+    // Obráceně: attachments nejde zapnout, dokud je vypnutá jeho závislost activities.
+    const reversed = await put('module.attachments', true, await etag('module.attachments'))
+    expect(reversed.statusCode).toBe(409)
+    expect(reversed.json().errors.map((e: { field: string }) => e.field)).toEqual(['module.activities'])
+    expect((await put('module.activities', true, await etag('module.activities'))).statusCode).toBe(200)
+    expect((await put('module.attachments', true, await etag('module.attachments'))).statusCode).toBe(200)
+  })
+
+  it('dvě souběžné změny kontrolu závislostí neobejdou', async () => {
+    expect((await put('module.attachments', false, await etag('module.attachments'))).statusCode).toBe(200)
+    // Souběžně zapnutí attachments (potřebuje activities) a vypnutí activities (nesmí, je-li attachments zapnutý).
+    const [on, off] = await Promise.all([put('module.attachments', true, await etag('module.attachments')), put('module.activities', false, await etag('module.activities'))])
+    expect([on.statusCode, off.statusCode].sort()).toEqual([200, 409])
+    const state = await flags()
+    const enabled = (key: string) => state.find((f) => f.key === key)!.enabled
+    // Nikdy nezůstane zapnutý modul s vypnutou závislostí.
+    expect(enabled('module.attachments') && !enabled('module.activities')).toBe(false)
+    // Úklid pro další testy.
+    if (!enabled('module.activities')) expect((await put('module.activities', true, await etag('module.activities'))).statusCode).toBe(200)
+    if (!enabled('module.attachments')) expect((await put('module.attachments', true, await etag('module.attachments'))).statusCode).toBe(200)
+  })
+
+  it('funkci nejde zapnout bez schopnosti, s modulem, který ji dodává, projde a ten pak nejde vypnout', async () => {
+    expect((await put('module.erpstub', false)).statusCode).toBe(200)
+    expect((await flag('feature.margin_rules')).capability_available).toBe(false)
+    const missing = await put('feature.margin_rules', true)
+    expect(missing.statusCode).toBe(409)
+    expect(missing.json().type).toMatch(/\/capability-missing$/)
+    expect(missing.json().errors).toEqual([{ field: 'capability', message: expect.any(String) }])
+
+    expect((await put('module.erpstub', true, '"1"')).statusCode).toBe(200)
+    expect((await flag('feature.margin_rules')).capability_available).toBe(true)
+    expect((await put('feature.margin_rules', true)).statusCode).toBe(200)
+
+    const inUse = await put('module.erpstub', false, '"2"')
+    expect(inUse.statusCode).toBe(409)
+    expect(inUse.json().type).toMatch(/\/capability-in-use$/)
+    expect(inUse.json().errors.map((e: { field: string }) => e.field)).toEqual(['feature.margin_rules'])
+    // Po vypnutí funkce jde vypnout i modul, který schopnost dodává.
+    expect((await put('feature.margin_rules', false, '"1"')).statusCode).toBe(200)
+    expect((await put('module.erpstub', false, '"2"')).statusCode).toBe(200)
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('funkce s předpokladem v registru bez dodavatele (ADR-155)', () => {
+  let t: TestApp
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('margin_rules nejde zapnout, dokud nákupní ceny nedodává žádný modul', async () => {
+    const admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    const res = await t.app.inject({ method: 'PUT', url: '/v1/settings/features/feature.margin_rules', headers: { authorization: admin }, payload: { enabled: true, reason: 'pokus' } })
+    expect(res.statusCode).toBe(409)
+    expect(res.json().type).toMatch(/\/capability-missing$/)
+    expect(res.json().detail).toContain('product_cost_prices')
+    expect(await t.features.featureEnabled('margin_rules')).toBe(false)
   })
 })

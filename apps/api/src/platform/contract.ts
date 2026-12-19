@@ -27,7 +27,8 @@ export type Operation = {
 }
 
 // Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
-export type FeatureCatalogEntry = { key: string; module: string; defaultEnabled: boolean }
+// requiresCapability je schopnost, kterou musí dodávat zapnutý modul, aby šel flag zapnout (ADR-155).
+export type FeatureCatalogEntry = { key: string; module: string; defaultEnabled: boolean; requiresCapability: string | null }
 
 export type Contract = {
   version: string
@@ -35,6 +36,8 @@ export type Contract = {
   permissions: Map<string, { roles: string[]; sensitive: boolean }>
   authenticatedOnly: Set<string>
   featureCatalog: FeatureCatalogEntry[]
+  // Známé schopnosti modulů z x-feature-catalog, například nákupní ceny z ERP (ADR-155).
+  capabilities: string[]
   policyDefault(key: string): unknown
   snapshotPolicies(processType: string): string[]
   policyKeys(): string[]
@@ -164,7 +167,19 @@ function readFeatureCatalog(doc: Doc): FeatureCatalogEntry[] {
     if (typeof f?.key !== 'string' || !/^[a-z][a-z0-9_]*$/.test(f.key)) throw new Error(`x-feature-catalog: položka ${i} nemá platný klíč`)
     if (typeof f.module !== 'string' || !f.module) throw new Error(`x-feature-catalog: flag ${f.key} nemá modul`)
     if (typeof f['x-default'] !== 'boolean') throw new Error(`x-feature-catalog: flag ${f.key} nemá logickou výchozí hodnotu x-default`)
-    return { key: f.key, module: f.module, defaultEnabled: f['x-default'] }
+    const requires = f['x-requires-capability']
+    if (requires !== undefined && typeof requires !== 'string') throw new Error(`x-feature-catalog: flag ${f.key} má neplatné x-requires-capability`)
+    return { key: f.key, module: f.module, defaultEnabled: f['x-default'], requiresCapability: requires ?? null }
+  })
+}
+
+// Známé schopnosti modulů. Modul smí deklarovat jen známou schopnost a flag smí vyžadovat jen známou (ADR-155).
+function readCapabilities(doc: Doc): string[] {
+  const caps = doc['x-feature-catalog']?.capabilities ?? []
+  if (!Array.isArray(caps)) throw new Error('x-feature-catalog.capabilities musí být seznam')
+  return caps.map((c: Doc, i: number) => {
+    if (typeof c?.key !== 'string' || !/^[a-z][a-z0-9_]*$/.test(c.key)) throw new Error(`x-feature-catalog: schopnost ${i} nemá platný klíč`)
+    return c.key
   })
 }
 
@@ -249,6 +264,7 @@ export function loadContract(path: string): Contract {
   }
   const schemaValidators = new Map<string, ValidateFunction>()
   const featureCatalog = readFeatureCatalog(doc)
+  const capabilities = readCapabilities(doc)
 
   return {
     version: doc.info.version,
@@ -256,6 +272,7 @@ export function loadContract(path: string): Contract {
     permissions,
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
     featureCatalog,
+    capabilities,
     // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
     snapshotPolicies(processType) {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})

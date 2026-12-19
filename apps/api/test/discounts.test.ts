@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { contract, createTestApp, type TestApp } from './helpers.js'
+import type { ModuleDefinition } from '../src/platform/modules.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const czk = (amount: string) => ({ amount, currency: 'CZK' })
@@ -230,7 +231,9 @@ describe.skipIf(!DATABASE_URL)('funkční flag margin_rules řídí maržová pr
   }
 
   beforeAll(async () => {
-    t = await createTestApp(DATABASE_URL!)
+    // Funkci margin_rules lze zapnout, jen když zapnutý modul dodává nákupní ceny (ADR-155). Testovací modul zastupuje adaptér ERP.
+    const erp: ModuleDefinition = { id: 'erpstub', category: 'connector', dependsOn: ['platform'], migrations: null, personalData: false, erasurePhase: null, operations: {}, provides: ['product_cost_prices'] }
+    t = await createTestApp(DATABASE_URL!, { extraModules: [erp] })
     s = await setup(t)
     // Jediné pravidlo je maržové. Nákupní ceny zatím nejsou, marži nelze spočítat (ADR-81).
     expect((await s.req('POST', '/v1/settings/discount-rules', 'admin', { level: 1, active: true, max_margin_percent: 5, approver: { kind: 'manager_level', manager_level: 1 } })).statusCode).toBe(201)

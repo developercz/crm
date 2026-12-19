@@ -69,7 +69,8 @@ info:
     Verze 1.21: oprávnění crm:deals:close_edit a crm:dedupe:decide jsou citlivá (ADR-132).
     Verze 1.23: host inbound bez /api a ověření podpisu nad surovými bajty, odpovědi 404 a 413 u inbound operací, politika inbound_timestamp_tolerance_seconds (ADR-141, C1).
     Verze 1.24: feature flagy a kill switch modulů v /v1/settings/features, katalog funkčních flagů x-feature-catalog s margin_rules,
-    odpověď 503 module-disabled u operací modulů, které lze vypnout (ADR-34, ADR-137, ADR-151).
+    odpověď 503 module-disabled u operací modulů, které lze vypnout, závislosti modulů a předpoklady funkcí s odpovědí 409,
+    inbound nelze vypnout a webhook se uloží i při vypnutém konektoru (ADR-34, ADR-137, ADR-151, ADR-155).
     Verze 1.22: audit odmítnutí 403 jako permission.denied, rozšíření operace x-audit-denied, filtr outcome u auditu (ADR-149).
     Verze 1.12: seznam úkolů filtruje podle obchodu, firmy a leadu pro úkoly na stránce záznamu (ADR-118).
     Verze 1.11: fronta Ke zpracování v parametru queue, fronta řešitele i mimo rozsah dat, název rodiče a fáze u podprocesu,
@@ -217,18 +218,26 @@ x-feature-catalog:
   description: |
     Katalog funkčních flagů (ADR-34, ADR-137). Každá položka má klíč, modul, výchozí hodnotu x-default a popis.
     Kill switch modulu se do katalogu nepíše. Má ho každý registrovaný modul pod klíčem module.<id modulu> s výchozí hodnotou zapnuto,
-    aby nový modul nevyžadoval změnu kontraktu. Moduly platform, audit, access, settings, privacy, org a i18n vypnout nejde (ADR-137, ADR-151).
-    Seznam nevypnutelných modulů drží platforma jako konstantu, změna znamená nový ADR.
+    aby nový modul nevyžadoval změnu kontraktu. Moduly platform, audit, access, settings, privacy, org, i18n a inbound vypnout nejde
+    (ADR-137, ADR-151, ADR-155). Seznam nevypnutelných modulů drží platforma jako konstantu, změna znamená nový ADR.
+    Modul nelze vypnout, dokud je zapnutý modul, který na něm závisí podle registru (dependsOn) nebo používá port, který modul implementuje.
+    Zapnout ho nelze, dokud je vypnutý modul, na kterém závisí. Vypíná se od závislých modulů a zapíná od závislostí (ADR-155).
+    Funkční flag s x-requires-capability nelze zapnout, dokud schopnost nedodává žádný zapnutý modul. Modul, který dodává schopnost
+    zapnutého flagu jako jediný, nelze vypnout (ADR-155). Schopnosti jsou v capabilities, moduly je deklarují v registru.
     Hodnoty mění držitel crm:settings:admin přes PUT /v1/settings/features/{key} s povinným důvodem a auditem.
     Změna se projeví ve všech instancích do několika sekund přes pg_notify (ADR-136).
+  capabilities:
+    - key: product_cost_prices
+      description: Nákupní ceny produktů z ERP v měně obchodu (ADR-24, ADR-53). Dodá ji adaptér ERP (C4).
   flags:
     - key: margin_rules
       module: processes
       x-default: false
+      x-requires-capability: product_cost_prices
       description: |
-        Pravidla slev s max_margin_percent (ADR-50). Zapíná se, až poběží čtení nákupních cen z ERP (ADR-53).
-        Bez nákupních cen marži nelze spočítat a podmínka marže je podle ADR-81 splněna u každého obchodu se slevou,
-        takže každé maržové pravidlo vyžádá svou úroveň schválení. Sleva se měří proti ceníkové ceně (ADR-64).
+        Pravidla slev s max_margin_percent (ADR-50). Zapnout ji lze, až zapnutý modul dodává nákupní ceny z ERP (ADR-53, ADR-155).
+        Bez nákupních cen marži nelze spočítat a podmínka marže by se podle ADR-81 považovala za splněnou u každého obchodu se slevou,
+        což by vyvolalo falešný dojem kontroly. Sleva se měří proti ceníkové ceně (ADR-64).
 
 components:
   securitySchemes:
@@ -335,7 +344,6 @@ components:
       description: |
         Modul je vypnutý feature flagem nebo kill switchem (ADR-137). Typ module-disabled.
         Odpověď přichází až po ověření tokenu a oprávnění, takže nepřihlášenému stav modulu neprozradí.
-        U inbound operací přichází až po ověření podpisu (ADR-141) a nic se neukládá, odesílatel doručení zopakuje podle svých pravidel.
         Operace nic nezměnila a klíč idempotence se nerezervoval, opakování po zapnutí modulu projde jako nový požadavek.
       content:
         application/problem+json:
@@ -2049,7 +2057,7 @@ components:
 
     FeatureFlag:
       type: object
-      required: [key, kind, module_id, enabled, default_enabled, locked, changed_by, changed_at, version]
+      required: [key, kind, module_id, enabled, default_enabled, locked, depends_on, dependents, requires_capability, capability_available, changed_by, changed_at, version]
       description: |
         Feature flag nebo kill switch modulu (ADR-137). Klíč module.<id> je kill switch modulu, feature.<klíč> je funkční flag
         z x-feature-catalog. Chybějící uložená hodnota znamená výchozí hodnotu, version je pak 0 a changed_by a changed_at jsou null.
@@ -2059,7 +2067,19 @@ components:
         module_id: { type: string, readOnly: true, description: 'Modul, kterému flag patří' }
         enabled: { type: boolean }
         default_enabled: { type: boolean, readOnly: true }
-        locked: { type: boolean, readOnly: true, description: 'True u modulů, které vypnout nejde (ADR-137, ADR-151)' }
+        locked: { type: boolean, readOnly: true, description: 'True u modulů, které vypnout nejde (ADR-137, ADR-151, ADR-155)' }
+        depends_on:
+          type: array
+          readOnly: true
+          description: 'U modulu moduly, na kterých závisí podle dependsOn nebo implementace portů, které modul používá. U funkce prázdné (ADR-155).'
+          items: { type: string }
+        dependents:
+          type: array
+          readOnly: true
+          description: 'U modulu moduly, které na něm závisí. Dokud je některý zapnutý, modul nelze vypnout. U funkce prázdné (ADR-155).'
+          items: { type: string }
+        requires_capability: { type: [string, 'null'], readOnly: true, description: 'Schopnost, kterou funkce potřebuje, z x-feature-catalog (ADR-155)' }
+        capability_available: { type: boolean, readOnly: true, description: 'True, když potřebnou schopnost dodává zapnutý modul nebo funkce žádnou nepotřebuje' }
         changed_by: { type: [string, 'null'], format: uuid, readOnly: true }
         changed_at: { type: [string, 'null'], format: date-time, readOnly: true }
         version: { type: integer, minimum: 0, readOnly: true }
@@ -4856,6 +4876,10 @@ paths:
         Vypnutý modul vrací u svých operací 503 module-disabled, jeho handlery událostí čekají bez započítání pokusů
         a jeho úlohy plánovače neběží. Obsluha výmazu běží dál (ADR-83).
         Modul, který vypnout nejde, vrací 422. Neznámý klíč vrací 404.
+        Porušení závislostí vrací 409 (ADR-155): module-dependency při vypnutí modulu se zapnutými závislými moduly nebo zapnutí modulu
+        s vypnutou závislostí, capability-missing při zapnutí funkce bez dodávané schopnosti a capability-in-use při vypnutí modulu,
+        který jako jediný dodává schopnost zapnuté funkce. Pole errors vyjmenuje moduly nebo funkce, field je jejich klíč.
+        Změny flagů se řadí, takže dvě souběžné změny kontrolu neobejdou.
       parameters:
         - $ref: '#/components/parameters/IfMatchOptional'
       requestBody:
@@ -4874,6 +4898,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
@@ -5556,7 +5581,6 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/InboundNotFound' }
         '413': { $ref: '#/components/responses/InboundTooLarge' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/inbound/m365/notifications:
     post:
@@ -5598,7 +5622,6 @@ paths:
               schema: { $ref: '#/components/schemas/InboundAck' }
         '404': { $ref: '#/components/responses/InboundNotFound' }
         '413': { $ref: '#/components/responses/InboundTooLarge' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/inbound/m365/lifecycle:
     post:
@@ -5638,7 +5661,6 @@ paths:
               schema: { $ref: '#/components/schemas/InboundAck' }
         '404': { $ref: '#/components/responses/InboundNotFound' }
         '413': { $ref: '#/components/responses/InboundTooLarge' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/inbound/eshop:
     post:
@@ -5689,7 +5711,6 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/InboundNotFound' }
         '413': { $ref: '#/components/responses/InboundTooLarge' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/inbound/telephony:
     post:
@@ -5734,4 +5755,3 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/InboundNotFound' }
         '413': { $ref: '#/components/responses/InboundTooLarge' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }

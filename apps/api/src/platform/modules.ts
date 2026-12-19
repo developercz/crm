@@ -128,6 +128,8 @@ export type ModuleDefinition = {
   inboundVerifiers?: InboundSource[]
   // Zdroje příchozích událostí, které modul zpracovává. Zdroj lze zapnout, jen když ho některý modul deklaruje a odebírá inbound.event_received.
   inboundSources?: string[]
+  // Schopnosti, které modul dodává, například nákupní ceny produktů z ERP. Funkční flag je může vyžadovat (ADR-155).
+  provides?: string[]
   // Porty, které modul vlastní, a porty jiných modulů, které implementuje (ADR-139).
   ports?: PortToken<any>[]
   implements?: PortBinding[]

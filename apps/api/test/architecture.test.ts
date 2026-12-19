@@ -55,31 +55,47 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
   })
 })
 
-describe('feature flagy a kill switch (ADR-137, ADR-151)', () => {
+describe('feature flagy a kill switch (ADR-137, ADR-151, ADR-155)', () => {
   const ids = modules.map((m) => m.id)
 
-  it('nevypnutelné moduly existují v registru a modul každého funkčního flagu je registrovaný', () => {
-    expect(checkFeatures(ids, contract.featureCatalog)).toEqual([])
-    expect([...LOCKED_MODULES].sort()).toEqual(['access', 'audit', 'i18n', 'org', 'platform', 'privacy', 'settings'])
+  it('nevypnutelné moduly existují v registru, modul a schopnost každého funkčního flagu jsou známé', () => {
+    expect(checkFeatures(modules, contract.featureCatalog, contract.capabilities)).toEqual([])
+    expect([...LOCKED_MODULES].sort()).toEqual(['access', 'audit', 'i18n', 'inbound', 'org', 'platform', 'privacy', 'settings'])
   })
 
-  it('kontrola pozná chybějící nevypnutelný modul, neznámý modul flagu a zdvojený flag', () => {
+  it('kontrola pozná chybějící nevypnutelný modul, neznámý modul flagu, zdvojený flag a neznámou schopnost', () => {
     const catalog = [
-      { key: 'x', module: 'neni', defaultEnabled: false },
-      { key: 'x', module: 'deals', defaultEnabled: false },
+      { key: 'x', module: 'neni', defaultEnabled: false, requiresCapability: null },
+      { key: 'x', module: 'deals', defaultEnabled: false, requiresCapability: 'neznama' },
     ]
-    expect(checkFeatures(ids.filter((i) => i !== 'audit'), catalog)).toEqual([
+    const withProvider = [...modules.filter((m) => m.id !== 'audit'), mod('erp', ['platform'], { provides: ['jina'] })]
+    expect(checkFeatures(withProvider, catalog, ['product_cost_prices'])).toEqual([
       'nevypnutelný modul audit není v registru',
       'funkční flag x patří neregistrovanému modulu neni',
       'funkční flag x je v katalogu dvakrát',
+      'funkční flag x vyžaduje neznámou schopnost neznama',
+      'erp: dodává neznámou schopnost jina',
     ])
   })
 
-  it('každý modul má kill switch, funkční flagy jsou z katalogu kontraktu', () => {
-    const defs = featureDefinitions(ids, contract.featureCatalog)
+  it('každý modul má kill switch, funkční flagy jsou z katalogu kontraktu a margin_rules vyžaduje nákupní ceny', () => {
+    const defs = featureDefinitions(modules, contract.featureCatalog)
     expect(defs.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort()).toEqual([...ids].sort())
     expect(defs.filter((d) => d.kind === 'feature').map((d) => d.key)).toEqual(contract.featureCatalog.map((f) => `feature.${f.key}`))
-    expect(contract.featureCatalog).toContainEqual({ key: 'margin_rules', module: 'processes', defaultEnabled: false })
+    expect(contract.featureCatalog).toContainEqual({ key: 'margin_rules', module: 'processes', defaultEnabled: false, requiresCapability: 'product_cost_prices' })
+    expect(contract.capabilities).toContain('product_cost_prices')
+    // Dnes nákupní ceny nedodává žádný modul, adaptér ERP (C4) je přidá.
+    expect(modules.filter((m) => m.provides?.includes('product_cost_prices'))).toEqual([])
+  })
+
+  it('závislosti modulů zahrnují dependsOn i implementace portů, které modul používá (ADR-155)', () => {
+    const defs = new Map(featureDefinitions(modules, contract.featureCatalog).filter((d) => d.kind === 'module').map((d) => [d.moduleId, d]))
+    // deals používá porty bran, které implementuje processes, processes závisí na deals podle dependsOn.
+    expect(defs.get('deals')!.requires).toContain('processes')
+    expect(defs.get('processes')!.dependents).toContain('deals')
+    expect(defs.get('activities')!.dependents).toContain('attachments')
+    expect(defs.get('attachments')!.requires).toContain('activities')
+    for (const d of defs.values()) for (const r of d.requires) expect(defs.get(r)!.dependents, `${d.moduleId} -> ${r}`).toContain(d.moduleId)
   })
 
   it('každý handler a úloha mají modul z registru, běží vždy jen účastníci výmazu', () => {
@@ -94,12 +110,15 @@ describe('feature flagy a kill switch (ADR-137, ADR-151)', () => {
     for (const j of jobs) expect(j.name.split('.')[0], j.name).toBe(j.module)
   })
 
-  it('každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 (module-disabled)', () => {
+  it('každá operace modulu, který lze vypnout, má v kontraktu odpověď 503 a inbound operace ji nemají (ADR-155)', () => {
     const missing = modules
       .filter((m) => !LOCKED_MODULES.includes(m.id))
-      .flatMap((m) => [...Object.keys(m.operations), ...(m.inboundVerifiers ?? []).map((v) => v.operationId)])
+      .flatMap((m) => Object.keys(m.operations))
       .filter((id) => !contract.operations.get(id)!.responses.includes('503'))
     expect(missing).toEqual([])
+    const inbound = [...contract.operations.values()].filter((o) => o.inbound)
+    expect(inbound.length).toBeGreaterThan(0)
+    expect(inbound.filter((o) => o.responses.includes('503')).map((o) => o.operationId)).toEqual([])
   })
 })
 

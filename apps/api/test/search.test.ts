@@ -95,13 +95,15 @@ describe.skipIf(!DATABASE_URL)('globální hledání (ADR-112)', () => {
   })
 
   it('skupina vypnutého modulu chybí, ostatní skupiny zůstávají (ADR-137)', async () => {
-    const flag = (enabled: boolean, ifMatch?: string) => req('PUT', '/v1/settings/features/module.deals', 'admin', { enabled, reason: 'test hledání' }, ifMatch)
-    expect((await flag(false)).statusCode).toBe(200)
+    // Moduly s poskytovateli hledání (core, deals, leads) mají zapnuté závislé moduly, takže je API podle ADR-155
+    // vypnout nedovolí. Filtr hledání se proto ověřuje přímým zápisem stavu flagu, cache flagů v testu neplatí.
+    expect((await req('PUT', '/v1/settings/features/module.deals', 'admin', { enabled: false, reason: 'test hledání' })).statusCode).toBe(409)
+    await t.db.insertInto('platform.feature_flags').values({ key: 'module.deals', enabled: false, version: 1, changed_by: null, changed_at: null }).execute()
     try {
       expect((await search('stastn')).map((g) => g.type)).toEqual(['account', 'contact', 'lead'])
       expect(await search('stastn', 'sales', '&type=deal')).toEqual([])
     } finally {
-      expect((await flag(true, '"1"')).statusCode).toBe(200)
+      await t.db.deleteFrom('platform.feature_flags').where('key', '=', 'module.deals').execute()
     }
     expect((await search('stastn')).map((g) => g.type)).toEqual(['account', 'contact', 'lead', 'deal'])
   })

@@ -13,10 +13,11 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 export type Call = { method: string; path: string; query?: Query; body?: unknown; opts?: unknown }
 
 // API v paměti pro testy obrazovek. Odpovídá tvarem kontraktu, chyby jsou problem+json jako z API.
-// disabledModules vypne moduly kill switchem, marginRules zapne funkci pravidel podle marže (ADR-137).
+// disabledModules vypne moduly kill switchem, marginRules zapne funkci pravidel podle marže a costPrices řekne,
+// že nákupní ceny dodává zapnutý modul (ADR-137, ADR-155).
 // accountCount určuje počet firem, výchozích 60 je potřeba pro stránkování. Testy, které stránkování nepotřebují,
 // mohou vzít méně firem, protože každá změna výběru překresluje všechny řádky tabulky.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; accountCount?: number } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -134,11 +135,48 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     version: 3,
   }
   // Moduly registru API a moduly, které vypnout nejde (ADR-137, ADR-151).
-  const LOCKED = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n']
-  const MODULES = ['access', 'activities', 'attachments', 'audit', 'core', 'deals', 'dedupe', 'i18n', 'inbound', 'leads', 'notifications', 'org', 'platform', 'privacy', 'processes', 'search', 'settings', 'tasks', 'views']
+  const LOCKED = ['platform', 'audit', 'access', 'settings', 'privacy', 'org', 'i18n', 'inbound']
+  // Závislosti modulů podle registru API, dependsOn i implementace portů (ADR-155).
+  const REQUIRES: Record<string, string[]> = {
+    access: ['platform', 'processes'],
+    activities: ['core', 'deals', 'leads', 'org', 'platform', 'settings'],
+    attachments: ['activities', 'core', 'deals', 'leads', 'platform', 'processes'],
+    audit: ['platform'],
+    core: ['org', 'platform'],
+    deals: ['core', 'leads', 'org', 'platform', 'processes', 'settings'],
+    dedupe: ['core', 'leads', 'platform'],
+    i18n: ['platform'],
+    inbound: ['platform'],
+    leads: ['core', 'deals', 'dedupe', 'org', 'platform', 'processes', 'settings'],
+    notifications: ['deals', 'platform', 'processes'],
+    org: ['i18n', 'platform'],
+    platform: ['inbound', 'org', 'settings'],
+    privacy: ['core', 'dedupe', 'leads', 'platform'],
+    processes: ['deals', 'leads', 'org', 'platform', 'settings'],
+    search: ['core', 'deals', 'leads', 'platform'],
+    settings: ['i18n', 'org', 'platform'],
+    tasks: ['core', 'deals', 'leads', 'platform'],
+    views: ['org', 'platform', 'settings'],
+  }
+  const MODULES = Object.keys(REQUIRES).sort()
   const features: FeatureFlag[] = [
-    ...MODULES.map((id) => ({ key: `module.${id}`, kind: 'module' as const, module_id: id, enabled: !(opts.disabledModules ?? []).includes(id), default_enabled: true, locked: LOCKED.includes(id), changed_by: null, changed_at: null, version: 0 })),
-    { key: 'feature.margin_rules', kind: 'feature', module_id: 'processes', enabled: opts.marginRules ?? false, default_enabled: false, locked: false, changed_by: null, changed_at: null, version: 0 },
+    ...MODULES.map((id) => ({
+      key: `module.${id}`,
+      kind: 'module' as const,
+      module_id: id,
+      enabled: !(opts.disabledModules ?? []).includes(id),
+      default_enabled: true,
+      locked: LOCKED.includes(id),
+      depends_on: REQUIRES[id]!,
+      dependents: MODULES.filter((m) => REQUIRES[m]!.includes(id)),
+      requires_capability: null,
+      capability_available: true,
+      changed_by: null,
+      changed_at: null,
+      version: 0,
+    })),
+    // Nákupní ceny z ERP zatím nedodává žádný modul, volba costPrices to v testech změní (ADR-155).
+    { key: 'feature.margin_rules', kind: 'feature', module_id: 'processes', enabled: opts.marginRules ?? false, default_enabled: false, locked: false, depends_on: [], dependents: [], requires_capability: 'product_cost_prices', capability_available: opts.costPrices ?? false, changed_by: null, changed_at: null, version: 0 },
   ]
   for (const f of features) if (!f.enabled && f.kind === 'module') Object.assign(f, { changed_by: OTHER, changed_at: '2026-12-02T08:00:00Z', version: 1 })
   const roleNames = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const

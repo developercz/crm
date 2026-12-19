@@ -114,7 +114,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const permissions = new PermissionService(db, contract, cacheSeconds)
     const stored = storedPolicies(contract, db, appPorts.get(policyStorePort), cacheSeconds)
     const policies = withOverrides(stored, opts.policies ?? {})
-    const features = new FeatureFlags(db, featureDefinitions(appModules.map((m) => m.id), contract.featureCatalog), cacheSeconds)
+    const features = new FeatureFlags(db, featureDefinitions(appModules, contract.featureCatalog), cacheSeconds)
     const app = await buildApp({
       contract,
       db,

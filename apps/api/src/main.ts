@@ -28,7 +28,7 @@ const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(c
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)
 const policies = storedPolicies(contract, db, ports.get(policyStorePort))
-const features = new FeatureFlags(db, featureDefinitions(modules.map((m) => m.id), contract.featureCatalog))
+const features = new FeatureFlags(db, featureDefinitions(modules, contract.featureCatalog))
 const app = await buildApp({
   contract,
   db,
