@@ -7,6 +7,7 @@ import { DESTRUCTIVE_EXCEPTIONS, destructiveException, findDestructive, readMigr
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
+import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platform/features.js'
 import { SETTINGS_TABLES, checkImportGraph, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
@@ -50,6 +51,34 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
 
   it('každá implementovaná operace je v kontraktu', () => {
     for (const m of modules) for (const id of Object.keys(m.operations)) expect(contract.operations.has(id), id).toBe(true)
+  })
+})
+
+describe('feature flagy a kill switch (ADR-137, ADR-151)', () => {
+  const ids = modules.map((m) => m.id)
+
+  it('nevypnutelné moduly existují v registru a modul každého funkčního flagu je registrovaný', () => {
+    expect(checkFeatures(ids, contract.featureCatalog)).toEqual([])
+    expect([...LOCKED_MODULES].sort()).toEqual(['access', 'audit', 'i18n', 'org', 'platform', 'privacy', 'settings'])
+  })
+
+  it('kontrola pozná chybějící nevypnutelný modul, neznámý modul flagu a zdvojený flag', () => {
+    const catalog = [
+      { key: 'x', module: 'neni', defaultEnabled: false },
+      { key: 'x', module: 'deals', defaultEnabled: false },
+    ]
+    expect(checkFeatures(ids.filter((i) => i !== 'audit'), catalog)).toEqual([
+      'nevypnutelný modul audit není v registru',
+      'funkční flag x patří neregistrovanému modulu neni',
+      'funkční flag x je v katalogu dvakrát',
+    ])
+  })
+
+  it('každý modul má kill switch, funkční flagy jsou z katalogu kontraktu', () => {
+    const defs = featureDefinitions(ids, contract.featureCatalog)
+    expect(defs.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort()).toEqual([...ids].sort())
+    expect(defs.filter((d) => d.kind === 'feature').map((d) => d.key)).toEqual(contract.featureCatalog.map((f) => `feature.${f.key}`))
+    expect(contract.featureCatalog).toContainEqual({ key: 'margin_rules', module: 'processes', defaultEnabled: false })
   })
 })
 
@@ -377,10 +406,11 @@ describe('zápis oprávnění rolí, politik a flagů volá settingsChanged (ADR
     const sites = settingsWriteSites(readSources()).map((w) => `${w.file} ${w.table}`)
     expect(sites).toContain('src/platform/permissions.ts platform.role_permissions')
     expect(sites).toContain('src/modules/settings/index.ts settings.policies')
+    expect(sites).toContain('src/platform/features.ts platform.feature_flags')
   })
 
-  it('tabulky nastavení kromě flagů z B3 existují v typu Database', () => {
-    for (const t of SETTINGS_TABLES.filter((x) => x !== 'platform.feature_flags')) expect(tables).toContain(t)
+  it('tabulky nastavení existují v typu Database', () => {
+    for (const t of SETTINGS_TABLES) expect(tables).toContain(t)
   })
 
   it('pozná zápis Kysely i SQL bez oznámení a čtení nehlásí', () => {

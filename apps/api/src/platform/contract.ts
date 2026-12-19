@@ -24,11 +24,15 @@ export type Operation = {
   bodySchema: unknown | null
 }
 
+// Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
+export type FeatureCatalogEntry = { key: string; module: string; defaultEnabled: boolean }
+
 export type Contract = {
   version: string
   operations: Map<string, Operation>
   permissions: Map<string, { roles: string[]; sensitive: boolean }>
   authenticatedOnly: Set<string>
+  featureCatalog: FeatureCatalogEntry[]
   policyDefault(key: string): unknown
   snapshotPolicies(processType: string): string[]
   policyKeys(): string[]
@@ -149,6 +153,19 @@ function forRequest<T>(schema: T): T {
   return out as T
 }
 
+// Katalog funkčních flagů. Položka bez klíče, modulu nebo logické výchozí hodnoty zastaví start,
+// protože flag bez výchozí hodnoty by nešlo vyhodnotit.
+function readFeatureCatalog(doc: Doc): FeatureCatalogEntry[] {
+  const flags = doc['x-feature-catalog']?.flags ?? []
+  if (!Array.isArray(flags)) throw new Error('x-feature-catalog.flags musí být seznam')
+  return flags.map((f: Doc, i: number) => {
+    if (typeof f?.key !== 'string' || !/^[a-z][a-z0-9_]*$/.test(f.key)) throw new Error(`x-feature-catalog: položka ${i} nemá platný klíč`)
+    if (typeof f.module !== 'string' || !f.module) throw new Error(`x-feature-catalog: flag ${f.key} nemá modul`)
+    if (typeof f['x-default'] !== 'boolean') throw new Error(`x-feature-catalog: flag ${f.key} nemá logickou výchozí hodnotu x-default`)
+    return { key: f.key, module: f.module, defaultEnabled: f['x-default'] }
+  })
+}
+
 export function loadContract(path: string): Contract {
   const doc = parse(readFileSync(path, 'utf8')) as Doc
   const ruleErrors = checkPermissionRules(doc)
@@ -228,12 +245,14 @@ export function loadContract(path: string): Contract {
     permissions.set(name, { roles: v.roles ?? [], sensitive: v.sensitive === true })
   }
   const schemaValidators = new Map<string, ValidateFunction>()
+  const featureCatalog = readFeatureCatalog(doc)
 
   return {
     version: doc.info.version,
     operations,
     permissions,
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
+    featureCatalog,
     // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
     snapshotPolicies(processType) {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})

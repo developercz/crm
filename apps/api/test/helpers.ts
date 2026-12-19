@@ -23,6 +23,7 @@ import type { Config } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
+import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.24.yaml')
@@ -113,6 +114,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const permissions = new PermissionService(db, contract, cacheSeconds)
     const stored = storedPolicies(contract, db, appPorts.get(policyStorePort), cacheSeconds)
     const policies = withOverrides(stored, opts.policies ?? {})
+    const features = new FeatureFlags(db, featureDefinitions(appModules.map((m) => m.id), contract.featureCatalog), cacheSeconds)
     const app = await buildApp({
       contract,
       db,
@@ -120,6 +122,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       permissions,
       events,
       policies,
+      features,
       users: new UserRegistry(db, contract, events),
       modules: appModules,
       ports: appPorts,
@@ -128,7 +131,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
     })
-    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored) : null
+    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
     await listener?.start()
     return {
       app,
@@ -136,6 +139,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       metrics,
       permissions,
       policies,
+      features,
       listener,
       async close() {
         await app.close()
@@ -146,7 +150,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   }
 
   const main = await instance(opts)
-  const { app, db, metrics, permissions, policies } = main
+  const { app, db, metrics, permissions, policies, features } = main
   const extra: Awaited<ReturnType<typeof instance>>[] = []
   const scheduler = new Scheduler(db, [housekeepingJob, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
@@ -169,6 +173,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     scheduler,
     events,
     policies,
+    features,
     listener: main.listener,
     // Další instance nad stejnou databází se stejnými klíči tokenů, jako další pod (ADR-136).
     async instance(o: InstanceOptions = {}) {

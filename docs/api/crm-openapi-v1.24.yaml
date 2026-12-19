@@ -2054,7 +2054,7 @@ components:
         Feature flag nebo kill switch modulu (ADR-137). Klíč module.<id> je kill switch modulu, feature.<klíč> je funkční flag
         z x-feature-catalog. Chybějící uložená hodnota znamená výchozí hodnotu, version je pak 0 a changed_by a changed_at jsou null.
       properties:
-        key: { type: string, pattern: '^(module|feature)\.[a-z_]+$', readOnly: true }
+        key: { type: string, pattern: '^(module|feature)\.[a-z][a-z0-9_]*$', readOnly: true }
         kind: { type: string, enum: [module, feature], readOnly: true }
         module_id: { type: string, readOnly: true, description: 'Modul, kterému flag patří' }
         enabled: { type: boolean }
@@ -4844,7 +4844,7 @@ paths:
       - name: key
         in: path
         required: true
-        schema: { type: string, pattern: '^(module|feature)\.[a-z_]+$' }
+        schema: { type: string, pattern: '^(module|feature)\.[a-z][a-z0-9_]*$' }
     put:
       tags: [settings]
       operationId: setFeatureFlag

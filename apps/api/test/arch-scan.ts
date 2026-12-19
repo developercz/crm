@@ -203,7 +203,7 @@ export function checkSchemaRefs(sources: Source[], tables: string[], registry: {
 
 // ---------- zápis nastavení oznamuje změnu (ADR-136) ----------
 
-// Tabulky, jejichž změna musí zneplatnit cache ve všech podech. platform.feature_flags přibude s B3.
+// Tabulky, jejichž změna musí zneplatnit cache ve všech podech (ADR-136).
 export const SETTINGS_TABLES = ['platform.role_permissions', 'settings.policies', 'platform.feature_flags']
 
 const WRITE_METHODS = new Set(['insertInto', 'updateTable', 'deleteFrom', 'mergeInto', 'replaceInto'])

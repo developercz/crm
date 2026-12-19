@@ -16,6 +16,7 @@ import { knownUser, type UserRegistry } from './platform/users.js'
 import { writeAudit } from './platform/audit.js'
 import { bodyHash, checkInbound, inboundStorePort, type InboundReason, type InboundSource, type InboundStore } from './platform/inbound.js'
 import type { Config } from './platform/config.js'
+import { checkFeatures, type FeatureFlags } from './platform/features.js'
 
 export type AppDeps = {
   contract: Contract
@@ -24,6 +25,8 @@ export type AppDeps = {
   permissions: PermissionService
   events: EventWriter
   policies: PolicyReader
+  // Feature flagy a kill switch modulů (ADR-137).
+  features: FeatureFlags
   users?: UserRegistry
   modules: ModuleDefinition[]
   ports: PortResolver
@@ -60,7 +63,13 @@ export function logError(err: unknown): { type: string; message: string; stack: 
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
-  const registryErrors = [...checkRegistry(deps.modules), ...checkInbound(deps.contract, deps.modules, deps.inbound)]
+  const registryErrors = [
+    ...checkRegistry(deps.modules),
+    ...checkInbound(deps.contract, deps.modules, deps.inbound),
+    ...checkFeatures(deps.modules.map((m) => m.id), deps.contract.featureCatalog),
+  ]
+  const flagModules = deps.features.definitions.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort().join()
+  if (flagModules !== deps.modules.map((m) => m.id).sort().join()) registryErrors.push('služba feature flagů nemá kill switch právě pro moduly registru')
   if (registryErrors.length) throw new Error(`Registr modulů je neplatný:\n${registryErrors.join('\n')}`)
 
   const app = Fastify({
@@ -347,6 +356,7 @@ async function handle(
     correlationId: String(req.id),
     events: deps.events,
     policies: deps.policies,
+    features: { moduleEnabled: (id: string) => deps.features.moduleEnabled(id), featureEnabled: (key: string) => deps.features.featureEnabled(key), definitions: deps.features.definitions },
     knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
     roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
     snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),

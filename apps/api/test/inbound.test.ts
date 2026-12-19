@@ -9,6 +9,7 @@ import { checkPermissionRules } from '../src/platform/contract.js'
 import { bodyHash, checkInbound, safeEqual, type InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { createInboundModule, defaultInboundSources } from '../src/modules/inbound/index.js'
+import { featureDefinitions } from '../src/platform/features.js'
 import { CONTRACT_PATH, INBOUND_HOST, contract, createTestApp, modules, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -71,7 +72,8 @@ describe('rámec inbound: start (ADR-141)', () => {
   it('operace kontraktu bez ověřovače zastaví start', async () => {
     const without = modules.map((m) => (m.id === 'inbound' ? createInboundModule([], defaultInboundSources.filter((v) => v.operationId !== 'receiveEshopWebhook')) : m))
     expect(checkInbound(contract, without, hostConfig)).toEqual(['receiveEshopWebhook: inbound operace nemá ověřovač podpisu'])
-    await expect(buildApp({ contract, modules: without, inbound: { ...hostConfig, bodyLimitBytes: 1024 } } as never)).rejects.toThrow(/nemá ověřovač podpisu/)
+    const features = { definitions: featureDefinitions(without.map((m) => m.id), contract.featureCatalog) }
+    await expect(buildApp({ contract, modules: without, features, inbound: { ...hostConfig, bodyLimitBytes: 1024 } } as never)).rejects.toThrow(/nemá ověřovač podpisu/)
   })
 
   it('ověřovač operace, která není inbound nebo není v kontraktu, zastaví start', () => {

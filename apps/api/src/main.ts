@@ -16,6 +16,7 @@ import { createLocalization } from './modules/i18n/index.js'
 import { s3Storage } from './platform/storage.js'
 import { loadShippedMessages } from './platform/messages.js'
 import { SettingsListener } from './platform/settings-listener.js'
+import { FeatureFlags, featureDefinitions } from './platform/features.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -27,6 +28,7 @@ const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(c
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)
 const policies = storedPolicies(contract, db, ports.get(policyStorePort))
+const features = new FeatureFlags(db, featureDefinitions(modules.map((m) => m.id), contract.featureCatalog))
 const app = await buildApp({
   contract,
   db,
@@ -34,6 +36,7 @@ const app = await buildApp({
   permissions,
   events,
   policies,
+  features,
   users: new UserRegistry(db, contract, events),
   modules,
   ports,
@@ -46,12 +49,12 @@ const management = await buildManagement(db, metrics, modules.flatMap((m) => m.g
 const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
 
 const scheduler = new Scheduler(db, [housekeepingJob, ...modules.flatMap((m) => m.jobs ?? [])], events, policies)
-// Zneplatnění cache oprávnění a politik ve všech podech přes pg_notify (ADR-136). Feature flagy se zaregistrují s B3.
+// Zneplatnění cache oprávnění, politik a feature flagů ve všech podech přes pg_notify (ADR-136, ADR-137).
 const settingsListener = new SettingsListener(config.databaseUrl, {
   checkSeconds: config.settingsCheckSeconds,
   metrics,
   log: (message, err) => app.log.warn({ err }, message),
-}).register(permissions, policies)
+}).register(permissions, policies, features)
 
 await settingsListener.start()
 relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))
