@@ -89,7 +89,13 @@ describe.skipIf(!DATABASE_URL)('schvalování slev (ADR-50, ADR-65, ADR-72, ADR-
     const deal = await s.newDeal(null, '100000.00')
     const res = await s.startApproval(deal.id)
     expect(res.statusCode).toBe(422)
+    expect(res.headers['content-type']).toContain('application/problem+json')
+    expect(res.json()).toMatchObject({ status: 422, title: expect.any(String) })
     expect(res.json().type).toContain('approval-not-required')
+    // Odpověď approval-not-required audit vyhodnocení nevrátí rollbackem (ADR-93).
+    const audit = await t.db.selectFrom('platform.audit_events').select(['reason', 'actor_id']).where('action', '=', 'discount_rules.evaluated').where('entity_id', '=', deal.id).execute()
+    expect(audit).toEqual([{ reason: 'required_level=0', actor_id: s.ids.OWNER }])
+    expect(await t.db.selectFrom('processes.instances').select('id').where('parent_id', '=', deal.id).execute()).toEqual([])
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(200)
   })
 
@@ -240,8 +246,8 @@ describe.skipIf(!DATABASE_URL)('funkční flag margin_rules řídí maržová pr
     expect(res.statusCode).toBe(422)
     expect(res.json().type).toContain('approval-not-required')
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Nabídka') }, '"1"')).statusCode).toBe(200)
-    // Průchod branou bez aktivního maržového pravidla se neaudituje.
-    expect(await audits(deal.id)).toEqual([])
+    // Vyhodnocení při spuštění se audituje i s odpovědí approval-not-required, průchod branou bez aktivního maržového pravidla ne (ADR-93).
+    expect(await audits(deal.id)).toEqual(['required_level=0'])
   })
 
   it('se zapnutým flagem chybějící marže podmínku splní, úroveň se vyžaduje a brána i čtení se shodují', async () => {

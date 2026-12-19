@@ -297,7 +297,8 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
   const ev = evaluate(rules, deal, await ctx.features.featureEnabled('margin_rules'))
   // Každé vyhodnocení pravidel se audituje, i když schválení není potřeba (ADR-93).
   await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'discount_rules.evaluated', entityType: 'deal', entityId: deal.id, changedFields: [], reason: `required_level=${ev.requiredLevel}`, correlationId: ctx.correlationId })
-  if (ev.requiredLevel === 0) throw new ProblemError(422, 'approval-not-required', msg('api.processes.brana_discount_approval_je'))
+  // Odpověď bez výjimky, aby transakce s auditem vyhodnocení doběhla. Výjimka by audit vrátila rollbackem (ADR-93).
+  if (ev.requiredLevel === 0) return { status: 422, body: new ProblemError(422, 'approval-not-required', msg('api.processes.brana_discount_approval_je')) }
   const def = (await currentDefinition(tx, 'discount_approval'))!
   const snapshot: Record<string, unknown> = {}
   for (const key of ctx.snapshotPolicies('discount_approval')) snapshot[key] = await ctx.policies.get(key)
