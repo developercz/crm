@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Selectable } from 'kysely'
+import { sql, type Selectable } from 'kysely'
 import type { Database, Db, Tx } from './db.js'
 import type { Contract } from './contract.js'
 import type { PermissionService, Principal } from './permissions.js'
@@ -60,7 +60,7 @@ export class UserRegistry {
 export type KnownUser = { id: string; roles: Role[]; active: boolean; permissions: Set<string> }
 
 // Oprávnění jiného uživatele podle rolí z posledního přihlášení. Neznámý uživatel nemá žádná.
-export async function knownUser(db: Db, permissions: PermissionService, id: string): Promise<KnownUser | null> {
+export async function knownUser(db: Db | Tx, permissions: Pick<PermissionService, 'principal'>, id: string): Promise<KnownUser | null> {
   const row = await db.selectFrom('platform.users').select(['id', 'roles', 'active', 'display_name', 'email']).where('id', '=', id).executeTakeFirst()
   if (!row) return null
   const p = await permissions.principal({ id: row.id, roles: row.roles as Role[], displayName: row.display_name, email: row.email })
@@ -68,8 +68,9 @@ export async function knownUser(db: Db, permissions: PermissionService, id: stri
 }
 
 // Aktivní uživatelé s rolí podle posledního přihlášení, pro fronty rolí (ADR-76, ADR-97).
-export async function usersWithRole(db: Db, role: string): Promise<string[]> {
-  const rows = await db.selectFrom('platform.users').select('id').where('active', '=', true).where('roles', '@>', [role] as never).execute()
+export async function usersWithRole(db: Db | Tx, role: string): Promise<string[]> {
+  // Pole se předá jedním parametrem šablony sql. Kysely by pole v where rozvinul na seznam hodnot a Postgres by ho odmítl.
+  const rows = await db.selectFrom('platform.users').select('id').where('active', '=', true).where(sql<boolean>`roles @> ${[role]}::text[]`).execute()
   return rows.map((r) => r.id)
 }
 

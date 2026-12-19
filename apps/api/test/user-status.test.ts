@@ -4,6 +4,7 @@ import { createTestApp, type TestApp } from './helpers.js'
 import { DirectoryError, type DirectoryStatus, type UserDirectory } from '../src/platform/keycloak.js'
 import { Scheduler } from '../src/platform/scheduler.js'
 import { userStatusGauge, userStatusJob } from '../src/platform/user-status.js'
+import { usersWithRole } from '../src/platform/users.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 
@@ -122,5 +123,18 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
     expect(small.asked.sort()).toEqual([fresh, oldest].sort())
     const age = await userStatusGauge.read(t.db)
     expect(age).toBeGreaterThan(365 * 86400)
+  })
+  it('fronta role bere jen aktivní držitele role (ADR-76, ADR-138)', async () => {
+    const active = randomUUID()
+    const inactive = randomUUID()
+    await t.signIn(active, ['bi'])
+    await t.signIn(inactive, ['bi'])
+    directory.states.set(inactive, 'disabled')
+    await sync()
+    const holders = await usersWithRole(t.db, 'bi')
+    expect(holders).toContain(active)
+    expect(holders).not.toContain(inactive)
+    // Dotaz funguje i v transakci, jak ho volá přidělení fronty role.
+    expect(await t.db.transaction().execute((tx) => usersWithRole(tx, 'bi'))).toEqual(holders)
   })
 })

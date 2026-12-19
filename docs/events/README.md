@@ -38,7 +38,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
-- **0.9:** nová událost `user.status_changed` od platformy, publikuje ji úloha platform.user_status_sync při změně stavu uživatele v Keycloaku (ADR-138). Odebírá ji modul procesů, který přeřadí přidělené kroky neaktivního uživatele (ADR-150). Při deaktivaci se `user.sensitive_access_changed` nepublikuje, protože role se nezměnily, ztrátu přístupu nese `user.status_changed` a audit (B4, OB-8).
+- **0.9:** nová událost `user.status_changed` od platformy, publikuje ji úloha platform.user_status_sync při změně stavu uživatele v Keycloaku (ADR-138). Odebírá ji handler `processes.inactive_user`, který přeřadí přidělené kroky neaktivního uživatele (ADR-150). `discount_approval.step_assigned` a `process.assignee_changed` mají v `cause` novou hodnotu `assignee_inactive`. Při deaktivaci se `user.sensitive_access_changed` nepublikuje, protože role se nezměnily, ztrátu přístupu nese `user.status_changed` a audit (B4, OB-8).
 - **0.8:** nová událost `inbound.event_received` od modulu `inbound` (C1, ADR-141). Sloupec producent uvádí id modulů z registru a `platform`, příjemci rozdělení na odběratele v kódu a plánované, opravené podle ADR-109, ADR-122, ADR-133 a ADR-136. Doplněný odběratel `privacy.erasure_journal` a účastníci výmazu `erasure:<id>`. Ostatní schémata se nemění, nová verze událostí nevzniká (ADR-75).
 - **0.7:** privacy.erasure_module_finished nese nepovinné counts s počty anonymizovaných záznamů podle typu, které modul soukromí ukazuje v průběhu žádosti (ADR-107).
 - **0.6:** deal.stage_changed s polem transient a podmínkami pro mezistav, discount_approval.invalidated s cause owner_changed, process.assignee_changed s unassigned a dalšími příčinami, user.sensitive_access_changed vyžaduje aspoň jednu změnu, opravené příklady (ADR-97, ADR-100, ADR-102).
@@ -78,10 +78,10 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `process.stage_changed` | 1 | `processes` | process | Posun ve fázi podprocesu | — | — |
 | `process.finished` | 1 | `processes` | process | Podproces ukončen s výsledkem Brány obchodu se vyhodnocují synchronně (ADR-72). | — | — |
 | `process.transferred` | 1 | `processes` | process | Podproces přenesen z leadu na obchod v transakci konverze, aktivní i ukončený (ADR-66, ADR-73) | — | reporty (F2) |
-| `process.assignee_changed` | 1 | `processes` | process | Přeřazení řešitele fáze předprodeje nebo právní kontroly, nebo přechod fáze do unassigned (ADR-76, ADR-97) | `notifications.notify` | — |
+| `process.assignee_changed` | 1 | `processes` | process | Přeřazení řešitele fáze předprodeje nebo právní kontroly, nebo přechod fáze do unassigned, i po deaktivaci řešitele s cause assignee_inactive (ADR-76, ADR-97, ADR-150) | `notifications.notify` | — |
 | `process.sla_breached` | 1 | `processes` | process | Uplynula lhůta fáze nebo úrovně schválení u kteréhokoli podprocesu (ADR-65, ADR-93) | `notifications.notify` | — |
 | `process.subject_changed` | 1 | `processes` (bez producenta) | process | Nová verze smlouvy v právní kontrole, proces se vrátil do posouzení (ADR-80) | — | přílohy, konektor DocuSign |
-| `discount_approval.step_assigned` | 1 | `processes` | process | Úroveň schválení slevy přidělena schvalovateli nebo frontě role, i eskalací a přeřazením (ADR-50, ADR-58, ADR-76) | `notifications.notify` | — |
+| `discount_approval.step_assigned` | 1 | `processes` | process | Úroveň schválení slevy přidělena schvalovateli nebo frontě role, i eskalací, přeřazením a po deaktivaci schvalovatele s cause assignee_inactive (ADR-50, ADR-58, ADR-76, ADR-150) | `notifications.notify` | — |
 | `discount_approval.step_decided` | 1 | `processes` | process | Rozhodnutí na úrovni schválení slevy (ADR-50) | — | — |
 | `discount_approval.invalidated` | 1 | `processes` | process | Schválení slevy zneplatněno změnou obchodu v téže transakci (ADR-65, ADR-72) | `notifications.notify` | — |
 | `signature.envelope_status_changed` | 1 | `docusign` (bez producenta) | signature_envelope | Změna stavu obálky (ADR-51, ADR-63). Agregátem je obálka v CRM. | — | procesy D8 (právní kontrola), přílohy |
@@ -99,7 +99,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `settings.role_change_requested` | 1 | `access` | role_permission_change | Žádost o změnu citlivých oprávnění čeká na schválení (ADR-78). Agregátem je žádost. | `notifications.notify` | — |
 | `settings.role_change_decided` | 1 | `access` | role_permission_change | Žádost o změnu citlivých oprávnění ukončena (ADR-78, ADR-90). Agregátem je žádost. Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | — |
 | `user.sensitive_access_changed` | 1 | `platform` | user | Uživatel získal nebo ztratil citlivé oprávnění změnou rolí v Keycloaku (ADR-90) Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | alerting |
-| `user.status_changed` | 1 | `platform` | user | Uživatel zakázaný nebo smazaný v Keycloaku se stal neaktivním, nebo znovu povolený aktivním (ADR-138). Publikuje úloha platform.user_status_sync. Nese jen id, příznak active a příčinu. | — | procesy D8 (přeřazení kroků podle ADR-150), alerting |
+| `user.status_changed` | 1 | `platform` | user | Uživatel zakázaný nebo smazaný v Keycloaku se stal neaktivním, nebo znovu povolený aktivním (ADR-138). Publikuje úloha platform.user_status_sync. Nese jen id, příznak active a příčinu. | `processes.inactive_user` | alerting |
 | `dedupe.records_linked` | 1 | `dedupe` | record_link | Dva záznamy propojeny vazbou (ADR-79) | — | — |
 | `dedupe.link_updated` | 1 | `dedupe` | record_link | Vazba přesunuta na přeživší záznam při sloučení (ADR-89) | — | — |
 | `dedupe.link_removed` | 1 | `dedupe` | record_link | Vazba záznamů zrušena (ADR-79) | — | — |

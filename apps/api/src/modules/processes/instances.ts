@@ -12,6 +12,13 @@ import { currentDefinition, definitionVersion, type DefinitionVersion, type Proc
 import { approvalView, reassignApprover, startApproval } from './discounts.js'
 
 export type Instance = Selectable<Database['processes.instances']>
+
+// Kontext změn podprocesu. Je to požadavek uživatele, nebo odběratel události, který jedná jako systém s principal.id null,
+// například přeřazení kroků neaktivního uživatele (ADR-150). Historie, audit a události pak nesou aktéra systém.
+export type ProcessCtx = Pick<RequestContext, 'db' | 'events' | 'policies' | 'correlationId' | 'knownUser' | 'roleHas'> & {
+  principal: { id: string | null }
+  causationId?: string
+}
 type HistoryRow = Selectable<Database['processes.history']>
 type Parent = { ownerId: string | null; locked: boolean; closed: boolean; name: string | null }
 
@@ -97,7 +104,7 @@ function isActor(ctx: RequestContext, i: Instance, ownerId: string | null): bool
   return !!i.assignee_role && ctx.principal.roles.includes(i.assignee_role as never) && ctx.principal.id !== ownerId && ctx.principal.has('crm:processes:write')
 }
 
-export async function eligible(ctx: RequestContext, userId: string, ownerId: string | null): Promise<boolean> {
+export async function eligible(ctx: ProcessCtx, userId: string, ownerId: string | null): Promise<boolean> {
   if (userId === ownerId) return false
   const u = await ctx.knownUser(userId)
   return !!u?.active && u.permissions.has('crm:processes:write')
@@ -106,24 +113,26 @@ export async function eligible(ctx: RequestContext, userId: string, ownerId: str
 type Assignment = { assignee_id: string | null; assignee_role: string | null; unassigned: boolean }
 
 // Řešitel fáze: pevný uživatel z definice, fronta role, nebo dosavadní řešitel. Vlastník rodiče jím nikdy není (ADR-97).
-async function assignmentFor(ctx: RequestContext, stage: StageDef, ownerId: string | null, carry: string | null): Promise<Assignment> {
+export async function assignmentFor(ctx: ProcessCtx, stage: StageDef, ownerId: string | null, carry: string | null): Promise<Assignment> {
   if (stage.assignee_user_id) {
     return (await eligible(ctx, stage.assignee_user_id, ownerId))
       ? { assignee_id: stage.assignee_user_id, assignee_role: null, unassigned: false }
       : { assignee_id: null, assignee_role: null, unassigned: true }
   }
-  if (stage.assignee_role) {
-    const holders = (await usersWithRole(ctx.db as Db, stage.assignee_role)).filter((id) => id !== ownerId)
-    const anyEligible = holders.length > 0 && (await ctx.roleHas(stage.assignee_role, 'crm:processes:write'))
-    return { assignee_id: null, assignee_role: stage.assignee_role, unassigned: !anyEligible }
-  }
+  if (stage.assignee_role) return { assignee_id: null, assignee_role: stage.assignee_role, unassigned: !(await roleQueueAvailable(ctx, stage.assignee_role, ownerId)) }
   if (carry && (await eligible(ctx, carry, ownerId))) return { assignee_id: carry, assignee_role: null, unassigned: false }
   return { assignee_id: null, assignee_role: null, unassigned: true }
 }
 
+// Fronta role má aktivního držitele s crm:processes:write mimo vlastníka rodiče (ADR-76, ADR-97).
+async function roleQueueAvailable(ctx: ProcessCtx, role: string, ownerId: string | null): Promise<boolean> {
+  const holders = (await usersWithRole(ctx.db as Db, role)).filter((id) => id !== ownerId)
+  return holders.length > 0 && (await ctx.roleHas(role, 'crm:processes:write'))
+}
+
 export const dueFor = (stage: StageDef) => (stage.sla_hours ? new Date(Date.now() + stage.sla_hours * 3_600_000) : null)
 
-export async function history(ctx: RequestContext, processId: string, e: Partial<Database['processes.history']> & { change_type: string }) {
+export async function history(ctx: ProcessCtx, processId: string, e: Partial<Database['processes.history']> & { change_type: string }) {
   await (ctx.db as Tx)
     .insertInto('processes.history')
     .values({
@@ -144,23 +153,24 @@ export async function history(ctx: RequestContext, processId: string, e: Partial
     .execute()
 }
 
-export async function event(ctx: RequestContext, i: Instance, type: string, data: Record<string, unknown>) {
+export async function event(ctx: ProcessCtx, i: Instance, type: string, data: Record<string, unknown>) {
   await ctx.events.write(ctx.db as Tx, {
     type,
     aggregateType: 'process',
     aggregateId: i.id,
     aggregateVersion: i.version,
-    actor: { type: 'user', id: ctx.principal.id },
+    actor: ctx.principal.id ? { type: 'user', id: ctx.principal.id } : { type: 'system', id: null },
     correlationId: ctx.correlationId,
+    causationId: ctx.causationId ?? null,
     data,
   })
 }
 
-export async function audit(ctx: RequestContext, action: string, id: string, reason: string | null = null) {
-  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process', entityId: id, changedFields: [], reason, correlationId: ctx.correlationId })
+export async function audit(ctx: ProcessCtx, action: string, id: string, reason: string | null = null) {
+  await writeAudit(ctx.db, { actorType: ctx.principal.id ? 'user' : 'system', actorId: ctx.principal.id, action, entityType: 'process', entityId: id, changedFields: [], reason, correlationId: ctx.correlationId })
 }
 
-export async function save(ctx: RequestContext, i: Instance, changes: Partial<Instance>): Promise<Instance> {
+export async function save(ctx: ProcessCtx, i: Instance, changes: Partial<Instance>): Promise<Instance> {
   return (ctx.db as Tx)
     .updateTable('processes.instances')
     // Nový termín znamená novou lhůtu, upozornění na uplynutí se pošle znovu (ADR-93).
@@ -401,4 +411,46 @@ export const instanceOperations: Record<string, OperationHandler> = {
     await audit(ctx, 'process.reassigned', inst.id, b.reason)
     return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
   },
+}
+
+// Aktivní předprodej a právní kontrola neaktivního řešitele (ADR-138, ADR-150). Řešitel se určí znovu podle fáze definice:
+// pevný řešitel, fronta role, jinak unassigned. Hierarchickou eskalaci ADR-76 definuje jen pro schvalovatele slev,
+// takže fáze bez dostupného řešitele zůstane unassigned a přeřadí ji držitel crm:processes:manage přes /assignee.
+// Fronta role se mění, jen když v ní po deaktivaci nezbude oprávněný držitel mimo vlastníka rodiče (ADR-97).
+export async function reassignInactiveAssignee(ctx: ProcessCtx, userId: string, roles: string[]): Promise<number> {
+  const tx = ctx.db as Tx
+  const candidates = await tx
+    .selectFrom('processes.instances')
+    .select('id')
+    .where('type', '!=', 'discount_approval')
+    .where('status', '=', 'active')
+    .where('unassigned', '=', false)
+    .where((eb) => eb.or([eb('assignee_id', '=', userId), ...(roles.length ? [eb.and([eb('assignee_id', 'is', null), eb('assignee_role', 'in', roles)])] : [])]))
+    .orderBy('id')
+    .execute()
+  let changed = 0
+  for (const { id } of candidates) {
+    const inst = await tx.selectFrom('processes.instances').selectAll().where('id', '=', id).forUpdate().executeTakeFirstOrThrow()
+    if (inst.status !== 'active' || inst.unassigned) continue
+    const parent = await parentInfo(tx, inst.parent_type, inst.parent_id)
+    const def = await definitionVersion(tx, inst.definition_id, inst.definition_version, inst.type as ProcessType)
+    const stage = def.stages.find((s) => s.id === inst.stage_id)!
+    const ownerId = parent?.ownerId ?? null
+    // Fronta role, ve které zůstal oprávněný držitel, se nemění.
+    if (!inst.assignee_id && inst.assignee_role && (await roleQueueAvailable(ctx, inst.assignee_role, ownerId))) continue
+    const next = await assignmentFor(ctx, stage, ownerId, null)
+    const updated = await save(ctx, inst, next)
+    await history(ctx, inst.id, { change_type: 'assigned', assignee_id: next.assignee_id, assignment_cause: 'assignee_inactive' })
+    await event(ctx, updated, 'process.assignee_changed', {
+      process_id: inst.id,
+      process_type: inst.type,
+      from_assignee_id: inst.assignee_id,
+      to_assignee_id: next.assignee_id,
+      unassigned: next.unassigned,
+      cause: 'assignee_inactive',
+    })
+    await audit(ctx, 'process.reassigned', inst.id, `assignee_inactive ${next.unassigned ? 'unassigned' : next.assignee_role ? 'role' : 'user'}`)
+    changed++
+  }
+  return changed
 }

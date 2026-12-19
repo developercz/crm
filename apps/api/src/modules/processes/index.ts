@@ -2,13 +2,15 @@ import { implement, type ModuleDefinition, type RequestContext, type ScopeExcept
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons } from '../../platform/audit.js'
+import type { Handler } from '../../platform/events.js'
+import { knownUser } from '../../platform/users.js'
 import { sql } from 'kysely'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type GateEvaluator, type GateStatusReader } from '../deals/ports.js'
 import { leadProcessesPort, type LeadProcesses } from '../leads/ports.js'
 import { erasureDealIds } from '../leads/index.js'
 import { definitionOperations } from './definitions.js'
-import { cancelInstance, instanceOperations, toInstance, type Instance } from './instances.js'
-import { approvalOperations, dealApprovals, discountGate, discountGateStatus, ruleOperations } from './discounts.js'
+import { cancelInstance, instanceOperations, reassignInactiveAssignee, toInstance, type Instance, type ProcessCtx } from './instances.js'
+import { approvalOperations, dealApprovals, discountGate, discountGateStatus, reassignInactiveApprovals, ruleOperations } from './discounts.js'
 
 // Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
 // s požadovaným výsledkem, včetně podprocesu přeneseného z leadu (ADR-73). Schválení slevy je splněné,
@@ -148,11 +150,40 @@ const slaJob: Job = {
   },
 }
 
+// Uživatel neaktivní podle Keycloaku nemůže být řešitelem ani schvalovatelem (ADR-138). Jeho přidělené kroky schválení
+// a podprocesů se přeřadí eskalací podle ADR-76 s auditem (ADR-150). Běží jako systém v jedné transakci, takže opakované
+// doručení po chybě začne znovu a po úspěchu už nic nenajde. Uživatel mezitím znovu povolený se nepřeřazuje.
+const inactiveUser: Handler = {
+  name: 'processes.inactive_user',
+  types: ['user.status_changed'],
+  async handle(e, tools) {
+    const d = e.data as { user_id: string; active: boolean }
+    if (d.active) return
+    await tools.db.transaction().execute(async (tx) => {
+      const user = await knownUser(tx, tools.holders, d.user_id)
+      if (!user || user.active) return
+      const ctx: ProcessCtx = {
+        db: tx,
+        events: tools.events,
+        policies: tools.policies,
+        correlationId: e.correlation_id,
+        causationId: e.event_id,
+        principal: { id: null },
+        knownUser: (id) => knownUser(tx, tools.holders, id),
+        roleHas: (role, permission) => tools.holders.roleHas(role, permission),
+      }
+      await reassignInactiveApprovals(ctx, user.id, user.roles)
+      await reassignInactiveAssignee(ctx, user.id, user.roles)
+    })
+  },
+}
+
 export const processesModule: ModuleDefinition = {
   id: 'processes',
   category: 'domain',
   dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
   migrations: 'processes',
+  eventHandlers: [inactiveUser],
   implements: [implement(gateEvaluatorPort, processGates), implement(gateStatusPort, processGateStatus), implement(approvalsPort, dealApprovals), implement(leadProcessesPort, leadProcesses)],
   // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
   personalData: true,

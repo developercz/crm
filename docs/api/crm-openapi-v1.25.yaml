@@ -69,7 +69,7 @@ info:
     Verze 1.21: oprávnění crm:deals:close_edit a crm:dedupe:decide jsou citlivá (ADR-132).
     Verze 1.23: host inbound bez /api a ověření podpisu nad surovými bajty, odpovědi 404 a 413 u inbound operací, politika inbound_timestamp_tolerance_seconds (ADR-141, C1).
     Verze 1.25: owner_id a assignee_id jen známý aktivní uživatel, jinak 422, konverze leadu s neaktivním vlastníkem vrací 422,
-    seznam uživatelů jen aktivní podle Keycloaku (ADR-138).
+    seznam uživatelů jen aktivní podle Keycloaku (ADR-138), příčina přidělení assignee_inactive u kroků neaktivního uživatele (ADR-150).
     Verze 1.22: audit odmítnutí 403 jako permission.denied, rozšíření operace x-audit-denied, filtr outcome u auditu (ADR-149).
     Verze 1.12: seznam úkolů filtruje podle obchodu, firmy a leadu pro úkoly na stránce záznamu (ADR-118).
     Verze 1.11: fronta Ke zpracování v parametru queue, fronta řešitele i mimo rozsah dat, název rodiče a fáze u podprocesu,
@@ -1115,7 +1115,7 @@ components:
         from_stage_id: { type: [string, 'null'], format: uuid }
         to_stage_id: { type: [string, 'null'], format: uuid }
         assignee_id: { type: [string, 'null'], format: uuid }
-        assignment_cause: { type: [string, 'null'], enum: [rule, escalated, reassigned, owner_changed, null], description: 'U assigned: podle pravidla, eskalací na vyšší úroveň hierarchie, ručním přeřazením, nebo přepočtem po změně vlastníka obchodu (ADR-76, ADR-86)' }
+        assignment_cause: { type: [string, 'null'], enum: [rule, escalated, reassigned, owner_changed, assignee_inactive, null], description: 'U assigned: podle pravidla, eskalací na vyšší úroveň hierarchie, ručním přeřazením, přepočtem po změně vlastníka obchodu, nebo přeřazením kroku uživatele, který se stal neaktivním (ADR-76, ADR-86, ADR-150)' }
         attachment_id: { type: [string, 'null'], format: uuid, description: U subject_changed nová posuzovaná verze smlouvy (ADR-80) }
         level: { type: [integer, 'null'], minimum: 1, description: Úroveň schválení u decision a assigned (ADR-50) }
         decision: { type: [string, 'null'], enum: [approved, rejected, null] }
@@ -1171,6 +1171,8 @@ components:
         na stejné nebo vyšší úrovni hierarchie, než má úroveň, a u úrovně role držitelem té role. Nesmí to být vlastník obchodu,
         žadatel ani schvalovatel jiné úrovně téhož schválení. U presales a legal_review nesmí být řešitelem vlastník rodičovského záznamu.
         Porušení vrací 422. Zapíše se do historie jako assigned s příčinou reassigned a do auditu.
+        Řešitel nebo schvalovatel, kterého úloha označí jako neaktivního, se přeřadí automaticky s příčinou assignee_inactive (ADR-150).
+        U presales a legal_review se řešitel určí znovu podle fáze definice, jinak fáze zůstane unassigned.
         Ve frontě role je vlastník rodiče z rozhodování i posunu vyloučen. Fronta bez oprávněného držitele se řeší jako nedostupnost,
         u discount_approval podle approver_unavailable_action, jinak jako unassigned. U úrovně role pak /assignee dovolí i nadřízeného
         vlastníka obchodu podle pravidla pro manager_level 1 (ADR-97).
@@ -1284,7 +1286,7 @@ components:
               level: { type: integer, minimum: 1 }
               approver_id: { type: [string, 'null'], format: uuid, description: 'Null, dokud úroveň není přidělena, u fronty role do rozhodnutí' }
               approver_role: { type: [string, 'null'], enum: [admin, sales, manager, service, readonly, bi, null], description: 'Fronta role u kind role' }
-              assignment_cause: { type: [string, 'null'], enum: [rule, escalated, reassigned, owner_changed, null] }
+              assignment_cause: { type: [string, 'null'], enum: [rule, escalated, reassigned, owner_changed, assignee_inactive, null], description: 'assignee_inactive je přeřazení úrovně schvalovatele, který se stal neaktivním (ADR-150)' }
               unassigned: { type: boolean, description: 'Schvalovatele nešlo určit ani eskalací. Úroveň čeká na přeřazení přes /assignee (ADR-76).' }
               triggered_by:
                 type: [array, 'null']
@@ -1827,6 +1829,7 @@ components:
             reject_start odmítne spuštění schválení s 422, pokud pro některou úroveň nelze dostupného schvalovatele určit už při spuštění.
             Pokud se s reject_start ukáže nedostupnost až při přidělení pozdější úrovně, úroveň zůstane unassigned bez eskalace (ADR-86).
             Pokud dostupný schvalovatel nevyjde ani eskalací, úroveň zůstane unassigned.
+            Čekající úroveň schvalovatele, který se stal neaktivním, se určí znovu podle téže politiky s příčinou assignee_inactive (ADR-150).
             U obou hodnot se u unassigned upozorní držitelé crm:processes:manage a úroveň čeká na přeřazení přes /assignee.
         conversion_processes_without_deal:
           type: string
