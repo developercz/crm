@@ -14,7 +14,9 @@ export type Call = { method: string; path: string; query?: Query; body?: unknown
 
 // API v paměti pro testy obrazovek. Odpovídá tvarem kontraktu, chyby jsou problem+json jako z API.
 // disabledModules vypne moduly kill switchem, marginRules zapne funkci pravidel podle marže (ADR-137).
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean } = {}) {
+// accountCount určuje počet firem, výchozích 60 je potřeba pro stránkování. Testy, které stránkování nepotřebují,
+// mohou vzít méně firem, protože každá změna výběru překresluje všechny řádky tabulky.
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; accountCount?: number } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -25,7 +27,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     effective_locale: 'cs-CZ',
   }
   const users: User[] = [user, { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }]
-  const accounts: Account[] = Array.from({ length: 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
+  // Kontakty, obchody a leady odkazují na firmy 0 až 7, méně firem by vytvořilo neplatná data.
+  if ((opts.accountCount ?? 60) < 8) throw new Error('fakeApi: accountCount musí být aspoň 8')
+  const accounts: Account[] = Array.from({ length: opts.accountCount ?? 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [
     { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
