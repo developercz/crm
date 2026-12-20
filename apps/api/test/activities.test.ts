@@ -33,7 +33,13 @@ describe.skipIf(!DATABASE_URL)('aktivity (ADR-27, ADR-44, ADR-61, ADR-89)', () =
     expect(res.statusCode).toBe(201)
     expect(contract.validateSchema('Activity', res.json())).toEqual([])
     const ev = await t.db.selectFrom('platform.outbox').select('data').where('aggregate_id', '=', res.json().id).executeTakeFirstOrThrow()
-    expect(JSON.stringify(ev.data)).not.toMatch(/Nov|601/)
+    // Kontroluje se celý předmět a úryvek a názvy polí. Regulární výraz na část čísla by náhodně trefil hexadecimální
+    // číslice v UUID (asi 1 % běhů), proto test dřív občas padal.
+    const data = ev.data as Record<string, unknown>
+    expect(Object.keys(data)).not.toContain('subject')
+    expect(Object.keys(data)).not.toContain('body_snippet')
+    expect(JSON.stringify(data)).not.toContain('Hovor s paní Novou')
+    expect(JSON.stringify(data)).not.toContain('601 123 456')
   })
 
   it('první hovor přepne nový lead do contacted, poznámka ne a podruhé už nic (ADR-44)', async () => {

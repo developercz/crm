@@ -76,6 +76,15 @@ export type Database = {
     version: number
     first_seen_at: Timestamp
     last_seen_at: Timestamp
+    status_checked_at: Timestamp | null
+    deactivated_at: Timestamp | null
+    deactivation_cause: ColumnType<'disabled' | 'deleted' | null, 'disabled' | 'deleted' | null | undefined, 'disabled' | 'deleted' | null>
+  }
+  'platform.job_leases': {
+    name: string
+    holder: string
+    lease_until: Timestamp
+    acquired_at: Timestamp
   }
   'platform.settings_version': {
     id: number

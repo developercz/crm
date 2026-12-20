@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { INBOUND_SOURCE_NAMES } from './inbound.js'
+import { MAX_ACCESS_TOKEN_SECONDS } from './auth.js'
 
 export type Config = {
   port: number
@@ -16,11 +17,44 @@ export type Config = {
   validateEvents: boolean
   logLevel: string
   permissionCacheSeconds: number
+  // Nejdelší povolená platnost přístupového tokenu, delší token CRM odmítne s 401 (ADR-152, ADR-156).
+  accessTokenMaxSeconds: number
   // Odstup kontrolního dotazu posluchače změn nastavení na čítač verze (ADR-136).
   settingsCheckSeconds: number
   // Host inbound pro příchozí webhooky, zapnuté zdroje a jejich tajemství ze správce klíčů (ADR-30, ADR-141).
   inbound: { host: string; sources: string[]; bodyLimitBytes: number; secrets: Record<string, string[]> }
   s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
+  // Stav uživatelů z Keycloaku přes Admin API s účtem služby jen s view-users (ADR-138). Vypnout jde jen výslovně.
+  userStatusSync: UserStatusSyncConfig
+}
+
+export type UserStatusSyncConfig =
+  | { enabled: false }
+  | { enabled: true; baseUrl: string; realm: string; clientId: string; clientSecret: string; intervalSeconds: number; batchSize: number; timeoutMs: number }
+
+// Bez konfigurace účtu služby aplikace nenastartuje. Vypnutí musí prostředí nastavit výslovně přes USER_STATUS_SYNC=disabled,
+// jen pro lokální vývoj a testy. Tiché přeskočení by nechalo zakázané uživatele aktivní (ADR-138).
+// Adresa a realm se odvodí z OIDC_ISSUER a KEYCLOAK_URL je přepíše interní adresou Keycloaku v clusteru.
+function userStatusSync(env: NodeJS.ProcessEnv, issuer: string): UserStatusSyncConfig {
+  const mode = env.USER_STATUS_SYNC ?? 'enabled'
+  if (mode === 'disabled') return { enabled: false }
+  if (mode !== 'enabled') throw new Error('USER_STATUS_SYNC musí být enabled nebo disabled')
+  const m = /^(.*)\/realms\/([^/]+)$/.exec(issuer)
+  const baseUrl = (env.KEYCLOAK_URL ?? m?.[1] ?? '').replace(/\/$/, '')
+  const realm = env.KEYCLOAK_REALM ?? m?.[2] ?? ''
+  if (!baseUrl || !realm) throw new Error('Adresu a realm Keycloaku nejde odvodit z OIDC_ISSUER, nastavte KEYCLOAK_URL a KEYCLOAK_REALM')
+  const batchSize = int(env, 'USER_STATUS_SYNC_BATCH', 50)
+  if (batchSize < 1) throw new Error('USER_STATUS_SYNC_BATCH musí být aspoň 1')
+  return {
+    enabled: true,
+    baseUrl,
+    realm,
+    clientId: required(env, 'KEYCLOAK_SYNC_CLIENT_ID'),
+    clientSecret: required(env, 'KEYCLOAK_SYNC_CLIENT_SECRET'),
+    intervalSeconds: int(env, 'USER_STATUS_SYNC_INTERVAL_SECONDS', 300),
+    batchSize,
+    timeoutMs: int(env, 'USER_STATUS_SYNC_TIMEOUT_MS', 5000),
+  }
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -34,6 +68,14 @@ function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   if (raw === undefined || raw === '') return fallback
   const value = Number(raw)
   if (!Number.isInteger(value) || value < 0) throw new Error(`Proměnná ${name} musí být nezáporné celé číslo`)
+  return value
+}
+
+// Nejdelší platnost přístupového tokenu, nad ní CRM token odmítne (ADR-156). Je to konfigurace, ne politika,
+// aby ji admin nemohl za běhu oslabit. Hodnota nad 300 s zastaví start.
+function accessTokenMaxSeconds(env: NodeJS.ProcessEnv): number {
+  const value = int(env, 'ACCESS_TOKEN_MAX_SECONDS', MAX_ACCESS_TOKEN_SECONDS)
+  if (value < 1 || value > MAX_ACCESS_TOKEN_SECONDS) throw new Error(`ACCESS_TOKEN_MAX_SECONDS musí být 1 až ${MAX_ACCESS_TOKEN_SECONDS} (ADR-156)`)
   return value
 }
 
@@ -57,13 +99,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.24.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.25.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
     sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
     validateEvents: env.VALIDATE_EVENTS === 'true',
     logLevel: env.LOG_LEVEL ?? 'info',
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),
+    accessTokenMaxSeconds: accessTokenMaxSeconds(env),
     settingsCheckSeconds: int(env, 'SETTINGS_CHECK_SECONDS', 30),
     // Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
     inbound: {
@@ -80,5 +123,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...(env.S3_ACCESS_KEY_ID ? { accessKeyId: env.S3_ACCESS_KEY_ID } : {}),
       ...(env.S3_SECRET_ACCESS_KEY ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY } : {}),
     },
+    userStatusSync: userStatusSync(env, oidcIssuer),
   }
 }

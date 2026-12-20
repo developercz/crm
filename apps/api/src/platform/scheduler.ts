@@ -19,10 +19,35 @@ export type JobContext = {
 
 export type Job = { name: string; intervalSeconds: number; run(ctx: JobContext): Promise<number> }
 
-// Úloha přiřazená modulu registru. Úloha vypnutého modulu neběží (ADR-137). Sestavuje ji jobsOf z registru.
-export type ModuleJob = Job & { module: string }
+// Kontext úlohy, která si transakce řídí sama. Mimo transakci smí volat síť, například Keycloak (ADR-138),
+// a změny zapisuje krátkými transakcemi přes transaction. Ta nejdřív ověří, že úloha lease ještě drží,
+// jinak skončí chybou a nic nezapíše, protože úlohu mezitím mohl převzít jiný pod.
+export type OwnTransactionContext = {
+  db: Db
+  policies: PolicyReader
+  features: FeatureReader
+  correlationId: string
+  transaction<T>(fn: (ctx: JobContext) => Promise<T>): Promise<T>
+}
 
-// Plánovač úloh v procesu. Běh drží transakční advisory zámek, takže úloha běží jen v jedné replice (ADR-103).
+// Úloha bez obalující transakce. Exkluzivitu mezi pody drží lease v platform.job_leases na leaseSeconds.
+// leaseSeconds musí pokrýt nejdelší běh úlohy včetně limitů síťových volání.
+export type OwnTransactionJob = {
+  name: string
+  intervalSeconds: number
+  transactions: 'own'
+  leaseSeconds: number
+  run(ctx: OwnTransactionContext): Promise<number>
+}
+
+export type AnyJob = Job | OwnTransactionJob
+
+// Úloha přiřazená modulu registru. Úloha vypnutého modulu neběží (ADR-137), platí pro oba druhy úloh.
+// Sestavuje ji jobsOf z registru.
+export type ModuleJob = AnyJob & { module: string }
+
+// Plánovač úloh v procesu, úloha běží jen v jedné replice (ADR-103). Běžná úloha běží v jedné transakci
+// s transakčním advisory zámkem. Úloha s vlastními transakcemi drží lease a mezi transakcemi nemá otevřenou žádnou.
 // Úlohu vypnutého modulu přeskočí a nezapíše jí čas běhu, takže po zapnutí poběží v nejbližším cyklu (ADR-137).
 // Zmeškané běhy úloha dohání jen svou vlastní logikou, například processes.sla najde všechny propadlé lhůty sama.
 export class Scheduler {
@@ -72,27 +97,63 @@ export class Scheduler {
     const job = this.jobs.find((j) => j.name === name)
     if (!job) throw new Error(`Neznámá úloha ${name}`)
     if (!(await this.features.moduleEnabled(job.module))) return null
+    const correlationId = `job:${name}:${randomUUID()}`
+    if ('transactions' in job) return this.runOwn(job, correlationId)
     return this.db.transaction().execute(async (tx) => {
       const lock = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(hashtext(${'job:' + name})) AS ok`.execute(tx)
       if (!lock.rows[0]?.ok) return null
-      const correlationId = `job:${name}:${randomUUID()}`
-      return job.run({
-        tx,
+      return job.run(this.context(tx, correlationId))
+    })
+  }
+
+  private context(tx: Tx, correlationId: string): JobContext {
+    return {
+      tx,
+      policies: this.policies,
+      features: this.features,
+      correlationId,
+      event: async (input) => {
+        await this.events.write(tx, { ...input, actor: { type: 'system', id: null }, correlationId })
+      },
+      audit: (action, entityType, entityId, changedFields = [], reason = null) =>
+        writeAudit(tx, { actorType: 'system', actorId: null, action, entityType, entityId, changedFields, reason, correlationId }),
+    }
+  }
+
+  // Běh úlohy s vlastními transakcemi pod lease. Lease se bere i uvolňuje krátkou transakcí.
+  // Prošlý lease po pádu podu převezme další běh kteréhokoli podu.
+  private async runOwn(job: OwnTransactionJob, correlationId: string): Promise<number | null> {
+    const holder = randomUUID()
+    const acquired = await sql<{ holder: string }>`
+      INSERT INTO platform.job_leases (name, holder, lease_until)
+      VALUES (${job.name}, ${holder}, now() + make_interval(secs => ${job.leaseSeconds}))
+      ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, lease_until = excluded.lease_until, acquired_at = now()
+      WHERE platform.job_leases.lease_until < now()
+      RETURNING holder`.execute(this.db)
+    if (acquired.rows[0]?.holder !== holder) return null
+    try {
+      return await job.run({
+        db: this.db,
         policies: this.policies,
         features: this.features,
         correlationId,
-        event: async (input) => {
-          await this.events.write(tx, { ...input, actor: { type: 'system', id: null }, correlationId })
-        },
-        audit: (action, entityType, entityId, changedFields = [], reason = null) =>
-          writeAudit(tx, { actorType: 'system', actorId: null, action, entityType, entityId, changedFields, reason, correlationId }),
+        transaction: (fn) =>
+          this.db.transaction().execute(async (tx) => {
+            const held = await sql<{ ok: boolean }>`
+              SELECT true AS ok FROM platform.job_leases
+              WHERE name = ${job.name} AND holder = ${holder} AND lease_until > now() FOR UPDATE`.execute(tx)
+            if (!held.rows[0]?.ok) throw new Error(`Úloha ${job.name} ztratila lease, změny se nezapíší`)
+            return fn(this.context(tx, correlationId))
+          }),
       })
-    })
+    } finally {
+      await sql`DELETE FROM platform.job_leases WHERE name = ${job.name} AND holder = ${holder}`.execute(this.db)
+    }
   }
 }
 
 // Úklid podle ADR-61: zpracované události po 30 dnech, klíče idempotence po 24 hodinách. Dead letter zůstává.
-export const housekeepingJob: ModuleJob = {
+export const housekeepingJob: Job & { module: string } = {
   module: 'platform',
   name: 'platform.housekeeping',
   intervalSeconds: 3600,
@@ -104,7 +165,12 @@ export const housekeepingJob: ModuleJob = {
   },
 }
 
-// Všechny úlohy plánovače s modulem z registru: úklid platformy a úlohy modulů.
-export function jobsOf(modules: ModuleDefinition[]): ModuleJob[] {
-  return [housekeepingJob, ...modules.flatMap((m) => (m.jobs ?? []).map((j) => ({ ...j, module: m.id })))]
+// Všechny úlohy plánovače s modulem z registru: úklid platformy, další úlohy platformy podle konfigurace
+// (například platform.user_status_sync, ADR-138) a úlohy modulů.
+export function jobsOf(modules: ModuleDefinition[], platformJobs: AnyJob[] = []): ModuleJob[] {
+  return [
+    housekeepingJob,
+    ...platformJobs.map((j) => ({ ...j, module: 'platform' })),
+    ...modules.flatMap((m) => (m.jobs ?? []).map((j) => ({ ...j, module: m.id }))),
+  ]
 }

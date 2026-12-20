@@ -14,6 +14,10 @@ export class Metrics {
   private listenerConnected = 0
   private readonly invalidations = new Map<string, number>()
   private listenerReconnects = 0
+  // Neúspěšné kontroly stavu uživatele v Keycloaku podle kódu chyby (ADR-138).
+  private readonly userStatusFailures = new Map<string, number>()
+  // Přístupové tokeny odmítnuté kvůli platnosti delší než limit nebo bez iat či exp (ADR-156).
+  private rejectedTokens = 0
 
   observe(operationId: string, status: number, ms: number) {
     const key = `operation="${operationId}",status="${status}"`
@@ -45,6 +49,14 @@ export class Metrics {
     this.listenerReconnects += 1
   }
 
+  accessTokenRejected() {
+    this.rejectedTokens += 1
+  }
+
+  userStatusCheckFailed(code: string) {
+    this.userStatusFailures.set(code, (this.userStatusFailures.get(code) ?? 0) + 1)
+  }
+
   render(extra: string[] = []): string {
     const lines = ['# TYPE crm_http_requests_total counter']
     for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
@@ -54,6 +66,9 @@ export class Metrics {
     lines.push('# TYPE crm_settings_cache_invalidations_total counter')
     for (const [reason, v] of this.invalidations) lines.push(`crm_settings_cache_invalidations_total{reason="${reason}"} ${v}`)
     lines.push('# TYPE crm_settings_listener_reconnects_total counter', `crm_settings_listener_reconnects_total ${this.listenerReconnects}`)
+    lines.push('# TYPE crm_auth_token_lifetime_rejected_total counter', `crm_auth_token_lifetime_rejected_total ${this.rejectedTokens}`)
+    lines.push('# TYPE crm_user_status_check_failures_total counter')
+    for (const [code, v] of this.userStatusFailures) lines.push(`crm_user_status_check_failures_total{code="${code}"} ${v}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))

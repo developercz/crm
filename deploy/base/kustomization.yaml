@@ -31,5 +31,13 @@ configMapGenerator:
       # Host inbound a zapnuté zdroje určuje overlay. Zdroj se zapíná až s konektorem a tajemstvím (ADR-141).
       - INBOUND_HOST=inbound.example.invalid
       - INBOUND_SOURCES=
+      # Stav uživatelů z Keycloaku přes Admin API s účtem služby jen s view-users (ADR-138). Tajemství klienta je v crm-api
+      # z crm/keycloak-sync. Adresu a realm API odvodí z OIDC_ISSUER, KEYCLOAK_URL je přepíše interní adresou Keycloaku,
+      # kterou propouští NetworkPolicy. Postup je v docs/provoz/stav-uzivatelu.md.
+      - USER_STATUS_SYNC=enabled
+      - KEYCLOAK_SYNC_CLIENT_ID=crm-user-status
+      - USER_STATUS_SYNC_INTERVAL_SECONDS=300
+      - USER_STATUS_SYNC_BATCH=50
+      - USER_STATUS_SYNC_TIMEOUT_MS=5000
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
 # položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).

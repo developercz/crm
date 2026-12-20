@@ -12,7 +12,7 @@ import { dealForApproval, type DealForApproval } from '../deals/index.js'
 import type { DealApprovals, GateReason, InvalidationCause } from '../deals/ports.js'
 import { managerChain } from '../org/index.js'
 import { currentDefinition, definitionVersion } from './definitions.js'
-import { audit, event, finished, history, loadVisible, parentVisible, save, presentInstance, type Instance } from './instances.js'
+import { audit, event, finished, history, loadVisible, parentVisible, save, presentInstance, type Instance, type ProcessCtx } from './instances.js'
 
 type RuleRow = Selectable<Database['processes.discount_rules']>
 type StepRow = Selectable<Database['processes.approval_steps']>
@@ -192,7 +192,7 @@ type Resolved = { approver_id: string | null; approver_role: string | null; unas
 // Schvalovatel se určuje při přidělení úrovně podle hierarchie platné k tomuto dni (ADR-76).
 // Nesmí to být vlastník obchodu, žadatel ani schvalovatel jiné úrovně (ADR-86). Nedostupného řeší politika
 // approver_unavailable_action ze snapshotu: escalate jde výš v hierarchii, reject_start eskalaci nepovoluje.
-async function resolveApprover(ctx: RequestContext, approver: Approver, ownerId: string, requesterId: string, excluded: string[], escalate: boolean): Promise<Resolved> {
+async function resolveApprover(ctx: ProcessCtx, approver: Approver, ownerId: string, requesterId: string, excluded: string[], escalate: boolean): Promise<Resolved> {
   const blocked = new Set([ownerId, requesterId, ...excluded])
   const eligible = async (id: string) => {
     if (blocked.has(id)) return false
@@ -249,7 +249,7 @@ export async function approvalView(ctx: RequestContext, inst: Instance) {
   }
 }
 
-async function assignStep(ctx: RequestContext, inst: Instance, step: StepRow, r: Resolved, cause: string): Promise<Instance> {
+async function assignStep(ctx: ProcessCtx, inst: Instance, step: StepRow, r: Resolved, cause: string): Promise<Instance> {
   const tx = ctx.db as Tx
   const due = step.sla_hours ? new Date(Date.now() + step.sla_hours * 3_600_000) : null
   await tx
@@ -549,3 +549,42 @@ export const dealApprovals: DealApprovals = {
   },
 }
 
+
+// Čekající úrovně schválení neaktivního uživatele se přeřadí eskalací podle ADR-76 s auditem (ADR-138, ADR-150).
+// Schvalovatel se určí znovu podle pravidla úrovně a approver_unavailable_action ze snapshotu: escalate přidělí dalšímu
+// dostupnému nadřízenému, reject_start nechá úroveň unassigned bez eskalace (ADR-86). Fronta role se přeřadí, jen když
+// v ní po deaktivaci nezbude oprávněný držitel (ADR-97). Úroveň unassigned čeká na přeřazení přes /assignee.
+export async function reassignInactiveApprovals(ctx: ProcessCtx, userId: string, roles: string[]): Promise<number> {
+  const tx = ctx.db as Tx
+  const candidates = await tx
+    .selectFrom('processes.approval_steps as s')
+    .innerJoin('processes.instances as i', 'i.id', 's.process_id')
+    .select('i.id')
+    .where('i.type', '=', 'discount_approval')
+    .where('i.status', '=', 'active')
+    .where('s.decision', '=', 'pending')
+    .where('s.unassigned', '=', false)
+    .where((eb) => eb.or([eb('s.approver_id', '=', userId), ...(roles.length ? [eb.and([eb('s.approver_id', 'is', null), eb('s.approver_role', 'in', roles)])] : [])]))
+    .orderBy('i.id')
+    .execute()
+  let changed = 0
+  for (const { id } of candidates) {
+    const inst = await tx.selectFrom('processes.instances').selectAll().where('id', '=', id).forUpdate().executeTakeFirstOrThrow()
+    if (inst.status !== 'active') continue
+    const all = await steps(tx, inst.id)
+    const pending = all.find((s) => s.decision === 'pending')
+    if (!pending || pending.unassigned) continue
+    const deal = (await dealForApproval(tx, inst.parent_id))!
+    const rules = (inst.approval_rules ?? {}) as Record<string, { approver: Approver }>
+    const lv = rules[String(pending.level)]
+    const escalate = (inst.policy_snapshot as Record<string, unknown>).approver_unavailable_action === 'escalate'
+    const taken = all.filter((s) => s.level !== pending.level).flatMap((s) => [s.approver_id, s.decided_by]).filter((x): x is string => !!x)
+    const r: Resolved = lv ? await resolveApprover(ctx, lv.approver, deal.ownerId, inst.requested_by, taken, escalate) : { approver_id: null, approver_role: null, unassigned: true, cause: 'rule' }
+    // Fronta role, ve které zůstal oprávněný držitel, se nemění.
+    if (!pending.approver_id && !r.unassigned && r.approver_role === pending.approver_role) continue
+    await assignStep(ctx, inst, pending, r, 'assignee_inactive')
+    await audit(ctx, 'discount_approval.reassigned', inst.id, `assignee_inactive ${r.unassigned ? 'unassigned' : r.cause}`)
+    changed++
+  }
+  return changed
+}

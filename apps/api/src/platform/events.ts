@@ -6,6 +6,8 @@ import addFormats from 'ajv-formats'
 import { sql } from 'kysely'
 import type { Db, Tx } from './db.js'
 import type { PolicyReader } from './policies.js'
+import type { Principal } from './permissions.js'
+import type { User } from './auth.js'
 import type { FeatureReader } from './features.js'
 
 export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
@@ -100,9 +102,19 @@ export class EventWriter {
 }
 
 // Odběratel události. Zpracování je idempotentní díky záznamu v inboxu (ADR-36).
-// Držitelé oprávnění pro odběratele, kteří podle nich určují příjemce (ADR-122).
-export type PermissionHolders = { usersWith(permission: string): Promise<string[]> }
-export const noHolders: PermissionHolders = { usersWith: async () => [] }
+// Držitelé oprávnění pro odběratele, kteří podle nich určují příjemce (ADR-122). Oprávnění role a uživatele
+// podle rolí z posledního přihlášení potřebuje odběratel, který přeřazuje kroky neaktivního uživatele (ADR-150).
+// Implementuje je PermissionService.
+export type PermissionHolders = {
+  usersWith(permission: string): Promise<string[]>
+  roleHas(role: string, permission: string): Promise<boolean>
+  principal(user: User): Promise<Principal>
+}
+export const noHolders: PermissionHolders = {
+  usersWith: async () => [],
+  roleHas: async () => false,
+  principal: async (user) => ({ ...user, permissions: new Set(), scope: 'own', has: () => false }),
+}
 export type HandlerTools = { db: Db; events: EventWriter; policies: PolicyReader; holders: PermissionHolders; features: FeatureReader }
 export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
 

@@ -5,7 +5,7 @@ import type { Operation } from './contract.js'
 import type { FieldError } from './problem.js'
 import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
-import type { Job } from './scheduler.js'
+import type { AnyJob } from './scheduler.js'
 import type { SearchProvider } from './search.js'
 import type { InboundSource } from './inbound.js'
 import type { FeatureDefinition, FeatureReader } from './features.js'
@@ -119,7 +119,7 @@ export type ModuleDefinition = {
   eventHandlers?: EventHandler[]
   scopeExceptions?: ScopeExceptionProvider
   mergeParticipant?: MergeParticipant
-  jobs?: Job[]
+  jobs?: AnyJob[]
   erase?: ErasureHandler
   gauges?: Gauge[]
   // Poskytovatelé globálního hledání pro typy záznamů modulu (ADR-112).

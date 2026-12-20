@@ -24,9 +24,11 @@ import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
 import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
+import { userStatusJob } from '../src/platform/user-status.js'
+import type { UserDirectory } from '../src/platform/keycloak.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.24.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.25.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -93,7 +95,8 @@ export const INBOUND_HOST = 'inbound.test'
 // cacheSeconds nastaví dobu platnosti cache oprávnění a politik (výchozí 0, bez cache). settingsListener zapne posluchače
 // změn nastavení jako v běžícím podu (ADR-136).
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']> }
+// userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -152,16 +155,35 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const main = await instance(opts)
   const { app, db, metrics, permissions, policies, features } = main
   const extra: Awaited<ReturnType<typeof instance>>[] = []
-  const scheduler = new Scheduler(db, jobsOf(appModules), events, policies, features)
-  const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
-    new SignJWT({ realm_access: { roles }, ...claims })
+  const userStatusFailures: string[] = []
+  const platformJobs = opts.userDirectory
+    ? [
+        userStatusJob({
+          directory: opts.userDirectory,
+          intervalSeconds: 300,
+          batchSize: 50,
+          onFailure: (code) => {
+            userStatusFailures.push(code)
+            metrics.userStatusCheckFailed(code)
+          },
+        }),
+      ]
+    : []
+  const scheduler = new Scheduler(db, jobsOf(appModules, platformJobs), events, policies, features)
+  // iat a exp z jednoho času, platnost přesně 300 s podle ADR-152. Dvě čtení hodin by na přelomu sekundy
+  // daly 301 s a token by CRM odmítlo (ADR-156).
+  // lifetimeSeconds jen pro testy odmítnutí delšího tokenu.
+  const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}, lifetimeSeconds = 300) => {
+    const now = Math.floor(Date.now() / 1000)
+    return new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setSubject(sub)
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
-      .setIssuedAt()
-      .setExpirationTime('5m')
+      .setIssuedAt(now)
+      .setExpirationTime(now + lifetimeSeconds)
       .sign(privateKey)
+  }
   return {
     app,
     db,
@@ -170,7 +192,16 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     ownerDatabaseUrl: database.url,
     metrics,
     token,
+    // Přihlášení uživatele: požadavek ho zapíše do registru uživatelů jako aktivního (ADR-90, ADR-138).
+    async signIn(sub: string, roles: Role[], claims: Record<string, unknown> = {}) {
+      const authorization = `Bearer ${await token(sub, roles, claims)}`
+      const res = await app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization } })
+      if (res.statusCode !== 200) throw new Error(`přihlášení selhalo: ${res.statusCode}`)
+      return authorization
+    },
     scheduler,
+    // Kódy neúspěšných kontrol stavu uživatele z úlohy platform.user_status_sync.
+    userStatusFailures,
     events,
     policies,
     features,

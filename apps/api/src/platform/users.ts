@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { Selectable } from 'kysely'
+import { sql, type RawBuilder, type Selectable } from 'kysely'
 import type { Database, Db, Tx } from './db.js'
 import type { Contract } from './contract.js'
 import type { PermissionService, Principal } from './permissions.js'
 import type { EventWriter } from './events.js'
 import type { Role } from './auth.js'
 import { writeAudit } from './audit.js'
+import { msg, problems } from './problem.js'
 
 type Seen = { key: string; at: number }
 
@@ -33,8 +34,10 @@ export class UserRegistry {
       await tx
         .insertInto('platform.users')
         .values({ id: p.id, display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, active: true, version, last_seen_at: new Date() })
+        // Stav active při konfliktu nemění. Spravuje ho jen úloha platform.user_status_sync podle Keycloaku,
+        // takže přihlášení s platným tokenem neaktivního uživatele nevrátí do stavu aktivní (ADR-138).
         .onConflict((oc) =>
-          oc.column('id').doUpdateSet({ display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, active: true, version, last_seen_at: new Date() }),
+          oc.column('id').doUpdateSet({ display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, version, last_seen_at: new Date() }),
         )
         .execute()
       if (gained.length || lost.length) {
@@ -57,7 +60,7 @@ export class UserRegistry {
 export type KnownUser = { id: string; roles: Role[]; active: boolean; permissions: Set<string> }
 
 // Oprávnění jiného uživatele podle rolí z posledního přihlášení. Neznámý uživatel nemá žádná.
-export async function knownUser(db: Db, permissions: PermissionService, id: string): Promise<KnownUser | null> {
+export async function knownUser(db: Db | Tx, permissions: Pick<PermissionService, 'principal'>, id: string): Promise<KnownUser | null> {
   const row = await db.selectFrom('platform.users').select(['id', 'roles', 'active', 'display_name', 'email']).where('id', '=', id).executeTakeFirst()
   if (!row) return null
   const p = await permissions.principal({ id: row.id, roles: row.roles as Role[], displayName: row.display_name, email: row.email })
@@ -65,9 +68,38 @@ export async function knownUser(db: Db, permissions: PermissionService, id: stri
 }
 
 // Aktivní uživatelé s rolí podle posledního přihlášení, pro fronty rolí (ADR-76, ADR-97).
-export async function usersWithRole(db: Db, role: string): Promise<string[]> {
-  const rows = await db.selectFrom('platform.users').select('id').where('active', '=', true).where('roles', '@>', [role] as never).execute()
+export async function usersWithRole(db: Db | Tx, role: string): Promise<string[]> {
+  // Pole se předá jedním parametrem šablony sql. Kysely by pole v where rozvinul na seznam hodnot a Postgres by ho odmítl.
+  const rows = await db.selectFrom('platform.users').select('id').where('active', '=', true).where(sql<boolean>`roles @> ${[role]}::text[]`).execute()
   return rows.map((r) => r.id)
+}
+
+// ---------- ověření vlastníka a řešitele (ADR-138) ----------
+
+export type UserField = { field: string; id: string }
+
+// Zápis owner_id nebo assignee_id smí odkazovat jen na známého aktivního uživatele, jinak 422 u každého takového pole.
+// Známý znamená přihlášený aspoň jednou, tedy v registru. Jeden dotaz pro všechna pole.
+export async function requireActiveUsers(db: Db | Tx, fields: UserField[]): Promise<void> {
+  if (!fields.length) return
+  const ids = [...new Set(fields.map((f) => f.id))]
+  const rows = await db.selectFrom('platform.users').select('id').where('id', 'in', ids).where('active', '=', true).execute()
+  const active = new Set(rows.map((r) => r.id))
+  const errors = fields.filter((f) => !active.has(f.id)).map((f) => ({ field: f.field, message: msg('api.platform.uzivatel_neni_aktivni') }))
+  if (errors.length) throw problems.validation(errors)
+}
+
+// Id neaktivních uživatelů pro frontu záznamů k přeřazení (ADR-150). Registr má nejvýš stovky řádků.
+export async function inactiveUserIds(db: Db | Tx): Promise<string[]> {
+  return (await db.selectFrom('platform.users').select('id').where('active', '=', false).execute()).map((r) => r.id)
+}
+
+// Podmínka filtru owner_inactive seznamů záznamů (ADR-150). true vrací záznamy, jejichž vlastník je neaktivní,
+// false ostatní včetně záznamů bez vlastníka. column je sloupec vlastníka v tabulce modulu, modul čte jen své schéma.
+export async function ownerInactiveCondition(db: Db | Tx, column: string, inactive: boolean): Promise<RawBuilder<boolean>> {
+  const ids = await inactiveUserIds(db)
+  if (inactive) return sql<boolean>`coalesce(${sql.ref(column)} = ANY(${ids}::uuid[]), false)`
+  return sql<boolean>`coalesce(${sql.ref(column)} <> ALL(${ids}::uuid[]), true)`
 }
 
 // ---------- preference a seznam uživatelů pro moduly (ADR-139) ----------

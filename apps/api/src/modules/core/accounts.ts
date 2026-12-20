@@ -6,6 +6,7 @@ import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
+import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -50,6 +51,8 @@ function assertWritable(row: Row) {
 // Založení firmy, volá ho i konverze leadu (ADR-66).
 export async function insertAccount(ctx: RequestContext, b: { name: string; ico?: string; owner_id: string; custom?: object }): Promise<Row> {
   const tx = ctx.db as Tx
+  // Vlastník musí být známý aktivní uživatel (ADR-138).
+  await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
   const id = randomUUID()
   const row = (await tx
     .insertInto('core.accounts')
@@ -98,6 +101,8 @@ export const accountOperations: Record<string, OperationHandler> = {
     const owners = await ctx.visibleOwners()
     let q = ctx.db.selectFrom('core.accounts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
+    // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
+    if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'owner_id', ctx.query.owner_inactive))
     if (ctx.query.q) {
       const term = String(ctx.query.q)
       q = q.where((eb) =>
@@ -127,6 +132,8 @@ export const accountOperations: Record<string, OperationHandler> = {
     const changes: Record<string, unknown> = {}
     if (b.name !== undefined && b.name !== row.name) changes.name = b.name
     if (b.owner_id !== undefined && b.owner_id !== row.owner_id) changes.owner_id = b.owner_id
+    // Ověřuje se jen nový vlastník. Úprava jiného pole firmy s neaktivním vlastníkem projde (ADR-138, ADR-150).
+    if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
     if (b.custom !== undefined && JSON.stringify(b.custom) !== JSON.stringify(row.custom)) changes.custom = JSON.stringify(b.custom)
     const changed = Object.keys(changes)
     if (!changed.length) return { status: 200, body: toAccount(row), headers: { ETag: etag(row.version) } }

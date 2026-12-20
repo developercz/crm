@@ -4,6 +4,8 @@ import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const SALES = randomUUID()
+// Aktivní uživatel mimo rozsah dat obchodníka a manažera, vlastník cizích obchodů (ADR-138).
+const FOREIGN = randomUUID()
 
 type Stage = { id: string; name: string; order: number }
 const czk = (amount: string) => ({ amount, currency: 'CZK' })
@@ -40,6 +42,7 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
     admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
     sales = `Bearer ${await t.token(SALES, ['sales'])}`
     manager = `Bearer ${await t.token(randomUUID(), ['manager'])}`
+    await t.signIn(FOREIGN, ['sales'])
     accountId = (await req('POST', '/v1/accounts', sales, { name: 'Alfa', owner_id: SALES })).json().id
     gated = (
       await req('POST', '/v1/pipelines', admin, {
@@ -201,7 +204,8 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
 
   it('obchodník nesmí spravovat pipeline a nevidí cizí obchody', async () => {
     expect((await req('POST', '/v1/pipelines', sales, { name: 'X', stages: stagesWith() })).statusCode).toBe(403)
-    const foreign = (await req('POST', '/v1/deals', admin, { name: 'Cizí', account_id: accountId, pipeline_id: simple.id, stage_id: stage(simple, 'Kvalifikace'), amount: czk('1.00'), owner_id: randomUUID() })).json()
+    const foreign = (await req('POST', '/v1/deals', admin, { name: 'Cizí', account_id: accountId, pipeline_id: simple.id, stage_id: stage(simple, 'Kvalifikace'), amount: czk('1.00'), owner_id: FOREIGN })).json()
+    expect(foreign.id).toBeDefined()
     expect((await req('GET', `/v1/deals/${foreign.id}`, sales)).statusCode).toBe(404)
     expect((await req('GET', `/v1/deals/${foreign.id}`, manager)).statusCode).toBe(404)
     const list = (await req('GET', '/v1/deals?status=open', sales)).json()
@@ -217,7 +221,8 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
     const contact = (await req('POST', '/v1/contacts', sales, { account_id: accountId, last_name: 'Kontaktní', owner_id: SALES })).json()
     const mine = await newDeal(simple, '5.00', { primary_contact_id: contact.id })
     await newDeal(simple, '6.00')
-    const foreign = (await req('POST', '/v1/deals', admin, { name: 'Cizí s kontaktem', account_id: accountId, pipeline_id: simple.id, stage_id: stage(simple, 'Kvalifikace'), amount: czk('1.00'), owner_id: randomUUID(), primary_contact_id: contact.id })).json()
+    const foreign = (await req('POST', '/v1/deals', admin, { name: 'Cizí s kontaktem', account_id: accountId, pipeline_id: simple.id, stage_id: stage(simple, 'Kvalifikace'), amount: czk('1.00'), owner_id: FOREIGN, primary_contact_id: contact.id })).json()
+    expect(foreign.id).toBeDefined()
     const items = (await req('GET', `/v1/deals?contact_id=${contact.id}`, sales)).json().items
     expect(items.map((d: { id: string }) => d.id)).toEqual([mine.id])
     expect(items.some((d: { id: string }) => d.id === foreign.id)).toBe(false)

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import type { Contract, Operation } from './platform/contract.js'
 import type { Db, Tx } from './platform/db.js'
-import type { Authenticator } from './platform/auth.js'
+import { TokenLifetimeRejected, type Authenticator } from './platform/auth.js'
 import { teamMembershipPort, visibleOwners, type PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
 import type { HandlerResult, ModuleDefinition, PortResolver, RequestContext } from './platform/modules.js'
@@ -279,6 +279,27 @@ async function handleInbound(deps: AppDeps, op: Operation, src: InboundSource, s
   return { status: 202, type: 'application/json', body: { accepted: true, duplicate: stored.duplicate, event_id: stored.id } }
 }
 
+// Odmítnutý token s příliš dlouhou platností se započítá a zapíše do auditu bez osobních údajů, jen s id uživatele
+// z tokenu, operací a id korelace (ADR-156). Selhání auditu odmítnutí 401 nezmění, jen se zaloguje.
+async function auditTokenRejected(deps: AppDeps, op: Operation, req: FastifyRequest, err: TokenLifetimeRejected) {
+  deps.metrics?.accessTokenRejected()
+  try {
+    await writeAudit(deps.db, {
+      actorType: 'user',
+      actorId: err.subject,
+      action: 'auth.token_rejected',
+      outcome: 'denied',
+      entityType: 'operation',
+      entityId: op.operationId,
+      changedFields: [],
+      reason: 'token_lifetime',
+      correlationId: String(req.id),
+    })
+  } catch (auditErr) {
+    req.log.error({ err: auditErr }, 'zápis auditu odmítnutého tokenu selhal')
+  }
+}
+
 // Odmítnutí 403 přihlášeného uživatele se zapíše do auditu mimo transakci operace, aby ho rollback nevrátil (ADR-149).
 // Audit nenese tělo požadavku, jen operaci, názvy chybějících oprávnění a id korelace. 401 se neaudituje.
 async function handleAuditingDenied(
@@ -291,6 +312,7 @@ async function handleAuditingDenied(
   try {
     return await handle(deps, module, op, fn, req)
   } catch (err) {
+    if (err instanceof TokenLifetimeRejected) await auditTokenRejected(deps, op, req, err)
     const actor = requestUser.get(req)
     if (!(err instanceof ProblemError) || err.status !== 403 || !actor) throw err
     try {

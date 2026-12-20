@@ -7,6 +7,7 @@ import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
+import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountNames, accountState, contactState } from '../core/index.js'
@@ -194,6 +195,8 @@ export async function insertDeal(
   b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string },
 ): Promise<{ deal: DealRow; stage: StageRow }> {
   const tx = ctx.db as Tx
+  // Vlastník musí být známý aktivní uživatel (ADR-138).
+  await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
   const stages = await loadStages(tx, b.pipeline_id)
   const stage = stages.find((s) => s.id === b.stage_id)
   if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: msg('api.deals.pipeline_neexistuje') }])
@@ -270,6 +273,8 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       if (owners) q = q.where('d.owner_id', 'in', owners)
       if (ctx.query.pipeline_id) q = q.where('d.pipeline_id', '=', ctx.query.pipeline_id)
       if (ctx.query.owner_id) q = q.where('d.owner_id', '=', ctx.query.owner_id)
+      // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
+      if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'd.owner_id', ctx.query.owner_inactive))
       if (ctx.query.account_id) q = q.where('d.account_id', '=', ctx.query.account_id)
       if (ctx.query.contact_id) q = q.where('d.primary_contact_id', '=', ctx.query.contact_id)
       if (ctx.query.status === 'won') q = q.where('s.is_won', '=', true)
@@ -335,6 +340,8 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         set('primary_contact_id', b.primary_contact_id)
       }
       if (b.owner_id !== undefined) set('owner_id', b.owner_id)
+      // Ověřuje se jen nový vlastník, před kontrolou aktivního schválení (ADR-138, ADR-150).
+      if ('owner_id' in changes) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
       // Změna vlastníka obchodu s aktivním schválením vyžaduje crm:processes:manage (ADR-86).
       if ('owner_id' in changes && !ctx.principal.has('crm:processes:manage') && (await ports.get(approvalsPort).hasActive(ctx, deal.id))) {
         throw problems.forbidden(['crm:processes:manage'])

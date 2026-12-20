@@ -7,6 +7,7 @@ import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
+import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -80,6 +81,8 @@ export async function insertContact(
 ): Promise<Row> {
   const tx = ctx.db as Tx
   await requireAccount(ctx, b.account_id)
+  // Vlastník musí být známý aktivní uživatel (ADR-138).
+  await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
   const id = randomUUID()
   const row = await tx
     .insertInto('core.contacts')
@@ -121,6 +124,8 @@ export const contactOperations: Record<string, OperationHandler> = {
     let q = ctx.db.selectFrom('core.contacts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
     if (ctx.query.account_id) q = q.where('account_id', '=', ctx.query.account_id)
+    // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
+    if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'owner_id', ctx.query.owner_inactive))
     if (ctx.query.q) {
       const term = String(ctx.query.q).trim()
       q = q.where((eb) =>
@@ -156,6 +161,8 @@ export const contactOperations: Record<string, OperationHandler> = {
     for (const k of ['account_id', 'first_name', 'last_name', 'email', 'phone', 'owner_id'] as const) {
       if (b[k] !== undefined && b[k] !== row[k]) changes[k] = b[k]
     }
+    // Ověřuje se jen nový vlastník. Úprava jiného pole kontaktu s neaktivním vlastníkem projde (ADR-138, ADR-150).
+    if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
     if (b.custom !== undefined && JSON.stringify(b.custom) !== JSON.stringify(row.custom)) changes.custom = JSON.stringify(b.custom)
     const changed = Object.keys(changes)
     if (!changed.length) return { status: 200, body: await presentOne(ctx.db, row), headers: { ETag: etag(row.version) } }

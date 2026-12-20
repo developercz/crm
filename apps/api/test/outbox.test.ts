@@ -9,10 +9,13 @@ const DATABASE_URL = process.env.TEST_DATABASE_URL
 describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
   let t: TestApp
   let token: string
+  const owner = randomUUID()
 
   beforeAll(async () => {
     t = await createTestApp(DATABASE_URL!)
     token = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    // Vlastník firmy musí být známý aktivní uživatel (ADR-138).
+    await t.signIn(owner, ['sales'])
   })
   afterAll(async () => {
     await t?.close()
@@ -23,7 +26,7 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
       method: 'POST',
       url: '/v1/accounts',
       headers: { authorization: token, 'idempotency-key': randomUUID() },
-      payload: { name: `Firma ${randomUUID()}`, owner_id: randomUUID() },
+      payload: { name: `Firma ${randomUUID()}`, owner_id: owner },
     })
 
   // Odstup opakování se v testu zkrátí posunem leasu do minulosti.
