@@ -22,11 +22,14 @@ export type Job = { name: string; intervalSeconds: number; run(ctx: JobContext):
 // Kontext úlohy, která si transakce řídí sama. Mimo transakci smí volat síť, například Keycloak (ADR-138),
 // a změny zapisuje krátkými transakcemi přes transaction. Ta nejdřív ověří, že úloha lease ještě drží,
 // jinak skončí chybou a nic nezapíše, protože úlohu mezitím mohl převzít jiný pod.
+// signal se přeruší při řízeném ukončení podu. Dlouhá úloha, například běh importu (ADR-143), ho kontroluje mezi
+// transakcemi a předává síťovým voláním, aby pod skončil v rámci terminationGracePeriodSeconds a práci převzal jiný.
 export type OwnTransactionContext = {
   db: Db
   policies: PolicyReader
   features: FeatureReader
   correlationId: string
+  signal: AbortSignal
   transaction<T>(fn: (ctx: JobContext) => Promise<T>): Promise<T>
 }
 
@@ -54,6 +57,8 @@ export class Scheduler {
   private timer: NodeJS.Timeout | null = null
   private running = false
   private readonly lastRun = new Map<string, number>()
+  // Přeruší rozběhnuté úlohy s vlastními transakcemi při stop().
+  private readonly stopping = new AbortController()
 
   constructor(
     private readonly db: Db,
@@ -87,8 +92,10 @@ export class Scheduler {
     }, 5000)
   }
 
+  // Zastaví plánovač. Úloze s vlastními transakcemi přeruší signal a počká, až skončí. Běžná úloha v jedné transakci doběhne.
   async stop() {
     if (this.timer) clearInterval(this.timer)
+    this.stopping.abort()
     while (this.running) await new Promise((r) => setTimeout(r, 20))
   }
 
@@ -97,6 +104,7 @@ export class Scheduler {
     const job = this.jobs.find((j) => j.name === name)
     if (!job) throw new Error(`Neznámá úloha ${name}`)
     if (!(await this.features.moduleEnabled(job.module))) return null
+    if (this.stopping.signal.aborted) return null
     const correlationId = `job:${name}:${randomUUID()}`
     if ('transactions' in job) return this.runOwn(job, correlationId)
     return this.db.transaction().execute(async (tx) => {
@@ -137,6 +145,7 @@ export class Scheduler {
         policies: this.policies,
         features: this.features,
         correlationId,
+        signal: this.stopping.signal,
         transaction: (fn) =>
           this.db.transaction().execute(async (tx) => {
             const held = await sql<{ ok: boolean }>`
