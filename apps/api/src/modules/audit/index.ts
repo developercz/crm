@@ -1,6 +1,6 @@
 import type { ModuleDefinition } from '../../platform/modules.js'
 import { decodeCursor, encodeCursor } from '../../platform/http.js'
-import { readAuditEvents, writeAudit, type AuditRow } from '../../platform/audit.js'
+import { clearAuditReasons, readAuditEvents, writeAudit, type AuditRow } from '../../platform/audit.js'
 
 type Row = AuditRow
 
@@ -20,6 +20,9 @@ function toAuditEvent(a: Row) {
   }
 }
 
+// Fáze výmazu auditu: po obchodech a podprocesech, před vlastníky subjektu (ADR-89, ADR-107).
+export const AUDIT_ERASURE_PHASE = 4
+
 // Čtení auditu (crm:audit:read). Audit nese jen názvy polí, ne hodnoty. Každé čtení se samo zapíše do auditu
 // s použitými filtry, protože auditní záznamy prozrazují, kdo s jakým záznamem pracoval.
 export const auditModule: ModuleDefinition = {
@@ -27,8 +30,17 @@ export const auditModule: ModuleDefinition = {
   category: 'platform',
   dependsOn: ['platform'],
   migrations: null,
-  personalData: false,
-  erasurePhase: null,
+  // Důvod auditního záznamu je volný text a může nést osobní údaje subjektu.
+  personalData: true,
+  erasurePhase: AUDIT_ERASURE_PHASE,
+  // Důvody u kontaktů a leadů z výmazu smaže ve vlastní fázi před modulem vlastnícím subjekt (ADR-89).
+  // Důvody u obchodů, podprocesů a úkolů mažou ty moduly samy, protože množinu zasažených záznamů určují ony (ADR-128).
+  // Opakování nic nezdvojí, maže se jen neprázdný důvod.
+  async erase(tx, scope) {
+    const contacts = await clearAuditReasons(tx, 'contact', scope.contactIds)
+    const leads = await clearAuditReasons(tx, 'lead', scope.leadIds)
+    return { audit_reasons: contacts + leads }
+  },
   operations: {
     async listAuditEvents(ctx) {
       const { limit, entity_type, entity_id, action, outcome, actor_id, from, to } = ctx.query

@@ -6,8 +6,8 @@ import { eraseContacts } from './erasure.js'
 import { accountSearch, contactSearch } from './search.js'
 
 // Fáze výmazu: moduly, které subjekt dohledávají podle údajů, mají nižší číslo,
-// modul vlastnící subjekt je poslední (ADR-67). Jádro vlastní kontakty.
-export const CORE_ERASURE_PHASE = 4
+// modul vlastnící subjekt je poslední (ADR-67). Jádro vlastní kontakty. Audit má fázi 4 před ním (ADR-89).
+export const CORE_ERASURE_PHASE = 5
 
 export const coreModule: ModuleDefinition = {
   id: 'core',

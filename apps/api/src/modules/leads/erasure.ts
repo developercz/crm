@@ -1,5 +1,5 @@
 import type { Db, Tx } from '../../platform/db.js'
-import { clearAuditReasons, writeAudit } from '../../platform/audit.js'
+import { writeAudit } from '../../platform/audit.js'
 import type { ErasureHandler } from '../../platform/modules.js'
 import { ANONYMIZED } from '../core/index.js'
 import { dealIdsOfContacts } from '../deals/index.js'
@@ -17,7 +17,6 @@ export const eraseLeads: ErasureHandler = async (tx, scope) => {
   for (const l of done) {
     await writeAudit(tx, { actorType: 'system', actorId: null, action: 'lead.anonymized', entityType: 'lead', entityId: l.id, changedFields: ['first_name', 'last_name', 'company_name', 'email', 'phone', 'disqualification_note'], correlationId: scope.requestId })
   }
-  await clearAuditReasons(tx, 'lead', scope.leadIds)
   return { leads: done.length }
 }
 
