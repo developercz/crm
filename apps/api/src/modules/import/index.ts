@@ -8,6 +8,7 @@ import { contactOrigins } from '../core/index.js'
 import { leadOrigins } from '../leads/index.js'
 import { loadMapping, replaceMapping, toMapping } from './mapping.js'
 import { createRunOperations } from './runs.js'
+import { importRunnerJob } from './pipeline.js'
 
 export const NO_IMPORT: ImportConfig = { enabled: [], sources: {}, rateReserve: 10, timeBudgetSeconds: 60, requestTimeoutMs: 20000 }
 
@@ -54,6 +55,8 @@ export function createImportModule(config: ImportConfig = NO_IMPORT): ModuleDefi
       }
       return { import_issues: issues }
     },
+    // Pracovník běhů s vlastními transakcemi pod lease. Kill switch modulu ho zastaví, běh pak čeká ve stavu running (ADR-137).
+    jobs: [importRunnerJob(adapters, config)],
     operations: {
       async listImportSources(ctx) {
         const items = []

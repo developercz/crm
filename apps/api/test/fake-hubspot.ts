@@ -25,6 +25,8 @@ export type FakeHubSpot = {
   // Hlavičky limitu, které server pošle s každou odpovědí.
   rateHeaders: Record<string, string>
   requests: { path: string; query: Record<string, string>; authorization: string | undefined }[]
+  // Volá se před odpovědí na každý požadavek, například pro přerušení běhu uprostřed.
+  onRequest: ((path: string, query: Record<string, string>) => void) | null
   close(): Promise<void>
 }
 
@@ -43,6 +45,7 @@ export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects'
     scripted: [],
     rateHeaders: { 'X-HubSpot-RateLimit-Interval-Milliseconds': '10000', 'X-HubSpot-RateLimit-Max': '190', 'X-HubSpot-RateLimit-Remaining': '180', 'X-HubSpot-RateLimit-Daily': '625000', 'X-HubSpot-RateLimit-Daily-Remaining': '600000' },
     requests: [],
+    onRequest: null,
   }
   const send = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json', ...state.rateHeaders, ...headers })
@@ -54,6 +57,7 @@ export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects'
     const url = new URL(req.url ?? '/', 'http://localhost')
     const query = Object.fromEntries(url.searchParams)
     state.requests.push({ path: url.pathname, query, authorization: req.headers.authorization })
+    state.onRequest?.(url.pathname, query)
     const scripted = state.scripted.findIndex((s) => url.pathname.includes(s.pathIncludes))
     if (scripted >= 0) {
       const s = state.scripted.splice(scripted, 1)[0]!

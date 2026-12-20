@@ -177,6 +177,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
 
   return {
     source: 'hubspot',
+    objectNames: { accounts: 'companies', contacts: 'contacts', deals: 'deals', leads: 'leads' },
 
     async catalog(signal): Promise<SourceCatalog> {
       const account = await call<{ portalId?: number; companyCurrency?: string }>(`/account-info/${HUBSPOT_API_VERSION}/details`, {}, signal)

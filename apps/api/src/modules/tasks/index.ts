@@ -145,6 +145,13 @@ export async function importTask(
   return { result: 'created', id }
 }
 
+// Úkoly podle původu ve zdroji, pro započtení už převedených úkolů v opakovaném běhu importu (ADR-143).
+export async function tasksByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await tx.selectFrom('tasks.tasks').select(['id', 'origin_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.origin_id!, r.id]))
+}
+
 export const tasksModule: ModuleDefinition = {
   id: 'tasks',
   category: 'domain',

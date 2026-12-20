@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import type { EventWriter, Actor } from '../../platform/events.js'
 import type { RequestContext } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems } from '../../platform/problem.js'
@@ -64,16 +63,15 @@ async function effectiveScope(policies: PolicyReader, given: Partial<RunScope> |
 }
 
 // Událost o dokončení ostrého běhu (ADR-143). Jediná událost za běh, události jednotlivých záznamů import nepublikuje.
-// Nese jen počty a kódy bez osobních údajů (ADR-61).
-export async function publishRunCompleted(events: EventWriter, tx: Tx, r: RunRow, actor: Actor, correlationId: string) {
+// Nese jen počty a kódy bez osobních údajů (ADR-61). emit doplní aktéra a korelaci podle kontextu.
+export type EmitEvent = (e: { type: string; aggregateType: string; aggregateId: string; aggregateVersion: number; data: Record<string, unknown> }) => Promise<unknown>
+export async function publishRunCompleted(emit: EmitEvent, r: RunRow) {
   if (r.mode !== 'live') return
-  await events.write(tx, {
+  await emit({
     type: 'import.run_completed',
     aggregateType: 'import_run',
     aggregateId: r.id,
     aggregateVersion: r.version,
-    actor,
-    correlationId,
     data: { run_id: r.id, source: r.source, result: r.status, stop_reason: r.stop_reason, counts: r.counts },
   })
 }
@@ -197,7 +195,7 @@ export function createRunOperations(enabledSources: () => string[]) {
         .executeTakeFirstOrThrow()
       await tx.deleteFrom('import.run_planned').where('run_id', '=', r.id).execute()
       await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'import.run_cancelled', entityType: 'import_run', entityId: r.id, changedFields: ['status'], correlationId: ctx.correlationId })
-      await publishRunCompleted(ctx.events, tx, updated, { type: 'user', id: ctx.principal.id }, ctx.correlationId)
+      await publishRunCompleted((e) => ctx.events.write(tx, { ...e, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId }), updated)
       return { status: 200, body: toRun(updated), headers: { ETag: etag(updated.version) } }
     },
   }

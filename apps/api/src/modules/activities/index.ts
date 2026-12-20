@@ -348,3 +348,10 @@ async function claimOriginKey(tx: Tx, origin: RecordOrigin, activityId: string, 
   const existing = await tx.selectFrom('activities.origin_keys').select('activity_id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirstOrThrow()
   return existing.activity_id
 }
+
+// Aktivity podle původu ve zdroji, pro započtení už převedených aktivit v opakovaném běhu importu (ADR-143).
+export async function activitiesByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await tx.selectFrom('activities.origin_keys').select(['origin_id', 'activity_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.origin_id, r.activity_id]))
+}

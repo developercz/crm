@@ -39,6 +39,8 @@ export type SourcePage = { records: SourceRecord[]; next: string | null }
 
 export interface ImportAdapter {
   readonly source: string
+  // Názvy objektů zdroje pro vazby podle druhu, například u HubSpotu companies pro firmy. S id vazby tvoří původ.
+  readonly objectNames: Record<keyof SourceLinks, string>
   catalog(signal: AbortSignal): Promise<SourceCatalog>
   // Jedna stránka druhu záznamů od kurzoru. Archivované záznamy zdroje adaptér nevrací. next null znamená konec.
   readPage(object: ImportObject, cursor: string | null, options: ReadOptions): Promise<SourcePage>
