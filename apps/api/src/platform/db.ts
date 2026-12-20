@@ -52,8 +52,8 @@ export type Database = {
     key: string
     request_hash: string
     status_code: number | null
-    // Jen řádky starých podů před vydáním 1 úkolu B6. Nový kód tělo nezapisuje (ADR-142).
-    response_body: Json | null
+    // Sloupec response_body v typu není. Od vydání 2 úkolu B6 ho omezení CHECK drží prázdný a kód ho nesmí číst
+    // ani zapsat (ADR-142).
     response_headers: Json | null
     resource_id: ColumnType<string | null, string | null | undefined, string | null>
     result_ids: ColumnType<unknown, string | null | undefined, string | null>

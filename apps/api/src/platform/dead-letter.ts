@@ -25,9 +25,9 @@ export type DeadLetter = {
   event_retained: boolean
 }
 
-// Kód chyby z last_error bez textu výjimky (ADR-142). Relay ukládá jen typ, kód a id pokusu. Řádek zapsaný starým
-// podem před vydáním 1 úkolu B6 může nést text výjimky, ten se vypíše jako unclassified. Vydání 2 takové hodnoty
-// vyprázdní a omezení CHECK je pak nepustí (docs/provoz/technicka-uloziste.md).
+// Kód chyby z last_error bez textu výjimky (ADR-142). Relay ukládá jen typ, kód a id pokusu a omezení CHECK
+// z vydání 2 úkolu B6 jiný tvar nepustí. Kontrola tvaru tu zůstává, aby výpis nikdy nenesl volný text, ani kdyby
+// omezení v databázi chybělo.
 export function safeErrorCode(lastError: string | null): string | null {
   if (lastError === null) return null
   return INBOX_ERROR_PATTERN.test(lastError) ? lastError : 'unclassified'

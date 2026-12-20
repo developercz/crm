@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { sql } from 'kysely'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -176,16 +175,6 @@ describe.skipIf(!DATABASE_URL)('idempotence bez osobních údajů (ADR-142)', ()
     const mailAgain = await send('POST', '/v1/settings/mail-visibility', 'admin', mailKey, mailBody)
     expect(mailAgain.json()).toEqual(mail.json())
     expect(mailAgain.headers.etag).toBe(mail.headers.etag)
-  })
-
-  it('řádek starého podu s uloženým tělem se do vydání 2 vrátí beze změny', async () => {
-    const key = randomUUID()
-    const payload = { name: 'Stará', owner_id: SALES }
-    const id = (await send('POST', '/v1/accounts', 'sales', key, payload)).json().id
-    await sql`UPDATE platform.idempotency_keys SET response_body = ${JSON.stringify({ id, name: 'Stará', version: 1 })}::jsonb, resource_id = NULL WHERE key = ${key}`.execute(t.db)
-    const again = await send('POST', '/v1/accounts', 'sales', key, payload)
-    expect(again.statusCode).toBe(201)
-    expect(again.json()).toEqual({ id, name: 'Stará', version: 1 })
   })
 
   describe.skipIf(!S3)('přílohy', () => {

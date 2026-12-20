@@ -22,7 +22,7 @@ Během rolling deploy platí:
 
 ## Vydání 2
 
-Větev `feat/b6-vydani-2`. Migrace `platform/0014_technical_stores_no_pii.sql` vyprázdní `last_error` ve starém tvaru a přidá dvě omezení CHECK: `response_body IS NULL` a `last_error` jen v tvaru kódu. Kód přestane číst `response_body` a sloupec zmizí z typu databáze, takže ho kód nemůže zapsat. Sloupce zůstávají, protože DROP COLUMN pravidlo aditivních migrací zakazuje.
+Větev `feat/b6-vydani-2` (po sloučení v main). Migrace `platform/0014_technical_stores_no_pii.sql` vyprázdní `last_error` ve starém tvaru a přidá dvě omezení CHECK: `response_body IS NULL` a `last_error` jen v tvaru kódu. Kód přestane číst `response_body` a sloupec zmizí z typu databáze, takže ho kód nemůže zapsat. Sloupce zůstávají, protože DROP COLUMN pravidlo aditivních migrací zakazuje.
 
 **Vydání 2 se smí sloučit do main až po nasazení vydání 1 do všech prostředí (dev, staging, prod).** Omezení CHECK by jinak shodilo každý POST s Idempotency-Key a každý zápis inboxu na podech bez vydání 1.
 

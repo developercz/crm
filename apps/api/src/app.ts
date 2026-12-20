@@ -436,7 +436,6 @@ async function handle(
     // uživatelem, oprávněním a rozsahem dat. Záznam mimo rozsah dat dá 404. Chybová odpověď se sestaví z typu
     // a klíče textu a přeloží do aktuálního jazyka uživatele (ADR-142).
     async function replay(stored: StoredOutcome): Promise<HandlerResult> {
-      if (stored.kind === 'legacy') return { status: stored.status, body: stored.body, headers: stored.headers }
       if (stored.kind === 'problem') {
         return localized(deps, req, principal.id, { status: stored.status, body: storedProblem(stored), headers: stored.headers })
       }

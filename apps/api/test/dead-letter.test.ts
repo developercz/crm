@@ -176,7 +176,7 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
 
   it('replay-cli: operátor bez oprávnění nic nezmění, výstup nenese důvod ani text chyby', async () => {
     const eventId = await freshEvent()
-    await t.db.insertInto('platform.inbox').values({ handler: 'test.cli', event_id: eventId, status: 'dead', attempts: 5, last_error: 'Error: Jan Novák', processed_at: null }).execute()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.cli', event_id: eventId, status: 'dead', attempts: 5, last_error: 'Error:handler_error:0b9a3c1e-2f4d-4c55-9a8b-7e6d5c4b3a21', processed_at: null }).execute()
     const lines: string[] = []
     const deps = { db: t.db, knownHandlers: new Set(['test.cli']), roleHas: (r: string, p: string) => permissions.roleHas(r, p), out: (l: string) => void lines.push(l) }
     const argv = (actor: string) => ['replay', '--handler', 'test.cli', '--event', eventId, '--actor', actor, '--reason', 'INC-42 Jan Novák']
@@ -186,7 +186,7 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     expect(await runReplayCommand(['replay', '--handler', 'test.cli', '--event', eventId, '--actor', admin], deps)).toBe(EXIT_USAGE)
 
     expect(await runReplayCommand(['list', '--handler', 'test.cli'], deps)).toBe(EXIT_OK)
-    expect(JSON.parse(lines.at(-2)!)).toMatchObject({ event_id: eventId, error_code: 'unclassified', known_handler: true })
+    expect(JSON.parse(lines.at(-2)!)).toMatchObject({ event_id: eventId, error_code: 'Error:handler_error:0b9a3c1e-2f4d-4c55-9a8b-7e6d5c4b3a21', known_handler: true })
     expect(await runReplayCommand(argv(admin), deps)).toBe(EXIT_OK)
     expect(await inboxOf(eventId)).toEqual([{ handler: 'test.cli', status: 'failed', attempts: 0 }])
     expect(await runReplayCommand(argv(admin), deps)).toBe(EXIT_INCOMPLETE)
@@ -222,7 +222,7 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
 
   it('close uzavře osiřelou položku s auditem kódu příčiny a důvodu, řádek zůstává (ADR-158)', async () => {
     const eventId = randomUUID()
-    await dead('test.close.orphan', eventId, 'Error: Jan Novák')
+    await dead('test.close.orphan', eventId, 'Error:handler_error:0b9a3c1e-2f4d-4c55-9a8b-7e6d5c4b3a21')
     const result = await closeDeadLetters(t.db, { handler: 'test.close.orphan', eventIds: [eventId] }, opts(['test.close.orphan'], 'INC-9'))
     expect(result.closed).toEqual([{ handler: 'test.close.orphan', event_id: eventId, cause: 'orphaned' }])
     expect(result.rejected).toEqual([])

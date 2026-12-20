@@ -10,9 +10,6 @@ import { msg, ProblemError, problems } from './problem.js'
 export type StoredOutcome =
   | { kind: 'ref'; status: number; headers: Record<string, string>; ref: ReplayRef }
   | { kind: 'problem'; status: number; headers: Record<string, string>; slug: string; key: string | null; args: ProblemArgs | null }
-  // Řádek zapsaný starým podem před vydáním 1 úkolu B6, s uloženým tělem. Vrací se beze změny, dokud ho úklid
-  // po 24 hodinách nesmaže. Vydání 2 tuto větev odstraní (docs/provoz/technicka-uloziste.md).
-  | { kind: 'legacy'; status: number; headers: Record<string, string>; body: unknown }
 
 // Parametry textu problému a chyby polí jako klíče textů s parametry. Hodnoty parametrů jsou jen kódy a čísla.
 type Params = Record<string, string | number>
@@ -79,14 +76,14 @@ export async function reserve(
 ): Promise<StoredOutcome | null> {
   const inserted = await tx
     .insertInto('platform.idempotency_keys')
-    .values({ user_id: k.userId, operation_id: k.operationId, key: k.key, request_hash: k.hash, status_code: null, response_body: null, response_headers: null })
+    .values({ user_id: k.userId, operation_id: k.operationId, key: k.key, request_hash: k.hash, status_code: null, response_headers: null })
     .onConflict((oc) => oc.columns(['user_id', 'operation_id', 'key']).doNothing())
     .returning('key')
     .executeTakeFirst()
   if (inserted) return null
   const existing = await tx
     .selectFrom('platform.idempotency_keys')
-    .select(['request_hash', 'status_code', 'response_body', 'response_headers', 'resource_id', 'result_ids', 'problem_type', 'problem_key', 'problem_args'])
+    .select(['request_hash', 'status_code', 'response_headers', 'resource_id', 'result_ids', 'problem_type', 'problem_key', 'problem_args'])
     .where('user_id', '=', k.userId)
     .where('operation_id', '=', k.operationId)
     .where('key', '=', k.key)
@@ -95,7 +92,6 @@ export async function reserve(
   if (existing.status_code === null) throw problems.idempotencyInProgress()
   const status = existing.status_code
   const headers = (existing.response_headers ?? {}) as Record<string, string>
-  if (existing.response_body !== null) return { kind: 'legacy', status, headers, body: existing.response_body }
   if (existing.problem_type !== null) return { kind: 'problem', status, headers, slug: existing.problem_type, key: existing.problem_key, args: (existing.problem_args ?? null) as ProblemArgs | null }
   return { kind: 'ref', status, headers, ref: { resourceId: existing.resource_id, resultIds: (existing.result_ids ?? null) as Record<string, ReplayValue> | null } }
 }
