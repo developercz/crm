@@ -25,7 +25,8 @@ Nastavuje správce Keycloaku v repozitáři realmu s povinnou revizí druhou oso
 2. **Zakázaný uživatel nedostane nový token**: Keycloak odmítá obnovení tokenu i nové přihlášení zakázaného uživatele. Při zakázání se zároveň ukončí jeho relace (v administraci akce Sign out, v Admin API `POST /admin/realms/crm/users/{id}/logout`), takže obnovovací tokeny přestanou platit hned. Ověřit ve staging: zakázat testovacího uživatele a zkontrolovat, že obnovení tokenu v UI selže a nejpozději po 5 minutách API vrací 401.
 3. **Klient účtu služby `crm-user-status`**: důvěrný klient, zapnuté ověření klienta a role účtu služby (grant client credentials). Vypnutý standardní tok, přímé udělení přístupu i implicitní tok, takže se pod ním nikdo nepřihlásí.
 4. **Role účtu služby jen `view-users`** klienta `realm-management`. Žádná další, zejména ne `manage-users`, `view-realm`, `manage-realm` ani `impersonation`. Užší vestavěná role neexistuje. Pokud nasazená verze nabízí jemná administrátorská oprávnění, lze čtení omezit na skupinu uživatelů CRM.
-5. **Tajemství klienta** do správce klíčů s rotací pod klíčem `crm/keycloak-sync`, vlastnost `client_secret` (ADR-30). ExternalSecret `crm-api` ho předá jako `KEYCLOAK_SYNC_CLIENT_SECRET`. Nikdy do gitu. Tajemství musí existovat v každém prostředí, jinak ExternalSecret `crm-api` nevznikne.
+5. **Výchozí client scope `kc-admin-api`** u klienta `crm-user-status`. Keycloak 26.8 přijme na Admin API jen token s audiencí Admin API realmu, kterou přidává tento scope. Bez něj Admin API vrací 401 a úloha hlásí `user_http_401`, i když má účet služby roli `view-users`. Ověřeno 20. 12. 2026 na Keycloaku 26.8.3 v lokálním prostředí (`docs/provoz/lokalni-prostredi.md`).
+6. **Tajemství klienta** do správce klíčů s rotací pod klíčem `crm/keycloak-sync`, vlastnost `client_secret` (ADR-30). ExternalSecret `crm-api` ho předá jako `KEYCLOAK_SYNC_CLIENT_SECRET`. Nikdy do gitu. Tajemství musí existovat v každém prostředí, jinak ExternalSecret `crm-api` nevznikne.
 
 ## Konfigurace API
 
@@ -60,7 +61,7 @@ Alert `CrmUserStatusSyncStale` se spustí, když stáří nejstarší kontroly p
 2. `token_http_401` nebo `token_http_400`: neplatné tajemství nebo vypnutý klient. Zkontrolovat klienta `crm-user-status` v Terraformu a hodnotu `crm/keycloak-sync` ve správci klíčů, po rotaci počkat na obnovení ExternalSecret (1 h) nebo ho vynutit.
 3. `user_http_403`: účet služby nemá roli `view-users`.
 4. `token_network`, `user_network`, `*_timeout`: Keycloak není dostupný z podu. Ověřit `KEYCLOAK_URL`, NetworkPolicy a stav Keycloaku.
-5. `user_http_401` po novém tokenu: Keycloak odmítá token vydaný přes interní adresu, viz pevný hostname výše.
+5. `user_http_401` po novém tokenu: klient `crm-user-status` nemá výchozí scope `kc-admin-api` (bod 5 nastavení realmu), nebo Keycloak odmítá token vydaný přes interní adresu, viz pevný hostname výše.
 6. Stáří roste bez chyb v logu: úloha neběží. Zkontrolovat, že API běží a že `USER_STATUS_SYNC` není `disabled`. Řádek `platform.job_leases` s `name` `platform.user_status_sync` a `lease_until` v budoucnosti znamená běh v jiném podu. Po pádu podu lease vyprší sám.
 7. „Úloha platform.user_status_sync ztratila lease“: běh trval déle než lease a výsledky se nezapsaly. Hledat pomalé odpovědi Keycloaku a případně snížit `USER_STATUS_SYNC_BATCH`.
 
