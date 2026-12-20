@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
 import { PermissionService } from '../src/platform/permissions.js'
+import { buildManagement } from '../src/platform/metrics.js'
 import { REPLAY_AUDIT_ACTION, auditDeniedOperator, checkOperator, listDeadLetters, replayDeadLetters, safeErrorCode } from '../src/platform/dead-letter.js'
 import { EXIT_INCOMPLETE, EXIT_OK, EXIT_USAGE, UsageError, parseReplayCommand, runReplayCommand } from '../src/platform/replay-command.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
@@ -188,6 +189,28 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     expect(await inboxOf(eventId)).toEqual([{ handler: 'test.cli', status: 'failed', attempts: 0 }])
     expect(await runReplayCommand(argv(admin), deps)).toBe(EXIT_INCOMPLETE)
     expect(lines.join('\n')).not.toContain('Novák')
+  })
+
+  it('metrika crm_inbox_dead má štítek handler a klesne po replay', async () => {
+    const management = await buildManagement(t.db, t.metrics, [], ['test.metric', 'test.metric.idle'])
+    const value = async (handler: string) => {
+      const body = (await management.inject({ method: 'GET', url: '/metrics' })).body
+      const line = body.split('\n').find((l) => l.startsWith(`crm_inbox_dead{handler="${handler}"} `))
+      return line ? Number(line.split(' ')[1]) : null
+    }
+    try {
+      const [a, b] = [await freshEvent(), await freshEvent()]
+      for (const e of [a, b]) await t.db.insertInto('platform.inbox').values({ handler: 'test.metric', event_id: e, status: 'dead', attempts: 5, last_error: null, processed_at: null }).execute()
+      expect(await value('test.metric')).toBe(2)
+      expect(await value('test.metric.idle')).toBe(0)
+      await replayDeadLetters(t.db, { handler: 'test.metric', eventIds: [a] }, opts(['test.metric']))
+      expect(await value('test.metric')).toBe(1)
+      const body = (await management.inject({ method: 'GET', url: '/metrics' })).body
+      expect(body).toContain('# TYPE crm_inbox_dead gauge')
+      expect(body).not.toMatch(/^crm_inbox_dead \d/m)
+    } finally {
+      await management.close()
+    }
   })
 
   it('operátor je aktivní uživatel s oprávněním crm:settings:admin, odmítnutí se audituje', async () => {

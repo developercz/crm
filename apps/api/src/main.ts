@@ -69,8 +69,14 @@ const platformJobs = sync.enabled
     ]
   : []
 if (!sync.enabled) app.log.warn('synchronizace stavu uživatelů z Keycloaku je vypnutá (USER_STATUS_SYNC=disabled)')
-const management = await buildManagement(db, metrics, [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])])
-const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, features, permissions)
+const handlers = eventHandlersOf(modules)
+const management = await buildManagement(
+  db,
+  metrics,
+  [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])],
+  handlers.map((h) => h.name),
+)
+const relay = new OutboxRelay(db, handlers, events, policies, features, permissions)
 
 // Úlohy vypnutého modulu neběží, platí i pro úlohy s vlastními transakcemi (ADR-137).
 const scheduler = new Scheduler(db, jobsOf(modules, platformJobs), events, policies, features)
