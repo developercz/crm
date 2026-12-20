@@ -1,10 +1,13 @@
 import type { Problem } from './types'
 
 // Chyba z API ve tvaru problem+json. Texty jsou už přeložené do jazyka uživatele (ADR-110).
+// replayed je odpověď na opakovaný požadavek se stejným Idempotency-Key (hlavička Idempotent-Replayed, ADR-142).
+// 404 s tímto příznakem znamená, že změna se provedla, ale záznam už uživatel nemá v rozsahu dat.
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly problem: Problem,
+    readonly replayed = false,
   ) {
     super(problem.title)
   }
@@ -64,7 +67,7 @@ export function createApi(deps: ApiDeps): Api {
     if (res.status === 401) deps.unauthorized()
     if (!res.ok) {
       const problem = (await res.json().catch(() => ({ type: 'about:blank', title: res.statusText, status: res.status }))) as Problem
-      throw new ApiError(res.status, problem)
+      throw new ApiError(res.status, problem, res.headers.get('Idempotent-Replayed') === 'true')
     }
     const etag = parseEtag(res.headers.get('ETag'))
     if (res.status === 204) return { body: undefined as T, etag }
