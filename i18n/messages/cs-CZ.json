@@ -316,6 +316,7 @@
   "api.import.mapovani_se_zmenilo": "Mapování se od zkušebního běhu změnilo, spusťte nový zkušební běh",
   "api.import.jiny_beh_probiha": "Jiný běh importu čeká nebo běží",
   "api.import.beh_nelze_zrusit": "Zrušit lze jen čekající nebo běžící běh",
+  "api.import.zdroj_odmitl": "Zdroj importu požadavek odmítl nebo není dostupný ({code})",
   "app.title": "CRM",
   "attachments.archive": "Archivovat",
   "attachments.archive_named": "Archivovat {name}",

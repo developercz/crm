@@ -2,17 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 import type { ImportConfig } from '../src/platform/config.js'
+import { startFakeHubSpot, type FakeHubSpot } from './fake-hubspot.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const ADMIN = randomUUID()
 const SALES = randomUUID()
 const INACTIVE = randomUUID()
 
-// Zdroj je zapnutý, ale pracovník v tomto souboru neběží, adresa zdroje se nevolá.
-const importConfig: ImportConfig = { enabled: ['hubspot'], sources: { hubspot: { token: 'test', baseUrl: 'http://127.0.0.1:9' } }, rateReserve: 0, timeBudgetSeconds: 5, requestTimeoutMs: 1000 }
+// Zdroj je zapnutý proti falešnému serveru HubSpot, pracovník v tomto souboru neběží.
+const importConfig = (hs: FakeHubSpot, token = hs.token): ImportConfig => ({ enabled: ['hubspot'], sources: { hubspot: { token, baseUrl: hs.url } }, rateReserve: 0, timeBudgetSeconds: 5, requestTimeoutMs: 1000 })
 
 describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-143, ADR-146, ADR-147)', () => {
   let t: TestApp
+  let hs: FakeHubSpot
   const auth: Record<string, string> = {}
   let pipeline: { id: string; stages: { id: string; name: string }[] }
   const stage = (name: string) => pipeline.stages.find((s) => s.name === name)!.id
@@ -27,7 +29,8 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
   const mapping = (extra: object = {}) => ({ deal_stages: [], lead_stages: [], owners: [], ico_property: null, ...extra })
 
   beforeAll(async () => {
-    t = await createTestApp(DATABASE_URL!, { importConfig })
+    hs = await startFakeHubSpot({ dealPipelines: [{ id: 'default', label: 'Prodej', stages: [{ id: 'appointmentscheduled', label: 'Schůzka', metadata: { probability: '0.2', isClosed: 'false' } }] }], owners: [{ id: '501', firstName: 'Jana', email: 'jana@example.cz' }] })
+    t = await createTestApp(DATABASE_URL!, { importConfig: importConfig(hs) })
     auth.admin = await t.signIn(ADMIN, ['admin'])
     auth.sales = await t.signIn(SALES, ['sales'])
     await t.signIn(INACTIVE, ['sales'])
@@ -46,12 +49,14 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
   })
   afterAll(async () => {
     await t?.close()
+    await hs?.close()
   })
 
   it('všechny operace importu vyžadují crm:settings:admin a odmítnutí se audituje (ADR-149)', async () => {
     const id = randomUUID()
     const calls: [string, string, object?][] = [
       ['GET', '/v1/import/sources'],
+      ['GET', '/v1/import/sources/hubspot/catalog'],
       ['GET', '/v1/import/sources/hubspot/mapping'],
       ['PUT', '/v1/import/sources/hubspot/mapping', mapping()],
       ['POST', '/v1/import/runs', { source: 'hubspot', mode: 'dry_run' }],
@@ -69,12 +74,30 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
     const sources = await req('GET', '/v1/import/sources', 'admin')
     expect(sources.statusCode).toBe(200)
     expect(sources.json().items).toEqual([{ source: 'hubspot', enabled: true, configured: true, mapping_version: 0 }])
-    expect(JSON.stringify(sources.json())).not.toContain('test')
+    expect(JSON.stringify(sources.json())).not.toContain(hs.token)
     const m = await req('GET', '/v1/import/sources/hubspot/mapping', 'admin')
     expect(m.headers.etag).toBe('"0"')
     expect(contract.validateSchema('ImportMapping', m.json())).toEqual([])
     expect(m.json()).toMatchObject({ version: 0, deal_stages: [], changed_by: null })
     expect((await req('GET', '/v1/import/sources/salesforce/mapping', 'admin')).statusCode).toBe(422)
+  })
+
+  it('katalog zdroje se čte živě a nic neukládá, odmítnutý token vrací 502 bez textu zdroje', async () => {
+    const res = await req('GET', '/v1/import/sources/hubspot/catalog', 'admin')
+    expect(res.statusCode).toBe(200)
+    expect(contract.validateSchema('ImportSourceCatalog', res.json())).toEqual([])
+    expect(res.json()).toMatchObject({ source: 'hubspot', account_id: '4242', currency: 'CZK', owners: [{ id: '501', name: 'Jana', email: 'jana@example.cz', archived: false }] })
+    expect(res.json().deal_pipelines[0].stages[0]).toEqual({ id: 'appointmentscheduled', label: 'Schůzka', archived: false, closed: false, probability: 0.2 })
+    const other = await createTestApp(DATABASE_URL!, { importConfig: importConfig(hs, 'jiny-token') })
+    try {
+      const admin = await other.signIn(randomUUID(), ['admin'])
+      const bad = await other.app.inject({ method: 'GET', url: '/v1/import/sources/hubspot/catalog', headers: { authorization: admin } })
+      expect(bad.statusCode).toBe(502)
+      expect(bad.json().detail).toContain('source_unauthorized')
+      expect(bad.body).not.toContain('INVALID_AUTHENTICATION')
+    } finally {
+      await other.close()
+    }
   })
 
   it('mapování odmítne neexistující, archivovanou a uzavřenou fázi, zdvojení, neaktivního uživatele a diskvalifikaci bez důvodu', async () => {
@@ -158,6 +181,7 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
       const admin = await off.signIn(randomUUID(), ['admin'])
       const res = await off.app.inject({ method: 'POST', url: '/v1/import/runs', headers: { authorization: admin, 'idempotency-key': randomUUID() }, payload: { source: 'hubspot', mode: 'dry_run' } })
       expect(res.statusCode).toBe(409)
+      expect((await off.app.inject({ method: 'GET', url: '/v1/import/sources/hubspot/catalog', headers: { authorization: admin } })).statusCode).toBe(409)
       const sources = await off.app.inject({ method: 'GET', url: '/v1/import/sources', headers: { authorization: admin } })
       expect(sources.json().items).toEqual([{ source: 'hubspot', enabled: false, configured: false, mapping_version: 0 }])
     } finally {
