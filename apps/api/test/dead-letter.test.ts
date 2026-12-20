@@ -4,6 +4,7 @@ import { sql } from 'kysely'
 import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
 import { PermissionService } from '../src/platform/permissions.js'
 import { REPLAY_AUDIT_ACTION, auditDeniedOperator, checkOperator, listDeadLetters, replayDeadLetters, safeErrorCode } from '../src/platform/dead-letter.js'
+import { EXIT_INCOMPLETE, EXIT_OK, EXIT_USAGE, UsageError, parseReplayCommand, runReplayCommand } from '../src/platform/replay-command.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -170,6 +171,25 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     expect([dead.h.calls, waiting.h.calls]).toEqual([1, 1])
   })
 
+  it('replay-cli: operátor bez oprávnění nic nezmění, výstup nenese důvod ani text chyby', async () => {
+    const eventId = await freshEvent()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.cli', event_id: eventId, status: 'dead', attempts: 5, last_error: 'Error: Jan Novák', processed_at: null }).execute()
+    const lines: string[] = []
+    const deps = { db: t.db, knownHandlers: new Set(['test.cli']), roleHas: (r: string, p: string) => permissions.roleHas(r, p), out: (l: string) => void lines.push(l) }
+    const argv = (actor: string) => ['replay', '--handler', 'test.cli', '--event', eventId, '--actor', actor, '--reason', 'INC-42 Jan Novák']
+
+    expect(await runReplayCommand(argv(owner), deps)).toBe(EXIT_USAGE)
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.cli', status: 'dead', attempts: 5 }])
+    expect(await runReplayCommand(['replay', '--handler', 'test.cli', '--event', eventId, '--actor', admin], deps)).toBe(EXIT_USAGE)
+
+    expect(await runReplayCommand(['list', '--handler', 'test.cli'], deps)).toBe(EXIT_OK)
+    expect(JSON.parse(lines.at(-2)!)).toMatchObject({ event_id: eventId, error_code: 'unclassified', known_handler: true })
+    expect(await runReplayCommand(argv(admin), deps)).toBe(EXIT_OK)
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.cli', status: 'failed', attempts: 0 }])
+    expect(await runReplayCommand(argv(admin), deps)).toBe(EXIT_INCOMPLETE)
+    expect(lines.join('\n')).not.toContain('Novák')
+  })
+
   it('operátor je aktivní uživatel s oprávněním crm:settings:admin, odmítnutí se audituje', async () => {
     const roleHas = (role: string, p: string) => permissions.roleHas(role, p)
     expect(await checkOperator(t.db, admin, roleHas)).toBe('ok')
@@ -181,8 +201,50 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     await t.db.updateTable('platform.users').set({ active: false }).where('id', '=', inactive).execute()
     expect(await checkOperator(t.db, inactive, roleHas)).toBe('inactive_user')
     await auditDeniedOperator(t.db, owner, 'not_permitted', 'replay:test')
-    const denied = await t.db.selectFrom('platform.audit_events').selectAll().where('action', '=', REPLAY_AUDIT_ACTION).where('outcome', '=', 'denied').execute()
+    const denied = await t.db.selectFrom('platform.audit_events').selectAll().where('action', '=', REPLAY_AUDIT_ACTION).where('outcome', '=', 'denied').where('correlation_id', '=', 'replay:test').execute()
     expect(denied).toHaveLength(1)
     expect(denied[0]).toMatchObject({ actor_id: owner, entity_type: 'inbox', entity_id: null, reason: 'not_permitted' })
+  })
+})
+
+describe('parametry replay-cli (ADR-135)', () => {
+  const actor = randomUUID()
+  const event = randomUUID()
+  const code = (argv: string[]) => {
+    try {
+      parseReplayCommand(argv)
+      return 'ok'
+    } catch (e) {
+      return e instanceof UsageError ? e.code : 'unexpected'
+    }
+  }
+
+  it('přehrání vyžaduje odběratele, události nebo --all, uživatele a důvod', () => {
+    expect(parseReplayCommand(['replay', '--handler', 'h', '--event', event, '--actor', actor, '--reason', ' INC-7 '])).toEqual({
+      command: 'replay',
+      selection: { handler: 'h', eventIds: [event] },
+      actorId: actor,
+      reason: 'INC-7',
+    })
+    expect(parseReplayCommand(['replay', '--handler', 'h', '--all', '--actor', actor, '--reason', 'INC-7'])).toMatchObject({ selection: { handler: 'h', all: true } })
+    expect(code(['replay', '--handler', 'h', '--event', event, '--actor', actor])).toBe('missing_reason')
+    expect(code(['replay', '--handler', 'h', '--event', event, '--actor', actor, '--reason', '  '])).toBe('missing_reason')
+    expect(code(['replay', '--handler', 'h', '--event', event, '--actor', actor, '--reason', 'x'.repeat(501)])).toBe('reason_too_long')
+    expect(code(['replay', '--handler', 'h', '--event', event, '--reason', 'INC-7'])).toBe('missing_actor')
+    expect(code(['replay', '--handler', 'h', '--event', event, '--actor', 'jan', '--reason', 'INC-7'])).toBe('invalid_actor')
+    expect(code(['replay', '--event', event, '--actor', actor, '--reason', 'INC-7'])).toBe('missing_handler')
+    expect(code(['replay', '--handler', 'h', '--actor', actor, '--reason', 'INC-7'])).toBe('missing_event')
+    expect(code(['replay', '--handler', 'h', '--all', '--event', event, '--actor', actor, '--reason', 'INC-7'])).toBe('event_and_all')
+    expect(code(['replay', '--handler', 'h', '--event', 'x', '--actor', actor, '--reason', 'INC-7'])).toBe('invalid_event_id')
+    expect(code(['replay', '--handler', 'h', '--event', event, '--actor', actor, '--reason', 'INC-7', '--neznamy'])).toBe('invalid_arguments')
+  })
+
+  it('výpis a neznámý příkaz', () => {
+    expect(parseReplayCommand(['list'])).toEqual({ command: 'list', limit: 1000 })
+    expect(parseReplayCommand(['list', '--handler', 'h', '--limit', '5'])).toEqual({ command: 'list', handler: 'h', limit: 5 })
+    expect(code(['list', '--limit', '0'])).toBe('invalid_limit')
+    expect(code(['list', '--reason', 'x'])).toBe('invalid_arguments')
+    expect(code([])).toBe('missing_command')
+    expect(code(['smazat'])).toBe('unknown_command')
   })
 })
