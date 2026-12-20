@@ -261,6 +261,8 @@ Migrace: `apps/api/migrations/privacy/0001_erasure.sql`.
 | locked_records | zámek zahrnutých kontaktů a leadů, záznam jen v jedné neukončené žádosti (ADR-98) | record_type, record_id, request_id | record_type, record_id | request_id do privacy.erasure_requests | jen PK | locked_records_request (request_id) | ne | ne. Řádky se po ukončení žádosti mažou (`privacy/index.ts:145`) |
 | module_runs | průběh výmazu po modulech a fázích (ADR-67, ADR-107) | request_id, module_id, phase, status, counts, error_code, deadline_at, finished_at, run_id | request_id, module_id | request_id do privacy.erasure_requests | jen PK | module_runs_deadline (deadline_at), částečný: status processing | ne | ne |
 
+Deník výmazů není tabulka. Dokončená žádost se zapíše jako objekt `erasure-journal/<id žádosti>.json` do samostatného bucketu S3 (ADR-133, ADR-148), protože obnova databáze ze zálohy ho nesmí vrátit ani smazat. Objekt nese jen `request_id`, `subject_type`, `subject_id`, `records` (typ `contact` nebo `lead` a id) a `completed_at` podle schématu `docs/provoz/schemas/erasure-journal-entry.v1.json`, žádné osobní údaje. Odpovídá řádku `erasure_requests` ve stavu `completed` a jeho `included_records` bez sloupce `inclusion`. Shodu deníku s tabulkou kontroluje `erasure-journal verify` (`docs/provoz/obnova-ze-zalohy.md`).
+
 ## 3. ER diagramy
 
 Plná čára je cizí klíč v databázi. Přerušovaná čára je logická vazba přes uuid bez cizího klíče.

@@ -69,7 +69,7 @@ Legenda stavu: **hotovo**, **částečně**, **chybí**.
 | Overlay staging a prod připravené k nasazení | částečně | `deploy/overlays/staging/kustomization.yaml`, `deploy/overlays/prod/kustomization.yaml` | Digesty jsou nuly, hosty `*.example.cz` jsou zástupné. Jen dev má skutečný digest. |
 | Tři hosty a egress allowlist (ADR-29) | částečně | `deploy/base/ingress.yaml`, `deploy/base/networkpolicy.yaml` | Jen host crm. Host inbound pro webhooky chybí. Egress k Graph, DocuSign a ERP chybí. |
 | Release, podpis, povýšení | hotovo | `.github/workflows/release.yml`, `deploy/set-image-digest.py`, `deploy/check-release-paths.py` | ADR-126 je ve stavu navrženo. Ověření podpisu v clusteru je navazující krok (ADR-117). |
-| Zálohy a obnova, opakování výmazů | částečně | `docs/provoz/obnova-ze-zalohy.md`, `apps/api/src/reapply-erasures-cli.ts`, `apps/api/src/modules/privacy/index.ts` (úloha `privacy.erasure_journal`) | Postup a nástroj jsou. Konfigurace WAL archivu a PITR 30 dní v repozitáři není a test obnovy neproběhl. |
+| Zálohy a obnova, opakování výmazů | částečně | `docs/provoz/obnova-ze-zalohy.md`, `apps/api/src/reapply-erasures-cli.ts`, `apps/api/src/erasure-journal-cli.ts`, `apps/api/src/modules/privacy/index.ts` (odběratel `privacy.erasure_journal`, úloha `privacy.erasure_journal_migrate`) | Postup a nástroje jsou, deník je v samostatném bucketu s klíči zapisovače a čtenáře a ověřením schématu (B12, ADR-148). Konfigurace WAL archivu a PITR 30 dní v repozitáři není a test obnovy neproběhl. |
 | Databázové role crm_app a vlastník schémat (ADR-131) | hotovo v kódu | `apps/api/src/platform/migrate.ts`, `apps/api/test/runtime-role.test.ts`, `deploy/base/externalsecret.yaml` | Role a tajemství v prostředí musí založit provoz. |
 | Metriky Prometheus | částečně | `apps/api/src/platform/metrics.ts` | Endpoint `/metrics` na portu 9000 s počty a histogramem. ServiceMonitor, pravidla alertů a SLO v `deploy/` nejsou. |
 | OpenTelemetry | chybí | v `apps/api/package.json` ani `apps/api/src/` žádná závislost ani kód | |
@@ -94,7 +94,7 @@ Hotové je doménové jádro bez integrací. Do pilotu chybí všechny tři kone
 | 8 | Dva uživatelé s rolí admin | vlastník | schválení výmazu a změn citlivých oprávnění | ADR-59, ADR-78 |
 | 9 | Repozitář Terraformu pro realm s ochranou větve a povinnou revizí | správce Keycloaku | přiřazení rolí pilotním uživatelům | ADR-90 |
 | 10 | Veřejný klient crm-web s PKCE a přesměrováním na `/auth/callback` každého prostředí | správce Keycloaku přes Terraform | přihlášení do UI | ADR-111, ADR-116 |
-| 11 | Úložiště S3 s SHA-256 u PutObject a CopyObject, adresa dostupná z prohlížeče, CORS, prefix `erasure-journal/` bez mazání a s verzováním nebo Object Lock | provoz | přílohy, smlouvy, deník výmazů | ADR-106, ADR-129, ADR-133 |
+| 11 | Úložiště S3 s SHA-256 u PutObject a CopyObject, adresa dostupná z prohlížeče, CORS. Samostatný bucket deníku výmazů bez pravidla mazání a bez CORS, v prod s Object Lock nebo verzováním, klíče zapisovače a čtenáře ve správci klíčů (`crm/erasure-journal-writer`, `crm/erasure-journal-reader`) | provoz | přílohy, smlouvy, deník výmazů | ADR-106, ADR-129, ADR-133, ADR-148 |
 | 12 | Role Postgresu crm_app a vlastník schémat, tajemství `crm/api`, `crm/migrate`, `crm/storage` | provoz nebo DBA | start API a migrací | ADR-131, `deploy/base/externalsecret.yaml` |
 | 13 | Postgres s WAL archivem a PITR 30 dní | provoz | provozní připravenost | CLAUDE.md |
 | 14 | Prostředí staging a prod v GitHubu se schválením, přístup clusteru do ghcr.io, aplikace ArgoCD pro každé overlay | správce GitHubu a clusteru | nasazení staging a prod | ADR-117 |
@@ -203,7 +203,7 @@ Vnitřní závislosti: A2 → C1 a B2. A3 → B3 (odvolání obálky). A4 → B3
 - V prod je nastavená pipeline, definice podprocesů, pravidla slev, číselníky, týmy a hierarchie pilotních uživatelů.
 - Pilotní uživatelé jsou ve skupině schránek a mají role.
 - Je rozhodnuto, zda se převádějí data z HubSpotu. Pokud ano, převod je hotový a zkontrolovaný deduplikací.
-- Deník `erasure-journal/` je v úložišti bez pravidla mazání a v prod s verzováním nebo Object Lock.
+- Deník výmazů je v samostatném bucketu bez pravidla mazání, v prod s Object Lock nebo verzováním, práva klíčů zapisovače a čtenáře jsou ve staging ověřená a `erasure-journal verify` vrací `ok` (ADR-148).
 
 ## 5. Rizika
 
