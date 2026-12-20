@@ -16,8 +16,8 @@ export class Metrics {
   private listenerReconnects = 0
   // Neúspěšné kontroly stavu uživatele v Keycloaku podle kódu chyby (ADR-138).
   private readonly userStatusFailures = new Map<string, number>()
-  // Přístupové tokeny s delší platností, než určuje ADR-152.
-  private longTokens = 0
+  // Přístupové tokeny odmítnuté kvůli platnosti delší než limit nebo bez iat či exp (ADR-156).
+  private rejectedTokens = 0
 
   observe(operationId: string, status: number, ms: number) {
     const key = `operation="${operationId}",status="${status}"`
@@ -49,8 +49,8 @@ export class Metrics {
     this.listenerReconnects += 1
   }
 
-  accessTokenTooLong() {
-    this.longTokens += 1
+  accessTokenRejected() {
+    this.rejectedTokens += 1
   }
 
   userStatusCheckFailed(code: string) {
@@ -66,7 +66,7 @@ export class Metrics {
     lines.push('# TYPE crm_settings_cache_invalidations_total counter')
     for (const [reason, v] of this.invalidations) lines.push(`crm_settings_cache_invalidations_total{reason="${reason}"} ${v}`)
     lines.push('# TYPE crm_settings_listener_reconnects_total counter', `crm_settings_listener_reconnects_total ${this.listenerReconnects}`)
-    lines.push('# TYPE crm_auth_token_lifetime_exceeded_total counter', `crm_auth_token_lifetime_exceeded_total ${this.longTokens}`)
+    lines.push('# TYPE crm_auth_token_lifetime_rejected_total counter', `crm_auth_token_lifetime_rejected_total ${this.rejectedTokens}`)
     lines.push('# TYPE crm_user_status_check_failures_total counter')
     for (const [code, v] of this.userStatusFailures) lines.push(`crm_user_status_check_failures_total{code="${code}"} ${v}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')

@@ -45,12 +45,12 @@ spec:
           annotations:
             summary: Kontroly stavu uživatelů v Keycloaku selhávají
             runbook: docs/provoz/stav-uzivatelu.md
-        # Přístupový token má platit 5 minut, aby zakázaný uživatel ztratil přístup nejpozději do 5 minut (ADR-152).
-        # Delší token znamená chybné nastavení realmu v Terraformu.
-        - alert: CrmAccessTokenLifetimeExceeded
-          expr: sum(increase(crm_auth_token_lifetime_exceeded_total[15m])) > 0
+        # CRM odmítá přístupový token s platností delší než 5 minut nebo bez iat (ADR-152, ADR-156). Odmítnutí znamená
+        # chybné nastavení realmu v Terraformu a uživatelé se do CRM nedostanou, proto severity critical.
+        - alert: CrmAccessTokenLifetimeRejected
+          expr: sum(increase(crm_auth_token_lifetime_rejected_total[5m])) > 0
           labels:
-            severity: warning
+            severity: critical
           annotations:
-            summary: Keycloak vydává přístupové tokeny s platností delší než 5 minut
+            summary: CRM odmítá přístupové tokeny s platností delší než 5 minut nebo bez iat
             runbook: docs/provoz/stav-uzivatelu.md

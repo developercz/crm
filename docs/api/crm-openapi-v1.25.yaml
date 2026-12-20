@@ -74,7 +74,8 @@ info:
     (ADR-34, ADR-137, ADR-151, ADR-155).
     Verze 1.25: owner_id a assignee_id jen známý aktivní uživatel, jinak 422, konverze leadu s neaktivním vlastníkem vrací 422,
     seznam uživatelů jen aktivní podle Keycloaku (ADR-138), příčina přidělení assignee_inactive u kroků neaktivního uživatele
-    a filtr owner_inactive seznamů firem, kontaktů, leadů a obchodů pro frontu záznamů neaktivních vlastníků (ADR-150).
+    a filtr owner_inactive seznamů firem, kontaktů, leadů a obchodů pro frontu záznamů neaktivních vlastníků (ADR-150),
+    odmítnutí přístupového tokenu delšího než 300 s nebo bez iat odpovědí 401 (ADR-156).
     Verze 1.22: audit odmítnutí 403 jako permission.denied, rozšíření operace x-audit-denied, filtr outcome u auditu (ADR-149).
     Verze 1.12: seznam úkolů filtruje podle obchodu, firmy a leadu pro úkoly na stránce záznamu (ADR-118).
     Verze 1.11: fronta Ke zpracování v parametru queue, fronta řešitele i mimo rozsah dat, název rodiče a fáze u podprocesu,
@@ -307,7 +308,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Unauthorized:
-      description: Chybějící nebo neplatný token
+      description: 'Chybějící nebo neplatný token. Neplatný je i přístupový token bez iat nebo exp nebo s platností exp minus iat delší než 300 s (ADR-152, ADR-156).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

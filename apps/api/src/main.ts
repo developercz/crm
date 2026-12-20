@@ -39,7 +39,6 @@ const app = await buildApp({
     audience: config.oidcAudience,
     jwksUrl: config.oidcJwksUrl,
     maxLifetimeSeconds: config.accessTokenMaxSeconds,
-    onLongLifetime: () => metrics.accessTokenTooLong(),
   }),
   permissions,
   events,

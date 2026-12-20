@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { INBOUND_SOURCE_NAMES } from './inbound.js'
+import { MAX_ACCESS_TOKEN_SECONDS } from './auth.js'
 
 export type Config = {
   port: number
@@ -16,7 +17,7 @@ export type Config = {
   validateEvents: boolean
   logLevel: string
   permissionCacheSeconds: number
-  // Nejdelší očekávaná platnost přístupového tokenu, delší se počítá v metrice (ADR-152).
+  // Nejdelší povolená platnost přístupového tokenu, delší token CRM odmítne s 401 (ADR-152, ADR-156).
   accessTokenMaxSeconds: number
   // Odstup kontrolního dotazu posluchače změn nastavení na čítač verze (ADR-136).
   settingsCheckSeconds: number
@@ -70,6 +71,14 @@ function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   return value
 }
 
+// Nejdelší platnost přístupového tokenu, nad ní CRM token odmítne (ADR-156). Je to konfigurace, ne politika,
+// aby ji admin nemohl za běhu oslabit. Hodnota nad 300 s zastaví start.
+function accessTokenMaxSeconds(env: NodeJS.ProcessEnv): number {
+  const value = int(env, 'ACCESS_TOKEN_MAX_SECONDS', MAX_ACCESS_TOKEN_SECONDS)
+  if (value < 1 || value > MAX_ACCESS_TOKEN_SECONDS) throw new Error(`ACCESS_TOKEN_MAX_SECONDS musí být 1 až ${MAX_ACCESS_TOKEN_SECONDS} (ADR-156)`)
+  return value
+}
+
 // Konfigurace jen z prostředí. Tajemství přichází přes ExternalSecrets, nikdy z gitu (ADR-30).
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const oidcIssuer = required(env, 'OIDC_ISSUER').replace(/\/$/, '')
@@ -97,7 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     validateEvents: env.VALIDATE_EVENTS === 'true',
     logLevel: env.LOG_LEVEL ?? 'info',
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),
-    accessTokenMaxSeconds: int(env, 'ACCESS_TOKEN_MAX_SECONDS', 300),
+    accessTokenMaxSeconds: accessTokenMaxSeconds(env),
     settingsCheckSeconds: int(env, 'SETTINGS_CHECK_SECONDS', 30),
     // Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
     inbound: {

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DirectoryError, keycloakDirectory } from '../src/platform/keycloak.js'
 import { loadConfig } from '../src/platform/config.js'
-import { createAuthenticator } from '../src/platform/auth.js'
+import { createAuthenticator, TokenLifetimeRejected } from '../src/platform/auth.js'
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose'
 
 const ENABLED = '11111111-1111-4111-8111-111111111111'
@@ -149,24 +149,47 @@ describe('konfigurace synchronizace stavu uživatelů (ADR-138)', () => {
   })
 })
 
-describe('platnost přístupového tokenu (ADR-152)', () => {
-  it('token platný déle než 5 minut se přijme a započítá, token na 5 minut ne', async () => {
+describe('platnost přístupového tokenu (ADR-152, ADR-156)', () => {
+  it('token na 300 s projde, 301 s, bez iat a bez exp vrátí 401, limit nad 300 s nejde nastavit', async () => {
     const { publicKey, privateKey } = await generateKeyPair('RS256')
     const jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'RS256' }
-    let long = 0
-    const authenticate = createAuthenticator({ issuer: 'https://auth.test/realms/crm', audience: 'crm-api', jwks: createLocalJWKSet({ keys: [jwk] }), maxLifetimeSeconds: 300, onLongLifetime: () => long++ })
-    const token = (exp: string) =>
-      new SignJWT({ realm_access: { roles: ['sales'] } })
+    const authenticate = createAuthenticator({ issuer: 'https://auth.test/realms/crm', audience: 'crm-api', jwks: createLocalJWKSet({ keys: [jwk] }) })
+    const now = Math.floor(Date.now() / 1000)
+    const token = (times: { iat?: number; exp?: number }) => {
+      const t = new SignJWT({ realm_access: { roles: ['sales'] } })
         .setProtectedHeader({ alg: 'RS256', kid: 'k' })
         .setSubject('11111111-1111-4111-8111-111111111111')
         .setIssuer('https://auth.test/realms/crm')
         .setAudience('crm-api')
-        .setIssuedAt()
-        .setExpirationTime(exp)
-        .sign(privateKey)
-    expect((await authenticate(`Bearer ${await token('5m')}`)).roles).toEqual(['sales'])
-    expect(long).toBe(0)
-    expect((await authenticate(`Bearer ${await token('30m')}`)).roles).toEqual(['sales'])
-    expect(long).toBe(1)
+      if (times.iat !== undefined) t.setIssuedAt(times.iat)
+      if (times.exp !== undefined) t.setExpirationTime(times.exp)
+      return t.sign(privateKey)
+    }
+    const rejected = async (jwt: string) => {
+      const e = await authenticate(`Bearer ${jwt}`).then(
+        () => null,
+        (err: unknown) => err,
+      )
+      expect(e).toBeInstanceOf(TokenLifetimeRejected)
+      expect((e as TokenLifetimeRejected).status).toBe(401)
+      expect((e as TokenLifetimeRejected).subject).toBe('11111111-1111-4111-8111-111111111111')
+    }
+    expect((await authenticate(`Bearer ${await token({ iat: now, exp: now + 300 })}`)).roles).toEqual(['sales'])
+    await rejected(await token({ iat: now, exp: now + 301 }))
+    await rejected(await token({ exp: now + 300 }))
+    await rejected(await token({ iat: now }))
+    // Kratší limit z konfigurace platí, delší než 300 s nejde.
+    const short = createAuthenticator({ issuer: 'https://auth.test/realms/crm', audience: 'crm-api', jwks: createLocalJWKSet({ keys: [jwk] }), maxLifetimeSeconds: 120 })
+    await expect(short(`Bearer ${await token({ iat: now, exp: now + 300 })}`)).rejects.toBeInstanceOf(TokenLifetimeRejected)
+    expect(() => createAuthenticator({ issuer: 'x', audience: 'y', jwks: createLocalJWKSet({ keys: [jwk] }), maxLifetimeSeconds: 301 })).toThrow(/ADR-156/)
+  })
+
+  it('konfigurace ACCESS_TOKEN_MAX_SECONDS nad 300 zastaví start', () => {
+    const env = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://auth.example.cz/realms/crm', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', INBOUND_HOST: 'i.example', USER_STATUS_SYNC: 'disabled' }
+    expect(loadConfig(env).accessTokenMaxSeconds).toBe(300)
+    expect(loadConfig({ ...env, ACCESS_TOKEN_MAX_SECONDS: '300' }).accessTokenMaxSeconds).toBe(300)
+    expect(loadConfig({ ...env, ACCESS_TOKEN_MAX_SECONDS: '120' }).accessTokenMaxSeconds).toBe(120)
+    expect(() => loadConfig({ ...env, ACCESS_TOKEN_MAX_SECONDS: '301' })).toThrow(/ACCESS_TOKEN_MAX_SECONDS/)
+    expect(() => loadConfig({ ...env, ACCESS_TOKEN_MAX_SECONDS: '0' })).toThrow(/ACCESS_TOKEN_MAX_SECONDS/)
   })
 })

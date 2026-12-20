@@ -170,15 +170,20 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       ]
     : []
   const scheduler = new Scheduler(db, jobsOf(appModules, platformJobs), events, policies, features)
-  const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
-    new SignJWT({ realm_access: { roles }, ...claims })
+  // iat a exp z jednoho času, platnost přesně 300 s podle ADR-152. Dvě čtení hodin by na přelomu sekundy
+  // daly 301 s a token by CRM odmítlo (ADR-156).
+  // lifetimeSeconds jen pro testy odmítnutí delšího tokenu.
+  const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}, lifetimeSeconds = 300) => {
+    const now = Math.floor(Date.now() / 1000)
+    return new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setSubject(sub)
       .setIssuer(ISSUER)
       .setAudience(AUDIENCE)
-      .setIssuedAt()
-      .setExpirationTime('5m')
+      .setIssuedAt(now)
+      .setExpirationTime(now + lifetimeSeconds)
       .sign(privateKey)
+  }
   return {
     app,
     db,

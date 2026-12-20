@@ -1,6 +1,6 @@
 # Stav uživatelů z Keycloaku
 
-Nastavení realmu a postup při alertu synchronizace stavu uživatelů. Řídí se ADR-138, ADR-150 a ADR-152.
+Nastavení realmu a postup při alertu synchronizace stavu uživatelů. Řídí se ADR-138, ADR-150, ADR-152 a ADR-156.
 
 ## Jak to funguje
 
@@ -13,9 +13,9 @@ Zdrojem stavu uživatele je Keycloak. Úloha plánovače `platform.user_status_s
 
 Přihlášení s platným tokenem stav `active` nepřepíše. Znovu povolený uživatel se vrátí do stavu aktivní až další kontrolou, nejpozději za 10 minut. Do té doby se může přihlásit a pracovat, jen ho nejde vybrat jako vlastníka, řešitele ani schvalovatele.
 
-Po deaktivaci modul procesů podle události `user.status_changed` přeřadí čekající úrovně schválení slevy a aktivní předprodej a právní kontrolu tohoto uživatele (ADR-150). Záznamy neaktivního vlastníka zůstávají jeho a manažer je najde filtrem `owner_inactive=true` v seznamech firem, kontaktů, leadů a obchodů.
+Po deaktivaci modul procesů podle události `user.status_changed` přeřadí čekající úrovně schválení slevy a aktivní předprodej a právní kontrolu tohoto uživatele (ADR-150) podle ADR-76 a ADR-156. U schválení slevy rozhoduje `approver_unavailable_action` ze snapshotu podprocesu: escalate eskaluje v hierarchii, reject_start nechá úroveň bez schvalovatele (ADR-86). U předprodeje a právní kontroly se řešitel určí znovu podle definice fáze, jinak fáze zůstane bez řešitele pro držitele crm:processes:manage. Záznamy neaktivního vlastníka zůstávají jeho a manažer je najde filtrem `owner_inactive=true` v seznamech firem, kontaktů, leadů a obchodů.
 
-Neaktivní uživatel nemůže být vlastníkem, řešitelem úkolu ani schvalovatelem. Zápis takového `owner_id` nebo `assignee_id` vrací 422 (ADR-138). CRM požadavky neaktivního uživatele s platným tokenem neodmítá. Přístup ukončí Keycloak, protože přístupový token platí 5 minut a obnovení zakázaný uživatel nedostane (ADR-152).
+Neaktivní uživatel nemůže být vlastníkem, řešitelem úkolu ani schvalovatelem. Zápis takového `owner_id` nebo `assignee_id` vrací 422 (ADR-138). CRM požadavky neaktivního uživatele s platným tokenem neodmítá. Přístup ukončí Keycloak, protože přístupový token platí 5 minut a obnovení zakázaný uživatel nedostane (ADR-152). CRM samo odmítne s 401 token s platností exp minus iat delší než 300 s nebo bez iat či exp, takže změna realmu relace tiše neprodlouží (ADR-156).
 
 ## Nastavení realmu (Terraform, mimo repozitář CRM)
 
@@ -39,7 +39,7 @@ Nastavuje správce Keycloaku v repozitáři realmu s povinnou revizí druhou oso
 | `USER_STATUS_SYNC_INTERVAL_SECONDS` | 300 | Interval úlohy. |
 | `USER_STATUS_SYNC_BATCH` | 50 | Velikost dávky. Celý registr projde za `počet uživatelů / dávka × interval`. |
 | `USER_STATUS_SYNC_TIMEOUT_MS` | 5000 | Limit jednoho volání Keycloaku. |
-| `ACCESS_TOKEN_MAX_SECONDS` | 300 | Nejdelší očekávaná platnost přístupového tokenu, delší token se započítá do metriky (ADR-152). |
+| `ACCESS_TOKEN_MAX_SECONDS` | 300 | Nejdelší povolená platnost přístupového tokenu, delší token CRM odmítne s 401. Jde jen zkrátit, hodnota nad 300 zastaví start (ADR-156). |
 
 Při interní adrese musí Keycloak přijmout token získaný přes interní adresu. To platí, když má realm pevný hostname (`KC_HOSTNAME`), jinak Admin API token odmítne kvůli jinému vydavateli. Ověřit ve staging spolu s P1 z threat modelu (JWKS).
 
@@ -50,9 +50,9 @@ Ukazatele na portu 9000 (`/metrics`):
 - `crm_user_status_oldest_check_age_seconds`: stáří nejstarší úspěšné kontroly v sekundách, uživatel bez kontroly se počítá od prvního přihlášení. Čte se z databáze, takže nezáleží na tom, ve kterém podu úloha běží.
 - `crm_user_status_check_failures_total{code}`: neúspěšné kontroly podle kódu chyby v podu, kde úloha běžela.
 
-- `crm_auth_token_lifetime_exceeded_total`: přijaté přístupové tokeny s platností delší než `ACCESS_TOKEN_MAX_SECONDS` (výchozí 300). CRM takový token přijme, protože odmítnutí by bez rozhodnutí vlastníka zablokovalo všechny uživatele, a hlásí chybné nastavení realmu (ADR-152).
+- `crm_auth_token_lifetime_rejected_total`: přístupové tokeny odmítnuté s 401, protože jejich platnost je delší než `ACCESS_TOKEN_MAX_SECONDS` (výchozí 300) nebo nemají iat či exp (ADR-156). Každé odmítnutí je v auditu jako `auth.token_rejected` s id uživatele z tokenu, operací a id korelace, bez dalších údajů.
 
-Alert `CrmUserStatusSyncStale` se spustí, když stáří nejstarší kontroly přesáhne 30 minut po dobu 15 minut. Alert `CrmUserStatusCheckFailures` hlásí opakované chyby kontrol a `CrmAccessTokenLifetimeExceeded` token delší než 5 minut. Při něm opravit `access_token_lifespan` realmu a přepsání u klientů v Terraformu. Pravidla platí jen tam, kde Prometheus čte PrometheusRule (otevřený bod v `CLAUDE.md`).
+Alert `CrmUserStatusSyncStale` se spustí, když stáří nejstarší kontroly přesáhne 30 minut po dobu 15 minut. Alert `CrmUserStatusCheckFailures` hlásí opakované chyby kontrol a `CrmAccessTokenLifetimeRejected` (critical) odmítnuté tokeny. Uživatelé se v tu chvíli do CRM nedostanou. Opravit `access_token_lifespan` realmu a přepsání u klientů v Terraformu, limit v CRM se nezvyšuje (ADR-156). Pravidla platí jen tam, kde Prometheus čte PrometheusRule (otevřený bod v `CLAUDE.md`).
 
 ## Postup při alertu
 
