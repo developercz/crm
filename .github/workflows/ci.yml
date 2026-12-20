@@ -117,6 +117,12 @@ jobs:
         run: openapi-spec-validator "$(ls docs/api/crm-openapi-v*.yaml | sort -V | tail -1)"
       - name: Schémata událostí
         run: check-jsonschema --check-metaschema docs/events/schemas/*.json
+      # Schéma položky deníku výmazů a jeho příklad (ADR-148).
+      - name: Schéma deníku výmazů
+        run: |
+          check-jsonschema --check-metaschema docs/provoz/schemas/*.json
+          python -c "import json; s = json.load(open('docs/provoz/schemas/erasure-journal-entry.v1.json')); json.dump(s['examples'][0], open('/tmp/erasure-journal-example.json', 'w'))"
+          check-jsonschema --schemafile docs/provoz/schemas/erasure-journal-entry.v1.json /tmp/erasure-journal-example.json
 
   deploy:
     needs: changes
