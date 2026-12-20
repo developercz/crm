@@ -48,6 +48,8 @@ export const problems = {
   // Oprávnění uživatel má, ale akce mu nepřísluší, například schválení vlastní žádosti.
   notAllowed: (detail: Msg) => new ProblemError(403, 'forbidden', detail),
   notFound: () => new ProblemError(404, 'not-found'),
+  // Modul je vypnutý feature flagem nebo kill switchem (ADR-137).
+  moduleDisabled: (moduleId: string) => new ProblemError(503, 'module-disabled', msg('api.platform.modul_je_vypnuty', { module: moduleId })),
   conflict: (detail: Msg) => new ProblemError(409, 'conflict', detail),
   invalidTransition: (detail: Msg) => new ProblemError(409, 'invalid-transition', detail),
   preconditionFailed: () => new ProblemError(412, 'precondition-failed'),

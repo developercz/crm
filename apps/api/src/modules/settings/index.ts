@@ -8,6 +8,7 @@ import { enabledLocales, registeredLocales } from '../i18n/index.js'
 import { isActiveTeam } from '../org/index.js'
 import { writeAudit } from '../../platform/audit.js'
 import { settingsChanged } from '../../platform/settings-version.js'
+import { listFeatureFlags, writeFeatureFlag } from '../../platform/features.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
 export type ReasonList = 'lead_disqualification' | 'deal_loss'
@@ -68,6 +69,9 @@ export async function mailMetadataVisible(db: Db | Tx, teamIds: (string | null)[
 
 // Pevný identifikátor agregátu politik (ADR-75, katalog událostí).
 const POLICIES_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000001'
+
+// Pevný identifikátor agregátu feature flagů (ADR-75, ADR-137, katalog událostí).
+const FEATURE_FLAGS_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000003'
 
 async function policiesBody(ctx: RequestContext) {
   const row = await ctx.db.selectFrom('settings.policies').selectAll().where('id', '=', 1).executeTakeFirstOrThrow()
@@ -156,6 +160,32 @@ export const settingsModule: ModuleDefinition = {
       await settingsChanged(tx, 'policies')
       const { body } = await policiesBody(ctx)
       return { status: 200, body, headers: { ETag: etag(version) } }
+    },
+
+    // Kill switch každého modulu a funkční flagy (ADR-137). Čte každý přihlášený, podle flagů se chová UI.
+    async listFeatureFlags(ctx) {
+      return { status: 200, body: { items: await listFeatureFlags(ctx.db, ctx.features.definitions) } }
+    },
+
+    // Zapnutí nebo vypnutí modulu nebo funkce s důvodem a auditem (ADR-137). Zápis, verzi nastavení a pg_notify
+    // dělá platforma (ADR-136, ADR-139), modul nastavení publikuje událost a zapíše audit s důvodem.
+    async setFeatureFlag(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body as { enabled: boolean; reason: string }
+      const r = await writeFeatureFlag(tx, ctx.features.definitions, { key: ctx.params.key, enabled: b.enabled, ifMatch: ctx.ifMatch, actorId: ctx.principal.id })
+      if (r.changed) {
+        await ctx.events.write(tx, {
+          type: 'settings.feature_flag_changed',
+          aggregateType: 'feature_flags',
+          aggregateId: FEATURE_FLAGS_AGGREGATE,
+          aggregateVersion: r.settingsVersion!,
+          actor: { type: 'user', id: ctx.principal.id },
+          correlationId: ctx.correlationId,
+          data: { key: r.flag.key, kind: r.flag.kind, enabled: r.flag.enabled, settings_version: r.settingsVersion! },
+        })
+        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.feature_flag_changed', entityType: 'feature_flag', entityId: r.flag.key, changedFields: ['enabled'], reason: b.reason, correlationId: ctx.correlationId })
+      }
+      return { status: 200, body: r.flag, headers: { ETag: etag(r.flag.version) } }
     },
 
     async listMailVisibilitySettings(ctx) {

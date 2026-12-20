@@ -24,7 +24,7 @@ Podle ADR-33, ADR-34, ADR-35, ADR-36, ADR-61, ADR-75, ADR-103 a `CLAUDE.md:27`, 
 4. Operace jen z kontraktu `docs/api/crm-openapi-v1.21.yaml`. Operace mimo kontrakt nebo implementovaná dvěma moduly zastaví start (`apps/api/src/app.ts:108-115`), trasa mimo kontrakt také (`apps/api/src/app.ts:78-83`).
 5. Události podle katalogu `docs/events/README.md` se schématem v `docs/events/schemas/` (ADR-36, ADR-61, ADR-75).
 6. Modul s osobními údaji má `erasurePhase` a idempotentní `erase` (ADR-67, ADR-107). Hledatelný typ registruje poskytovatele v `search` (ADR-112).
-7. Aktivace feature flagem a kill switch podle ADR-34 (`docs/adr/adr-register.md:19`) v kódu nejsou. Viz nesoulad N1.
+7. Každý modul má kill switch pod klíčem `module.<id>` bez změny kontraktu (ADR-34, ADR-137). Nový modul tedy může jít do produkce vypnutý a zapne se v nastavení bez nasazení. Viz kapitola Feature flagy a kill switch.
 
 ### Co hlídají architektonické testy
 
@@ -56,6 +56,14 @@ Architektonický test navíc podle ADR-139 syntakticky prochází všechny zdroj
 
 Umělé zdroje v testu dokazují, že každé porušení test pozná. Mez: jméno tabulky složené za běhu z proměnných test nezachytí, proto se píše jen jako literál.
 
+Feature flagy (ADR-137, ADR-151) hlídá test:
+
+- nevypnutelné moduly `platform`, `audit`, `access`, `settings`, `privacy`, `org`, `i18n`, `inbound`, `core`, `deals`, `leads`, `processes` a `dedupe` existují v registru, modul každého funkčního flagu z `x-feature-catalog` je registrovaný a schopnosti flagů i modulů (`provides`) jsou v katalogu schopností (`checkFeatures`, běží i při startu aplikace),
+- závislosti modulů pro kill switch zahrnují `dependsOn` i implementace portů, které modul používá, a jsou symetrické se seznamem závislých modulů (ADR-155),
+- každý modul má kill switch a funkční flagy odpovídají katalogu kontraktu,
+- odpověď 503 v kontraktu mají právě operace modulů, které lze vypnout. Operace nevypnutelných modulů ji nemají (kromě selhání auditu odmítnutí u `x-audit-denied`) a inbound operace také ne (ADR-155),
+- každý odběratel a každá úloha nese modul z registru, úloha patří modulu podle prefixu názvu a příznak „běží vždy“ mají právě účastníci výmazu.
+
 Test nehlídá, že každá operace kontraktu má implementaci. Viz N9.
 
 ### Porty (ADR-139)
@@ -72,9 +80,30 @@ Port je pojmenované rozhraní vlastněné modulem, který cizí chování potř
 | `platform.team_membership` | `platform` | `org` |
 | `platform.inbound_store` | `platform` | `inbound` |
 
-Zneplatnění cache oprávnění a politik ve všech podech (ADR-136): změna zavolá v téže transakci `settingsChanged` (`apps/api/src/platform/settings-version.ts`), která zvýší `platform.settings_version` a pošle `pg_notify` na kanál `crm_settings`. Zápis oprávnění rolí to dělá uvnitř `writeRolePermissions`, modul `settings` při změně politik. Každý pod drží `SettingsListener` (`apps/api/src/platform/settings-listener.ts`) s vlastním spojením mimo pool, který na notifikaci, po každém připojení a při rozdílu verze z kontrolního dotazu zahodí cache. Feature flagy (B3) se zaregistrují stejně.
+Zneplatnění cache oprávnění a politik ve všech podech (ADR-136): změna zavolá v téže transakci `settingsChanged` (`apps/api/src/platform/settings-version.ts`), která zvýší `platform.settings_version` a pošle `pg_notify` na kanál `crm_settings`. Zápis oprávnění rolí to dělá uvnitř `writeRolePermissions`, modul `settings` při změně politik. Každý pod drží `SettingsListener` (`apps/api/src/platform/settings-listener.ts`) s vlastním spojením mimo pool, který na notifikaci, po každém připojení a při rozdílu verze z kontrolního dotazu zahodí cache oprávnění, politik a feature flagů.
 
-Tabulky schématu `platform` (`role_permissions`, `settings_version`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `users.ts` a `audit.ts`. Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
+Tabulky schématu `platform` (`role_permissions`, `settings_version`, `feature_flags`, `user_preferences`, `users`, `audit_events`) čtou a zapisují moduly `access`, `settings`, `i18n`, `org` a `audit` jen přes funkce platformy v `apps/api/src/platform/permissions.ts`, `features.ts`, `users.ts` a `audit.ts`.
+
+### Feature flagy a kill switch (ADR-34, ADR-137, ADR-151, ADR-155)
+
+Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feature_flags` s cache, kterou zahazuje posluchač změn nastavení. Chybějící řádek znamená výchozí hodnotu: modul zapnutý, funkční flag podle `x-feature-catalog` v kontraktu. Zápis jde jen přes `writeFeatureFlag`, která ve stejné transakci volá `settingsChanged`. Operace `listFeatureFlags` a `setFeatureFlag` patří modulu `settings`, který publikuje `settings.feature_flag_changed` a zapisuje audit s důvodem. Nevypnutelné moduly jsou konstanta `LOCKED_MODULES` v kódu platformy, od ADR-155 včetně `inbound` a doménového jádra `core`, `deals`, `leads`, `processes` a `dedupe` (bod 4). Problém v jádru se řeší vrácením nasazení.
+
+Závislosti (ADR-155): modul potřebuje moduly z `dependsOn` a moduly, které implementují porty, jež sám vlastní a používá. Modul nejde vypnout, dokud je zapnutý modul, který ho potřebuje, a nejde zapnout, dokud je vypnutý modul, který potřebuje (409 `module-dependency`). Funkční flag s `x-requires-capability` nejde zapnout, dokud schopnost nedodává zapnutý modul (`provides` v registru, 409 `capability-missing`), a modul, který ji jako jediný dodává zapnutému flagu, nejde vypnout (409 `capability-in-use`). Změny flagů řadí transakční zámek `pg_advisory_xact_lock`, takže dvě souběžné změny kontrolu neobejdou.
+
+Doménové jádro je nevypnutelné výslovně (ADR-155 bod 4), protože na něm závisí nevypnutelné `access` a `privacy` a jeho moduly jsou navzájem propojené porty. Kontrola závislostí platí pro ostatní moduly. Vypnout dnes jde `tasks`, `notifications`, `views`, `search`, `attachments` a po něm `activities`.
+
+| Vstup do modulu | Chování vypnutého modulu |
+|---|---|
+| Operace API | 503 `module-disabled` po ověření tokenu a oprávnění, před validací a transakcí (`apps/api/src/app.ts`, funkce `handle`). Klíč idempotence se nerezervuje. |
+| Inbound operace pro zdroj vypnutého konektoru | Po ověření podpisu se uloží a vrátí 202 (ADR-155). Odběratel konektoru čeká v inboxu, úklid `inbound.events` maže jen zpracované řádky. |
+| Odběratel události | Relay ho nevolá. Inbox `failed` s kódem `module_disabled` bez započítání pokusu, outbox další pokus s pevným odstupem 60 s bez zvýšení pokusů. Do dead letter se kvůli vypnutí nedostane. |
+| Úloha plánovače | Neběží a čas běhu se nezapíše, po zapnutí poběží v nejbližším cyklu. |
+| Účastník výmazu `erasure:<id>` | Běží vždy (příznak `always`, ADR-83). Nástroj `reapply-erasures` flagy nečte. |
+| Poskytovatel hledání | Skupina modulu ve výsledku chybí. |
+| Účastník sloučení, porty a veřejné funkce volané jinými moduly v jejich transakci | Běží dál, aby se nerozpadla konzistence sloučení, konverze a bran (ADR-66, ADR-68, ADR-72). U vypnutého `processes` obchod bránou neprojde, protože podproces nejde spustit. |
+| Ukazatele metrik | Běží dál. |
+
+Funkční flag `margin_rules` (modul `processes`, výchozí vypnuto, vyžaduje schopnost `product_cost_prices`, kterou dodá adaptér ERP C4) řídí uplatnění pravidel slev s `max_margin_percent` při spuštění schválení, při přechodu branou i při čtení bran (port `deals.gate_status` dostává čtečku flagů). Moduly berou vlastníky v rozsahu dat z `ctx.visibleOwners()`.
 
 Stav uživatele (ADR-138, ADR-150): `platform.users.active` mění jen úloha platformy `platform.user_status_sync` podle Admin API Keycloaku (`apps/api/src/platform/keycloak.ts`, `user-status.ts`), přihlášení ho nepřepíše. Úloha je typu `OwnTransactionJob` (`apps/api/src/platform/scheduler.ts`): plánovač ji nespouští v obalující transakci s advisory zámkem, ale pod lease v `platform.job_leases`, takže síťová volání neběží v otevřené transakci a každá zapisující transakce ověří, že lease drží. Moduly ověřují zapisovaný `owner_id` a `assignee_id` funkcí `requireActiveUsers` a frontu záznamů neaktivních vlastníků skládají přes `ownerInactiveCondition` nad vlastním sloupcem. Odběratel událostí dostává v `HandlerTools.holders` i `roleHas` a `principal`, takže handler `processes.inactive_user` určí řešitele a schvalovatele stejně jako požadavek. Pomocné funkce procesů přijímají `ProcessCtx`, ve kterém aktér systém má `principal.id` null.
 
@@ -90,7 +119,7 @@ Vysvětlivky:
 
 | # | id | kategorie | dependsOn | schéma a migrace | OÚ | fáze výmazu | hlavní operace a cesty API | publikuje | odebírá | vývojář |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (9 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení, stav uživatele z Keycloaku, lease úloh) | ne | – | žádné, úloha platformy `platform.user_status_sync` (ADR-138) | `user.sensitive_access_changed` (`apps/api/src/platform/users.ts`) a `user.status_changed` (`apps/api/src/platform/user-status.ts`) z kódu platformy, ne z modulu | – | Dev A |
+| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (10 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení, feature flagy, stav uživatele z Keycloaku, lease úloh) | ne | – | žádné, úloha platformy `platform.user_status_sync` (ADR-138) | `user.sensitive_access_changed` (`apps/api/src/platform/users.ts`) a `user.status_changed` (`apps/api/src/platform/user-status.ts`) z kódu platformy, ne z modulu | – | Dev A |
 | 2 | `audit` (`apps/api/src/modules/audit/index.ts:28`) | platform | platform | bez vlastního schématu, čte `platform.audit_events`, `migrations: null` | ne | – | GET /v1/audit | – | – | Dev A |
 | 3 | `i18n` (`apps/api/src/modules/i18n/index.ts:196`) | platform | platform | `i18n`, `migrations/i18n` (2) | ne | – | /v1/users/me/preferences (GET, PUT), /v1/settings/locales (3 operace), /v1/i18n/messages/{code} (GET, PUT) | `settings.locale_changed` | – | Dev A |
 | 4 | `settings` (`apps/api/src/modules/settings/index.ts:100`) | platform | platform, i18n, org | `settings`, `migrations/settings` (4) | ne | – | /v1/settings/reason-codes (3), /v1/settings/policies (GET, PATCH), /v1/settings/mail-visibility (GET, POST) | `settings.policies_changed`, `settings.mail_visibility_changed` | – | Dev A |
@@ -276,7 +305,8 @@ Následující moduly ve výčtu F1 (ADR-52, `CLAUDE.md:67`) nejsou, ale každý
 
 ## 6. Nesoulady
 
-**N1. Feature flagy a kill switch (ADR-34) v registru chybí.**
+**N1. Feature flagy a kill switch (ADR-34) v registru chyběly. Vyřešeno v B3 (ADR-137, ADR-151).**
+Kill switch má každý registrovaný modul a funkční flagy jsou v `x-feature-catalog` kontraktu v1.24. Původní popis:
 ADR-34 (`docs/adr/adr-register.md:19`) a `CLAUDE.md:27` požadují aktivaci modulů feature flagem a kill switch bez nasazení. `ModuleDefinition` (`apps/api/src/platform/modules.ts:68-84`) žádné takové pole nemá a v `apps/api/src` není žádné jiné místo, které modul vypíná. Jediná zmínka je komentář o flagu `margin_rules` (`apps/api/src/modules/processes/discounts.ts:152`), který je v kódu natvrdo vypnutý (`:160`). Přesto na vypnutý modul odkazují ADR-83 (`docs/adr/adr-register.md:68`), `docs/events/README.md:30`, kontrakt (`docs/api/crm-openapi-v1.21.yaml:1619`) a komentář `apps/api/src/platform/erasure.ts:16`.
 
 **N2. Skutečné závislosti se lišily od `dependsOn` (ADR-37). Vyřešeno.**
@@ -336,7 +366,7 @@ Výchozí definice právní kontroly má fázi s `completion: signature` (`apps/
 
 ## 7. Otevřené body
 
-1. **ADR-34:** Doplnit do registru feature flag a kill switch, nebo novým ADR změnit ADR-34. Do té doby jsou texty o vypnutém modulu v ADR-83, kontraktu a katalogu bez opory v kódu (N1).
+1. **ADR-34:** Vyřešeno v ADR-137, ADR-151 a ADR-155, implementace B3 (N1). Zapnutí `margin_rules` před nákupními cenami z ERP rozhodl ADR-155 (OB-4). Chování hledání, sloučení a portů u vypnutého modulu (OB-3 zadání) čeká na potvrzení vlastníkem.
 2. **ADR-37:** Vyřešeno v ADR-139, porty a test skutečných importů (N2).
 3. **ADR-35:** Vyřešeno v ADR-139, tabulky platformy jen přes funkce platformy (N3).
 4. **Katalog událostí:** Doplnit id modulů do sloupce producent, opravit příjemce podle skutečných odběrů a ADR-109, ADR-122, ADR-133, nebo odběry doplnit. Rozhodnout, zda registr má evidovat publikované události a verze (N4, N6).

@@ -77,7 +77,7 @@ describe.skipIf(!DATABASE_URL)('upozornění (ADR-122)', () => {
       actor: { type: 'system', id: null },
       data: { process_id: processId, process_type: 'presales', stage_id: randomUUID(), level: null, due_at: '2026-12-01T09:00:00Z' },
     }
-    const tools = { db: t.db, events: t.events, policies: t.policies, holders: new PermissionService(t.db, contract, 0) }
+    const tools = { db: t.db, events: t.events, policies: t.policies, features: t.features, holders: new PermissionService(t.db, contract, 0) }
     await handler.handle(event, tools)
     await handler.handle(event, tools)
     const holders = await tools.holders.usersWith('crm:processes:manage')

@@ -8,7 +8,8 @@ import { loadConfig } from '../src/platform/config.js'
 import { checkPermissionRules } from '../src/platform/contract.js'
 import { bodyHash, checkInbound, safeEqual, type InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
-import { createInboundModule, defaultInboundSources } from '../src/modules/inbound/index.js'
+import { createInboundModule, defaultInboundSources, markProcessed } from '../src/modules/inbound/index.js'
+import { featureDefinitions } from '../src/platform/features.js'
 import { CONTRACT_PATH, INBOUND_HOST, contract, createTestApp, modules, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -55,7 +56,7 @@ const connector: ModuleDefinition = {
   erasurePhase: null,
   operations: {},
   inboundSources: ['docusign', 'graph', 'eshop'],
-  eventHandlers: [{ name: 'testconn.inbound', types: ['inbound.event_received'], handle: async () => {} }],
+  eventHandlers: [{ name: 'testconn.inbound', types: ['inbound.event_received'], handle: (e, { db }) => markProcessed(db, (e.data as { inbound_event_id: string }).inbound_event_id, 'ok') }],
 }
 
 const mod = (id: string, extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({ id, category: 'domain', dependsOn: [], migrations: null, personalData: false, erasurePhase: null, operations: {}, ...extra })
@@ -71,7 +72,8 @@ describe('rámec inbound: start (ADR-141)', () => {
   it('operace kontraktu bez ověřovače zastaví start', async () => {
     const without = modules.map((m) => (m.id === 'inbound' ? createInboundModule([], defaultInboundSources.filter((v) => v.operationId !== 'receiveEshopWebhook')) : m))
     expect(checkInbound(contract, without, hostConfig)).toEqual(['receiveEshopWebhook: inbound operace nemá ověřovač podpisu'])
-    await expect(buildApp({ contract, modules: without, inbound: { ...hostConfig, bodyLimitBytes: 1024 } } as never)).rejects.toThrow(/nemá ověřovač podpisu/)
+    const features = { definitions: featureDefinitions(without, contract.featureCatalog) }
+    await expect(buildApp({ contract, modules: without, features, inbound: { ...hostConfig, bodyLimitBytes: 1024 } } as never)).rejects.toThrow(/nemá ověřovač podpisu/)
   })
 
   it('ověřovač operace, která není inbound nebo není v kontraktu, zastaví start', () => {
@@ -182,6 +184,40 @@ describe.skipIf(!DATABASE_URL)('příchozí webhooky: host inbound, ověření, 
     expect(again.json()).toMatchObject({ accepted: true, duplicate: true, event_id: first.event_id })
     expect({ rows: await count(), events: await outboxCount() }).toEqual(before)
     expect(metric('receiveDocusignConnect', 'duplicate', 'none')).toBe(true)
+  })
+
+  it('vypnutý konektor: webhook se uloží s 202, zpracování počká v inboxu a po zapnutí doběhne (ADR-155)', async () => {
+    const admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+    const flag = (key: string, enabled: boolean, ifMatch?: string) =>
+      t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test' } })
+    // Modul inbound vypnout nejde.
+    expect((await flag('module.inbound', false)).statusCode).toBe(422)
+    expect((await flag('module.testconn', false)).statusCode).toBe(200)
+    const own = JSON.stringify({ event: 'envelope-sent', data: { accountId: 'a', envelopeId: 'vypnuty-konektor' } })
+    const res = await post('/v1/inbound/docusign', own, { 'x-docusign-signature-1': sign('klic-1', own) })
+    expect(res.statusCode).toBe(202)
+    expect(res.json()).toMatchObject({ accepted: true, duplicate: false })
+    const id = res.json().event_id as string
+    const eventId = (await sql<{ event_id: string }>`SELECT event_id FROM platform.outbox WHERE aggregate_id = ${id}::uuid`.execute(t.db)).rows[0]!.event_id
+    const expire = () => sql`UPDATE platform.outbox SET lease_until = now() - interval '1 second' WHERE published_at IS NULL`.execute(t.db)
+    const state = async () => (await sql<{ status: string; attempts: number; last_error: string | null }>`SELECT status, attempts, last_error FROM platform.inbox WHERE handler = 'testconn.inbound' AND event_id = ${eventId}::uuid`.execute(t.db)).rows[0]
+    const row = async () => (await sql<{ processed_at: Date | null; result: string | null }>`SELECT processed_at, result FROM inbound.events WHERE id = ${id}::uuid`.execute(t.db)).rows[0]
+    for (let i = 0; i < 6; i++) {
+      await expire()
+      await t.deliver()
+    }
+    expect(await state()).toEqual({ status: 'failed', attempts: 0, last_error: 'module_disabled' })
+    expect(await row()).toEqual({ processed_at: null, result: null })
+    // Úklid maže jen zpracované řádky, nezpracovaný zůstane i po 30 dnech.
+    await sql`UPDATE inbound.events SET received_at = now() - interval '40 days' WHERE id = ${id}::uuid`.execute(t.db)
+    await t.scheduler.run('inbound.cleanup')
+    expect(await row()).toBeDefined()
+
+    expect((await flag('module.testconn', true, '"1"')).statusCode).toBe(200)
+    await expire()
+    await t.deliver()
+    expect(await state()).toMatchObject({ status: 'processed' })
+    expect(await row()).toMatchObject({ result: 'ok', processed_at: expect.any(Date) })
   })
 
   it('chybějící a neplatný podpis je 401, nic se neuloží a metrika roste', async () => {

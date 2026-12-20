@@ -8,6 +8,7 @@ import type { Db, Tx } from './db.js'
 import type { PolicyReader } from './policies.js'
 import type { Principal } from './permissions.js'
 import type { User } from './auth.js'
+import type { FeatureReader } from './features.js'
 
 export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
 
@@ -114,22 +115,41 @@ export const noHolders: PermissionHolders = {
   roleHas: async () => false,
   principal: async (user) => ({ ...user, permissions: new Set(), scope: 'own', has: () => false }),
 }
-export type HandlerTools = { db: Db; events: EventWriter; policies: PolicyReader; holders: PermissionHolders }
+export type HandlerTools = { db: Db; events: EventWriter; policies: PolicyReader; holders: PermissionHolders; features: FeatureReader }
 export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
+
+// Odběratel přiřazený modulu registru (ADR-137). Relay ho nevolá, když je modul vypnutý, kromě odběratelů
+// s příznakem always, kterými jsou účastníci výmazu (ADR-83). Sestavuje ho eventHandlersOf z registru.
+export type ModuleHandler = Handler & { module: string; always?: boolean }
+
+// Kód v inboxu u odběratele vypnutého modulu. Kód, ne text, stejně jako ostatní chyby bez osobních údajů (ADR-142).
+export const MODULE_DISABLED = 'module_disabled'
+
+export type RelayOptions = {
+  batch: number
+  leaseSeconds: number
+  intervalMs: number
+  maxAttempts: number
+  // Pevný odstup dalšího pokusu u události, která čeká jen na vypnutý modul. Pokusy se nezvyšují (ADR-137).
+  disabledRetrySeconds?: number
+}
 
 // Rozesílání z outboxu s leasem přes SKIP LOCKED. Každý odběratel má záznam v inboxu,
 // takže opakované doručení přeskočí. Po maxAttempts neúspěších je položka dead a čeká na replay.
+// Odběratel vypnutého modulu čeká ve stavu failed s kódem module_disabled bez započítání pokusů a do dead
+// se kvůli vypnutí nikdy nedostane. Po zapnutí se zpracuje při nejbližším pokusu v pořadí outboxu (ADR-137).
 export class OutboxRelay {
   private timer: NodeJS.Timeout | null = null
   private running = false
 
   constructor(
     private readonly db: Db,
-    private readonly handlers: Handler[],
+    private readonly handlers: ModuleHandler[],
     private readonly events: EventWriter,
     private readonly policies: PolicyReader,
+    private readonly features: FeatureReader,
     private readonly holders: PermissionHolders = noHolders,
-    private readonly opts = { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 5 },
+    private readonly opts: RelayOptions = { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 5 },
   ) {}
 
   start(onError: (e: unknown) => void) {
@@ -182,6 +202,7 @@ export class OutboxRelay {
       data: row.data as Record<string, unknown>,
     }
     let pending = false
+    let deferred = false
     for (const h of this.handlers.filter((h) => h.types.includes(event.type))) {
       const state = await this.db
         .selectFrom('platform.inbox')
@@ -190,8 +211,13 @@ export class OutboxRelay {
         .where('event_id', '=', eventId)
         .executeTakeFirst()
       if (state?.status === 'processed' || state?.status === 'dead') continue
+      if (!h.always && !(await this.features.moduleEnabled(h.module))) {
+        await this.recordInbox(h.name, eventId, 'failed', MODULE_DISABLED, false)
+        deferred = true
+        continue
+      }
       try {
-        await h.handle(event, { db: this.db, events: this.events, policies: this.policies, holders: this.holders })
+        await h.handle(event, { db: this.db, events: this.events, policies: this.policies, holders: this.holders, features: this.features })
         await this.recordInbox(h.name, eventId, 'processed', null)
       } catch (e) {
         const attempts = (state?.attempts ?? 0) + 1
@@ -209,20 +235,25 @@ export class OutboxRelay {
               lease_until: sql`now() + make_interval(secs => 5 * (attempts + 1))` as never,
               attempts: sql`attempts + 1` as never,
             }
-          : { published_at: new Date(), lease_until: null },
+          : deferred
+            ? // Čeká jen na vypnutý modul: pevný odstup a bez zvýšení pokusů, aby se odstup po dobu vypnutí nenafukoval.
+              { lease_until: sql`now() + make_interval(secs => ${this.opts.disabledRetrySeconds ?? 60})` as never }
+            : { published_at: new Date(), lease_until: null },
       )
       .where('event_id', '=', eventId)
       .execute()
   }
 
-  private async recordInbox(handler: string, eventId: string, status: string, error: string | null) {
+  // counted false zapíše stav bez započítání pokusu, například u vypnutého modulu.
+  private async recordInbox(handler: string, eventId: string, status: string, error: string | null, counted = true) {
+    const step = counted ? 1 : 0
     await this.db
       .insertInto('platform.inbox')
-      .values({ handler, event_id: eventId, status, attempts: 1, last_error: error, processed_at: status === 'processed' ? new Date() : null })
+      .values({ handler, event_id: eventId, status, attempts: step, last_error: error, processed_at: status === 'processed' ? new Date() : null })
       .onConflict((oc) =>
         oc.columns(['handler', 'event_id']).doUpdateSet({
           status,
-          attempts: sql`platform.inbox.attempts + 1` as never,
+          attempts: sql`platform.inbox.attempts + ${step}` as never,
           last_error: error,
           processed_at: status === 'processed' ? new Date() : null,
         }),

@@ -7,6 +7,8 @@ import { DESTRUCTIVE_EXCEPTIONS, destructiveException, findDestructive, readMigr
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
+import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platform/features.js'
+import { jobsOf } from '../src/platform/scheduler.js'
 import { SETTINGS_TABLES, checkImportGraph, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
@@ -50,6 +52,75 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
 
   it('každá implementovaná operace je v kontraktu', () => {
     for (const m of modules) for (const id of Object.keys(m.operations)) expect(contract.operations.has(id), id).toBe(true)
+  })
+})
+
+describe('feature flagy a kill switch (ADR-137, ADR-151, ADR-155)', () => {
+  const ids = modules.map((m) => m.id)
+
+  it('nevypnutelné moduly existují v registru, modul a schopnost každého funkčního flagu jsou známé', () => {
+    expect(checkFeatures(modules, contract.featureCatalog, contract.capabilities)).toEqual([])
+    expect([...LOCKED_MODULES].sort()).toEqual(['access', 'audit', 'core', 'deals', 'dedupe', 'i18n', 'inbound', 'leads', 'org', 'platform', 'privacy', 'processes', 'settings'])
+  })
+
+  it('kontrola pozná chybějící nevypnutelný modul, neznámý modul flagu, zdvojený flag a neznámou schopnost', () => {
+    const catalog = [
+      { key: 'x', module: 'neni', defaultEnabled: false, requiresCapability: null },
+      { key: 'x', module: 'deals', defaultEnabled: false, requiresCapability: 'neznama' },
+    ]
+    const withProvider = [...modules.filter((m) => m.id !== 'audit'), mod('erp', ['platform'], { provides: ['jina'] })]
+    expect(checkFeatures(withProvider, catalog, ['product_cost_prices'])).toEqual([
+      'nevypnutelný modul audit není v registru',
+      'funkční flag x patří neregistrovanému modulu neni',
+      'funkční flag x je v katalogu dvakrát',
+      'funkční flag x vyžaduje neznámou schopnost neznama',
+      'erp: dodává neznámou schopnost jina',
+    ])
+  })
+
+  it('každý modul má kill switch, funkční flagy jsou z katalogu kontraktu a margin_rules vyžaduje nákupní ceny', () => {
+    const defs = featureDefinitions(modules, contract.featureCatalog)
+    expect(defs.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort()).toEqual([...ids].sort())
+    expect(defs.filter((d) => d.kind === 'feature').map((d) => d.key)).toEqual(contract.featureCatalog.map((f) => `feature.${f.key}`))
+    expect(contract.featureCatalog).toContainEqual({ key: 'margin_rules', module: 'processes', defaultEnabled: false, requiresCapability: 'product_cost_prices' })
+    expect(contract.capabilities).toContain('product_cost_prices')
+    // Dnes nákupní ceny nedodává žádný modul, adaptér ERP (C4) je přidá.
+    expect(modules.filter((m) => m.provides?.includes('product_cost_prices'))).toEqual([])
+  })
+
+  it('závislosti modulů zahrnují dependsOn i implementace portů, které modul používá (ADR-155)', () => {
+    const defs = new Map(featureDefinitions(modules, contract.featureCatalog).filter((d) => d.kind === 'module').map((d) => [d.moduleId, d]))
+    // deals používá porty bran, které implementuje processes, processes závisí na deals podle dependsOn.
+    expect(defs.get('deals')!.requires).toContain('processes')
+    expect(defs.get('processes')!.dependents).toContain('deals')
+    expect(defs.get('activities')!.dependents).toContain('attachments')
+    expect(defs.get('attachments')!.requires).toContain('activities')
+    for (const d of defs.values()) for (const r of d.requires) expect(defs.get(r)!.dependents, `${d.moduleId} -> ${r}`).toContain(d.moduleId)
+  })
+
+  it('každý handler a úloha mají modul z registru, běží vždy jen účastníci výmazu', () => {
+    const handlers = eventHandlersOf(modules)
+    for (const h of handlers) expect(ids, h.name).toContain(h.module)
+    expect(handlers.filter((h) => h.always).map((h) => h.name).sort()).toEqual(modules.filter((m) => m.erase).map((m) => `erasure:${m.id}`).sort())
+    for (const h of handlers.filter((x) => x.name.startsWith('erasure:'))) expect(h.module).toBe(h.name.slice('erasure:'.length))
+    const jobs = jobsOf(modules)
+    for (const j of jobs) expect(ids, j.name).toContain(j.module)
+    expect(jobs.find((j) => j.name === 'platform.housekeeping')!.module).toBe('platform')
+    // Úloha patří modulu, jehož jménem začíná, aby se kill switch vztahoval na správný modul.
+    for (const j of jobs) expect(j.name.split('.')[0], j.name).toBe(j.module)
+  })
+
+  it('503 mají právě operace vypnutelných modulů, nevypnutelné moduly a inbound operace ho nemají (ADR-155)', () => {
+    const ops = (locked: boolean) => modules.filter((m) => LOCKED_MODULES.includes(m.id) === locked).flatMap((m) => Object.keys(m.operations))
+    const missing = ops(false).filter((id) => !contract.operations.get(id)!.responses.includes('503'))
+    expect(missing).toEqual([])
+    // 503 u nevypnutelného modulu nikdy nenastane, výjimkou je selhání auditu odmítnutí u x-audit-denied (ADR-149).
+    const extra = ops(true).filter((id) => contract.operations.get(id)!.responses.includes('503') && !contract.operations.get(id)!.auditDenied)
+    expect(extra).toEqual([])
+    expect(ops(false).length).toBeGreaterThan(0)
+    const inbound = [...contract.operations.values()].filter((o) => o.inbound)
+    expect(inbound.length).toBeGreaterThan(0)
+    expect(inbound.filter((o) => o.responses.includes('503')).map((o) => o.operationId)).toEqual([])
   })
 })
 
@@ -377,10 +448,11 @@ describe('zápis oprávnění rolí, politik a flagů volá settingsChanged (ADR
     const sites = settingsWriteSites(readSources()).map((w) => `${w.file} ${w.table}`)
     expect(sites).toContain('src/platform/permissions.ts platform.role_permissions')
     expect(sites).toContain('src/modules/settings/index.ts settings.policies')
+    expect(sites).toContain('src/platform/features.ts platform.feature_flags')
   })
 
-  it('tabulky nastavení kromě flagů z B3 existují v typu Database', () => {
-    for (const t of SETTINGS_TABLES.filter((x) => x !== 'platform.feature_flags')) expect(tables).toContain(t)
+  it('tabulky nastavení existují v typu Database', () => {
+    for (const t of SETTINGS_TABLES) expect(tables).toContain(t)
   })
 
   it('pozná zápis Kysely i SQL bez oznámení a čtení nehlásí', () => {

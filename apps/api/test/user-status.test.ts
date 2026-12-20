@@ -119,7 +119,7 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
     await me(oldest, 'Nejstarší')
     await t.db.updateTable('platform.users').set({ status_checked_at: new Date('2019-01-01T00:00:00Z') }).where('id', '=', oldest).execute()
     const small = new FakeDirectory()
-    const scheduler = new Scheduler(t.db, [userStatusJob({ directory: small, intervalSeconds: 300, batchSize: 2 })], t.events, t.policies)
+    const scheduler = new Scheduler(t.db, [{ ...userStatusJob({ directory: small, intervalSeconds: 300, batchSize: 2 }), module: 'platform' }], t.events, t.policies, t.features)
     await scheduler.run('platform.user_status_sync')
     expect(small.asked.sort()).toEqual([fresh, oldest].sort())
     const age = await userStatusGauge.read(t.db)
@@ -153,7 +153,7 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
         return userId === id ? 'disabled' : 'enabled'
       },
     }
-    const scheduler = new Scheduler(t.db, [userStatusJob({ directory: slow, intervalSeconds: 300, batchSize: 500 })], t.events, t.policies)
+    const scheduler = new Scheduler(t.db, [{ ...userStatusJob({ directory: slow, intervalSeconds: 300, batchSize: 500 }), module: 'platform' }], t.events, t.policies, t.features)
     const running = scheduler.run('platform.user_status_sync')
     await started
     try {
@@ -168,7 +168,7 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
         await sql`SELECT id FROM platform.users WHERE id = ${id} FOR UPDATE NOWAIT`.execute(tx)
       })
       // Druhý běh téže úlohy v jiné replice lease nedostane.
-      const other = new Scheduler(t.db, [userStatusJob({ directory: slow, intervalSeconds: 300, batchSize: 500 })], t.events, t.policies)
+      const other = new Scheduler(t.db, [{ ...userStatusJob({ directory: slow, intervalSeconds: 300, batchSize: 500 }), module: 'platform' }], t.events, t.policies, t.features)
       expect(await other.run('platform.user_status_sync')).toBeNull()
     } finally {
       release()
@@ -190,7 +190,7 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
         return userId === id ? 'disabled' : 'enabled'
       },
     }
-    const scheduler = new Scheduler(t.db, [userStatusJob({ directory: steal, intervalSeconds: 300, batchSize: 500 })], t.events, t.policies)
+    const scheduler = new Scheduler(t.db, [{ ...userStatusJob({ directory: steal, intervalSeconds: 300, batchSize: 500 }), module: 'platform' }], t.events, t.policies, t.features)
     await expect(scheduler.run('platform.user_status_sync')).rejects.toThrow(/ztratila lease/)
     expect((await userRow(id)).active).toBe(true)
     await t.db.deleteFrom('platform.job_leases').execute()

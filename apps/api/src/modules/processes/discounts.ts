@@ -5,6 +5,7 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, ProblemError, problems, type FieldError } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
+import type { FeatureReader } from '../../platform/features.js'
 import { usersWithRole } from '../../platform/users.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import { dealForApproval, type DealForApproval } from '../deals/index.js'
@@ -129,8 +130,9 @@ export const ruleOperations: Record<string, OperationHandler> = {
 
 // ---------- vyhodnocení ----------
 
-type Snapshot = { amount: Money; list_amount: Money | null; discount_percent: number; discount_amount: Money; margin_percent: null; line_items_hash: null }
-type Evaluation = { requiredLevel: number; levels: Map<number, { approver: Approver; sla_hours: number | null; triggered: string[] }>; snapshot: Snapshot }
+type Snapshot = { amount: Money; list_amount: Money | null; discount_percent: number; discount_amount: Money; margin_percent: number | null; line_items_hash: null }
+// marginRuleActive: vyhodnocení zahrnulo aktivní pravidlo s maržovou podmínkou (pro audit podle ADR-93).
+type Evaluation = { requiredLevel: number; levels: Map<number, { approver: Approver; sla_hours: number | null; triggered: string[] }>; snapshot: Snapshot; marginRuleActive: boolean }
 
 function snapshotOf(d: DealForApproval): Snapshot {
   const amount = toCents(d.amount)
@@ -141,6 +143,7 @@ function snapshotOf(d: DealForApproval): Snapshot {
     list_amount: list === null ? null : { amount: fromCents(list), currency: d.currency },
     discount_percent: list === null ? 0 : (discountPercent(list, amount) ?? 0),
     discount_amount: { amount: fromCents(discount), currency: d.currency },
+    // Nákupní ceny z ERP zatím nejsou (C4), marži nelze spočítat.
     margin_percent: null,
     line_items_hash: null,
   }
@@ -149,28 +152,33 @@ function snapshotOf(d: DealForApproval): Snapshot {
 const sameSnapshot = (a: Snapshot, b: Snapshot) => JSON.stringify([a.amount, a.list_amount]) === JSON.stringify([b.amount, b.list_amount])
 
 // Výsledná úroveň je nejvyšší úroveň, jejíž pravidlo je splněno (ADR-50). Sleva se měří proti list_amount (ADR-64).
-// Pravidla s maržovou podmínkou jsou aktivní jen se zapnutým feature flagem margin_rules, který zatím nasazený není (ADR-50, ADR-53).
+// Pravidla s maržovou podmínkou jsou aktivní jen se zapnutým funkčním flagem margin_rules (ADR-50, ADR-137).
+// Maržová podmínka je splněná, když je marže nižší nebo rovna prahu, nebo když marži nelze spočítat (ADR-81).
 // Podmínka částky platí jen v měně obchodu (ADR-77). Obchod bez slevy schválení nevyžaduje (ADR-72).
-function evaluate(rules: RuleRow[], d: DealForApproval): Evaluation {
+function evaluate(rules: RuleRow[], d: DealForApproval, marginRules: boolean): Evaluation {
   const snapshot = snapshotOf(d)
   const levels: Evaluation['levels'] = new Map()
   const discount = toCents(snapshot.discount_amount.amount)
   let requiredLevel = 0
+  let marginRuleActive = false
   for (const r of rules) {
-    if (!r.active || r.max_margin_percent !== null) continue
+    const hasMargin = r.max_margin_percent !== null
+    if (!r.active || (hasMargin && !marginRules)) continue
+    if (hasMargin) marginRuleActive = true
     if (!levels.has(r.level)) levels.set(r.level, { approver: r.approver as Approver, sla_hours: r.sla_hours, triggered: [] })
     if (discount <= 0n) continue
     const checks: [string, boolean][] = []
     if (r.min_discount_percent !== null) checks.push(['discount_percent', snapshot.discount_percent >= Number(r.min_discount_percent)])
     const threshold = ((r.min_discount_amounts ?? []) as Money[]).find((m) => m.currency === d.currency)
     if (threshold) checks.push(['discount_amount', discount >= toCents(threshold.amount)])
+    if (hasMargin) checks.push(['margin', snapshot.margin_percent === null || snapshot.margin_percent <= Number(r.max_margin_percent)])
     if (!checks.length) continue
     const hit = r.combine === 'all' ? checks.every(([, ok]) => ok) : checks.some(([, ok]) => ok)
     if (!hit) continue
     requiredLevel = Math.max(requiredLevel, r.level)
     levels.set(r.level, { approver: r.approver as Approver, sla_hours: r.sla_hours, triggered: checks.filter(([, ok]) => ok).map(([k]) => k) })
   }
-  return { requiredLevel, levels, snapshot }
+  return { requiredLevel, levels, snapshot, marginRuleActive }
 }
 
 async function activeRules(db: Db | Tx) {
@@ -286,10 +294,11 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
   }
   if (!deal.open) throw problems.conflict(msg('api.processes.obchod_je_uzavreny'))
   const rules = await activeRules(tx)
-  const ev = evaluate(rules, deal)
+  const ev = evaluate(rules, deal, await ctx.features.featureEnabled('margin_rules'))
   // Každé vyhodnocení pravidel se audituje, i když schválení není potřeba (ADR-93).
   await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'discount_rules.evaluated', entityType: 'deal', entityId: deal.id, changedFields: [], reason: `required_level=${ev.requiredLevel}`, correlationId: ctx.correlationId })
-  if (ev.requiredLevel === 0) throw new ProblemError(422, 'approval-not-required', msg('api.processes.brana_discount_approval_je'))
+  // Odpověď bez výjimky, aby transakce s auditem vyhodnocení doběhla. Výjimka by audit vrátila rollbackem (ADR-93).
+  if (ev.requiredLevel === 0) return { status: 422, body: new ProblemError(422, 'approval-not-required', msg('api.processes.brana_discount_approval_je')) }
   const def = (await currentDefinition(tx, 'discount_approval'))!
   const snapshot: Record<string, unknown> = {}
   for (const key of ctx.snapshotPolicies('discount_approval')) snapshot[key] = await ctx.policies.get(key)
@@ -464,30 +473,35 @@ async function approvalsOf(ctx: RequestContext, dealId: string, statuses: string
 // se snapshotem shodným s aktuálním obchodem. Čtení i přechod používají stejné vyhodnocení (ADR-119).
 type DiscountGateState = { satisfied: boolean; reason: GateReason; process_id: string | null; mismatched: Instance[] }
 
-async function discountGateState(db: Db | Tx, dealId: string, approved: Instance[], active: Instance[]): Promise<DiscountGateState> {
+// marginRules je hodnota flagu margin_rules. Čtení i přechod ji berou ze stejné čtečky flagů (ADR-119, ADR-137).
+async function discountGateState(db: Db | Tx, dealId: string, approved: Instance[], active: Instance[], marginRules: boolean): Promise<DiscountGateState & { ev: Evaluation }> {
   const deal = (await dealForApproval(db, dealId))!
-  const ev = evaluate(await activeRules(db), deal)
-  if (ev.requiredLevel === 0) return { satisfied: true, reason: 'not_required', process_id: null, mismatched: [] }
+  const ev = evaluate(await activeRules(db), deal, marginRules)
+  if (ev.requiredLevel === 0) return { satisfied: true, reason: 'not_required', process_id: null, mismatched: [], ev }
   const matching = approved.find((i) => sameSnapshot(i.approval_snapshot as Snapshot, ev.snapshot))
-  if (matching) return { satisfied: true, reason: 'satisfied', process_id: matching.id, mismatched: [] }
+  if (matching) return { satisfied: true, reason: 'satisfied', process_id: matching.id, mismatched: [], ev }
   const mismatched = approved.filter((i) => !sameSnapshot(i.approval_snapshot as Snapshot, ev.snapshot))
-  if (active[0]) return { satisfied: false, reason: 'in_progress', process_id: active[0].id, mismatched }
-  if (mismatched[0]) return { satisfied: false, reason: 'approval_mismatch', process_id: mismatched[0].id, mismatched }
-  return { satisfied: false, reason: 'missing', process_id: null, mismatched }
+  if (active[0]) return { satisfied: false, reason: 'in_progress', process_id: active[0].id, mismatched, ev }
+  if (mismatched[0]) return { satisfied: false, reason: 'approval_mismatch', process_id: mismatched[0].id, mismatched, ev }
+  return { satisfied: false, reason: 'missing', process_id: null, mismatched, ev }
 }
 
 // Přechod fáze: neshodné schválení bránu nesplní a zneplatní se (ADR-65).
+// Vyhodnocení s aktivním pravidlem s marží se audituje, když uživatel nemá crm:products:cost (ADR-93).
 export const discountGate = async (ctx: RequestContext, dealId: string): Promise<boolean> => {
-  const state = await discountGateState(ctx.db, dealId, await approvalsOf(ctx, dealId, ['approved']), [])
+  const state = await discountGateState(ctx.db, dealId, await approvalsOf(ctx, dealId, ['approved']), [], await ctx.features.featureEnabled('margin_rules'))
+  if (state.ev.marginRuleActive && !ctx.principal.has('crm:products:cost')) {
+    await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'discount_rules.evaluated', entityType: 'deal', entityId: dealId, changedFields: [], reason: `required_level=${state.ev.requiredLevel}`, correlationId: ctx.correlationId })
+  }
   if (state.satisfied) return true
   for (const inst of state.mismatched) await invalidateInstance(ctx, inst, 'gate_check')
   return false
 }
 
 // Čtení pro pruh fází bez zámků a bez zneplatnění (ADR-119).
-export async function discountGateStatus(db: Db | Tx, dealId: string): Promise<Omit<DiscountGateState, 'mismatched'>> {
+export async function discountGateStatus(db: Db | Tx, features: FeatureReader, dealId: string): Promise<Omit<DiscountGateState, 'mismatched'>> {
   const all = await db.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'deal').where('parent_id', '=', dealId).where('type', '=', 'discount_approval').where('status', 'in', ['approved', 'active']).execute()
-  const { mismatched: _m, ...state } = await discountGateState(db, dealId, all.filter((i) => i.status === 'approved'), all.filter((i) => i.status === 'active'))
+  const { mismatched: _m, ev: _e, ...state } = await discountGateState(db, dealId, all.filter((i) => i.status === 'approved'), all.filter((i) => i.status === 'active'), await features.featureEnabled('margin_rules'))
   return state
 }
 

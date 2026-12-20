@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from 'react-router'
 import { ApiProvider, useApi } from '../api/ApiContext'
 import { ApiError, type Api } from '../api/client'
-import type { MessageBundle, User } from '../api/types'
+import type { FeatureFlag, MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
 import { Shell } from './Shell'
@@ -48,6 +48,7 @@ export const routes: RouteObject[] = [
           { path: 'audit', lazy: screen(() => import('../features/settings/AuditPage'), 'AuditPage') },
           { path: 'org', lazy: screen(() => import('../features/settings/OrgPage'), 'OrgPage') },
           { path: 'roles', lazy: screen(() => import('../features/settings/RolesPage'), 'RolesPage') },
+          { path: 'features', lazy: screen(() => import('../features/settings/FeaturesPage'), 'FeaturesPage') },
           { path: 'pipelines/:id', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelineEditorPage') },
         ],
       },
@@ -66,12 +67,20 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
     ;(async () => {
       const user = await api.get<User>('/v1/users/me')
       const locale = user.effective_locale ?? 'cs-CZ'
-      const [bundle, policies] = await Promise.all([api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`), api.get<{ values: Record<string, unknown> }>('/v1/settings/policies')])
+      const [bundle, policies, features] = await Promise.all([
+        api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`),
+        api.get<{ values: Record<string, unknown> }>('/v1/settings/policies'),
+        api.get<{ items: FeatureFlag[] }>('/v1/settings/features'),
+      ])
       const permissions = new Set(user.permissions ?? [])
+      // Neznámý modul nebo funkce bez flagu se bere jako zapnutý, o skutečném stavu rozhoduje API (ADR-137).
+      const flags = new Map(features.items.map((f) => [f.key, f.enabled]))
       // Odhlášení smaže i nedávno zobrazené záznamy, aby na sdíleném počítači nezůstaly (ADR-125).
       const session: Session = {
         user,
         can: (p) => permissions.has(p),
+        moduleEnabled: (id) => flags.get(`module.${id}`) ?? true,
+        featureEnabled: (key) => flags.get(`feature.${key}`) ?? false,
         logout: () => {
           clearRecent()
           logout()

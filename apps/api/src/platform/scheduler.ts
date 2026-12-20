@@ -4,11 +4,14 @@ import type { Db, Tx } from './db.js'
 import type { EventInput, EventWriter } from './events.js'
 import type { PolicyReader } from './policies.js'
 import { writeAudit } from './audit.js'
+import type { FeatureReader } from './features.js'
+import type { ModuleDefinition } from './modules.js'
 
 // Kontext úlohy. Změny dělá systém, takže actor je system a audit nemá uživatele.
 export type JobContext = {
   tx: Tx
   policies: PolicyReader
+  features: FeatureReader
   correlationId: string
   event(input: Omit<EventInput, 'actor' | 'correlationId'>): Promise<void>
   audit(action: string, entityType: string, entityId: string, changedFields?: string[], reason?: string | null): Promise<void>
@@ -22,6 +25,7 @@ export type Job = { name: string; intervalSeconds: number; run(ctx: JobContext):
 export type OwnTransactionContext = {
   db: Db
   policies: PolicyReader
+  features: FeatureReader
   correlationId: string
   transaction<T>(fn: (ctx: JobContext) => Promise<T>): Promise<T>
 }
@@ -38,8 +42,14 @@ export type OwnTransactionJob = {
 
 export type AnyJob = Job | OwnTransactionJob
 
+// Úloha přiřazená modulu registru. Úloha vypnutého modulu neběží (ADR-137), platí pro oba druhy úloh.
+// Sestavuje ji jobsOf z registru.
+export type ModuleJob = AnyJob & { module: string }
+
 // Plánovač úloh v procesu, úloha běží jen v jedné replice (ADR-103). Běžná úloha běží v jedné transakci
 // s transakčním advisory zámkem. Úloha s vlastními transakcemi drží lease a mezi transakcemi nemá otevřenou žádnou.
+// Úlohu vypnutého modulu přeskočí a nezapíše jí čas běhu, takže po zapnutí poběží v nejbližším cyklu (ADR-137).
+// Zmeškané běhy úloha dohání jen svou vlastní logikou, například processes.sla najde všechny propadlé lhůty sama.
 export class Scheduler {
   private timer: NodeJS.Timeout | null = null
   private running = false
@@ -47,9 +57,10 @@ export class Scheduler {
 
   constructor(
     private readonly db: Db,
-    private readonly jobs: AnyJob[],
+    private readonly jobs: ModuleJob[],
     private readonly events: EventWriter,
     private readonly policies: PolicyReader,
+    private readonly features: FeatureReader,
   ) {
     const names = jobs.map((j) => j.name)
     if (new Set(names).size !== names.length) throw new Error('Plánovač má dvě úlohy se stejným názvem')
@@ -62,6 +73,11 @@ export class Scheduler {
       try {
         for (const job of this.jobs) {
           if (Date.now() - (this.lastRun.get(job.name) ?? 0) < job.intervalSeconds * 1000) continue
+          const enabled = await this.features.moduleEnabled(job.module).catch((e) => {
+            onError(job.name, e)
+            return false
+          })
+          if (!enabled) continue
           this.lastRun.set(job.name, Date.now())
           await this.run(job.name).catch((e) => onError(job.name, e))
         }
@@ -76,10 +92,11 @@ export class Scheduler {
     while (this.running) await new Promise((r) => setTimeout(r, 20))
   }
 
-  // Jeden běh úlohy. Vrací počet zpracovaných položek, nebo null, když běží jinde.
+  // Jeden běh úlohy. Vrací počet zpracovaných položek, nebo null, když běží jinde nebo je její modul vypnutý.
   async run(name: string): Promise<number | null> {
     const job = this.jobs.find((j) => j.name === name)
     if (!job) throw new Error(`Neznámá úloha ${name}`)
+    if (!(await this.features.moduleEnabled(job.module))) return null
     const correlationId = `job:${name}:${randomUUID()}`
     if ('transactions' in job) return this.runOwn(job, correlationId)
     return this.db.transaction().execute(async (tx) => {
@@ -93,6 +110,7 @@ export class Scheduler {
     return {
       tx,
       policies: this.policies,
+      features: this.features,
       correlationId,
       event: async (input) => {
         await this.events.write(tx, { ...input, actor: { type: 'system', id: null }, correlationId })
@@ -117,6 +135,7 @@ export class Scheduler {
       return await job.run({
         db: this.db,
         policies: this.policies,
+        features: this.features,
         correlationId,
         transaction: (fn) =>
           this.db.transaction().execute(async (tx) => {
@@ -134,7 +153,8 @@ export class Scheduler {
 }
 
 // Úklid podle ADR-61: zpracované události po 30 dnech, klíče idempotence po 24 hodinách. Dead letter zůstává.
-export const housekeepingJob: Job = {
+export const housekeepingJob: Job & { module: string } = {
+  module: 'platform',
   name: 'platform.housekeeping',
   intervalSeconds: 3600,
   async run({ tx }) {
@@ -143,4 +163,14 @@ export const housekeepingJob: Job = {
     const keys = await sql`DELETE FROM platform.idempotency_keys WHERE created_at < now() - interval '24 hours'`.execute(tx)
     return Number(outbox.numAffectedRows ?? 0n) + Number(inbox.numAffectedRows ?? 0n) + Number(keys.numAffectedRows ?? 0n)
   },
+}
+
+// Všechny úlohy plánovače s modulem z registru: úklid platformy, další úlohy platformy podle konfigurace
+// (například platform.user_status_sync, ADR-138) a úlohy modulů.
+export function jobsOf(modules: ModuleDefinition[], platformJobs: AnyJob[] = []): ModuleJob[] {
+  return [
+    housekeepingJob,
+    ...platformJobs.map((j) => ({ ...j, module: 'platform' })),
+    ...modules.flatMap((m) => (m.jobs ?? []).map((j) => ({ ...j, module: m.id }))),
+  ]
 }

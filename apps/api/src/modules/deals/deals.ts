@@ -304,7 +304,7 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       for (const target of [...infos].sort((a, b) => a.order - b.order)) {
         if (target.archived || target.id === stage.id) continue
         const required = applicableGates(infos, toStageInfo(stage), target)
-        if (required.length) result.push({ stage_id: target.id, gates: await read(ctx.db, deal.id, required) })
+        if (required.length) result.push({ stage_id: target.id, gates: await read(ctx.db, ctx.features, deal.id, required) })
       }
       return { status: 200, body: { stages: result } }
     },

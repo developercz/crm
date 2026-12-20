@@ -22,13 +22,22 @@ export type Operation = {
   auditDenied: { action: string; entityType: string; entityParam: string } | null
   parameters: Parameter[]
   bodySchema: unknown | null
+  // Dokumentované kódy odpovědí, například pro kontrolu 503 module-disabled (ADR-137).
+  responses: string[]
 }
+
+// Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
+// requiresCapability je schopnost, kterou musí dodávat zapnutý modul, aby šel flag zapnout (ADR-155).
+export type FeatureCatalogEntry = { key: string; module: string; defaultEnabled: boolean; requiresCapability: string | null }
 
 export type Contract = {
   version: string
   operations: Map<string, Operation>
   permissions: Map<string, { roles: string[]; sensitive: boolean }>
   authenticatedOnly: Set<string>
+  featureCatalog: FeatureCatalogEntry[]
+  // Známé schopnosti modulů z x-feature-catalog, například nákupní ceny z ERP (ADR-155).
+  capabilities: string[]
   policyDefault(key: string): unknown
   snapshotPolicies(processType: string): string[]
   policyKeys(): string[]
@@ -149,6 +158,31 @@ function forRequest<T>(schema: T): T {
   return out as T
 }
 
+// Katalog funkčních flagů. Položka bez klíče, modulu nebo logické výchozí hodnoty zastaví start,
+// protože flag bez výchozí hodnoty by nešlo vyhodnotit.
+function readFeatureCatalog(doc: Doc): FeatureCatalogEntry[] {
+  const flags = doc['x-feature-catalog']?.flags ?? []
+  if (!Array.isArray(flags)) throw new Error('x-feature-catalog.flags musí být seznam')
+  return flags.map((f: Doc, i: number) => {
+    if (typeof f?.key !== 'string' || !/^[a-z][a-z0-9_]*$/.test(f.key)) throw new Error(`x-feature-catalog: položka ${i} nemá platný klíč`)
+    if (typeof f.module !== 'string' || !f.module) throw new Error(`x-feature-catalog: flag ${f.key} nemá modul`)
+    if (typeof f['x-default'] !== 'boolean') throw new Error(`x-feature-catalog: flag ${f.key} nemá logickou výchozí hodnotu x-default`)
+    const requires = f['x-requires-capability']
+    if (requires !== undefined && typeof requires !== 'string') throw new Error(`x-feature-catalog: flag ${f.key} má neplatné x-requires-capability`)
+    return { key: f.key, module: f.module, defaultEnabled: f['x-default'], requiresCapability: requires ?? null }
+  })
+}
+
+// Známé schopnosti modulů. Modul smí deklarovat jen známou schopnost a flag smí vyžadovat jen známou (ADR-155).
+function readCapabilities(doc: Doc): string[] {
+  const caps = doc['x-feature-catalog']?.capabilities ?? []
+  if (!Array.isArray(caps)) throw new Error('x-feature-catalog.capabilities musí být seznam')
+  return caps.map((c: Doc, i: number) => {
+    if (typeof c?.key !== 'string' || !/^[a-z][a-z0-9_]*$/.test(c.key)) throw new Error(`x-feature-catalog: schopnost ${i} nemá platný klíč`)
+    return c.key
+  })
+}
+
 export function loadContract(path: string): Contract {
   const doc = parse(readFileSync(path, 'utf8')) as Doc
   const ruleErrors = checkPermissionRules(doc)
@@ -205,6 +239,7 @@ export function loadContract(path: string): Contract {
           : null,
         parameters: params,
         bodySchema,
+        responses: Object.keys(op.responses ?? {}),
       }
       operations.set(operation.operationId, operation)
       if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(forRequest(rewrite(bodySchema))))
@@ -228,12 +263,16 @@ export function loadContract(path: string): Contract {
     permissions.set(name, { roles: v.roles ?? [], sensitive: v.sensitive === true })
   }
   const schemaValidators = new Map<string, ValidateFunction>()
+  const featureCatalog = readFeatureCatalog(doc)
+  const capabilities = readCapabilities(doc)
 
   return {
     version: doc.info.version,
     operations,
     permissions,
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
+    featureCatalog,
+    capabilities,
     // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
     snapshotPolicies(processType) {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})
