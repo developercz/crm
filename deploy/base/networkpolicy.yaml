@@ -12,10 +12,11 @@ kind: NetworkPolicy
 metadata:
   name: crm-api
 spec:
-  # Jen API a migrace. Web do databáze, Keycloaku ani úložiště nepřistupuje (ADR-116).
+  # Jen API, migrace a jednorázové Joby provozních nástrojů v image API (crm-api-tools, například replay-cli podle
+  # docs/provoz/dead-letter-replay.md). Web do databáze, Keycloaku ani úložiště nepřistupuje (ADR-116).
   podSelector:
     matchExpressions:
-      - { key: app.kubernetes.io/name, operator: In, values: [crm-api, crm-api-migrate] }
+      - { key: app.kubernetes.io/name, operator: In, values: [crm-api, crm-api-migrate, crm-api-tools] }
   policyTypes: [Ingress, Egress]
   ingress:
     # Ingress controller smí na port API, což pokrývá i host inbound (Ingress crm-inbound vede na stejnou službu, ADR-141).
