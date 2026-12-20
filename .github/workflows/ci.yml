@@ -153,6 +153,7 @@ jobs:
               - < "render/$env.yaml"
             python deploy/check-pod-security.py < "render/$env.yaml"
             python deploy/check-ingress.py < "render/$env.yaml"
+            python deploy/check-erasure-journal.py < "render/$env.yaml"
           done
       - name: Rozdíl proti cílové větvi
         if: github.event_name == 'pull_request'
@@ -181,10 +182,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -t crm-api:ci .
-      - name: Image běží bez rootu a načte kontrakt
+      - name: Image běží bez rootu a načte kontrakt i schéma deníku výmazů
         run: |
           test "$(docker run --rm crm-api:ci id -u)" = "1000"
           docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/contract.js').then(m => m.loadContract('/app/contract/crm-openapi.yaml'))"
+          docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/erasure.js').then(m => m.journalValidator(process.env.ERASURE_JOURNAL_SCHEMA_PATH))"
       - run: docker build -f Dockerfile.web -t crm-web:ci .
       - name: Web běží bez rootu s kořenem jen pro čtení a obslouží stránky (ADR-116)
         run: |
