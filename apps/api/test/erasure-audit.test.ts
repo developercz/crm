@@ -99,4 +99,73 @@ describe.skipIf(!DATABASE_URL)('audit jako samostatná fáze výmazu před vlast
     expect(await reasons([contactId, lead.id, dealId, processId])).toEqual([])
     expect(await reasons([unrelated])).toEqual(['Jiný důvod'])
   })
+
+  // Žádost schválená před nasazením B9 má uložený plán bez auditu a s core a leads ve fázi 4.
+  const oldPlanCase = async () => {
+    const contactId = (await req('POST', '/v1/contacts', 'sales', { last_name: 'Stará', email: `${randomUUID()}@x.cz`, owner_id: SALES })).json().id as string
+    await audit('contact', contactId, 'Paní Stará volala')
+    watched.length = 0
+    watched.push(contactId)
+    atOwnerPhase = null
+    const r = (await req('POST', '/v1/privacy/erasure-requests', 'requester', { subject_type: 'contact', subject_id: contactId, reason_code: 'subject_request' })).json()
+    expect((await req('POST', `/v1/privacy/erasure-requests/${r.id}/decision`, 'approver', { decision: 'approve' }, `"${r.version}"`)).statusCode).toBe(200)
+    await t.db.deleteFrom('privacy.module_runs').where('request_id', '=', r.id).where('module_id', '=', 'audit').execute()
+    await t.db.updateTable('privacy.module_runs').set({ phase: 4 }).where('request_id', '=', r.id).where('module_id', 'in', ['core', 'leads']).execute()
+    return { requestId: r.id as string, contactId }
+  }
+  const finish = async (requestId: string, contactId: string) => {
+    const done = (await req('GET', `/v1/privacy/erasure-requests/${requestId}`, 'approver')).json()
+    expect(done.status).toBe('completed')
+    const phases = Object.fromEntries(done.modules.map((m: { module_id: string; phase: number; status: string }) => [m.module_id, m.phase]))
+    expect(phases).toMatchObject({ audit: 4, core: CORE_ERASURE_PHASE, leads: CORE_ERASURE_PHASE })
+    expect(done.modules.find((m: { module_id: string }) => m.module_id === 'audit')).toMatchObject({ status: 'completed', counts: { audit_reasons: 1 } })
+    expect(atOwnerPhase).not.toBeNull()
+    expect(atOwnerPhase!.filter((e) => e.entity_id === contactId && e.reason !== null)).toEqual([])
+    const synced = await t.db.selectFrom('platform.audit_events').select(['action', 'changed_fields']).where('entity_id', '=', requestId).where('action', '=', 'privacy.erasure_plan_synced').execute()
+    expect(synced).toHaveLength(1)
+    expect(synced[0]!.changed_fields).toEqual(['audit', 'core', 'leads'])
+  }
+
+  it('žádost se starým plánem uprostřed výmazu doběhne podle aktuálního registru a audit proběhne před vlastníky', async () => {
+    const { requestId, contactId } = await oldPlanCase()
+    // Fáze 1 až 3 doběhnou, další fáze se vybere až podle plánu srovnaného s registrem.
+    await t.deliver()
+    await finish(requestId, contactId)
+  })
+
+  it('žádost se starým plánem, která při nasazení běží ve fázi vlastníků, srovná úloha a fáze začne znovu', async () => {
+    const { requestId, contactId } = await oldPlanCase()
+    // Fáze 1 až 3 dokončené před nasazením, žádost čeká ve fázi 4 na core a leads, kteří na fázi 4 už nezareagují.
+    await t.db.updateTable('privacy.module_runs').set({ status: 'completed', finished_at: new Date() }).where('request_id', '=', requestId).where('phase', '<', 4).execute()
+    await t.db.updateTable('privacy.module_runs').set({ status: 'processing', deadline_at: new Date(Date.now() + 3_600_000) }).where('request_id', '=', requestId).where('module_id', 'in', ['core', 'leads']).execute()
+    await t.db.updateTable('privacy.erasure_requests').set({ current_phase: 4 }).where('id', '=', requestId).execute()
+    await t.deliver()
+    expect((await req('GET', `/v1/privacy/erasure-requests/${requestId}`, 'approver')).json().status).toBe('processing')
+
+    expect(await t.scheduler.run('privacy.plan_sync')).toBe(1)
+    expect(await t.scheduler.run('privacy.plan_sync')).toBe(0)
+    await t.deliver()
+    await finish(requestId, contactId)
+  })
+
+  it('žádost se starým plánem ve stavu approved spustí úloha od první fáze a selhaná žádost se srovná při opakování', async () => {
+    const approved = await oldPlanCase()
+    await t.db.updateTable('privacy.module_runs').set({ status: 'waiting', deadline_at: null }).where('request_id', '=', approved.requestId).execute()
+    await t.db.updateTable('privacy.erasure_requests').set({ status: 'approved', current_phase: null }).where('id', '=', approved.requestId).execute()
+    await t.db.deleteFrom('platform.outbox').where('aggregate_id', '=', approved.requestId).where('type', '=', 'privacy.erasure_phase_started').execute()
+    expect(await t.scheduler.run('privacy.plan_sync')).toBe(1)
+    await t.deliver()
+    await finish(approved.requestId, approved.contactId)
+
+    // Selhaná žádost se starým plánem: úloha ji srovná a opakování pokračuje podle registru.
+    const failed = await oldPlanCase()
+    await t.db.updateTable('privacy.module_runs').set({ status: 'completed', finished_at: new Date() }).where('request_id', '=', failed.requestId).where('phase', '<', 4).execute()
+    await t.db.updateTable('privacy.module_runs').set({ status: 'failed', error_code: 'timeout' }).where('request_id', '=', failed.requestId).where('module_id', 'in', ['core', 'leads']).execute()
+    const row = await t.db.updateTable('privacy.erasure_requests').set({ status: 'failed', current_phase: 4 }).where('id', '=', failed.requestId).returning('version').executeTakeFirstOrThrow()
+    await t.deliver()
+    const retry = await req('POST', `/v1/privacy/erasure-requests/${failed.requestId}/retry`, 'approver', undefined, `"${row.version}"`)
+    expect(retry.statusCode).toBe(202)
+    await t.deliver()
+    await finish(failed.requestId, failed.contactId)
+  })
 })
