@@ -1,4 +1,5 @@
-# Alerty měsíčních partition aktivit (ADR-140, ADR-145) a synchronizace stavu uživatelů z Keycloaku (ADR-138). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
+# Alerty měsíčních partition aktivit (ADR-140, ADR-145), synchronizace stavu uživatelů z Keycloaku (ADR-138) a dead letter
+# fronty událostí (ADR-135). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
 # Pravidlo načte jen Prometheus s operátorem, který čte PrometheusRule. Jinak se musí dodat podle správy Promethea
 # v clusteru, otevřený bod je v CLAUDE.md. Postup při alertu je v docs/provoz/partition-aktivit.md.
 apiVersion: monitoring.coreos.com/v1
@@ -54,3 +55,24 @@ spec:
           annotations:
             summary: CRM odmítá přístupové tokeny s platností delší než 5 minut nebo bez iat
             runbook: docs/provoz/stav-uzivatelu.md
+    # Položka dead letter fronty z provozu sama nezmizí, vyřeší ji jen oprava příčiny a přehrání nástrojem replay-cli (ADR-135).
+    # Každý pod hlásí stejný počet z databáze, proto max podle odběratele. Odběratelé výmazu osobních údajů mají lhůtu
+    # fáze (ADR-83) a deník výmazů (ADR-133), proto severity critical.
+    - name: crm-dead-letter
+      rules:
+        - alert: CrmInboxDeadLetter
+          expr: max by (handler) (crm_inbox_dead{handler!~"erasure:.*|privacy\\..*"}) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Odběratel událostí {{ $labels.handler }} má položky v dead letter frontě
+            runbook: docs/provoz/dead-letter-replay.md
+        - alert: CrmInboxDeadLetterErasure
+          expr: max by (handler) (crm_inbox_dead{handler=~"erasure:.*|privacy\\..*"}) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Odběratel výmazu osobních údajů {{ $labels.handler }} má položky v dead letter frontě
+            runbook: docs/provoz/dead-letter-replay.md

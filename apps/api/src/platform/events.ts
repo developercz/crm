@@ -135,7 +135,9 @@ export type RelayOptions = {
 }
 
 // Rozesílání z outboxu s leasem přes SKIP LOCKED. Každý odběratel má záznam v inboxu,
-// takže opakované doručení přeskočí. Po maxAttempts neúspěších je položka dead a čeká na replay.
+// takže opakované doručení přeskočí. Po maxAttempts neúspěších je položka dead a čeká na replay nástrojem replay-cli,
+// který ji vrátí do failed a u doručené události omezí nové doručení na zvolené odběratele (ADR-135). Položku, kterou
+// nejde přehrát, replay-cli uzavře do stavu closed (ADR-158).
 // Odběratel vypnutého modulu čeká ve stavu failed s kódem module_disabled bez započítání pokusů a do dead
 // se kvůli vypnutí nikdy nedostane. Po zapnutí se zpracuje při nejbližším pokusu v pořadí outboxu (ADR-137).
 export class OutboxRelay {
@@ -201,16 +203,27 @@ export class OutboxRelay {
       actor: row.actor as Actor,
       data: row.data as Record<string, unknown>,
     }
+    // Přehraná událost jde jen odběratelům z redelivery_handlers. Záznamy processed ostatních odběratelů mohl úklid
+    // po 30 dnech smazat a odběratel přidaný po vzniku události ji nikdy nedostal, proto se jim znovu neposílá (ADR-135).
+    const redelivery = row.redelivery_handlers
+    const targets = this.handlers.filter((h) => h.types.includes(event.type) && (!redelivery || redelivery.includes(h.name)))
     let pending = false
     let deferred = false
-    for (const h of this.handlers.filter((h) => h.types.includes(event.type))) {
+    // Odběratelé, kteří jsou nebo právě skončili ve stavu dead. Replay je mohl během doručování vrátit do failed.
+    const dead: string[] = []
+    for (const h of targets) {
       const state = await this.db
         .selectFrom('platform.inbox')
         .select(['status', 'attempts'])
         .where('handler', '=', h.name)
         .where('event_id', '=', eventId)
         .executeTakeFirst()
-      if (state?.status === 'processed' || state?.status === 'dead') continue
+      // Uzavřená položka dead letter je konečná, relay ji nevolá (ADR-158).
+      if (state?.status === 'processed' || state?.status === 'closed') continue
+      if (state?.status === 'dead') {
+        dead.push(h.name)
+        continue
+      }
       if (!h.always && !(await this.features.moduleEnabled(h.module))) {
         await this.recordInbox(h.name, eventId, 'failed', MODULE_DISABLED, false)
         deferred = true
@@ -221,27 +234,39 @@ export class OutboxRelay {
         await this.recordInbox(h.name, eventId, 'processed', null)
       } catch (e) {
         const attempts = (state?.attempts ?? 0) + 1
-        const dead = attempts >= this.opts.maxAttempts
-        await this.recordInbox(h.name, eventId, dead ? 'dead' : 'failed', String(e).slice(0, 1000))
-        if (!dead) pending = true
+        const exhausted = attempts >= this.opts.maxAttempts
+        await this.recordInbox(h.name, eventId, exhausted ? 'dead' : 'failed', String(e).slice(0, 1000))
+        if (exhausted) dead.push(h.name)
+        else pending = true
       }
     }
-    await this.db
-      .updateTable('platform.outbox')
-      .set(
-        pending
-          ? {
-              // Další pokus s rostoucím odstupem.
-              lease_until: sql`now() + make_interval(secs => 5 * (attempts + 1))` as never,
-              attempts: sql`attempts + 1` as never,
-            }
-          : deferred
-            ? // Čeká jen na vypnutý modul: pevný odstup a bez zvýšení pokusů, aby se odstup po dobu vypnutí nenafukoval.
-              { lease_until: sql`now() + make_interval(secs => ${this.opts.disabledRetrySeconds ?? 60})` as never }
-            : { published_at: new Date(), lease_until: null },
-      )
-      .where('event_id', '=', eventId)
-      .execute()
+    // Výsledek se zapíše pod zámkem řádku outboxu, který drží i replay-cli. Stav dead letter se po zámku čte znovu,
+    // takže položka přehraná během doručování se nepovažuje za vyřízenou a událost se nezapíše jako doručená (ADR-135).
+    await this.db.transaction().execute(async (tx) => {
+      await sql`SELECT 1 FROM platform.outbox WHERE event_id = ${eventId} FOR UPDATE`.execute(tx)
+      const replayed = dead.length
+        ? await tx.selectFrom('platform.inbox').select('handler').where('event_id', '=', eventId).where('handler', 'in', dead).where('status', '=', 'failed').execute()
+        : []
+      await tx
+        .updateTable('platform.outbox')
+        .set(
+          pending
+            ? {
+                // Další pokus s rostoucím odstupem.
+                lease_until: sql`now() + make_interval(secs => 5 * (attempts + 1))` as never,
+                attempts: sql`attempts + 1` as never,
+              }
+            : replayed.length
+              ? // Přehraná položka se zpracuje při nejbližším běhu relay.
+                { lease_until: null }
+              : deferred
+                ? // Čeká jen na vypnutý modul: pevný odstup a bez zvýšení pokusů, aby se odstup po dobu vypnutí nenafukoval.
+                  { lease_until: sql`now() + make_interval(secs => ${this.opts.disabledRetrySeconds ?? 60})` as never }
+                : { published_at: new Date(), lease_until: null, redelivery_handlers: null },
+        )
+        .where('event_id', '=', eventId)
+        .execute()
+    })
   }
 
   // counted false zapíše stav bez započítání pokusu, například u vypnutého modulu.

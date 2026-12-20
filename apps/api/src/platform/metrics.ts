@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { sql } from 'kysely'
 import type { Db } from './db.js'
 import type { Gauge } from './modules.js'
+import { countDeadLetters } from './dead-letter.js'
 
 const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500]
 
@@ -81,7 +82,9 @@ export class Metrics {
 }
 
 // Sondy a metriky na odděleném portu mimo API, aby trasy API zůstaly jen z kontraktu (ADR-94, ADR-103).
-export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = []): Promise<FastifyInstance> {
+// handlers jsou názvy odběratelů z registru. crm_inbox_dead má řadu pro každého z nich i s nulou a navíc pro odběratele
+// mimo registr, kteří položky dead ještě mají (ADR-135). Názvy odběratelů nejsou osobní údaje.
+export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = [], handlers: string[] = []): Promise<FastifyInstance> {
   const app = Fastify({ logger: false })
   app.get('/healthz', async () => ({ status: 'ok' }))
   app.get('/readyz', async (_req, reply) => {
@@ -93,10 +96,10 @@ export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] 
     }
   })
   app.get('/metrics', async (_req, reply) => {
-    const outbox = await sql<{ pending: string; dead: string }>`
-      SELECT (SELECT count(*) FROM platform.outbox WHERE published_at IS NULL) AS pending,
-             (SELECT count(*) FROM platform.inbox WHERE status = 'dead') AS dead`.execute(db)
+    const outbox = await sql<{ pending: string }>`SELECT count(*) AS pending FROM platform.outbox WHERE published_at IS NULL`.execute(db)
     const row = outbox.rows[0]
+    const dead = new Map(handlers.map((h) => [h, 0]))
+    for (const d of await countDeadLetters(db)) dead.set(d.handler, d.count)
     const extra: string[] = []
     for (const g of gauges) extra.push(`# HELP ${g.name} ${g.help}`, `# TYPE ${g.name} gauge`, `${g.name} ${await g.read(db)}`)
     reply.type('text/plain; version=0.0.4')
@@ -104,8 +107,9 @@ export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] 
       ...extra,
       '# TYPE crm_outbox_pending gauge',
       `crm_outbox_pending ${row?.pending ?? 0}`,
+      '# HELP crm_inbox_dead Položky inboxu ve stavu dead podle odběratele, přehrávají se nástrojem replay-cli',
       '# TYPE crm_inbox_dead gauge',
-      `crm_inbox_dead ${row?.dead ?? 0}`,
+      ...[...dead].sort(([a], [b]) => a.localeCompare(b)).map(([h, n]) => `crm_inbox_dead{handler="${h}"} ${n}`),
     ])
   })
   return app

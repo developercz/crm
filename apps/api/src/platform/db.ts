@@ -34,6 +34,7 @@ export type Database = {
     published_at: Timestamp | null
     lease_until: Timestamp | null
     attempts: Generated<number>
+    redelivery_handlers: ColumnType<string[] | null, string[] | null | undefined, string[] | null>
   }
   'platform.inbox': {
     handler: string
@@ -42,6 +43,8 @@ export type Database = {
     attempts: Generated<number>
     last_error: string | null
     processed_at: Timestamp | null
+    closed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
+    close_cause: ColumnType<string | null, string | null | undefined, string | null>
   }
   'platform.idempotency_keys': {
     user_id: string

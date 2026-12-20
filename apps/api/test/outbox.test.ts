@@ -75,5 +75,55 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
     expect(inbox.attempts).toBe(3)
     expect(event.published_at).not.toBeNull()
     expect(calls).toBeGreaterThanOrEqual(3)
+    // Událost s položkou dead přežije úklid i po 30 dnech, aby šla přehrát (ADR-135).
+    await sql`UPDATE platform.outbox SET published_at = now() - interval '40 days' WHERE event_id = ${event.event_id}::uuid`.execute(t.db)
+    await t.scheduler.run('platform.housekeeping')
+    expect(await t.db.selectFrom('platform.outbox').select('event_id').where('event_id', '=', event.event_id).executeTakeFirst()).toBeDefined()
+  })
+
+  it('přehraná událost jde jen odběratelům z redelivery_handlers a sloupec se po doručení vynuluje (ADR-135)', async () => {
+    const calls: string[] = []
+    const handler = (name: string): ModuleHandler => ({ name, module: 'core', types: ['account.created'], handle: async () => void calls.push(name) })
+    const id = (await createAccount()).json().id
+    const event = await t.db.selectFrom('platform.outbox').select('event_id').where('aggregate_id', '=', id).executeTakeFirstOrThrow()
+    // Stav po replay: událost doručená dřív, odběratel test.replayed vrácený z dead do failed, záznam test.other smazaný úklidem.
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.replayed', event_id: event.event_id, status: 'failed', attempts: 0, last_error: null, processed_at: null }).execute()
+    await t.db.updateTable('platform.outbox').set({ published_at: null, lease_until: null, redelivery_handlers: ['test.replayed'] }).where('event_id', '=', event.event_id).execute()
+    await t.db.updateTable('platform.outbox').set({ published_at: new Date() }).where('event_id', '!=', event.event_id).where('published_at', 'is', null).execute()
+    const relay = new OutboxRelay(t.db, [handler('test.replayed'), handler('test.other')], t.events, t.policies, t.features)
+    await relay.tick()
+    expect(calls).toEqual(['test.replayed'])
+    const row = await t.db.selectFrom('platform.outbox').select(['published_at', 'redelivery_handlers']).where('event_id', '=', event.event_id).executeTakeFirstOrThrow()
+    expect(row.published_at).not.toBeNull()
+    expect(row.redelivery_handlers).toBeNull()
+    const inbox = await t.db.selectFrom('platform.inbox').select(['handler', 'status']).where('event_id', '=', event.event_id).execute()
+    expect(inbox).toEqual([{ handler: 'test.replayed', status: 'processed' }])
+  })
+
+  it('položka přehraná během doručování se nezapíše jako vyřízená a relay ji zpracuje znovu (ADR-135)', async () => {
+    let calls = 0
+    const id = (await createAccount()).json().id
+    const event = await t.db.selectFrom('platform.outbox').select('event_id').where('aggregate_id', '=', id).executeTakeFirstOrThrow()
+    await t.db.updateTable('platform.outbox').set({ published_at: new Date() }).where('event_id', '!=', event.event_id).where('published_at', 'is', null).execute()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.dead', event_id: event.event_id, status: 'dead', attempts: 5, last_error: null, processed_at: null }).execute()
+    // Druhý odběratel při doručování napodobí replay, který mezitím vrátí položku test.dead do failed.
+    const replaying: ModuleHandler = {
+      name: 'test.replaying',
+      module: 'core',
+      types: ['account.created'],
+      handle: async () => {
+        await t.db.updateTable('platform.inbox').set({ status: 'failed', attempts: 0 }).where('handler', '=', 'test.dead').where('event_id', '=', event.event_id).execute()
+      },
+    }
+    const dead: ModuleHandler = { name: 'test.dead', module: 'core', types: ['account.created'], handle: async () => void calls++ }
+    const relay = new OutboxRelay(t.db, [dead, replaying], t.events, t.policies, t.features)
+    await relay.tick()
+    expect(calls).toBe(0)
+    const row = await t.db.selectFrom('platform.outbox').select(['published_at', 'lease_until']).where('event_id', '=', event.event_id).executeTakeFirstOrThrow()
+    expect(row.published_at).toBeNull()
+    expect(row.lease_until).toBeNull()
+    await relay.tick()
+    expect(calls).toBe(1)
+    expect((await t.db.selectFrom('platform.outbox').select('published_at').where('event_id', '=', event.event_id).executeTakeFirstOrThrow()).published_at).not.toBeNull()
   })
 })

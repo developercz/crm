@@ -7,7 +7,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "node dist/main.js",
-    "migrate": "node dist/migrate-cli.js"
+    "migrate": "node dist/migrate-cli.js",
+    "replay": "node dist/replay-cli.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1182.0",
