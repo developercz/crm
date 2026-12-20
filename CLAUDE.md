@@ -105,6 +105,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test. Jediná výjimka je přestavba aktivit na partition podle ADR-140.
 - Sondy a metriky běží na portu 9000 mimo API.
 - Ukázka UI bez backendu a přihlášení nad testovacími daty: `pnpm --filter @crm/web demo`, otevře `http://localhost:5173/demo.html`. Do produkčního buildu se nedostane.
+- Celé CRM lokálně s Keycloakem a testovacími daty pro ruční průchod UI spustí `tools/local/up.sh` (Docker Desktop), postup v `docs/provoz/lokalni-prostredi.md` a scénáře v `docs/plan/testovaci-scenare-ui.md`.
 - Frontend v `apps/web` (ADR-111). Typy dat se generují z kontraktu (`pnpm --filter @crm/web gen:api`), ručně se nepíšou. Konfigurace prostředí je v `/config.json`, API na stejném původu pod `/v1`. Vývoj: `pnpm --filter @crm/web dev` s API na portu 8080.
 - Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16 a pro přílohy `TEST_S3_ENDPOINT` na S3Mock, lokálně `docker compose up -d`. Testy v prohlížeči nad ukázkou: `pnpm --filter @crm/web e2e`, prohlížeč nainstaluje `pnpm --filter @crm/web exec playwright install chromium` (ADR-134).
 - Kód v TypeScriptu bez středníků na konci řádků.
@@ -131,6 +132,7 @@ i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dod�
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
+tools/local/                   lokální prostředí: compose profil local, realm, seed a ověřovací průchod v prohlížeči
 deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security a digestů
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
 .github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
