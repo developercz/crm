@@ -123,6 +123,7 @@
   "api.deals.zmena_meny_vyzaduje_i": "změna měny vyžaduje i list_amount v nové měně nebo null",
   "api.deals.znovuotevreni_je_vypnute_politikou": "Znovuotevření je vypnuté politikou deal_reopen_enabled (ADR-41, ADR-62)",
   "api.deals.znovuotevreni_vyzaduje_duvod": "znovuotevření vyžaduje důvod (ADR-41)",
+  "api.deals.import_jen_otevrena_faze": "Import zakládá jen otevřené obchody, cílová fáze nesmí být výhra ani prohra (ADR-146)",
   "api.dedupe.record_jen_s_record": "record jen s record_id",
   "api.dedupe.shoda_bez_noveho_zaznamu": "shoda bez nového záznamu se zatím přijmout nedá",
   "api.dedupe.shoda_je_uz_rozhodnuta": "Shoda je už rozhodnutá",

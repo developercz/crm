@@ -39,8 +39,8 @@ export async function contactState(db: Db | Tx, id: string): Promise<RecordState
   }
 }
 
-export { insertAccount } from './accounts.js'
-export { insertContact } from './contacts.js'
+export { insertAccount, importAccount, accountsByOrigin } from './accounts.js'
+export { insertContact, importContact, contactsByOrigin, contactOrigins, type ImportedContactState } from './contacts.js'
 export { mergeAccounts, mergeContacts } from './merge.js'
 export { contactNode, contactsMergedInto, setContactsErasurePending, ANONYMIZED, type ContactNode } from './erasure.js'
 

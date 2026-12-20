@@ -5,6 +5,9 @@ type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type Json = ColumnType<unknown, string, string>
 // numeric se čte jako řetězec, aby se neztratila přesnost.
 type Num = ColumnType<string, string | number, string | number>
+// Původ záznamu převedeného importem (ADR-143). Při běžném zápisu se nevyplňuje.
+type OriginColumn = ColumnType<string | null, string | null | undefined, string | null>
+type Origin = { origin_system: OriginColumn; origin_object: OriginColumn; origin_id: OriginColumn }
 
 export type Database = {
   'inbound.events': {
@@ -121,7 +124,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'core.contacts': {
     id: string
     account_id: string | null
@@ -139,7 +142,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'settings.reason_codes': {
     list: string
     code: string
@@ -180,7 +183,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'deals.pipelines': {
     id: string
     name: string
@@ -231,7 +234,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'deals.history': {
     id: Generated<string>
     deal_id: string
@@ -368,7 +371,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'access.role_permission_changes': {
     id: string
     role: string
@@ -398,6 +401,14 @@ export type Database = {
     source_system: string
     external_id: string | null
     duration_seconds: number | null
+    created_at: Timestamp
+  } & Origin
+  'activities.origin_keys': {
+    origin_system: string
+    origin_object: string
+    origin_id: string
+    activity_id: string
+    occurred_at: Timestamp
     created_at: Timestamp
   }
   'activities.connector_keys': {

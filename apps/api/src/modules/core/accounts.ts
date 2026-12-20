@@ -7,6 +7,7 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
+import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -24,6 +25,7 @@ function toAccount(r: Row) {
     status: r.status,
     merged_into_id: r.merged_into_id,
     custom: r.custom ?? {},
+    origin: originOf(r),
     version: r.version,
     created_at: new Date(r.created_at).toISOString(),
     updated_at: new Date(r.updated_at).toISOString(),
@@ -93,6 +95,56 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
     correlationId: ctx.correlationId,
   })
     return row
+}
+
+// Firma z běhu importu (ADR-143). Stejná pravidla jako založení přes API: vlastník je známý aktivní uživatel (ADR-138)
+// a IČO je jedinečné mezi aktivními firmami (ADR-55). Firma se stejným původem se nezakládá znovu. IČO, které už má
+// aktivní firma, se nezapíše a volající nabídne shodu deduplikaci, protože jde nejspíš o tutéž firmu (ADR-68, zadání C6).
+// Nepublikuje account.created, import posílá jen událost o dokončení běhu. erp_id import nikdy nezapisuje (ADR-24, ADR-55).
+export async function importAccount(
+  w: ImportWriter,
+  b: { name: string; ico?: string | null; owner_id: string },
+  origin: RecordOrigin,
+): Promise<{ result: 'created'; id: string; icoHolderId: string | null } | { result: 'existing'; id: string }> {
+  const existing = await w.tx.selectFrom('core.accounts').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
+  if (existing) return { result: 'existing', id: existing.id }
+  await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
+  const holder = b.ico ? await w.tx.selectFrom('core.accounts').select('id').where('ico', '=', b.ico).where('status', '=', 'active').executeTakeFirst() : undefined
+  const id = randomUUID()
+  await w.tx
+    .insertInto('core.accounts')
+    .values({
+      id,
+      name: b.name,
+      ico: holder ? null : (b.ico ?? null),
+      dic: null,
+      erp_id: null,
+      owner_id: b.owner_id,
+      status: 'active',
+      merged_into_id: null,
+      custom: '{}',
+      version: 1,
+      ...originColumns(origin),
+    })
+    .execute()
+  await auditImported(w, 'account.imported', 'account', id, Object.keys(b).filter((k) => !(k === 'ico' && holder)))
+  return { result: 'created', id, icoHolderId: holder?.id ?? null }
+}
+
+// Firmy podle původu ve zdroji. Sloučená firma se převede na přeživší, aby se na ni navázaly kontakty a obchody (ADR-68).
+export async function accountsByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, { id: string; active: boolean }>> {
+  const out = new Map<string, { id: string; active: boolean }>()
+  if (!ids.length) return out
+  const rows = await tx.selectFrom('core.accounts').select(['id', 'origin_id', 'merged_into_id', 'status']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  for (const r of rows) {
+    let current = { id: r.id, mergedInto: r.merged_into_id, status: r.status }
+    for (let hops = 0; current.mergedInto && hops < 10; hops++) {
+      const next = await tx.selectFrom('core.accounts').select(['id', 'merged_into_id', 'status']).where('id', '=', current.mergedInto).executeTakeFirstOrThrow()
+      current = { id: next.id, mergedInto: next.merged_into_id, status: next.status }
+    }
+    out.set(r.origin_id!, { id: current.id, active: current.status === 'active' && !current.mergedInto })
+  }
+  return out
 }
 
 export const accountOperations: Record<string, OperationHandler> = {

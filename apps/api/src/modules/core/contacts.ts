@@ -8,6 +8,7 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
+import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -32,6 +33,7 @@ function toContact(r: Row, accounts: Map<string, string>) {
     anonymized_at: iso(r.anonymized_at),
     erasure_pending: r.erasure_pending,
     custom: r.custom ?? {},
+    origin: originOf(r),
     version: r.version,
   }
 }
@@ -115,6 +117,78 @@ export async function insertContact(
     audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: Object.keys(b) },
   })
     return row
+}
+
+// Kontakt z běhu importu (ADR-143). Stejná pravidla jako založení přes API: firma je aktivní a vlastník je známý aktivní
+// uživatel (ADR-138). Kontakt se stejným původem se nezakládá znovu, ani když je mezitím sloučený nebo anonymizovaný,
+// aby import vymazanou osobu ze zdroje neobnovil (zadání C6, R3). Nepublikuje contact.created (ADR-143).
+export async function importContact(
+  w: ImportWriter,
+  b: { account_id: string | null; first_name: string | null; last_name: string; email: string | null; phone: string | null; owner_id: string },
+  origin: RecordOrigin,
+): Promise<{ result: 'created' | 'existing'; id: string }> {
+  const existing = await w.tx.selectFrom('core.contacts').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
+  if (existing) return { result: 'existing', id: existing.id }
+  if (b.account_id) {
+    const account = await w.tx.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', b.account_id).executeTakeFirst()
+    if (!account) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
+    if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
+  }
+  await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
+  const id = randomUUID()
+  await w.tx
+    .insertInto('core.contacts')
+    .values({
+      id,
+      account_id: b.account_id,
+      first_name: b.first_name,
+      last_name: b.last_name,
+      email: b.email,
+      phone: b.phone,
+      owner_id: b.owner_id,
+      master_source: 'crm',
+      status: 'active',
+      merged_into_id: null,
+      anonymized_at: null,
+      erasure_pending: false,
+      custom: '{}',
+      version: 1,
+      ...originColumns(origin),
+    })
+    .execute()
+  await auditImported(w, 'contact.imported', 'contact', id, Object.keys(b).filter((k) => b[k as keyof typeof b] !== null))
+  return { result: 'created', id }
+}
+
+// Stav kontaktu pro navázání převedených záznamů. Sloučený kontakt se převede na přeživší (ADR-68).
+export type ImportedContactState = { id: string; active: boolean; locked: boolean; anonymized: boolean }
+
+// Kontakty podle původu ve zdroji, sloučené převedené na přeživší.
+export async function contactsByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, ImportedContactState>> {
+  const out = new Map<string, ImportedContactState>()
+  if (!ids.length) return out
+  const cols = ['id', 'merged_into_id', 'status', 'erasure_pending', 'anonymized_at'] as const
+  const rows = await tx.selectFrom('core.contacts').select([...cols, 'origin_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  for (const r of rows) {
+    let current: Pick<Row, (typeof cols)[number]> = r
+    for (let hops = 0; current.merged_into_id && hops < 10; hops++) {
+      current = await tx.selectFrom('core.contacts').select([...cols]).where('id', '=', current.merged_into_id).executeTakeFirstOrThrow()
+    }
+    out.set(r.origin_id!, {
+      id: current.id,
+      active: current.status === 'active' && !current.merged_into_id && !current.anonymized_at,
+      locked: current.erasure_pending,
+      anonymized: !!current.anonymized_at,
+    })
+  }
+  return out
+}
+
+// Původ zahrnutých kontaktů pro výmaz v modulu import, který podle něj smaže problémy běhů s id osoby ve zdroji (ADR-107).
+export async function contactOrigins(tx: Tx, ids: string[]): Promise<RecordOrigin[]> {
+  if (!ids.length) return []
+  const rows = await tx.selectFrom('core.contacts').select(['origin_system', 'origin_object', 'origin_id']).where('id', 'in', ids).where('origin_system', 'is not', null).execute()
+  return rows.map((r) => originOf(r)!)
 }
 
 export const contactOperations: Record<string, OperationHandler> = {

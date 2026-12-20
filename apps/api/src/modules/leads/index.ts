@@ -8,6 +8,7 @@ import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
+import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { CORE_ERASURE_PHASE, accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
@@ -63,6 +64,7 @@ function toLead(r: Row) {
     converted_account_id: r.converted_account_id,
     converted_contact_id: r.converted_contact_id,
     converted_deal_id: r.converted_deal_id,
+    origin: originOf(r),
     version: r.version,
   }
 }
@@ -98,6 +100,80 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
   // Jméno pro zobrazení ve frontě podprocesů. Anonymizovaný lead jméno nemá (ADR-59, ADR-115).
   const name = r.anonymized_at ? null : [r.first_name, r.last_name].filter(Boolean).join(' ')
   return { ownerId: r.owner_id, locked: r.erasure_pending, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
+}
+
+// Lead z běhu importu (ADR-143). Zdroj leadu je import a stav určuje mapování fází zdroje. Do converted lead nevzniká,
+// konverze patří jen /convert. Kvalifikovaný lead musí mít vlastníka a diskvalifikovaný aktivní důvod z číselníku (ADR-47).
+// first_response_due_at je okamžik založení plus lead_first_response_hours jako u leadu z API (ADR-105).
+// Lead se stejným původem se nezakládá znovu. Nepublikuje lead.created (ADR-143).
+export type ImportedLeadStatus = 'new' | 'contacted' | 'qualified' | 'disqualified'
+export async function importLead(
+  w: ImportWriter,
+  b: { first_name: string | null; last_name: string; company_name: string | null; email: string | null; phone: string | null; owner_id: string | null; status: ImportedLeadStatus; disqualification_reason_code: string | null },
+  origin: RecordOrigin,
+): Promise<{ result: 'created' | 'existing'; id: string }> {
+  const existing = await w.tx.selectFrom('leads.leads').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
+  if (existing) return { result: 'existing', id: existing.id }
+  if (b.owner_id) await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
+  if (b.status === 'qualified' && !b.owner_id) throw problems.invalidTransition(msg('api.leads.kvalifikace_vyzaduje_vlastnika_leadu'))
+  if (b.status === 'disqualified' && !(b.disqualification_reason_code && (await isActiveReasonCode(w.tx, 'lead_disqualification', b.disqualification_reason_code)))) {
+    throw problems.validation([{ field: 'disqualification_reason_code', message: msg('api.leads.neznamy_nebo_neaktivni_kod') }])
+  }
+  const hours = await w.policies.get<number>('lead_first_response_hours')
+  const now = new Date()
+  const id = randomUUID()
+  await w.tx
+    .insertInto('leads.leads')
+    .values({
+      id,
+      first_name: b.first_name,
+      last_name: b.last_name,
+      company_name: b.company_name,
+      email: b.email,
+      phone: b.phone,
+      source: 'import',
+      status: b.status,
+      owner_id: b.owner_id,
+      disqualification_reason_code: b.status === 'disqualified' ? b.disqualification_reason_code : null,
+      disqualification_note: null,
+      first_response_due_at: new Date(now.getTime() + hours * 3_600_000),
+      merged_into_id: null,
+      anonymized_at: null,
+      erasure_pending: false,
+      converted_account_id: null,
+      converted_contact_id: null,
+      converted_deal_id: null,
+      version: 1,
+      created_at: now,
+      updated_at: now,
+      ...originColumns(origin),
+    })
+    .execute()
+  await auditImported(w, 'lead.imported', 'lead', id, Object.keys(b).filter((k) => b[k as keyof typeof b] !== null))
+  return { result: 'created', id }
+}
+
+// Leady podle původu ve zdroji, sloučené převedené na přeživší (ADR-68).
+export async function leadsByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, { id: string; active: boolean; locked: boolean; anonymized: boolean }>> {
+  const out = new Map<string, { id: string; active: boolean; locked: boolean; anonymized: boolean }>()
+  if (!ids.length) return out
+  const cols = ['id', 'merged_into_id', 'status', 'erasure_pending', 'anonymized_at'] as const
+  const rows = await tx.selectFrom('leads.leads').select([...cols, 'origin_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  for (const r of rows) {
+    let current: Pick<Row, (typeof cols)[number]> = r
+    for (let hops = 0; current.merged_into_id && hops < 10; hops++) {
+      current = await tx.selectFrom('leads.leads').select([...cols]).where('id', '=', current.merged_into_id).executeTakeFirstOrThrow()
+    }
+    out.set(r.origin_id!, { id: current.id, active: current.status !== 'converted' && !current.merged_into_id && !current.anonymized_at, locked: current.erasure_pending, anonymized: !!current.anonymized_at })
+  }
+  return out
+}
+
+// Původ zahrnutých leadů pro výmaz v modulu import (ADR-107).
+export async function leadOrigins(tx: Tx, ids: string[]): Promise<RecordOrigin[]> {
+  if (!ids.length) return []
+  const rows = await tx.selectFrom('leads.leads').select(['origin_system', 'origin_object', 'origin_id']).where('id', 'in', ids).where('origin_system', 'is not', null).execute()
+  return rows.map((r) => originOf(r)!)
 }
 
 export { leadNode, leadsMergedInto, leadsConvertedTo, erasureDealIds, setLeadsErasurePending, type LeadNode } from './erasure.js'
