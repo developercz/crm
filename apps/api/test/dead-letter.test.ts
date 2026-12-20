@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { sql } from 'kysely'
+import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
+import { PermissionService } from '../src/platform/permissions.js'
+import { REPLAY_AUDIT_ACTION, auditDeniedOperator, checkOperator, listDeadLetters, replayDeadLetters, safeErrorCode } from '../src/platform/dead-letter.js'
+import { contract, createTestApp, type TestApp } from './helpers.js'
+
+const DATABASE_URL = process.env.TEST_DATABASE_URL
+
+describe('kód chyby v dead letter bez textu výjimky (ADR-142)', () => {
+  it('kód projde, text výjimky ne', () => {
+    expect(safeErrorCode(null)).toBeNull()
+    expect(safeErrorCode('module_disabled')).toBe('module_disabled')
+    expect(safeErrorCode('DatabaseError:23505:7f1c')).toBe('DatabaseError:23505:7f1c')
+    expect(safeErrorCode('Error: kontakt Jan Novák jan@example.cz nenalezen')).toBe('unclassified')
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
+  let t: TestApp
+  let token: string
+  let permissions: PermissionService
+  const owner = randomUUID()
+  const admin = randomUUID()
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!)
+    token = await t.signIn(admin, ['admin'])
+    await t.signIn(owner, ['sales'])
+    permissions = new PermissionService(t.db, contract, 0)
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  // Nová událost account.created. Ostatní nedoručené události se označí jako doručené, aby relay v testu viděl jen tuto.
+  const freshEvent = async () => {
+    const res = await t.app.inject({
+      method: 'POST',
+      url: '/v1/accounts',
+      headers: { authorization: token, 'idempotency-key': randomUUID() },
+      payload: { name: `Firma ${randomUUID()}`, owner_id: owner },
+    })
+    const id = res.json().id
+    const { event_id } = await t.db.selectFrom('platform.outbox').select('event_id').where('aggregate_id', '=', id).executeTakeFirstOrThrow()
+    await t.db.updateTable('platform.outbox').set({ published_at: new Date() }).where('event_id', '!=', event_id).where('published_at', 'is', null).execute()
+    return event_id
+  }
+  const expireLeases = () => sql`UPDATE platform.outbox SET lease_until = now() - interval '1 second' WHERE published_at IS NULL`.execute(t.db)
+  const inboxOf = async (eventId: string) =>
+    (await t.db.selectFrom('platform.inbox').select(['handler', 'status', 'attempts']).where('event_id', '=', eventId).orderBy('handler').execute())
+  const opts = (handlers: string[], reason = 'INC-1') => ({ knownHandlers: new Set(handlers), actorId: admin, reason })
+
+  // Odběratel, který selhává, dokud test nezmění fail na false. Text chyby nese osobní údaje jako skutečná výjimka.
+  const flaky = (name: string) => {
+    const h = { fail: true, calls: 0 }
+    const handler: ModuleHandler = {
+      name,
+      module: 'core',
+      types: ['account.created'],
+      handle: async () => {
+        h.calls++
+        if (h.fail) throw new Error('kontakt Jan Novák jan@example.cz')
+      },
+    }
+    return { h, handler }
+  }
+  const counting = (name: string) => {
+    const h = { calls: 0 }
+    const handler: ModuleHandler = { name, module: 'core', types: ['account.created'], handle: async () => void h.calls++ }
+    return { h, handler }
+  }
+
+  it('replay události starší 30 dní doručí jen zvolenému odběrateli s auditem', async () => {
+    const eventId = await freshEvent()
+    const target = flaky('test.target')
+    const other = counting('test.other')
+    const relay = new OutboxRelay(t.db, [target.handler, other.handler], t.events, t.policies, t.features, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 2 })
+    for (let i = 0; i < 2; i++) {
+      await expireLeases()
+      await relay.tick()
+    }
+    expect(await inboxOf(eventId)).toEqual([
+      { handler: 'test.other', status: 'processed', attempts: 1 },
+      { handler: 'test.target', status: 'dead', attempts: 2 },
+    ])
+    expect(other.h.calls).toBe(1)
+
+    // Událost i záznam processed ostatního odběratele zestárnou, úklid smaže jen záznam processed.
+    await sql`UPDATE platform.outbox SET published_at = now() - interval '40 days', occurred_at = now() - interval '40 days' WHERE event_id = ${eventId}::uuid`.execute(t.db)
+    await sql`UPDATE platform.inbox SET processed_at = now() - interval '40 days' WHERE event_id = ${eventId}::uuid AND status = 'processed'`.execute(t.db)
+    await t.scheduler.run('platform.housekeeping')
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.target', status: 'dead', attempts: 2 }])
+
+    const listed = (await listDeadLetters(t.db, { handler: 'test.target' })).find((d) => d.event_id === eventId)
+    expect(listed).toMatchObject({ handler: 'test.target', type: 'account.created', version: 1, attempts: 2, error_code: 'unclassified', event_retained: true })
+    expect(JSON.stringify(listed)).not.toContain('Novák')
+
+    const result = await replayDeadLetters(t.db, { handler: 'test.target', eventIds: [eventId] }, opts(['test.target', 'test.other']))
+    expect(result.replayed).toEqual([{ handler: 'test.target', event_id: eventId }])
+    expect(result.orphaned).toEqual([])
+    expect(result.rejected).toEqual([])
+    const outbox = await t.db.selectFrom('platform.outbox').select(['published_at', 'attempts', 'redelivery_handlers']).where('event_id', '=', eventId).executeTakeFirstOrThrow()
+    expect(outbox).toEqual({ published_at: null, attempts: 0, redelivery_handlers: ['test.target'] })
+
+    target.h.fail = false
+    await relay.tick()
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.target', status: 'processed', attempts: 1 }])
+    expect(other.h.calls).toBe(1)
+    const after = await t.db.selectFrom('platform.outbox').select(['published_at', 'redelivery_handlers']).where('event_id', '=', eventId).executeTakeFirstOrThrow()
+    expect(after.published_at).not.toBeNull()
+    expect(after.redelivery_handlers).toBeNull()
+
+    const audit = await t.db.selectFrom('platform.audit_events').selectAll().where('action', '=', REPLAY_AUDIT_ACTION).where('entity_id', '=', `test.target:${eventId}`).execute()
+    expect(audit).toHaveLength(1)
+    expect(audit[0]).toMatchObject({ actor_type: 'user', actor_id: admin, outcome: 'success', entity_type: 'inbox', reason: 'INC-1', correlation_id: result.correlation_id })
+  })
+
+  it('opakovaný replay nic nezmění, položka, která není dead, se odmítne', async () => {
+    const eventId = await freshEvent()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.again', event_id: eventId, status: 'dead', attempts: 5, last_error: null, processed_at: null }).execute()
+    const first = await replayDeadLetters(t.db, { handler: 'test.again', eventIds: [eventId] }, opts(['test.again']))
+    expect(first.replayed).toHaveLength(1)
+    const second = await replayDeadLetters(t.db, { handler: 'test.again', eventIds: [eventId] }, opts(['test.again']))
+    expect(second.replayed).toEqual([])
+    expect(second.rejected).toEqual([{ handler: 'test.again', event_id: eventId, reason: 'not_dead' }])
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.again', status: 'failed', attempts: 0 }])
+    const audits = await t.db.selectFrom('platform.audit_events').select('id').where('action', '=', REPLAY_AUDIT_ACTION).where('entity_id', '=', `test.again:${eventId}`).execute()
+    expect(audits).toHaveLength(1)
+  })
+
+  it('položka vypnutého modulu (failed, module_disabled) se nepřehraje', async () => {
+    const eventId = await freshEvent()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.disabled', event_id: eventId, status: 'failed', attempts: 0, last_error: 'module_disabled', processed_at: null }).execute()
+    const result = await replayDeadLetters(t.db, { handler: 'test.disabled', all: true }, opts(['test.disabled']))
+    expect(result).toMatchObject({ replayed: [], orphaned: [], rejected: [] })
+    const listed = await listDeadLetters(t.db, { handler: 'test.disabled' })
+    expect(listed).toEqual([])
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.disabled', status: 'failed', attempts: 0 }])
+  })
+
+  it('neznámý odběratel se odmítne beze změny', async () => {
+    const eventId = await freshEvent()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.removed', event_id: eventId, status: 'dead', attempts: 5, last_error: null, processed_at: null }).execute()
+    const result = await replayDeadLetters(t.db, { handler: 'test.removed', all: true }, opts(['test.other']))
+    expect(result.rejected).toEqual([{ handler: 'test.removed', event_id: eventId, reason: 'unknown_handler' }])
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.removed', status: 'dead', attempts: 5 }])
+  })
+
+  it('položka bez události v outboxu je osiřelá a nezmění se', async () => {
+    const eventId = randomUUID()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.orphan', event_id: eventId, status: 'dead', attempts: 5, last_error: null, processed_at: null }).execute()
+    expect((await listDeadLetters(t.db, { handler: 'test.orphan' }))[0]).toMatchObject({ event_id: eventId, type: null, event_retained: false })
+    const result = await replayDeadLetters(t.db, { handler: 'test.orphan', eventIds: [eventId] }, opts(['test.orphan']))
+    expect(result.orphaned).toEqual([{ handler: 'test.orphan', event_id: eventId }])
+    expect(await inboxOf(eventId)).toEqual([{ handler: 'test.orphan', status: 'dead', attempts: 5 }])
+  })
+
+  it('replay nedoručené události nechá doručení všem, které ji ještě nezpracovali', async () => {
+    const eventId = await freshEvent()
+    await t.db.insertInto('platform.inbox').values({ handler: 'test.pending.dead', event_id: eventId, status: 'dead', attempts: 5, last_error: null, processed_at: null }).execute()
+    const result = await replayDeadLetters(t.db, { handler: 'test.pending.dead', eventIds: [eventId] }, opts(['test.pending.dead']))
+    expect(result.replayed).toHaveLength(1)
+    const outbox = await t.db.selectFrom('platform.outbox').select(['published_at', 'redelivery_handlers']).where('event_id', '=', eventId).executeTakeFirstOrThrow()
+    expect(outbox).toEqual({ published_at: null, redelivery_handlers: null })
+    const dead = counting('test.pending.dead')
+    const waiting = counting('test.pending.other')
+    await new OutboxRelay(t.db, [dead.handler, waiting.handler], t.events, t.policies, t.features).tick()
+    expect([dead.h.calls, waiting.h.calls]).toEqual([1, 1])
+  })
+
+  it('operátor je aktivní uživatel s oprávněním crm:settings:admin, odmítnutí se audituje', async () => {
+    const roleHas = (role: string, p: string) => permissions.roleHas(role, p)
+    expect(await checkOperator(t.db, admin, roleHas)).toBe('ok')
+    expect(await checkOperator(t.db, owner, roleHas)).toBe('not_permitted')
+    expect(await checkOperator(t.db, randomUUID(), roleHas)).toBe('unknown_user')
+    expect(await checkOperator(t.db, 'neplatne', roleHas)).toBe('invalid_id')
+    const inactive = randomUUID()
+    await t.signIn(inactive, ['admin'])
+    await t.db.updateTable('platform.users').set({ active: false }).where('id', '=', inactive).execute()
+    expect(await checkOperator(t.db, inactive, roleHas)).toBe('inactive_user')
+    await auditDeniedOperator(t.db, owner, 'not_permitted', 'replay:test')
+    const denied = await t.db.selectFrom('platform.audit_events').selectAll().where('action', '=', REPLAY_AUDIT_ACTION).where('outcome', '=', 'denied').execute()
+    expect(denied).toHaveLength(1)
+    expect(denied[0]).toMatchObject({ actor_id: owner, entity_type: 'inbox', entity_id: null, reason: 'not_permitted' })
+  })
+})
