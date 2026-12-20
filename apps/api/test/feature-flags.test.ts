@@ -5,6 +5,7 @@ import { LOCKED_MODULES } from '../src/platform/features.js'
 import { sql } from 'kysely'
 import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
+import type { OwnTransactionJob } from '../src/platform/scheduler.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -145,6 +146,7 @@ describe.skipIf(!DATABASE_URL)('handlery a úlohy vypnutého modulu (ADR-137)', 
   let t: TestApp
   let admin: string
   let sales: string
+  const salesId = randomUUID()
   const flag = (key: string, enabled: boolean, ifMatch?: string) =>
     t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test' } })
   const expireLeases = () => sql`UPDATE platform.outbox SET lease_until = now() - interval '1 second' WHERE published_at IS NULL`.execute(t.db)
@@ -156,8 +158,7 @@ describe.skipIf(!DATABASE_URL)('handlery a úlohy vypnutého modulu (ADR-137)', 
   beforeAll(async () => {
     t = await createTestApp(DATABASE_URL!)
     admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
-    const salesId = randomUUID()
-    sales = `Bearer ${await t.token(salesId, ['sales'])}`
+    sales = await t.signIn(salesId, ['sales'])
   })
   afterAll(async () => {
     await t?.close()
@@ -168,7 +169,8 @@ describe.skipIf(!DATABASE_URL)('handlery a úlohy vypnutého modulu (ADR-137)', 
     const handler = (name: string, module: string): ModuleHandler => ({ name, module, types: ['account.created'], handle: async (e) => void seen.push(`${name}:${e.event_id}`) })
     const relay = new OutboxRelay(t.db, [handler('test.off', 'tasks'), handler('test.on', 'core')], t.events, t.policies, t.features)
     expect((await flag('module.tasks', false)).statusCode).toBe(200)
-    const account = (await t.app.inject({ method: 'POST', url: '/v1/accounts', headers: { authorization: sales, 'idempotency-key': randomUUID() }, payload: { name: 'Relay', owner_id: randomUUID() } })).json()
+    // Vlastník musí být známý aktivní uživatel (ADR-138), proto obchodník firmu vlastní sám.
+    const account = (await t.app.inject({ method: 'POST', url: '/v1/accounts', headers: { authorization: sales, 'idempotency-key': randomUUID() }, payload: { name: 'Relay', owner_id: salesId } })).json()
     const eventId = await lastEvent('account.created', account.id)
     for (let i = 0; i < 10; i++) {
       await expireLeases()
@@ -337,5 +339,44 @@ describe.skipIf(!DATABASE_URL)('funkce s předpokladem v registru bez dodavatele
     expect(res.json().type).toMatch(/\/capability-missing$/)
     expect(res.json().detail).toContain('product_cost_prices')
     expect(await t.features.featureEnabled('margin_rules')).toBe(false)
+  })
+})
+
+// Úloha s vlastními transakcemi podléhá vypnutí modulu stejně jako běžná úloha (ADR-137, ADR-138).
+describe.skipIf(!DATABASE_URL)('úloha s vlastními transakcemi vypnutého modulu (ADR-137)', () => {
+  let t: TestApp
+  let admin: string
+  let runs = 0
+  const ownJob: OwnTransactionJob = {
+    name: 'jobstub.own',
+    intervalSeconds: 60,
+    transactions: 'own',
+    leaseSeconds: 30,
+    async run(job) {
+      runs++
+      return job.transaction(async () => 1)
+    },
+  }
+  // Testovací konektor, který lze vypnout, s jedinou úlohou s vlastními transakcemi.
+  const stub: ModuleDefinition = { id: 'jobstub', category: 'connector', dependsOn: ['platform'], migrations: null, personalData: false, erasurePhase: null, operations: {}, jobs: [ownJob] }
+  const flag = (enabled: boolean, ifMatch?: string) =>
+    t.app.inject({ method: 'PUT', url: '/v1/settings/features/module.jobstub', headers: { authorization: admin, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test úlohy' } })
+
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!, { extraModules: [stub] })
+    admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  it('úloha vypnutého modulu se nespustí ani nevezme lease, po zapnutí poběží', async () => {
+    expect((await flag(false)).statusCode).toBe(200)
+    expect(await t.scheduler.run('jobstub.own')).toBeNull()
+    expect(runs).toBe(0)
+    expect(await t.db.selectFrom('platform.job_leases').selectAll().execute()).toEqual([])
+    expect((await flag(true, '"1"')).statusCode).toBe(200)
+    expect(await t.scheduler.run('jobstub.own')).toBe(1)
+    expect(runs).toBe(1)
   })
 })
