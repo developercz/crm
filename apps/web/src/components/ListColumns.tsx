@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Button,
   Cell,
@@ -60,7 +60,11 @@ export function useListColumns<T>(list: string, catalog: ListColumn<T>[], defaul
     const valid = [...new Set(ids)].filter((id) => known.has(id))
     return [...required.filter((r) => !valid.includes(r)), ...valid]
   }
-  const ids = normalize(stored.ids?.length ? stored.ids : defaults)
+  // Stejný výběr musí dát stejné pole. Tabulka podle ids zneplatňuje cache vykreslených řádků, a kdyby pole vznikalo
+  // při každém vykreslení znovu, překreslila by všechny řádky při každé změně obrazovky, například při výběru řádku.
+  const selection = (stored.ids?.length ? stored.ids : defaults).join()
+  const shape = catalog.map((c) => `${c.id}${c.required ? '*' : ''}`).join()
+  const ids = useMemo(() => normalize(selection.split(',').filter(Boolean)), [selection, shape])
   const isDefault = ids.join() === normalize(defaults).join()
   return {
     list,
@@ -95,6 +99,9 @@ export function ListTable<T extends { id: string }>({
   dependencies?: unknown[]
 }) {
   const t = useT()
+  // Řádky se vykreslují znovu jen při změně sloupců, jazyka nebo dat, na kterých závisí buňky (dependencies).
+  // Bez t v závislostech by po změně jazyka zůstaly řádky v původním jazyce.
+  const rowDependencies = [columns.ids, t, ...dependencies]
   // Stisk tlačítka řadí vzestupně, opakovaný stisk téhož sloupce sestupně, stejně jako klik na záhlaví.
   const saveWidths = (sizes: Map<Key, unknown>) => {
     const widths: Record<string, number> = {}
@@ -135,9 +142,9 @@ export function ListTable<T extends { id: string }>({
             )}
           </Collection>
         </TableHeader>
-        <TableBody items={items} dependencies={[columns.ids, ...dependencies]}>
+        <TableBody items={items} dependencies={rowDependencies}>
           {(item) => (
-            <Row id={item.id} href={href(item)} columns={columns.columns} dependencies={[columns.ids, ...dependencies]}>
+            <Row id={item.id} href={href(item)} columns={columns.columns} dependencies={rowDependencies}>
               <SelectCell />
               <Collection items={columns.columns}>{(c) => <Cell>{c.cell(item)}</Cell>}</Collection>
             </Row>

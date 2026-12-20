@@ -18,10 +18,14 @@ const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi']
 
 // Pravidla schvalování slev (UX 12, ADR-50, ADR-77, ADR-81). Úroveň s podmínkami a schvalovatelem. Prahy částek jsou po měnách
 // bez přepočtu kurzem. Podmínku marže vidí a mění jen držitel crm:products:cost, jinak se ukáže jako skrytá a neodešle se.
+// Pravidlo s podmínkou marže je neaktivní, dokud není zapnutá funkce margin_rules, a štítek to řekne (ADR-137, threat model T13).
 export function DiscountRulesPage() {
   const t = useT()
   const i18n = useI18n()
   const api = useApi()
+  const { featureEnabled } = useSession()
+  const marginOn = featureEnabled('margin_rules')
+  const hasMargin = (r: DiscountRule) => r.margin_condition_hidden || (r.max_margin_percent !== null && r.max_margin_percent !== undefined)
   const rules = useQuery({ queryKey: ['discount-rules'], queryFn: () => api.get<{ items: DiscountRule[] }>('/v1/settings/discount-rules') })
   const [edited, setEdited] = useState<DiscountRule | 'new' | null>(null)
   const items = [...(rules.data?.items ?? [])].sort((a, b) => a.level - b.level)
@@ -61,11 +65,14 @@ export function DiscountRulesPage() {
             <Column>{t('mail.changed')}</Column>
             <Column>{t('attachments.field_actions')}</Column>
           </TableHeader>
-          <TableBody items={items} dependencies={[i18n.locale]}>
+          <TableBody items={items} dependencies={[i18n.locale, marginOn]}>
             {(r) => (
               <Row id={r.id}>
                 <Cell>{t('discounts.level_n', { level: r.level })}</Cell>
-                <Cell>{conditions(r)}</Cell>
+                <Cell>
+                  {conditions(r)}
+                  {hasMargin(r) && !marginOn ? <span className={ui.badge}> {t('discounts.margin_inactive')}</span> : null}
+                </Cell>
                 <Cell>{approver(r)}</Cell>
                 <Cell>{r.sla_hours ? t('discounts.sla_hours', { hours: r.sla_hours }) : '—'}</Cell>
                 <Cell>{r.active ? t('reason_codes.active') : t('reason_codes.inactive')}</Cell>

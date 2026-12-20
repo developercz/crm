@@ -2,6 +2,7 @@ import { definePort } from '../../platform/modules.js'
 import type { RequestContext } from '../../platform/modules.js'
 import type { Db, Tx } from '../../platform/db.js'
 import type { Gate } from './gates.js'
+import type { FeatureReader } from '../../platform/features.js'
 
 // Porty obchodů (ADR-139). Vlastní je modul obchodů, implementuje je modul, který chování dodává.
 
@@ -20,9 +21,10 @@ export type DealApprovals = {
 }
 
 // Stav brány pro pruh fází (ADR-119). Čtení bez vedlejších účinků: nic nezamyká a neshodné schválení nezneplatní.
+// Čtečka flagů rozhoduje o pravidlech s marží stejně jako při přechodu (ADR-137).
 export type GateReason = 'satisfied' | 'not_required' | 'in_progress' | 'missing' | 'approval_mismatch'
 export type GateStatus = Gate & { satisfied: boolean; reason: GateReason; process_id: string | null }
-export type GateStatusReader = (db: Db | Tx, dealId: string, gates: Gate[]) => Promise<GateStatus[]>
+export type GateStatusReader = (db: Db | Tx, features: FeatureReader, dealId: string, gates: Gate[]) => Promise<GateStatus[]>
 
 // Obchody z konverze zahrnutých leadů pro výmaz (ADR-89, ADR-98). Implementuje modul leadů.
 export type ConvertedDeals = (db: Db | Tx, leadIds: string[]) => Promise<string[]>

@@ -16,16 +16,17 @@ import { s3Storage } from '../src/platform/storage.js'
 import { loadShippedMessages } from '../src/platform/messages.js'
 import { buildApp } from '../src/app.js'
 import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platform/policies.js'
-import { Scheduler, housekeepingJob } from '../src/platform/scheduler.js'
+import { Scheduler, jobsOf } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 import { Metrics } from '../src/platform/metrics.js'
 import type { Config } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
+import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.23.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.24.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -113,6 +114,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const permissions = new PermissionService(db, contract, cacheSeconds)
     const stored = storedPolicies(contract, db, appPorts.get(policyStorePort), cacheSeconds)
     const policies = withOverrides(stored, opts.policies ?? {})
+    const features = new FeatureFlags(db, featureDefinitions(appModules, contract.featureCatalog), cacheSeconds)
     const app = await buildApp({
       contract,
       db,
@@ -120,6 +122,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       permissions,
       events,
       policies,
+      features,
       users: new UserRegistry(db, contract, events),
       modules: appModules,
       ports: appPorts,
@@ -128,7 +131,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
     })
-    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored) : null
+    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
     await listener?.start()
     return {
       app,
@@ -136,6 +139,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       metrics,
       permissions,
       policies,
+      features,
       listener,
       async close() {
         await app.close()
@@ -146,9 +150,9 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   }
 
   const main = await instance(opts)
-  const { app, db, metrics, permissions, policies } = main
+  const { app, db, metrics, permissions, policies, features } = main
   const extra: Awaited<ReturnType<typeof instance>>[] = []
-  const scheduler = new Scheduler(db, [housekeepingJob, ...appModules.flatMap((m) => m.jobs ?? [])], events, policies)
+  const scheduler = new Scheduler(db, jobsOf(appModules), events, policies, features)
   const token = (sub: string, roles: Role[], claims: Record<string, unknown> = {}) =>
     new SignJWT({ realm_access: { roles }, ...claims })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
@@ -169,6 +173,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     scheduler,
     events,
     policies,
+    features,
     listener: main.listener,
     // Další instance nad stejnou databází se stejnými klíči tokenů, jako další pod (ADR-136).
     async instance(o: InstanceOptions = {}) {
@@ -178,7 +183,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     },
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
-      const relay = new OutboxRelay(db, eventHandlersOf(modules), events, policies, permissions)
+      const relay = new OutboxRelay(db, eventHandlersOf(appModules), events, policies, features, permissions)
       while ((await relay.tick()) > 0) {}
     },
     async close() {

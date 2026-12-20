@@ -6,12 +6,13 @@ const MIN_TERM_LENGTH = 2
 
 // Globální hledání (ADR-112). Poskytovatele dodávají moduly v registru, tento modul je spojí do skupin podle typu.
 // Skupina typu bez oprávnění ke čtení chybí. Rozsah dat platí pro všechny skupiny stejně (ADR-28).
+// Skupina modulu vypnutého kill switchem chybí také, jinak by hledání dál vracelo data vypnutého modulu (ADR-137).
 export function createSearchModule(modules: ModuleDefinition[]): ModuleDefinition {
-  const providers = new Map<string, SearchProvider>()
+  const providers = new Map<string, SearchProvider & { module: string }>()
   const sources: string[] = []
   for (const m of modules) {
     for (const p of m.search ?? []) {
-      providers.set(p.type, p)
+      providers.set(p.type, { ...p, module: m.id })
       if (!sources.includes(m.id)) sources.push(m.id)
     }
   }
@@ -33,10 +34,11 @@ export function createSearchModule(modules: ModuleDefinition[]): ModuleDefinitio
         const owners = await ctx.visibleOwners()
         const query = searchQuery(term, owners, limit)
         const wanted = SEARCH_TYPES.filter((t) => !ctx.query.type || ctx.query.type === t)
-        const allowed = wanted.flatMap((type) => {
+        const allowed = []
+        for (const type of wanted) {
           const provider = providers.get(type)
-          return provider && ctx.principal.has(provider.permission) ? [provider] : []
-        })
+          if (provider && ctx.principal.has(provider.permission) && (await ctx.features.moduleEnabled(provider.module))) allowed.push(provider)
+        }
         const groups = await Promise.all(
           allowed.map(async (p) => {
             const hits = await p.find(ctx.db, query)

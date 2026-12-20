@@ -8,6 +8,7 @@ import type { KnownUser } from './users.js'
 import type { Job } from './scheduler.js'
 import type { SearchProvider } from './search.js'
 import type { InboundSource } from './inbound.js'
+import type { FeatureDefinition, FeatureReader } from './features.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -23,6 +24,8 @@ export type RequestContext = {
   db: Db | Tx
   events: EventWriter
   policies: PolicyReader
+  // Feature flagy a definice všech flagů pro nastavení (ADR-137).
+  features: FeatureReader & { definitions: FeatureDefinition[] }
   // Oprávnění jiného uživatele podle rolí z posledního přihlášení (ADR-90).
   knownUser(id: string): Promise<KnownUser | null>
   roleHas(role: string, permission: string): Promise<boolean>
@@ -125,6 +128,8 @@ export type ModuleDefinition = {
   inboundVerifiers?: InboundSource[]
   // Zdroje příchozích událostí, které modul zpracovává. Zdroj lze zapnout, jen když ho některý modul deklaruje a odebírá inbound.event_received.
   inboundSources?: string[]
+  // Schopnosti, které modul dodává, například nákupní ceny produktů z ERP. Funkční flag je může vyžadovat (ADR-155).
+  provides?: string[]
   // Porty, které modul vlastní, a porty jiných modulů, které implementuje (ADR-139).
   ports?: PortToken<any>[]
   implements?: PortBinding[]

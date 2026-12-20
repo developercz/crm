@@ -34,11 +34,11 @@ const processGates: GateEvaluator = async (ctx, deal, gates) => {
 }
 
 // Stav bran pro pruh fází bez vedlejších účinků (ADR-119). Pravidlo splnění je stejné jako v processGates.
-const processGateStatus: GateStatusReader = async (db, dealId, gates) => {
+const processGateStatus: GateStatusReader = async (db, features, dealId, gates) => {
   const out = []
   for (const g of gates) {
     if (g.process_type === 'discount_approval') {
-      out.push({ ...g, ...(await discountGateStatus(db, dealId)) })
+      out.push({ ...g, ...(await discountGateStatus(db, features, dealId)) })
       continue
     }
     const rows = await db.selectFrom('processes.instances').select(['id', 'status']).where('parent_type', '=', 'deal').where('parent_id', '=', dealId).where('type', '=', g.process_type).where('status', 'in', [g.required_outcome, 'active']).execute()
