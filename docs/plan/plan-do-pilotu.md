@@ -46,6 +46,7 @@ Legenda stavu: **hotovo**, **částečně**, **chybí**.
 | Nastavení: politiky, číselníky, pipeline, definice, jazyky | hotovo | `apps/api/src/modules/settings/index.ts`, `apps/api/src/platform/policies.ts`, `apps/api/src/modules/i18n/index.ts`, `apps/web/src/features/settings/` | Sekce Schránky z UX 12 chybí (viz M365). |
 | Globální hledání a uložené pohledy | hotovo | `apps/api/src/modules/search/index.ts`, `apps/api/src/platform/search.ts`, `apps/api/src/modules/views/index.ts`, `apps/api/test/search.test.ts`, `apps/api/test/views.test.ts`, `apps/web/src/features/search/`, `apps/web/src/features/views/ViewPicker.tsx` | ADR-112, ADR-121, ADR-125, ADR-130. |
 | Upozornění v aplikaci | částečně | `apps/api/src/modules/notifications/index.ts`, `apps/web/src/features/notifications/NotificationBell.tsx` | V aplikaci hotové. E-mailové kopie u SLA a schvalování z UX 10 chybí, ADR-122 je odkládá až na odesílání přes M365. |
+| Import dat z HubSpotu (ADR-143, ADR-146, ADR-147, C6) | částečně | `apps/api/src/modules/import/`, `apps/api/test/import-run.test.ts`, `apps/api/test/import-hubspot.test.ts`, `docs/provoz/import-dat.md` | Modul import s mapováním, zkušebním a ostrým během, deduplikací a adaptérem HubSpot hotový proti falešnému serveru podle dokumentace. Chybí ověření s testovacím účtem HubSpot a token aplikace (neověřené údaje API v `docs/provoz/import-dat.md`), egress na `api.hubapi.com` (D4), obrazovky C10 a adaptér Salesforce C7. Položky obchodů a přílohy se nepřevádějí. |
 
 ### 1.2 UI
 
@@ -202,7 +203,7 @@ Vnitřní závislosti: A2 → C1 a B2. A3 → B3 (odvolání obálky). A4 → B3
 ### Data
 - V prod je nastavená pipeline, definice podprocesů, pravidla slev, číselníky, týmy a hierarchie pilotních uživatelů.
 - Pilotní uživatelé jsou ve skupině schránek a mají role.
-- Je rozhodnuto, zda se převádějí data z HubSpotu. Pokud ano, převod je hotový a zkontrolovaný deduplikací.
+- Data z HubSpotu se převádějí (ADR-143). Zkušební běh bez neočekávaných problémů, ostrý běh dokončený podle `docs/provoz/import-dat.md` a shody rozhodnuté ve frontě deduplikace.
 - Deník `erasure-journal/` je v úložišti bez pravidla mazání a v prod s verzováním nebo Object Lock.
 
 ## 5. Rizika

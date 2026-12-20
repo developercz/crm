@@ -139,8 +139,9 @@ Vysvětlivky:
 | 16 | `notifications` (`apps/api/src/modules/notifications/index.ts:100`) | domain | platform, deals, processes | `notifications`, `migrations/notifications` (1) | ne | – | /v1/notifications, /{id}/read, /read-all, úloha `notifications.retention` | – | `process.assignee_changed`, `discount_approval.step_assigned`, `process.sla_breached`, `discount_approval.invalidated`, `privacy.erasure_decision_overdue`, `settings.role_change_requested` (`apps/api/src/modules/notifications/index.ts:71`) | Dev A |
 | 17 | `search` (`apps/api/src/modules/search/index.ts:21`) | domain | platform a moduly s poskytovateli hledání, dnes core, deals, leads (`apps/api/src/modules/search/index.ts:13-23`) | bez schématu, `migrations: null` | ne | – | GET /v1/search | – | – | Dev A |
 | 18 | `privacy` (`apps/api/src/modules/privacy/index.ts:316`) | domain | platform, core, leads, dedupe | `privacy`, `migrations/privacy` (1) | ne | – | /v1/privacy/erasure-requests (seznam, vytvoření, detail, /decision, /withdraw, /retry), úlohy `privacy.phase_timeout`, `privacy.decision_overdue` a `privacy.plan_sync`, metrika `crm_erasure_requests_overdue` | `privacy.erasure_approved`, `privacy.erasure_phase_started`, `privacy.erasure_completed`, `privacy.erasure_failed`, `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released`, `privacy.erasure_decision_overdue` | `privacy.erasure_module_finished`, `privacy.erasure_completed` (deník výmazů, `apps/api/src/modules/privacy/index.ts:304-306`) | Dev A |
+| 20 | `import` (`apps/api/src/modules/import/index.ts`, C6) | connector | platform, settings, core, leads, deals, activities, tasks, dedupe | `import`, `migrations/import` (1: mapování, běhy, problémy běhů, plánované záznamy zkušebního běhu) | ano (id osoby ve zdroji v problémech běhu) | 2 | /v1/import/sources (seznam, katalog zdroje, mapování GET a PUT), /v1/import/runs (seznam, založení, detail, problémy, zrušení), úloha `import.runner` s vlastními transakcemi pod lease, adaptér HubSpot v `adapters/hubspot.ts`. Do cizích modulů zapisuje jen přes `importAccount`, `importContact`, `importLead`, `importDeal`, `importTask`, `recordSourceActivity` a `detectImported` (ADR-139). Lze vypnout kill switchem (ADR-137) | `import.run_completed` (jen ostrý běh), výmaz | výmaz | Dev B |
 
-Souhrn kategorií: platform 5 (`platform`, `audit`, `i18n`, `settings`, `access`), domain 13. Kategorie `connector` a `extension` z ADR-38 nemá žádný modul.
+Souhrn kategorií: platform 5 (`platform`, `audit`, `i18n`, `settings`, `access`), domain 13 a `inbound`, connector 1 (`import`, C6, ADR-143). Kategorie `extension` z ADR-38 nemá žádný modul. Import je první konektor, jeho úkol C6 patří Dev B.
 
 ## 3. Pořadí výmazu po fázích
 
@@ -149,7 +150,7 @@ Plán sestavuje `erasurePlan` (`apps/api/src/platform/erasure.ts:64-68`) z modul
 | Fáze | Moduly | Co anonymizují | Zdroj |
 |---|---|---|---|
 | 1 | `dedupe` | příchozí údaje kandidátů, otevření kandidáti se zamítnou, zapíše zámky zahrnutých záznamů pro odkládání shod | `apps/api/src/modules/dedupe/index.ts` (`erase`), ADR-83, ADR-95 |
-| 2 | `tasks`, `activities`, `attachments` | název úkolu na značku anonymized, předmět a úryvek aktivit, soubory příloh v úložišti a jejich název | `apps/api/src/modules/tasks/index.ts:113-126`, `apps/api/src/modules/activities/index.ts:74-86`, `apps/api/src/modules/attachments/index.ts:129-150`, ADR-128, ADR-107 |
+| 2 | `tasks`, `activities`, `attachments`, `import` | název úkolu na značku anonymized, předmět a úryvek aktivit, soubory příloh v úložišti a jejich název, problémy běhů importu s id zahrnutých osob ve zdroji (původ na kontaktu a leadu zůstává, aby import osobu znovu nezaložil, R3 v zadání C6) | `apps/api/src/modules/tasks/index.ts:113-126`, `apps/api/src/modules/activities/index.ts:74-86`, `apps/api/src/modules/attachments/index.ts:129-150`, ADR-128, ADR-107 |
 | 3 | `deals`, `processes` | volný text obchodu a historie obchodu, komentáře historie a úrovní schválení podprocesů, důvody v auditu u obchodů a podprocesů | `apps/api/src/modules/deals/index.ts:71-87`, `apps/api/src/modules/processes/index.ts:158-189`, ADR-89, ADR-98, ADR-128 |
 | 4 | `audit` | důvody v auditu u kontaktů a leadů z výmazu, počet v `counts.audit_reasons` | `apps/api/src/modules/audit/index.ts` (`AUDIT_ERASURE_PHASE`, `erase`), `apps/api/src/platform/audit.ts` (`clearAuditReasons`), ADR-89, ADR-107 |
 | 5 | `core`, `leads` | kontakt a lead (vlastníci subjektu) | `apps/api/src/modules/core/index.ts` (`CORE_ERASURE_PHASE`), `apps/api/src/modules/core/erasure.ts`, `apps/api/src/modules/leads/index.ts` (`erasurePhase: CORE_ERASURE_PHASE`), `apps/api/src/modules/leads/erasure.ts` |
@@ -175,6 +176,9 @@ flowchart TD
     i18n
     settings
     access
+  end
+  subgraph CON[kategorie connector]
+    import
   end
   subgraph DOM[kategorie domain]
     org
@@ -251,6 +255,14 @@ flowchart TD
   privacy --> dedupe
 
   processes --> org
+  import --> platform
+  import --> settings
+  import --> core
+  import --> leads
+  import --> deals
+  import --> activities
+  import --> tasks
+  import --> dedupe
 ```
 
 Graf je acyklický a projde `checkRegistry` i testem skutečných importů.

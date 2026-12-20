@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeEmail, normalizeIco, snippet, toAmount, toE164 } from '../src/modules/import/normalize.js'
+import { importConfig } from '../src/platform/config.js'
 
 // Převod hodnot zdroje do tvaru CRM (zadání C6, N-i).
 describe('převod hodnot importu', () => {
@@ -33,5 +34,22 @@ describe('převod hodnot importu', () => {
     expect(long.length).toBe(1000)
     expect(long.endsWith('…')).toBe(true)
     expect(snippet('   ', 10)).toBeNull()
+  })
+})
+
+// Konfigurace zdrojů importu z prostředí, token ze správce klíčů (ADR-30, ADR-143).
+describe('konfigurace importu', () => {
+  it('bez proměnných není zapnutý žádný zdroj, zapnutý zdroj bez tokenu nebo neznámý zdroj zastaví start', () => {
+    expect(importConfig({})).toEqual({ enabled: [], sources: {}, rateReserve: 10, timeBudgetSeconds: 60, requestTimeoutMs: 20000 })
+    expect(() => importConfig({ IMPORT_SOURCES: 'hubspot' })).toThrow(/IMPORT_HUBSPOT_TOKEN/)
+    expect(() => importConfig({ IMPORT_SOURCES: 'pipedrive' })).toThrow(/neznámý zdroj/)
+    expect(() => importConfig({ IMPORT_TIME_BUDGET_SECONDS: '0' })).toThrow(/IMPORT_TIME_BUDGET_SECONDS/)
+    expect(importConfig({ IMPORT_SOURCES: 'hubspot', IMPORT_HUBSPOT_TOKEN: 't', IMPORT_HUBSPOT_BASE_URL: 'https://api-eu1.hubapi.com/', IMPORT_RATE_RESERVE: '20' })).toMatchObject({
+      enabled: ['hubspot'],
+      sources: { hubspot: { token: 't', baseUrl: 'https://api-eu1.hubapi.com' } },
+      rateReserve: 20,
+    })
+    // Token bez zapnutí zdroj nezapne.
+    expect(importConfig({ IMPORT_HUBSPOT_TOKEN: 't' }).enabled).toEqual([])
   })
 })

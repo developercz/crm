@@ -94,7 +94,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Volba skeneru zranitelností image a prahu blokace (zadání B11).
 - Ověřit, zda Prometheus v clusteru načítá pravidla PrometheusRule, jinak alerty neplatí.
 - Stanovisko právníka k uchování původního id po výmazu a k anonymizaci názvu obchodu (ADR-142, ADR-143).
-- Účty jen pro čtení v HubSpotu (token privátní aplikace) a v Salesforce (propojená aplikace) pro import (ADR-143).
+- Účty jen pro čtení v HubSpotu a v Salesforce (propojená aplikace) pro import (ADR-143). Starší soukromou aplikaci HubSpot nejde od 26. 10. 2026 založit, token vydá aplikace se statickým tokenem a distribucí private na nové vývojářské platformě, uložit pod `crm/import-hubspot` a zapnout komponentou `deploy/components/import-hubspot` (`docs/provoz/import-dat.md`).
 - Důvěrný klient crm-user-status v realmu jen s rolí view-users a jeho tajemství crm/keycloak-sync ve správci klíčů v každém prostředí, přístupový token 5 minut a ukončení relací při zakázání uživatele, vše přes Terraform (ADR-138, ADR-152). KEYCLOAK_URL na interní adresu Keycloaku propuštěnou NetworkPolicy a pevný hostname realmu ověřit ve staging. Postup v `docs/provoz/stav-uzivatelu.md`.
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
@@ -127,13 +127,13 @@ docs/architektura/             registr modulů podle kódu
 docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158)
+docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu (ADR-143)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
 tools/local/                   lokální prostředí: compose profil local, realm, seed a ověřovací průchod v prohlížeči
-deploy/                        Kustomize base a overlay dev, staging, prod, kontrola Pod Security a digestů
+deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu), kontrola Pod Security a digestů
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
 .github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
 .github/workflows/release.yml  release: podepsané image, digest do overlay dev přes PR, povýšení (ADR-117)
