@@ -1,0 +1,18 @@
+{
+  "name": "@crm/local",
+  "private": true,
+  "type": "module",
+  "description": "Lokální prostředí CRM pro ruční průchod UI: seed testovacích dat přes API a ověřovací průchod v prohlížeči (docs/provoz/lokalni-prostredi.md).",
+  "scripts": {
+    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.25.yaml src/schema.d.ts",
+    "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
+    "seed": "node src/seed.ts",
+    "smoke": "node src/smoke.ts"
+  },
+  "devDependencies": {
+    "@crm/api-types": "workspace:*",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

@@ -9,3 +9,5 @@ apps/web/src/api/contract-catalog.json
 __pycache__/
 apps/web/playwright-report/
 apps/web/test-results/
+tools/local/src/schema.d.ts
+tools/local/.generated/
