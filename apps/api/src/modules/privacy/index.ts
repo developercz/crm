@@ -185,9 +185,50 @@ async function nextPhase(tx: Tx, requestId: string): Promise<number | null> {
   return r?.phase ?? null
 }
 
+// Srovnání uloženého plánu žádosti s aktuálním registrem modulů (ADR-67, ADR-107). Plán se zachytí při schválení,
+// takže nasazení, které změní fázi modulu nebo přidá účastníka výmazu, by jinak žádost zaseklo: účastník reaguje jen
+// na svou aktuální fázi a nový modul by se výmazu neúčastnil. Dokončené běhy se nemění ani neopakují. Nedokončený běh
+// modulu dostane fázi podle registru a běžící se vrátí do čekání, protože jeho účastník na starou fázi nezareaguje.
+// Modul z registru bez běhu se doplní jako čekající. Běh modulu, který v registru už není, zůstane, jak je.
+// Změna se zapíše do auditu se seznamem dotčených modulů. Vrací true, když se plán změnil.
+async function syncPlan(tx: Tx, t: Tools, r: Row, plan: ErasurePlan): Promise<boolean> {
+  const phaseOf = new Map(plan.flatMap((p) => p.modules.map((m) => [m, p.phase] as const)))
+  const runs = await tx.selectFrom('privacy.module_runs').selectAll().where('request_id', '=', r.id).execute()
+  const changed: string[] = []
+  for (const run of runs) {
+    const phase = phaseOf.get(run.module_id)
+    if (phase === undefined || run.status === 'completed' || run.phase === phase) continue
+    await tx
+      .updateTable('privacy.module_runs')
+      .set({ phase, ...(run.status === 'processing' ? { status: 'waiting', deadline_at: null } : {}) })
+      .where('request_id', '=', r.id)
+      .where('module_id', '=', run.module_id)
+      .execute()
+    changed.push(run.module_id)
+  }
+  const known = new Set(runs.map((m) => m.module_id))
+  const missing = [...phaseOf].filter(([m]) => !known.has(m))
+  if (missing.length) {
+    await tx
+      .insertInto('privacy.module_runs')
+      .values(missing.map(([m, phase]) => ({ request_id: r.id, module_id: m, phase, status: 'waiting', counts: '{}' })))
+      .execute()
+    changed.push(...missing.map(([m]) => m))
+  }
+  if (!changed.length) return false
+  await writeAudit(tx, { actorType: t.actor.type, actorId: t.actor.id, action: 'privacy.erasure_plan_synced', entityType: 'erasure_request', entityId: r.id, changedFields: changed.sort(), correlationId: t.correlationId })
+  return true
+}
+
+// Pokračování žádosti od nejnižší fáze s nedokončeným modulem podle plánu srovnaného s registrem.
+async function startNext(tx: Tx, t: Tools, policies: PolicyReader, r: Row, plan: ErasurePlan): Promise<Row> {
+  await syncPlan(tx, t, r, plan)
+  return startPhase(tx, t, policies, r, await nextPhase(tx, r.id))
+}
+
 // Vyhodnocení fáze po výsledku modulu nebo po lhůtě. Fáze končí, až žádný modul neběží.
 // Selhání přepne žádost do failed, jinak začne další fáze (ADR-67, ADR-83).
-async function advance(tx: Tx, t: Tools, policies: PolicyReader, r: Row) {
+async function advance(tx: Tx, t: Tools, policies: PolicyReader, r: Row, plan: ErasurePlan) {
   if (r.status !== 'processing' || r.current_phase === null) return
   const runs = await tx.selectFrom('privacy.module_runs').selectAll().where('request_id', '=', r.id).where('phase', '=', r.current_phase).execute()
   if (runs.some((m) => m.status === 'processing' || m.status === 'waiting')) return
@@ -199,12 +240,12 @@ async function advance(tx: Tx, t: Tools, policies: PolicyReader, r: Row) {
     await writeAudit(tx, { actorType: t.actor.type, actorId: t.actor.id, action: 'privacy.erasure_failed', outcome: 'failed', entityType: 'erasure_request', entityId: r.id, changedFields: ['status'], correlationId: t.correlationId })
     return
   }
-  await startPhase(tx, t, policies, r, await nextPhase(tx, r.id))
+  await startNext(tx, t, policies, r, plan)
 }
 
 // ---------- odběr výsledků modulů ----------
 
-const moduleFinished: Handler = {
+const moduleFinished = (plan: ErasurePlan): Handler => ({
   name: 'privacy.module_finished',
   types: ['privacy.erasure_module_finished'],
   async handle(event, { db, events, policies }) {
@@ -224,15 +265,15 @@ const moduleFinished: Handler = {
       if (!Number(updated.numUpdatedRows)) return
       const actor: Actor = { type: 'system', id: null }
       const tools: Tools = { actor, correlationId: event.correlation_id, write: (t, i) => events.write(t, { ...i, actor, correlationId: event.correlation_id, causationId: event.event_id }) }
-      await advance(tx, tools, policies, r)
+      await advance(tx, tools, policies, r, plan)
     })
   },
-}
+})
 
 // ---------- úlohy a metriky ----------
 
 // Fáze, která nedoběhne do lhůty, přepne nedokončené moduly do failed s kódem timeout (ADR-83).
-const phaseTimeoutJob: Job = {
+const phaseTimeoutJob = (plan: ErasurePlan): Job => ({
   name: 'privacy.phase_timeout',
   intervalSeconds: 60,
   async run(job) {
@@ -246,10 +287,37 @@ const phaseTimeoutJob: Job = {
     const ids = [...new Set(late.map((l) => l.request_id))]
     for (const id of ids) {
       const r = await load(job.tx, id, true)
-      await advance(job.tx, { actor: { type: 'system', id: null }, correlationId: job.correlationId, write: (_t, i) => job.event(i) }, job.policies, r)
+      await advance(job.tx, jobTools(job), job.policies, r, plan)
     }
     return ids.length
   },
+})
+
+// Srovnání rozpracovaných žádostí s registrem po nasazení (viz syncPlan). Když se změnila fáze, ve které žádost je,
+// nebo do ní přibyl čekající modul, fáze začne znovu a privacy.erasure_phase_started se publikuje znovu. Moduly, které
+// ve fázi už běží, mohou obsluhu spustit podruhé, obsluhy jsou idempotentní a druhý výsledek se ignoruje.
+// Žádost ve stavu failed se jen srovná, pokračuje opakováním přes /retry.
+const planSyncJob = (plan: ErasurePlan): Job => ({
+  name: 'privacy.plan_sync',
+  intervalSeconds: 60,
+  async run(job) {
+    const open = await job.tx.selectFrom('privacy.erasure_requests').selectAll().where('status', 'in', ['approved', 'processing', 'failed']).forUpdate().execute()
+    let synced = 0
+    for (const r of open) {
+      const t = jobTools(job)
+      if (!(await syncPlan(job.tx, t, r, plan))) continue
+      synced++
+      if (r.status === 'failed') continue
+      const phase = await nextPhase(job.tx, r.id)
+      const waiting = phase !== null && (await job.tx.selectFrom('privacy.module_runs').select('module_id').where('request_id', '=', r.id).where('phase', '=', phase).where('status', '=', 'waiting').executeTakeFirst())
+      if (r.status === 'approved' || phase !== r.current_phase || waiting) await startPhase(job.tx, t, job.policies, r, phase)
+    }
+    return synced
+  },
+})
+
+function jobTools(job: { correlationId: string; event: (i: Omit<EventInput, 'actor' | 'correlationId'>) => Promise<void> }): Tools {
+  return { actor: { type: 'system', id: null }, correlationId: job.correlationId, write: (_t, i) => job.event(i) }
 }
 
 // Nerozhodnutá žádost po lhůtě publikuje událost jednou, žádost zůstává (ADR-95).
@@ -320,8 +388,8 @@ export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStora
     // Žádosti nesou jen identifikátory a kódy, osobní údaje nedrží (ADR-59).
     personalData: false,
     erasurePhase: null,
-    eventHandlers: [moduleFinished, journal],
-    jobs: [phaseTimeoutJob, decisionOverdueJob],
+    eventHandlers: [moduleFinished(plan), journal],
+    jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan)],
     gauges: [overdueGauge],
     operations: {
       async listErasureRequests(ctx) {
@@ -448,7 +516,7 @@ export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStora
         const r = await load(tx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, r.version)
         if (r.status !== 'failed') throw problems.invalidTransition(msg('api.privacy.opakovat_lze_jen_zadost'))
-        const next = await startPhase(tx, userTools(ctx), ctx.policies, r, await nextPhase(tx, r.id))
+        const next = await startNext(tx, userTools(ctx), ctx.policies, r, plan)
         await audit(ctx, 'privacy.erasure_retried', r.id, ['status'])
         return respond(tx, next, 202)
       },

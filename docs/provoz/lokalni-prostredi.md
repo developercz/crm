@@ -1,0 +1,144 @@
+# Lokální prostředí pro ruční průchod UI
+
+Celé CRM na jednom počítači s přihlášením přes Keycloak a realistickými testovacími daty. Slouží k ručnímu proklikání UI podle `docs/plan/testovaci-scenare-ui.md`. Není to vývojový režim s rychlou obnovou kódu (ten je `pnpm --filter @crm/web dev` s API na portu 8080) ani ukázka bez backendu (`pnpm --filter @crm/web demo`).
+
+API běží se všemi kontrolami jako v clusteru: přihlášení přes Keycloak s PKCE, odmítnutí tokenu delšího než 300 s (ADR-156), oprávnění z katalogu v kontraktu (ADR-56), synchronizace stavu uživatelů z Keycloaku (ADR-138), role API bez práv ke schématu (ADR-131). Režim bez přihlášení neexistuje.
+
+## Požadavky
+
+- Mac s Apple Silicon nebo Intel, nebo Linux. Všechny image jsou multi-arch včetně arm64.
+- Docker Desktop 4.x s docker compose v2, spuštěný. Pro Docker Desktop aspoň 6 GB paměti (Keycloak a dva buildy Node).
+- Volné porty 8080, 8081, 8082 a 5433 na 127.0.0.1. Skript je zkontroluje a obsazený port ohlásí.
+- `openssl` pro generování hesel (na macOS je součástí systému).
+- Pro ověřovací průchod v prohlížeči navíc Node.js 26 a pnpm 12.23.0 (`npm install -g pnpm@12.23.0`).
+
+## Spuštění
+
+```bash
+tools/local/up.sh
+```
+
+Skript při prvním běhu:
+
+1. Ověří Docker a volné porty.
+2. Vygeneruje náhodná hesla a tajemství klientů do `.env.local` v kořeni repozitáře. Soubor je v `.gitignore` a skript ho při dalších bězích nemění (ADR-30).
+3. Dosadí tajemství do šablony realmu `tools/local/keycloak/crm-realm.template.json`. Výsledek je v `tools/local/.generated/crm-realm.json`, také mimo git.
+4. Spustí `docker compose --profile local up -d --build` se službami lokálního prostředí a počká na zdraví Keycloaku, API a webu.
+5. Spustí seed testovacích dat přes API (`tools/local/src/seed.ts` v kontejneru Node).
+6. Vypíše adresy, uživatele a heslo.
+
+První běh trvá zhruba 5 až 10 minut (stažení image, build API a webu, inicializace Keycloaku). Další běhy jsou rychlé. Volby: `--no-seed` přeskočí seed, `--no-build` nesestavuje image znovu.
+
+Ověřovací průchod v prohlížeči (přihlášení, hlavní obrazovky, fronta schvalování, nastavení a nahrání přílohy z prohlížeče do úložiště):
+
+```bash
+pnpm install
+pnpm --filter @crm/local exec playwright install chromium
+pnpm --filter @crm/local smoke
+```
+
+Výsledek končí řádkem „Výsledek: N z N kontrol prošlo“. Heslo čte z `.env.local`.
+
+## Adresy
+
+| Služba | Adresa | Poznámka |
+|---|---|---|
+| CRM | http://localhost:8080 | web a API na stejném původu, API pod `/v1` |
+| Keycloak | http://localhost:8081 | realm `crm`, administrace http://localhost:8081/admin, uživatel `admin`, heslo `LOCAL_KEYCLOAK_ADMIN_PASSWORD` z `.env.local` |
+| Úložiště příloh (S3Mock) | http://localhost:8082 | bucket `crm`, prohlížeč sem nahrává a stahuje předpodepsanou URL |
+| Postgres | 127.0.0.1:5433 | databáze `crm` (role `crm_owner` a `crm_app`) a `keycloak`, hesla v `.env.local` |
+| Metriky API | jen uvnitř kontejneru, port 9000 | `tools/local/compose.sh exec local-api node -e "fetch('http://127.0.0.1:9000/metrics').then(r=>r.text()).then(console.log)"` |
+
+## Uživatelé a role
+
+Heslo je pro všechny testovací uživatele stejné, `LOCAL_USER_PASSWORD` z `.env.local`, vypíše ho i `up.sh`. Role nese token z Keycloaku, oprávnění odvozuje CRM podle výchozího přiřazení v kontraktu (ADR-56). Rozsah dat podle ADR-104.
+
+| Uživatel | Role | Tým a nadřízený | K čemu slouží |
+|---|---|---|---|
+| alena.adminova | admin | bez týmu | nastavení, výmaz, fronta role admin pro 3. úroveň slevy |
+| bohumil.spravce | admin | bez týmu | druhá osoba pro schválení výmazu a citlivých oprávnění (ADR-59, ADR-78) |
+| richard.reditel | manager | Vedení obchodu | nadřízený Markéty, 2. úroveň schválení slevy |
+| marketa.manazerova | manager | Prodej Praha, nadřízený Richard | vedoucí týmu, 1. úroveň schválení slevy, vidí obchody týmu |
+| ondrej.obchodnik | sales | Prodej Praha, nadřízená Markéta | obchodník, vidí jen vlastní záznamy |
+| simona.prodejni | sales | Prodej Praha, nadřízená Markéta | druhá obchodnice |
+| petr.technik | sales | Podpora prodeje, nadřízený Richard | pevný řešitel předprodeje v definici podprocesu |
+| lucie.pravnikova | sales | Podpora prodeje, nadřízený Richard | pevná řešitelka právní kontroly v definici (právní kontrolu zatím nejde spustit, viz omezení) |
+| radek.ctenar | readonly | bez týmu | jen čtení, ověření skrytých akcí |
+| vera.servisni | service | bez týmu | servis bez přístupu k leadům a obchodním procesům |
+
+Předprodejce a právnička mají roli sales, protože katalog rolí v kontraktu samostatnou roli nemá a řešitel podprocesu potřebuje `crm:processes:write`. Role uživatelů se v lokálním realmu mění v administraci Keycloaku, v ostatních prostředích jen přes Terraform (ADR-90).
+
+## Testovací data
+
+Seed zakládá data výhradně přes API kontraktu, každý záznam jménem jeho vlastníka přihlášeného přes Keycloak. Druhý běh nic nezdvojí, protože každý krok nejdřív hledá existující záznam nebo stav.
+
+- Týmy Prodej Praha, Podpora prodeje a Vedení obchodu, hierarchie s platností od 1. 1. aktuálního roku.
+- Pipeline Prodej (tým Prodej Praha): Kvalifikace, Analýza potřeb, Nabídka (brána předprodej), Vyjednávání (brána schválení slevy), Smlouva, Vyhráno, Prohráno. Pipeline Servisní smlouvy bez bran pro změnu pipeline.
+- Definice podprocesů: předprodej s řešitelem Petr Technik a lhůtou 72 h, právní kontrola bez fáze podpisu s řešitelkou Lucie Právníková (ADR-144).
+- Pravidla slev: úroveň 1 od 10 % (přímý nadřízený), úroveň 2 od 20 % nebo od 200 000 CZK či 8 000 EUR (nadřízený nadřízeného), úroveň 3 od 30 % (fronta role admin).
+- Číselníky: výchozí položky a navíc důvod prohry „Nedostatek rozpočtu“ a důvod diskvalifikace „Mimo cílový segment“.
+- 25 firem a 32 kontaktů ze seedu a další 3 firmy a kontakty z konverze leadů. Mezi nimi jedna duplicitní firma (stejný název po normalizaci) a jeden duplicitní kontakt (stejný e-mail), které čekají ve frontě Duplicity.
+- 20 leadů: 6 nových (2 bez vlastníka), 5 kontaktovaných (jeden s běžícím předprodejem), 3 kvalifikované (jeden s dokončeným předprodejem), 3 diskvalifikované, 3 konvertované (jeden s přeneseným předprodejem).
+- 21 obchodů: v Kvalifikaci, v Analýze s běžícím předprodejem, pozastavený do +30 dní, v Nabídce se schválením slevy čekajícím na 1. úrovni (Markéta), na 2. úrovni (Richard) a na 3. úrovni ve frontě role admin, ve Vyjednávání se schválenou slevou, dva vyhrané, dva prohrané, jeden v pipeline Servisní smlouvy a tři z konverze leadů.
+- 15 úkolů s termíny v minulosti i budoucnosti (jeden splněný), 12 aktivit k firmám a obchodům a úvodní hovory u kontaktovaných leadů.
+- 4 přílohy (smlouvy u obchodů a prezentace u firmy Strojírny Bystřice a.s.).
+- Uložené pohledy: soukromý pohled Ondřeje, sdílený pohled týmu Prodej Praha a soukromý pohled Simony.
+
+## Zastavení a reset
+
+```bash
+tools/local/down.sh            # zastaví, data zůstanou
+tools/local/up.sh              # spustí znovu
+tools/local/reset.sh           # smaže kontejnery, databázi, Keycloak a přílohy a spustí vše znovu s čerstvými daty
+tools/local/reset.sh -y --new-secrets   # bez dotazu a s novými hesly
+```
+
+Další příkazy docker compose jen přes `tools/local/compose.sh`, který předá tajemství z `.env.local`, například `tools/local/compose.sh logs -f local-api` nebo `tools/local/compose.sh ps`. Přímé `docker compose up` bez `--env-file .env.local` by služby vytvořilo znovu s prázdnými hesly.
+
+Testovací použití compose zůstává beze změny: `docker compose up -d` spustí jen Postgres a S3Mock pro integrační testy na portech 5432 a 9090. Lokální prostředí s nimi nekoliduje.
+
+## Jak je to zapojené
+
+| Služba compose | Co dělá |
+|---|---|
+| `local-postgres` | Postgres 16 se svazkem `crm-local-pg`. Inicializační skript `tools/local/postgres/init-crm.sh` založí role `crm_owner`, `crm_app`, `keycloak` a databáze `crm` a `keycloak` (ADR-131). |
+| `local-s3` | S3Mock se svazkem `crm-local-s3`. Podporuje kontrolní součty SHA-256 u PutObject a CopyObject (ADR-129) a CORS pro každý původ, takže prohlížeč nahrává přímo předpodepsanou URL (ADR-106). |
+| `local-keycloak` | Keycloak 26.8.3 v režimu dev nad databází `keycloak`, při prvním startu importuje realm `crm`. Pevný hostname `http://localhost:8081` dává tokenům stejného vydavatele i při volání přes interní adresu. |
+| `local-migrate` | Job migrací z image API pod `crm_owner` s `CRM_DB_ENVIRONMENT=dev` a `APP_DB_ROLE=crm_app`. |
+| `local-api` | API z `Dockerfile`, běží pod `crm_app`, kořen jen pro čtení, bez capabilities. JWKS a Admin API Keycloaku čte přes interní adresu `local-keycloak:8080`. |
+| `local-api-egress` | nginx ve stejném síťovém jmenném prostoru jako API, přeposílá `localhost:8082` na S3Mock. API tak podepisuje předpodepsané URL na adresu, kterou zná prohlížeč. V clusteru tuto roli plní veřejné DNS jméno úložiště. |
+| `local-web` | Web z `Dockerfile.web` beze změny image. Prostředí dodá `tools/local/web/nginx.conf` s proxy `/v1` na API (v clusteru ingress), `security.conf` s CSP pro Keycloak a úložiště a `config.json`. |
+| `local-seed` | Node 26 spouští `tools/local/src/seed.ts` bez instalace závislostí (jen vestavěné moduly, typy z kontraktu se při běhu odstraní). |
+
+Realm `crm` obsahuje veřejného klienta `crm-web` s PKCE S256 a přesměrováním na `http://localhost:8080/auth/callback`, důvěrného klienta `crm-user-status` jen s rolí `view-users` a výchozím scope `kc-admin-api` (ADR-138) a důvěrného klienta `crm-seed` s přímým udělením přístupu, který existuje jen v lokálním realmu. Přístupový token platí 300 s (ADR-152). Oba klienti s uživatelským přihlášením přidávají audienci `crm-api`.
+
+Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací služby, Keycloak `quay.io/keycloak/keycloak:26.8.3` (multi-arch index ověřený přes API quay.io 20. 12. 2026), Node a nginx stejně jako v `Dockerfile` a `Dockerfile.web`.
+
+## Co je lokálně vypnuté nebo chybí
+
+- Příchozí webhooky: `INBOUND_SOURCES` je prázdné, žádný zdroj není zapnutý (ADR-141). Cesty `/v1/inbound` na adrese CRM vrací 404 jako ingress v clusteru.
+- M365, Google Workspace: konektory nejsou nasazené, časová osa nemá e-maily, plné tělo e-mailu nelze vyzkoušet.
+- ERP: adaptér neexistuje. Produkty a položky obchodu nejsou k dispozici, sleva se zadává přes ceníkovou částku obchodu (ADR-64). Funkce margin_rules nejde zapnout (ADR-155).
+- DocuSign: konektor neexistuje. Spuštění právní kontroly API odmítá s 422 „právní kontrola vyžaduje přílohy a konektor DocuSign, které zatím nejsou nasazené“, proto pipeline Prodej nemá bránu právní kontroly (backlog C8, `docs/plan/plan-do-pilotu.md`).
+- Redis pro kvóty se v API zatím nepoužívá, lokálně neběží.
+- Deník výmazů je v bucketu příloh pod `erasure-journal/`. Samostatný bucket podle ADR-148 API zatím nepodporuje (konfigurace má jen `S3_BUCKET`).
+- E-mailové notifikace z Keycloaku (zapomenuté heslo) nejsou nastavené, reset hesla jde jen v administraci Keycloaku.
+
+## Známá omezení a nálezy
+
+- CSP webu `style-src 'self'` blokuje element `<style id="react-aria-pressable-style">`, který React Aria vkládá s pravidlem `touch-action` pro stisknutelné prvky. V konzoli prohlížeče je chyba CSP, na desktopu bez dopadu, na dotykových zařízeních může chybět potlačení dvojitého klepnutí. Totéž platí v produkčním image. Ověřovací průchod ji hlásí jako upozornění. Řešení patří do webu (například pravidlo ve vlastním CSS a potlačení vkládání, nebo hash v CSP), ne do lokálního prostředí.
+- Keycloak 26.8 vyžaduje u Admin API audienci z client scope `kc-admin-api`. Klient `crm-user-status` ji musí mít jako výchozí scope, jinak Admin API vrací 401 a synchronizace stavu hlásí `user_http_401`. Lokální realm to má, pro Terraform ostatních prostředí je postup v `docs/provoz/stav-uzivatelu.md`.
+- Porty jsou pevné (8080, 8081, 8082, 5433), protože adresy jsou v realmu, CSP a konfiguraci webu.
+- Data úložiště drží svazek připojený na `/tmp` kontejneru S3Mock, protože nový svazek převezme práva 1777 a S3Mock do něj zapíše pod uživatelem image.
+- Ověření v cloudovém prostředí bez Dockeru proběhlo nad stejnými konfiguracemi spuštěnými přímo (Keycloak z distribuce, API z buildu, nginx s lokální konfigurací). Samotné kontejnery, healthchecky v nich a build image na arm64 se ověří až prvním spuštěním na Macu.
+
+## Řešení potíží
+
+| Příznak | Příčina a řešení |
+|---|---|
+| „Docker neběží“ | Spustit Docker Desktop a počkat, až ikona hlásí běh. |
+| „Porty … jsou obsazené“ | `lsof -nP -iTCP:8080 -sTCP:LISTEN` ukáže proces. Typicky jiný vývojový server nebo jiná kopie repozitáře s běžícím prostředím. |
+| `local-api` není zdravý | `tools/local/compose.sh logs local-api`. Chybějící proměnná znamená spuštění bez `.env.local`, chyba Keycloaku znamená, že realm nebyl importován (`reset.sh`). |
+| Přihlášení skončí chybou „Invalid parameter: redirect_uri“ | CRM není otevřené na `http://localhost:8080`. Adresa `127.0.0.1:8080` v realmu není. |
+| Seed selže | Výpis uvádí volání API a odpověď. Po opravě stačí `up.sh` znovu, hotové kroky se přeskočí. |
+| Po změně šablony realmu se nic nezměnilo | Keycloak importuje realm jen při prvním startu. Pomůže `reset.sh`. |

@@ -1,0 +1,216 @@
+{
+  "realm": "crm",
+  "displayName": "CRM (lokální prostředí)",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": false,
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(12)",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["cs", "en"],
+  "defaultLocale": "cs",
+  "roles": {
+    "realm": [
+      { "name": "admin", "description": "Správce CRM (katalog rolí v kontraktu, ADR-56)" },
+      { "name": "manager", "description": "Manažer, rozsah dat tým (ADR-104)" },
+      { "name": "sales", "description": "Obchodník, rozsah dat vlastní (ADR-104)" },
+      { "name": "service", "description": "Servis, rozsah dat vše (ADR-104)" },
+      { "name": "readonly", "description": "Jen čtení, rozsah dat vše (ADR-104)" },
+      { "name": "bi", "description": "Export pro BI, rozsah dat vše (ADR-104)" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "crm-web",
+      "name": "CRM web",
+      "description": "Veřejný klient webu, authorization code s PKCE (ADR-111, ADR-116)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": true,
+      "rootUrl": "http://localhost:8080",
+      "baseUrl": "/",
+      "redirectUris": ["http://localhost:8080/auth/callback"],
+      "webOrigins": ["http://localhost:8080"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-crm-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "crm-api", "access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true" }
+        }
+      ]
+    },
+    {
+      "clientId": "crm-user-status",
+      "name": "CRM stav uživatelů",
+      "description": "Účet služby jen s view-users pro synchronizaci stavu uživatelů (ADR-138)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KEYCLOAK_SYNC_CLIENT_SECRET__",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": ["basic", "roles", "kc-admin-api"],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "crm-seed",
+      "name": "CRM seed lokálních dat",
+      "description": "Jen lokální realm. Přímé udělení přístupu pro skript seed testovacích dat, v ostatních prostředích neexistuje.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__SEED_CLIENT_SECRET__",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "protocolMappers": [
+        {
+          "name": "aud-crm-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.custom.audience": "crm-api", "access.token.claim": "true", "id.token.claim": "false", "introspection.token.claim": "true" }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-crm-user-status",
+      "enabled": true,
+      "serviceAccountClientId": "crm-user-status",
+      "clientRoles": { "realm-management": ["view-users"] }
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000001",
+      "username": "alena.adminova",
+      "firstName": "Alena",
+      "lastName": "Adminová",
+      "email": "alena.adminova@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["admin"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000002",
+      "username": "bohumil.spravce",
+      "firstName": "Bohumil",
+      "lastName": "Správce",
+      "email": "bohumil.spravce@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["admin"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000003",
+      "username": "richard.reditel",
+      "firstName": "Richard",
+      "lastName": "Ředitel",
+      "email": "richard.reditel@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["manager"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000004",
+      "username": "marketa.manazerova",
+      "firstName": "Markéta",
+      "lastName": "Manažerová",
+      "email": "marketa.manazerova@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["manager"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000005",
+      "username": "ondrej.obchodnik",
+      "firstName": "Ondřej",
+      "lastName": "Obchodník",
+      "email": "ondrej.obchodnik@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["sales"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000006",
+      "username": "simona.prodejni",
+      "firstName": "Simona",
+      "lastName": "Prodejní",
+      "email": "simona.prodejni@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["sales"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000007",
+      "username": "petr.technik",
+      "firstName": "Petr",
+      "lastName": "Technik",
+      "email": "petr.technik@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["sales"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000008",
+      "username": "lucie.pravnikova",
+      "firstName": "Lucie",
+      "lastName": "Právníková",
+      "email": "lucie.pravnikova@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["sales"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-000000000009",
+      "username": "radek.ctenar",
+      "firstName": "Radek",
+      "lastName": "Čtenář",
+      "email": "radek.ctenar@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["readonly"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    },
+    {
+      "id": "10ca1000-0000-4000-8000-00000000000a",
+      "username": "vera.servisni",
+      "firstName": "Věra",
+      "lastName": "Servisní",
+      "email": "vera.servisni@firma.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["service"],
+      "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
+    }
+  ]
+}

@@ -8,3 +8,5 @@ docs/adr
 !docs/events
 **/playwright-report
 **/test-results
+.env*
+tools/local/.generated

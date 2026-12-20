@@ -68,6 +68,15 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect(modules.find((m) => m.id === 'leads')!.erasurePhase).toBe(last)
   })
 
+  it('registr: audit má obsluhu výmazu ve fázi po obchodech a podprocesech a před vlastníky subjektu (ADR-89)', () => {
+    const phase = (id: string) => modules.find((m) => m.id === id)!.erasurePhase!
+    const audit = modules.find((m) => m.id === 'audit')!
+    expect(audit.personalData).toBe(true)
+    expect(typeof audit.erase).toBe('function')
+    expect(phase('audit')).toBeGreaterThanOrEqual(Math.max(phase('deals'), phase('processes'), phase('tasks')))
+    expect(phase('audit')).toBeLessThan(Math.min(phase('core'), phase('leads')))
+  })
+
   it('podání: sloučený záznam se přesměruje, rozsah zahrne sloučené a konverzi, záznamy se zamknou', async () => {
     const conv = await convertedLead()
     const merged = await contact()

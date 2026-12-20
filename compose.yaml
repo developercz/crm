@@ -1,4 +1,8 @@
 # Lokální Postgres pro vývoj a integrační testy. Heslo je jen pro lokální kontejner.
+# `docker compose up -d` spustí jen služby postgres a s3 pro testy. Služby s profilem local tvoří celé lokální CRM
+# pro ruční průchod UI (docs/provoz/lokalni-prostredi.md). Spouští je tools/local/up.sh s tajemstvími z .env.local,
+# které skript vygeneruje a které nikdy nejde do gitu (ADR-30). Bez .env.local mají proměnné prázdnou hodnotu
+# a služby profilu local nenaběhnou, testovací služby to neovlivní.
 services:
   postgres:
     image: postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
@@ -10,3 +14,196 @@ services:
     environment:
       COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
     ports: ["9090:9090"]
+
+  # Databáze CRM a Keycloaku. Role crm_owner vlastní schémata a spouští migrace, API běží pod crm_app (ADR-131).
+  local-postgres:
+    profiles: [local]
+    image: postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+    environment:
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:-}
+      CRM_OWNER_DB_PASSWORD: ${LOCAL_CRM_OWNER_DB_PASSWORD:-}
+      CRM_APP_DB_PASSWORD: ${LOCAL_CRM_APP_DB_PASSWORD:-}
+      KEYCLOAK_DB_PASSWORD: ${LOCAL_KEYCLOAK_DB_PASSWORD:-}
+    volumes:
+      - local-pg:/var/lib/postgresql/data
+      - ./tools/local/postgres/init-crm.sh:/docker-entrypoint-initdb.d/10-crm.sh:ro
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d crm"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Úložiště příloh s rozhraním S3 a kontrolními součty SHA-256 u PutObject a CopyObject (ADR-106, ADR-129).
+  # S3Mock povoluje CORS pro každý původ, takže prohlížeč nahrává a stahuje přímo předpodepsanou URL.
+  # Data drží svazek připojený na /tmp, protože jeho práva 1777 převezme nový svazek a zápis funguje pod uživatelem image.
+  local-s3:
+    profiles: [local]
+    image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+      COM_ADOBE_TESTING_S3MOCK_STORE_REGION: eu-central-1
+      COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /tmp/s3mock-data
+      COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
+    volumes:
+      - local-s3:/tmp
+    ports: ["127.0.0.1:8082:9090"]
+
+  # Keycloak v režimu dev nad vlastní databází, realm crm se importuje při prvním startu (ADR-23).
+  # Pevný hostname dává tokenům vydavatele http://localhost:8081/realms/crm i při volání přes interní adresu,
+  # stejně jako v clusteru (docs/provoz/stav-uzivatelu.md).
+  local-keycloak:
+    profiles: [local]
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://local-postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${LOCAL_KEYCLOAK_DB_PASSWORD:-}
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${LOCAL_KEYCLOAK_ADMIN_PASSWORD:-}
+    volumes:
+      - ./tools/local/.generated/crm-realm.json:/opt/keycloak/data/import/crm-realm.json:ro
+    ports: ["127.0.0.1:8081:8080"]
+    depends_on:
+      local-postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  # Migrace pod vlastníkem schémat, potom práva role crm_app (ADR-60, ADR-131, ADR-140).
+  local-migrate:
+    profiles: [local]
+    build: { context: ., dockerfile: Dockerfile }
+    image: crm-api:local
+    command: ["node", "dist/migrate-cli.js"]
+    environment:
+      DATABASE_URL: postgres://crm_owner:${LOCAL_CRM_OWNER_DB_PASSWORD:-}@local-postgres:5432/crm
+      CRM_DB_ENVIRONMENT: dev
+      APP_DB_ROLE: crm_app
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      local-postgres: { condition: service_healthy }
+    restart: "no"
+
+  # API s hardeningem jako v Kubernetes. Kontroly API zůstávají zapnuté: přihlášení přes Keycloak, limit platnosti tokenu
+  # 300 s (ADR-156) a synchronizace stavu uživatelů (ADR-138). Konektory bez zdroje jsou vypnuté prázdným INBOUND_SOURCES.
+  local-api:
+    profiles: [local]
+    image: crm-api:local
+    environment:
+      DATABASE_URL: postgres://crm_app:${LOCAL_CRM_APP_DB_PASSWORD:-}@local-postgres:5432/crm
+      OIDC_ISSUER: http://localhost:8081/realms/crm
+      OIDC_AUDIENCE: crm-api
+      OIDC_JWKS_URL: http://local-keycloak:8080/realms/crm/protocol/openid-connect/certs
+      INBOUND_HOST: inbound.localhost
+      INBOUND_SOURCES: ""
+      # Předpodepsané URL musí mířit na adresu, kterou zná prohlížeč. API ji dosáhne přes local-api-egress ve stejném síťovém
+      # jmenném prostoru, takže podpis i adresa jsou stejné pro API i prohlížeč (ADR-106).
+      S3_ENDPOINT: http://localhost:8082
+      S3_REGION: eu-central-1
+      S3_BUCKET: crm
+      S3_FORCE_PATH_STYLE: "true"
+      S3_ACCESS_KEY_ID: local
+      S3_SECRET_ACCESS_KEY: ${LOCAL_S3_SECRET_ACCESS_KEY:-}
+      USER_STATUS_SYNC: enabled
+      KEYCLOAK_URL: http://local-keycloak:8080
+      KEYCLOAK_REALM: crm
+      KEYCLOAK_SYNC_CLIENT_ID: crm-user-status
+      KEYCLOAK_SYNC_CLIENT_SECRET: ${LOCAL_KEYCLOAK_SYNC_CLIENT_SECRET:-}
+      # Kratší interval, aby se zakázání uživatele v Keycloaku dalo ověřit do minuty.
+      USER_STATUS_SYNC_INTERVAL_SECONDS: "60"
+      VALIDATE_EVENTS: "true"
+      LOG_LEVEL: info
+      # localhost uvnitř kontejneru je jen IPv4, Docker v kontejnerech IPv6 vypíná.
+      NODE_OPTIONS: --dns-result-order=ipv4first
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      local-migrate: { condition: service_completed_successfully }
+      local-keycloak: { condition: service_healthy }
+      local-s3: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9000/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Přeposílá localhost:8082 v síťovém jmenném prostoru API na S3Mock. Jen lokální síťové propojení, v clusteru
+  # je adresa úložiště veřejné DNS jméno dostupné z podů i z prohlížečů.
+  local-api-egress:
+    profiles: [local]
+    image: nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    network_mode: service:local-api
+    volumes:
+      - ./tools/local/s3-forward/nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      local-api: { condition: service_started }
+      local-s3: { condition: service_started }
+
+  # Web z produkčního Dockerfile.web. Lokální nginx.conf přidává proxy /v1 na API, kterou v clusteru dělá ingress (ADR-116).
+  # config.json a bezpečnostní hlavičky dodává prostředí, stejně jako ConfigMapy overlay.
+  local-web:
+    profiles: [local]
+    build: { context: ., dockerfile: Dockerfile.web }
+    image: crm-web:local
+    volumes:
+      - ./tools/local/web/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./tools/local/web/security.conf:/etc/nginx/headers/security.conf:ro
+      - ./tools/local/web/config.json:/usr/share/nginx/html/config.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      local-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Testovací data výhradně přes API kontraktu, přihlášení testovacích uživatelů přes Keycloak. Spouští ho up.sh příkazem run.
+  local-seed:
+    profiles: [seed]
+    image: node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+    user: "1000:1000"
+    working_dir: /seed
+    command: ["node", "src/seed.ts"]
+    network_mode: service:local-api
+    environment:
+      CRM_API_URL: http://localhost:8080
+      KEYCLOAK_URL: http://local-keycloak:8080
+      KEYCLOAK_REALM: crm
+      SEED_CLIENT_ID: crm-seed
+      SEED_CLIENT_SECRET: ${LOCAL_SEED_CLIENT_SECRET:-}
+      LOCAL_USER_PASSWORD: ${LOCAL_USER_PASSWORD:-}
+      NODE_OPTIONS: --dns-result-order=ipv4first
+    volumes:
+      - ./tools/local:/seed:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  local-pg:
+    name: crm-local-pg
+  local-s3:
+    name: crm-local-s3

@@ -2,7 +2,7 @@
 
 Stav: popis existujícího modelu podle snapshotu větve test/e2e, commit 555eef2. Dokument popisuje výsledný stav po všech migracích v `apps/api/migrations/*/*.sql`. Nic nenavrhuje a nemění. Každé tvrzení vychází z migrací, z kódu v `apps/api/src` nebo z `docs/adr/adr-register.md` a `docs/api/crm-openapi-v1.21.yaml`. Cesty jsou relativní ke kořeni repozitáře.
 
-Souhrn: 16 schémat aplikace, 40 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
+Souhrn: 16 schémat aplikace, 43 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14 a třemi tabulkami `dedupe` z B9), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
 
 ## 1. Úvod
 
@@ -16,20 +16,20 @@ ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma v Postg
 | i18n | i18n (platforma) | 1 | žádná |
 | settings | settings (platforma) | 3 | žádná |
 | org | org (doménový) | 2 | žádná |
-| core | core (doménový, jádro) | 2 | 4 |
+| core | core (doménový, jádro) | 2 | 5 |
 | deals | deals (doménový) | 4 | 3 |
-| leads | leads (doménový) | 1 | 4 |
+| leads | leads (doménový) | 1 | 5 |
 | processes | processes, D8 (doménový) | 6 | 3 |
 | tasks | tasks (doménový) | 1 | 2 |
 | access | access (platforma) | 1 | žádná |
 | activities | activities (doménový) | 1 | 2 |
-| dedupe | dedupe (doménový) | 2 | 1 |
+| dedupe | dedupe (doménový) | 5 | 1 |
 | attachments | attachments (doménový) | 1 | 2 |
 | views | views (doménový) | 1 | žádná |
 | notifications | notifications (doménový) | 1 | žádná |
 | privacy | privacy (doménový) | 3 | řídí výmaz |
 
-Moduly audit a search nemají vlastní migrace (`migrations: null` v `apps/api/src/modules/audit/index.ts:31` a `apps/api/src/modules/search/index.ts:24`). Auditní tabulka leží ve schématu platform. Fáze výmazu jsou v registru (`erasurePhase`), jádro má fázi 4 přes `CORE_ERASURE_PHASE` (`apps/api/src/modules/core/index.ts:10`).
+Moduly audit a search nemají vlastní migrace (`migrations: null` v `apps/api/src/modules/audit/index.ts:31` a `apps/api/src/modules/search/index.ts:24`). Auditní tabulka leží ve schématu platform. Fáze výmazu jsou v registru (`erasurePhase`), jádro a leady mají fázi 5 přes `CORE_ERASURE_PHASE` (`apps/api/src/modules/core/index.ts`), audit fázi 4 přes `AUDIT_ERASURE_PHASE` (`apps/api/src/modules/audit/index.ts`).
 
 Rozšíření databáze:
 
@@ -95,7 +95,7 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0008_feature_flags.sq
 | outbox | události ke zveřejnění, zápis v transakci změny (ADR-36) | event_id, type, version, producer, aggregate_type, aggregate_id, aggregate_version, occurred_at, correlation_id, causation_id, actor, data, published_at, lease_until, attempts, redelivery_handlers (migrace 0011, odběratelé přehrané události, ADR-135) | event_id | žádné | jen PK | outbox_unpublished (occurred_at), částečný: published_at prázdné<br>outbox_published (published_at), částečný: published_at vyplněné | ne | podle ADR-61 jen identifikátory, schéma `data` hlídá katalog událostí. Mazání zveřejněných po 30 dnech kromě událostí s položkou inboxu ve stavu dead (ADR-135) |
 | inbox | stav zpracování události každým odběratelem, dead letter | handler, event_id, status (processed, failed, dead), attempts, last_error, processed_at | handler, event_id | žádné (event_id do outbox bez FK) | jen PK | inbox_dead (handler), částečný: status dead<br>inbox_dead_event (event_id), částečný: status dead (migrace 0011, úklid a replay) | ne | `last_error` ukládá text výjimky, viz 5.5. Mazání processed po 30 dnech. Dead zůstává do replay (ADR-135) |
 | idempotency_keys | uložené odpovědi pro Idempotency-Key | user_id, operation_id, key, request_hash, status_code, response_body, response_headers, created_at | user_id, operation_id, key | žádné | jen PK | idempotency_created (created_at) | ne | `response_body` je kopie odpovědi a může nést osobní údaje. Neanonymizuje se, maže se po 24 hodinách |
-| audit_events | auditní stopa bez hodnot polí | id (bigserial), occurred_at, actor_type, actor_id, action, outcome, entity_type, entity_id, changed_fields, reason, correlation_id | id | žádné | jen PK | audit_entity (entity_type, entity_id, occurred_at sestupně)<br>audit_actor (actor_id, occurred_at sestupně)<br>audit_time (occurred_at sestupně, id sestupně)<br>audit_action (action, occurred_at sestupně, id sestupně) | ne | `reason` je volný text. Výmaz ho maže u záznamů subjektu typů contact, lead, deal, process a task (`apps/api/src/platform/audit.ts:35-39`). Retence není |
+| audit_events | auditní stopa bez hodnot polí | id (bigserial), occurred_at, actor_type, actor_id, action, outcome, entity_type, entity_id, changed_fields, reason, correlation_id | id | žádné | jen PK | audit_entity (entity_type, entity_id, occurred_at sestupně)<br>audit_actor (actor_id, occurred_at sestupně)<br>audit_time (occurred_at sestupně, id sestupně)<br>audit_action (action, occurred_at sestupně, id sestupně) | ne | `reason` je volný text. Výmaz ho maže u záznamů subjektu funkcí `clearAuditReasons` (`apps/api/src/platform/audit.ts`). Typy contact a lead maže modul `audit` ve fázi 4 před vlastníky subjektu, typy deal, process a task moduly `deals`, `processes` (fáze 3) a `tasks` (fáze 2). Retence není |
 | role_permissions | přepsané přiřazení oprávnění rolím, chybějící řádek znamená výchozí z kontraktu | role, permissions (text[]), version, changed_by, changed_at | role | žádné | jen PK | žádné | ne | ne |
 | settings_version | čítač verze nastavení pro zneplatnění cache oprávnění, politik a flagů ve všech podech (ADR-136). Zvyšuje ho jen `settingsChanged` (`apps/api/src/platform/settings-version.ts`) v transakci změny spolu s `pg_notify` na kanál `crm_settings` | id (smallint, jen 1), version (bigint), changed_at | id | žádné | jen PK, kontrola id = 1 | žádné | ne | ne |
 | feature_flags | feature flagy a kill switch modulů (ADR-34, ADR-137). Klíč `module.<id>` nebo `feature.<klíč>`, chybějící řádek znamená výchozí hodnotu z registru a `x-feature-catalog`. Zapisuje jen `writeFeatureFlag` (`apps/api/src/platform/features.ts`) spolu se `settingsChanged`. Důvod změny je jen v auditu | key, enabled, version, changed_by, changed_at | key | žádné | jen PK, kontrola vzoru klíče | žádné | ne | ne |
@@ -215,12 +215,17 @@ Partition a jejich správa:
 
 ### 2.12 dedupe
 
-Migrace: `apps/api/migrations/dedupe/0001_dedupe.sql`, `0002_candidate_index.sql`.
+Migrace: `apps/api/migrations/dedupe/0001_dedupe.sql`, `0002_candidate_index.sql`, `0003_erasure_lock.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| candidates | kandidáti na duplicitu s příchozími údaji (ADR-68, ADR-82) | id (bigserial), entity_type, incoming (jsonb), record_id, candidate_id, score, status, resolution, decided_by, decided_at, version, created_at | id | žádné | entity_type, record_id, candidate_id | candidates_open (status, id)<br>candidates_candidate (entity_type, candidate_id) | ne | ano, `incoming`. Fáze 1: incoming prázdné a otevřený kandidát rejected u kontaktů a leadů z výmazu (`apps/api/src/modules/dedupe/index.ts:153-172`) |
+| candidates | kandidáti na duplicitu s příchozími údaji (ADR-68, ADR-82) | id (bigserial), entity_type, incoming (jsonb), record_id, candidate_id, score, status, resolution, decided_by, decided_at, version, created_at | id | žádné | entity_type, record_id, candidate_id | candidates_open (status, id)<br>candidates_candidate (entity_type, candidate_id) | ne | ano, `incoming`. Fáze 1: incoming prázdné a otevřený kandidát rejected u kontaktů a leadů z výmazu (`apps/api/src/modules/dedupe/index.ts`, `erase`). Během zámku výmazu kandidát k zahrnutému záznamu nevzniká, shoda se odloží do `deferred_pairs` (ADR-89, ADR-98) |
 | record_links | vazby dvou záznamů bez sloučení (ADR-79, ADR-102) | id, entity_type, record_a, record_b, source, dedupe_candidate_id, status, removal_cause, created_by, created_at, removed_at, version | id | dedupe_candidate_id do dedupe.candidates | record_links_active (entity_type, record_a, record_b), částečný: status active | record_links_a (record_a)<br>record_links_b (record_b) | ne | ne, jen identifikátory |
+| erasure_locks | zahrnuté záznamy neukončených žádostí o výmaz podle `privacy.erasure_lock_acquired` a fáze 1 výmazu (ADR-95) | record_type, record_id, request_id, created_at | record_type, record_id, request_id | žádné | jen PK | erasure_locks_request (request_id) | ne | ne, jen identifikátory. Mažou se s uvolněním zámku žádosti |
+| deferred_pairs | shody odložené kvůli zámku výmazu, bez snímku příchozích údajů (ADR-98) | entity_type, record_id, candidate_id, request_id, created_at | entity_type, record_id, candidate_id | žádné | jen PK | deferred_pairs_request (request_id) | ne | ne, jen identifikátory. Při uvolnění s cause completed se zahodí, při rejected a withdrawn se vyhodnotí znovu podle aktuálního stavu |
+| erasure_results | výsledek uvolnění zámku žádosti: příčina, počet zahozených a zpracovaných odložených shod (ADR-98) | request_id, cause, discarded, processed, released_at | request_id | žádné | jen PK | žádné | ne | ne. Řádek zároveň brání zápisu pozdě doručeného zámku |
+
+Klíč `erasure_locks` obsahuje žádost, aby pozdě doručené uvolnění jedné žádosti nesmazalo zámek jiné. Detekce shod drží sdílený advisory zámek transakce od čtení `erasure_locks` po uložení kandidáta, zápis a uvolnění zámků výmazu výhradní, takže souběžná detekce nenechá po fázi 1 kandidáta s příchozími údaji.
 
 ### 2.13 attachments
 
