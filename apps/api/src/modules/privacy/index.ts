@@ -3,13 +3,12 @@ import { sql, type Selectable } from 'kysely'
 import type { Gauge, ModuleDefinition, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventInput, Handler } from '../../platform/events.js'
-import type { Job } from '../../platform/scheduler.js'
+import type { Job, OwnTransactionJob } from '../../platform/scheduler.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { journalKey, type ErasureJournalEntry } from '../../platform/erasure.js'
-import type { ObjectStorage } from '../../platform/storage.js'
+import { migrateLegacyJournal, writeJournalEntry, type ErasureJournalDeps, type ErasureJournalEntry } from '../../platform/erasure.js'
 import { contactNode, contactsMergedInto, setContactsErasurePending } from '../core/index.js'
 import { leadNode, leadsConvertedTo, leadsMergedInto, setLeadsErasurePending } from '../leads/index.js'
 import { activeLinkedIds } from '../dedupe/index.js'
@@ -350,6 +349,29 @@ const overdueGauge: Gauge = {
   },
 }
 
+// Převod starého deníku z bucketu příloh do samostatného bucketu (ADR-148). Běží po startu každé repliky a pak každou hodinu,
+// takže zachytí i položky, které během rolling deploy ještě zapsaly pody staré verze. Prázdný starý prefix stojí jeden výpis.
+// Neplatnou položku nebo rozpor nechá na místě a skončí chybou s klíči bez obsahu, reapply-erasures je nahlásí také.
+const journalMigrateJob = (journal: ErasureJournalDeps): OwnTransactionJob => ({
+  name: 'privacy.erasure_journal_migrate',
+  intervalSeconds: 3600,
+  transactions: 'own',
+  leaseSeconds: 900,
+  async run() {
+    const r = await migrateLegacyJournal(journal.legacy, journal.writer, journal.validate)
+    if (r.problems.length) {
+      const list = r.problems.map((p) => `${p.key} (${p.reason})`).join(', ')
+      throw new Error(`Převod deníku výmazů nechal ve starém prefixu ${r.problems.length} položek k posouzení: ${list}`)
+    }
+    return r.migrated
+  },
+})
+
+// Id dokončených žádostí pro kontrolu deníku výmazů nástrojem erasure-journal (ADR-148).
+export async function completedErasureRequestIds(db: Db): Promise<string[]> {
+  return (await db.selectFrom('privacy.erasure_requests').select('id').where('status', '=', 'completed').execute()).map((r) => r.id)
+}
+
 // ---------- operace ----------
 
 const userTools = (ctx: RequestContext): Tools => {
@@ -364,19 +386,19 @@ async function audit(ctx: RequestContext, action: string, id: string, changedFie
 const ticketRequired = (field: string) => problems.validation([{ field, message: msg('api.privacy.duvod_other_vyzaduje_ticket') }])
 
 // Modul soukromí (ADR-59, ADR-67). Plán fází se bere z registru modulů a zachytí se při schválení.
-export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStorage, 'putText'>): ModuleDefinition {
+export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDeps): ModuleDefinition {
   const firstPhase = plan[0]?.phase ?? null
 
-  // Dokončený výmaz se zapíše do deníku mimo databázi, aby ho šlo po obnově ze zálohy uplatnit znovu (ADR-59, ADR-133).
-  // Zápis je idempotentní, opakované doručení přepíše stejný dokument.
-  const journal: Handler = {
+  // Dokončený výmaz se zapíše do samostatného bucketu deníku, aby ho šlo po obnově ze zálohy uplatnit znovu (ADR-59, ADR-133, ADR-148).
+  // Zápis je idempotentní: stejná položka pod klíčem se nechá, jiný obsah skončí chybou a po vyčerpání pokusů v dead letter.
+  const journalHandler: Handler = {
     name: 'privacy.erasure_journal',
     types: ['privacy.erasure_completed'],
     async handle(event, { db }) {
       const r = await db.selectFrom('privacy.erasure_requests').selectAll().where('id', '=', event.aggregate_id).executeTakeFirst()
       if (!r || r.status !== 'completed') return
       const entry: ErasureJournalEntry = { request_id: r.id, subject_type: r.subject_type as 'contact' | 'lead', subject_id: r.subject_id, records: records(r), completed_at: iso(r.completed_at)! }
-      await storage.putText(journalKey(r.id), JSON.stringify(entry), 'application/json')
+      await writeJournalEntry(journal.writer, entry)
     },
   }
 
@@ -388,8 +410,8 @@ export function createPrivacyModule(plan: ErasurePlan, storage: Pick<ObjectStora
     // Žádosti nesou jen identifikátory a kódy, osobní údaje nedrží (ADR-59).
     personalData: false,
     erasurePhase: null,
-    eventHandlers: [moduleFinished(plan), journal],
-    jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan)],
+    eventHandlers: [moduleFinished(plan), journalHandler],
+    jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan), journalMigrateJob(journal)],
     gauges: [overdueGauge],
     operations: {
       async listErasureRequests(ctx) {

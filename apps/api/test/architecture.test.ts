@@ -9,7 +9,7 @@ import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
 import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platform/features.js'
 import { jobsOf } from '../src/platform/scheduler.js'
-import { SETTINGS_TABLES, checkImportGraph, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
+import { SETTINGS_TABLES, checkImportGraph, checkJournalImports, JOURNAL_ACCESS, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -336,6 +336,14 @@ describe('graf skutečných importů (ADR-37, ADR-139)', () => {
         expect(edges.some((e) => e.from === m.id && e.to === b.port.owner), `${m.id} implementuje ${b.port.id}, ale neimportuje z modulu ${b.port.owner}`).toBe(true)
       }
     }
+  })
+
+  it('k deníku výmazů přistupuje jen modul soukromí, spuštění API a nástroje deníku (ADR-148)', () => {
+    expect(checkJournalImports(readSources())).toEqual([])
+    expect(checkJournalImports([src('modules/attachments/x.ts', "import { s3ErasureJournalWriter } from '../../platform/storage.js'\nimport * as e from '../../platform/erasure.js'\n")])).toEqual([
+      'modules/attachments/x.ts: importuje s3ErasureJournalWriter (src/modules/attachments/x.ts:1), deník výmazů smí jen main.ts',
+      ...Object.entries(JOURNAL_ACCESS).map(([name, allowed]) => `modules/attachments/x.ts: importuje ${name} (src/modules/attachments/x.ts:2), deník výmazů smí jen ${allowed.join(', ')}`),
+    ])
   })
 
   it('pozná import mimo dependsOn včetně souboru a řádku', () => {

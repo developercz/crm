@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
+import addFormats from 'ajv-formats'
 import type { Handler, ModuleHandler } from './events.js'
 import type { ErasureRecord, ErasureScope, ModuleDefinition } from './modules.js'
 import type { Db } from './db.js'
-import type { ObjectStorage } from './storage.js'
 import { writeAudit } from './audit.js'
 
 // Kód chyby bez osobních údajů. Text výjimky může obsahovat hodnoty z databáze, proto se nepoužije.
@@ -72,16 +74,142 @@ export function erasurePlan(modules: ModuleDefinition[]): { phase: number; modul
   return [...phases.entries()].sort((a, b) => a[0] - b[0]).map(([phase, ids]) => ({ phase, modules: ids }))
 }
 
-// ---------- deník výmazů mimo databázi (ADR-59, ADR-133) ----------
+// ---------- deník výmazů mimo databázi (ADR-59, ADR-133, ADR-148) ----------
 
-// Dokončený výmaz se zapíše do úložiště mimo databázi jen s typy a id záznamů, bez osobních údajů.
+// Dokončený výmaz se zapíše do samostatného bucketu deníku jen s typy a id záznamů, bez osobních údajů (ADR-148).
 // Obnova databáze ze zálohy ho nevrátí, takže příkaz reapply-erasures podle něj výmazy uplatní znovu.
+// Prefix zůstává i v samostatném bucketu, objekty se jmenují erasure-journal/<id žádosti>.json jako dřív v bucketu příloh.
 export const ERASURE_JOURNAL_PREFIX = 'erasure-journal/'
 
 export type ErasureJournalEntry = { request_id: string; subject_type: 'contact' | 'lead'; subject_id: string; records: ErasureRecord[]; completed_at: string }
 
 export function journalKey(requestId: string) {
   return `${ERASURE_JOURNAL_PREFIX}${requestId}.json`
+}
+
+// Zápis do bucketu deníku klíčem zapisovače. Jen HeadObject a PutObject s kontrolním součtem SHA-256 (ADR-129),
+// bez čtení, mazání a kopie. Modul ani nástroj tak k deníku nedostane víc, než potřebuje.
+export type ErasureJournalWriter = {
+  head(key: string): Promise<{ sha256: string | null } | null>
+  put(key: string, body: string): Promise<void>
+}
+
+// Čtení deníku klíčem čtenáře, jen ListObjectsV2 a GetObject. Stejné rozhraní má i starý prefix v bucketu příloh.
+export type ErasureJournalReader = {
+  list(prefix: string): Promise<string[]>
+  get(key: string): Promise<string | null>
+}
+
+// Položky starého deníku pod prefixem erasure-journal/ v bucketu příloh z doby před ADR-148. Čte je reapply-erasures
+// a úloha privacy.erasure_journal_migrate je převádí do samostatného bucketu. Mazat smí jen převedenou položku.
+export type LegacyErasureJournal = ErasureJournalReader & { delete(key: string): Promise<void> }
+
+// Deník výmazů pro modul soukromí: zapisovač samostatného bucketu, starý prefix v bucketu příloh a ověření položek
+// proti schématu. Modul do deníku jen zapisuje, číst ho smí jen reapply-erasures a kontrola deníku klíčem čtenáře.
+export type ErasureJournalDeps = { writer: ErasureJournalWriter; legacy: LegacyErasureJournal; validate: JournalValidator }
+
+const sha256Hex = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+
+// Kanonický zápis položky s pevným pořadím polí. Stejná položka má vždy stejné bajty a SHA-256, takže zápis,
+// převod ze starého umístění i čtení poznají shodu podle kontrolního součtu bez čtení obsahu.
+export function serializeJournalEntry(e: ErasureJournalEntry): string {
+  return JSON.stringify({
+    request_id: e.request_id,
+    subject_type: e.subject_type,
+    subject_id: e.subject_id,
+    records: e.records.map((r) => ({ record_type: r.record_type, record_id: r.record_id })),
+    completed_at: e.completed_at,
+  })
+}
+
+// Položka s jiným obsahem pod stejným klíčem. Deník se nepřepisuje, rozpor musí posoudit člověk.
+export class JournalConflictError extends Error {
+  readonly code = 'erasure_journal_conflict'
+  constructor(readonly key: string) {
+    super(`Deník výmazů už má pod klíčem ${key} jiný obsah`)
+  }
+}
+
+// Zapíše položku idempotentně. Stejný obsah pod klíčem nechá, jiný obsah nebo objekt bez SHA-256 odmítne chybou,
+// odběratel pak skončí v dead letter s alertem (ADR-135). Přepsáním by se ztratila původní položka.
+export async function writeJournalEntry(writer: ErasureJournalWriter, entry: ErasureJournalEntry): Promise<'written' | 'exists'> {
+  const key = journalKey(entry.request_id)
+  const body = serializeJournalEntry(entry)
+  const existing = await writer.head(key)
+  if (!existing) {
+    await writer.put(key, body)
+    return 'written'
+  }
+  if (existing.sha256 === sha256Hex(body)) return 'exists'
+  throw new JournalConflictError(key)
+}
+
+export type JournalInvalidReason = 'invalid_json' | 'schema' | 'key_mismatch' | 'completed_at' | 'conflict'
+export type JournalSource = 'journal' | 'legacy'
+export type JournalProblem = { source: JournalSource; key: string; reason: JournalInvalidReason }
+
+// Ověření položky proti schématu z repozitáře (docs/provoz/schemas/erasure-journal-entry.v1.json, ADR-148).
+export type JournalValidator = (key: string, text: string) => { entry: ErasureJournalEntry } | { reason: Exclude<JournalInvalidReason, 'conflict'> }
+
+export function journalValidator(schemaPath: string): JournalValidator {
+  const ajv = new Ajv2020({ strict: true, allErrors: true })
+  addFormats.default(ajv)
+  const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as Record<string, unknown>
+  const { examples: _examples, ...rest } = schema
+  const validate: ValidateFunction = ajv.compile(rest)
+  return (key, text) => {
+    let value: unknown
+    try {
+      value = JSON.parse(text)
+    } catch {
+      return { reason: 'invalid_json' }
+    }
+    if (!validate(value)) return { reason: 'schema' }
+    const entry = value as ErasureJournalEntry
+    if (key !== journalKey(entry.request_id)) return { reason: 'key_mismatch' }
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(entry.completed_at) || Number.isNaN(Date.parse(entry.completed_at))) return { reason: 'completed_at' }
+    return { entry }
+  }
+}
+
+export type JournalSources = { journal: ErasureJournalReader; legacy: ErasureJournalReader | null; validate: JournalValidator }
+export type JournalContents = { entries: ErasureJournalEntry[]; problems: JournalProblem[]; fromLegacy: string[]; inJournal: Set<string> }
+
+async function readSource(source: JournalSource, reader: ErasureJournalReader, validate: JournalValidator) {
+  const valid = new Map<string, { key: string; entry: ErasureJournalEntry }>()
+  const problems: JournalProblem[] = []
+  for (const key of await reader.list(ERASURE_JOURNAL_PREFIX)) {
+    const text = await reader.get(key)
+    if (text === null) continue
+    const r = validate(key, text)
+    if ('reason' in r) problems.push({ source, key, reason: r.reason })
+    else valid.set(r.entry.request_id, { key, entry: r.entry })
+  }
+  return { valid, problems }
+}
+
+// Načte a ověří celý deník dřív, než se cokoli uplatní. Během přechodu podle ADR-148 spojí samostatný bucket se starým
+// prefixem v bucketu příloh: položka jen ve starém prefixu platí, stejná položka v obou se počítá jednou a rozdílný obsah
+// je rozpor, který neplatí ani v jednom. Neplatné položky se vrací jen klíčem a důvodem, bez obsahu.
+export async function readJournal(sources: JournalSources): Promise<JournalContents> {
+  const journal = await readSource('journal', sources.journal, sources.validate)
+  const legacy = sources.legacy ? await readSource('legacy', sources.legacy, sources.validate) : { valid: new Map(), problems: [] }
+  const problems = [...journal.problems, ...legacy.problems]
+  const entries = new Map<string, ErasureJournalEntry>()
+  for (const [id, { entry }] of journal.valid) entries.set(id, entry)
+  const fromLegacy: string[] = []
+  for (const [id, { key, entry }] of legacy.valid) {
+    const current = journal.valid.get(id)
+    if (!current) {
+      entries.set(id, entry)
+      fromLegacy.push(id)
+    } else if (serializeJournalEntry(current.entry) !== serializeJournalEntry(entry)) {
+      entries.delete(id)
+      problems.push({ source: 'journal', key: current.key, reason: 'conflict' }, { source: 'legacy', key, reason: 'conflict' })
+    }
+  }
+  const ordered = [...entries.values()].sort((a, b) => Date.parse(a.completed_at) - Date.parse(b.completed_at) || a.request_id.localeCompare(b.request_id))
+  return { entries: ordered, problems, fromLegacy, inJournal: new Set(journal.valid.keys()) }
 }
 
 function scopeOf(e: ErasureJournalEntry): ErasureScope {
@@ -96,23 +224,18 @@ function scopeOf(e: ErasureJournalEntry): ErasureScope {
   }
 }
 
-// Znovu uplatní všechny výmazy z deníku v pořadí dokončení a fází registru. Obsluhy modulů jsou idempotentní,
+export type ReapplyResult = { requests: number; counts: Record<string, number>; legacy: number; invalid: JournalProblem[] }
+
+// Znovu uplatní všechny platné výmazy z deníku v pořadí dokončení a fází registru. Obsluhy modulů jsou idempotentní,
 // takže záznam, který obnova nevrátila, se jen přeskočí. Každý výmaz běží v jedné transakci a zapíše audit.
+// Neplatná položka se neuplatní a vrátí se v invalid, nástroj pak skončí chybou a aplikace se nepustí k provozu (ADR-148).
+// Platné položky se uplatní i vedle neplatné, protože každá z nich je doložený výmaz.
 // Spouští se po obnově ze zálohy dřív, než se aplikace pustí k provozu (runbook v docs/provoz/obnova-ze-zalohy.md).
-export async function reapplyErasures(
-  db: Db,
-  modules: ModuleDefinition[],
-  storage: Pick<ObjectStorage, 'list' | 'getText'>,
-  log: (m: string) => void = () => {},
-): Promise<{ requests: number; counts: Record<string, number> }> {
+export async function reapplyErasures(db: Db, modules: ModuleDefinition[], sources: JournalSources, log: (m: string) => void = () => {}): Promise<ReapplyResult> {
   const plan = erasurePlan(modules)
   const byId = new Map(modules.map((m) => [m.id, m]))
-  const entries: ErasureJournalEntry[] = []
-  for (const key of await storage.list(ERASURE_JOURNAL_PREFIX)) {
-    const text = await storage.getText(key)
-    if (text) entries.push(JSON.parse(text) as ErasureJournalEntry)
-  }
-  entries.sort((a, b) => a.completed_at.localeCompare(b.completed_at))
+  const { entries, problems, fromLegacy } = await readJournal(sources)
+  for (const p of problems) log(`neplatná položka deníku ${p.source}:${p.key} (${p.reason}), neuplatní se`)
   const counts: Record<string, number> = {}
   for (const entry of entries) {
     const scope = scopeOf(entry)
@@ -126,5 +249,71 @@ export async function reapplyErasures(
     })
     log(`výmaz ${entry.request_id} uplatněn znovu`)
   }
-  return { requests: entries.length, counts }
+  return { requests: entries.length, counts, legacy: fromLegacy.length, invalid: problems }
+}
+
+export type MigrationResult = { migrated: number; problems: JournalProblem[] }
+
+// Převod starého deníku z bucketu příloh do samostatného bucketu (ADR-148). Každou položku ověří, zapíše kanonicky
+// a po kontrole SHA-256 v cílovém bucketu ji ze starého prefixu smaže. Neplatnou položku a rozpor nechá na místě,
+// reapply-erasures je pak nahlásí. Opakovaný běh je bezpečný: převedená položka už ve starém prefixu není
+// a položka zapsaná do obou umístění během rolling deploy se jen porovná.
+export async function migrateLegacyJournal(legacy: LegacyErasureJournal, writer: ErasureJournalWriter, validate: JournalValidator): Promise<MigrationResult> {
+  const problems: JournalProblem[] = []
+  let migrated = 0
+  for (const key of await legacy.list(ERASURE_JOURNAL_PREFIX)) {
+    const text = await legacy.get(key)
+    if (text === null) continue
+    const r = validate(key, text)
+    if ('reason' in r) {
+      problems.push({ source: 'legacy', key, reason: r.reason })
+      continue
+    }
+    try {
+      await writeJournalEntry(writer, r.entry)
+    } catch (e) {
+      if (!(e instanceof JournalConflictError)) throw e
+      problems.push({ source: 'legacy', key, reason: 'conflict' })
+      continue
+    }
+    const stored = await writer.head(key)
+    if (stored?.sha256 !== sha256Hex(serializeJournalEntry(r.entry))) throw new Error(`Položka ${key} v bucketu deníku po zápisu nesedí, starý prefix zůstává`)
+    await legacy.delete(key)
+    migrated++
+  }
+  return { migrated, problems }
+}
+
+export type JournalVerification = {
+  completed: number
+  journal_entries: number
+  legacy_entries: number
+  missing: string[]
+  legacy_only: string[]
+  journal_only: number
+  invalid: JournalProblem[]
+  ok: boolean
+}
+
+// Kontrola deníku proti dokončeným žádostem v databázi (ADR-133, ADR-148). Dokončená žádost bez platné položky v samostatném
+// bucketu je missing, nebo legacy_only, když ji zatím drží jen starý prefix v bucketu příloh. Položka bez žádosti v databázi
+// je po obnově ze zálohy běžná, proto se jen počítá. Výstup nese jen id žádostí, klíče a důvody, žádné osobní údaje.
+// Žádost dokončená v posledních minutách může chybět, protože odběratel privacy.erasure_journal ji ještě nezpracoval.
+// Dokončené žádosti dodá modul soukromí (completedErasureRequestIds), platforma jeho tabulky nečte (ADR-139).
+export async function verifyJournal(completed: string[], sources: JournalSources): Promise<JournalVerification> {
+  const { entries, problems, fromLegacy, inJournal } = await readJournal(sources)
+  const legacyOnly = new Set(fromLegacy)
+  const missing = completed.filter((id) => !inJournal.has(id) && !legacyOnly.has(id)).sort()
+  const legacy_only = completed.filter((id) => legacyOnly.has(id)).sort()
+  const inDb = new Set(completed)
+  return {
+    completed: completed.length,
+    journal_entries: inJournal.size,
+    legacy_entries: fromLegacy.length,
+    missing,
+    legacy_only,
+    journal_only: entries.filter((e) => !inDb.has(e.request_id)).length,
+    invalid: problems,
+    ok: missing.length === 0 && legacy_only.length === 0 && problems.length === 0,
+  }
 }

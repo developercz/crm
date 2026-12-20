@@ -20,7 +20,7 @@ import { viewsModule } from './views/index.js'
 import { notificationsModule } from './notifications/index.js'
 import { createInboundModule } from './inbound/index.js'
 import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
-import { erasurePlan } from '../platform/erasure.js'
+import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
 
@@ -37,7 +37,8 @@ export const platformModule: ModuleDefinition = {
 }
 
 // inbound nahrazuje výchozí ověřovače, které odmítají vše. Používá se v testech a pro konektory (ADR-141).
-export type ModuleDeps = { storage: ObjectStorage; messages: ShippedMessages; inbound?: InboundSource[] }
+// erasureJournal dostane jen modul soukromí, ostatní moduly k deníku výmazů přístup nemají (ADR-148).
+export type ModuleDeps = { storage: ObjectStorage; erasureJournal: ErasureJournalDeps; messages: ShippedMessages; inbound?: InboundSource[] }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
   const ports = createPortResolver()
@@ -61,7 +62,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     createInboundModule(deps.inbound),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.storage)]
+  const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
   // Porty se rozlišují zpožděně z vazeb celého registru (ADR-139).
   ports.fill(all)
   return all
@@ -73,13 +74,22 @@ export const noStorage: ObjectStorage = {
   presignGet: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   head: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   copy: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
-  putText: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   getText: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   list: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
   delete: () => Promise.reject(new Error('Úložiště není nakonfigurované')),
 }
 
+// Deník výmazů pro nástroje, které moduly jen registrují (migrace, replay-cli). Zápis, čtení i převod selžou.
+const noJournalError = () => new Error('Deník výmazů není nakonfigurovaný')
+export const noErasureJournal: ErasureJournalDeps = {
+  writer: { head: () => Promise.reject(noJournalError()), put: () => Promise.reject(noJournalError()) },
+  legacy: { list: () => Promise.reject(noJournalError()), get: () => Promise.reject(noJournalError()), delete: () => Promise.reject(noJournalError()) },
+  validate: () => {
+    throw noJournalError()
+  },
+}
+
 // Texty pro nástroje, které moduly jen registrují. Aplikace načte balíčky z nasazení (ADR-108).
 export const noMessages: ShippedMessages = { source: 'cs-CZ', bundles: new Map([['cs-CZ', {}]]) }
 
-export const modules = createModules({ storage: noStorage, messages: noMessages })
+export const modules = createModules({ storage: noStorage, erasureJournal: noErasureJournal, messages: noMessages })
