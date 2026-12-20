@@ -49,8 +49,9 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
       s3:
         image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        # Bucket příloh a samostatný bucket deníku výmazů (ADR-148). Další buckety zakládají testy samy.
         env:
-          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm,crm-erasure-journal
         ports: ["9090:9090"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

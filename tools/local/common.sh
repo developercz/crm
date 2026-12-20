@@ -21,7 +21,7 @@ info() {
 }
 
 compose() {
-  docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" --env-file "$ENV_FILE" --profile local --profile seed "$@"
+  docker compose --project-directory "$ROOT" -f "$ROOT/compose.yaml" --env-file "$ENV_FILE" --profile local --profile seed --profile tools "$@"
 }
 
 require_docker() {
@@ -39,28 +39,38 @@ random_secret() {
   printf '%s' "${value:0:32}"
 }
 
-# Při prvním běhu vygeneruje .env.local s tajemstvími. Existující soubor se nemění (ADR-30, tajemství nikdy v gitu).
+# Tajemství v .env.local. Klíče zapisovače a čtenáře deníku výmazů jsou oddělené od klíče příloh (ADR-148).
+SECRET_NAMES=(LOCAL_POSTGRES_PASSWORD LOCAL_CRM_OWNER_DB_PASSWORD LOCAL_CRM_APP_DB_PASSWORD LOCAL_KEYCLOAK_DB_PASSWORD
+  LOCAL_KEYCLOAK_ADMIN_PASSWORD LOCAL_KEYCLOAK_SYNC_CLIENT_SECRET LOCAL_SEED_CLIENT_SECRET LOCAL_S3_SECRET_ACCESS_KEY
+  LOCAL_ERASURE_JOURNAL_WRITER_SECRET LOCAL_ERASURE_JOURNAL_READER_SECRET LOCAL_USER_PASSWORD)
+
+# Při prvním běhu vygeneruje .env.local s tajemstvími. Existující hodnoty se nemění, chybějící tajemství
+# (například po přidání nového v novější verzi skriptu) se doplní na konec souboru (ADR-30, tajemství nikdy v gitu).
 ensure_secrets() {
   command -v openssl >/dev/null 2>&1 || fail "Chybí openssl pro generování hesel."
-  if [ -f "$ENV_FILE" ]; then
-    return
+  local name value missing=()
+  if [ ! -f "$ENV_FILE" ]; then
+    info "Generuji tajemství do .env.local"
+    (
+      umask 077
+      echo "# Tajemství lokálního prostředí CRM. Vygeneroval tools/local/up.sh, do gitu nepatří (ADR-30)." >"$ENV_FILE"
+    )
   fi
-  info "Generuji tajemství do .env.local"
-  (
-    umask 077
-    {
-      echo "# Tajemství lokálního prostředí CRM. Vygeneroval tools/local/up.sh, do gitu nepatří (ADR-30)."
-      echo "LOCAL_POSTGRES_PASSWORD=$(random_secret)"
-      echo "LOCAL_CRM_OWNER_DB_PASSWORD=$(random_secret)"
-      echo "LOCAL_CRM_APP_DB_PASSWORD=$(random_secret)"
-      echo "LOCAL_KEYCLOAK_DB_PASSWORD=$(random_secret)"
-      echo "LOCAL_KEYCLOAK_ADMIN_PASSWORD=$(random_secret)"
-      echo "LOCAL_KEYCLOAK_SYNC_CLIENT_SECRET=$(random_secret)"
-      echo "LOCAL_SEED_CLIENT_SECRET=$(random_secret)"
-      echo "LOCAL_S3_SECRET_ACCESS_KEY=$(random_secret)"
-      echo "LOCAL_USER_PASSWORD=$(random_secret | cut -c1-16)"
-    } >"$ENV_FILE"
-  )
+  for name in "${SECRET_NAMES[@]}"; do
+    grep -q "^$name=." "$ENV_FILE" || missing+=("$name")
+  done
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  if [ "$(wc -l <"$ENV_FILE")" -gt 1 ]; then
+    info "Doplňuji do .env.local chybějící tajemství ${missing[*]}"
+  fi
+  for name in "${missing[@]}"; do
+    if [ "$name" = LOCAL_USER_PASSWORD ]; then
+      value="$(random_secret | cut -c1-16)"
+    else
+      value="$(random_secret)"
+    fi
+    echo "$name=$value" >>"$ENV_FILE"
+  done
 }
 
 load_secrets() {
@@ -70,9 +80,8 @@ load_secrets() {
   . "$ENV_FILE"
   set +a
   local name
-  for name in LOCAL_POSTGRES_PASSWORD LOCAL_CRM_OWNER_DB_PASSWORD LOCAL_CRM_APP_DB_PASSWORD LOCAL_KEYCLOAK_DB_PASSWORD \
-    LOCAL_KEYCLOAK_ADMIN_PASSWORD LOCAL_KEYCLOAK_SYNC_CLIENT_SECRET LOCAL_SEED_CLIENT_SECRET LOCAL_S3_SECRET_ACCESS_KEY LOCAL_USER_PASSWORD; do
-    [ -n "${!name:-}" ] || fail "V .env.local chybí $name. Smažte soubor a spusťte tools/local/reset.sh"
+  for name in "${SECRET_NAMES[@]}"; do
+    [ -n "${!name:-}" ] || fail "V .env.local chybí $name. Spusťte tools/local/up.sh, který chybějící tajemství doplní."
   done
 }
 
