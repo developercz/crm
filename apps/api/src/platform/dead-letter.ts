@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { Db } from './db.js'
 import { writeAudit } from './audit.js'
+import { INBOX_ERROR_PATTERN } from './errors.js'
 
 // Dead letter fronta a její přehrání nástrojem replay-cli (ADR-135). Replay není operace API. Spouští ho admin
 // s přístupem k nasazení jako Job v image API, každé přehrání se audituje s uživatelem CRM a důvodem.
@@ -24,11 +25,12 @@ export type DeadLetter = {
   event_retained: boolean
 }
 
-// Kód chyby z last_error bez textu výjimky (ADR-142). Text výjimky může nést osobní údaje, proto se z řádku vezme jen
-// hodnota ve tvaru kódu. Ostatní se vypíše jako unclassified, dokud last_error neukládá jen kód (úkol B6).
+// Kód chyby z last_error bez textu výjimky (ADR-142). Relay ukládá jen typ, kód a id pokusu. Řádek zapsaný starým
+// podem před vydáním 1 úkolu B6 může nést text výjimky, ten se vypíše jako unclassified. Vydání 2 takové hodnoty
+// vyprázdní a omezení CHECK je pak nepustí (docs/provoz/technicka-uloziste.md).
 export function safeErrorCode(lastError: string | null): string | null {
   if (lastError === null) return null
-  return /^[A-Za-z0-9._:-]{1,200}$/.test(lastError) ? lastError : 'unclassified'
+  return INBOX_ERROR_PATTERN.test(lastError) ? lastError : 'unclassified'
 }
 
 // Položky dead letter fronty bez dat události, nejstarší napřed.
