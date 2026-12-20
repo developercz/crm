@@ -1084,5 +1084,6 @@
   "work.queue": "{queue, select, mine {Moje} role {Moje role} unassigned {Bez řešitele} other {—}}",
   "work.queues": "Fronty",
   "work.remaining_days": "{days, plural, one {zbývá # den} few {zbývají # dny} other {zbývá # dní}}",
-  "work.remaining_hours": "{hours, plural, one {zbývá # hodina} few {zbývají # hodiny} other {zbývá # hodin}}"
+  "work.remaining_hours": "{hours, plural, one {zbývá # hodina} few {zbývají # hodiny} other {zbývá # hodin}}",
+  "api.attachments.nahrani_uz_skoncilo": "Nahrání této verze už skončilo, novou adresu pro nahrání nelze vydat"
 }

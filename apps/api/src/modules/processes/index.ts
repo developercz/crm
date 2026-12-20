@@ -1,4 +1,4 @@
-import { implement, type ModuleDefinition, type RequestContext, type ScopeExceptionProvider } from '../../platform/modules.js'
+import { implement, replayById, type ModuleDefinition, type RequestContext, type ScopeExceptionProvider } from '../../platform/modules.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons } from '../../platform/audit.js'
@@ -218,6 +218,16 @@ export const processesModule: ModuleDefinition = {
     const steps = await tx.updateTable('processes.approval_steps').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
     await clearAuditReasons(tx, 'process', ids)
     return { process_history: Number(history.numUpdatedRows), approval_steps: Number(steps.numUpdatedRows) }
+  },
+  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+  replays: {
+    createProcessDefinition: replayById('getProcessDefinition'),
+    startProcess: replayById('getProcess'),
+    transitionProcess: replayById('getProcess'),
+    cancelProcess: replayById('getProcess'),
+    reassignProcess: replayById('getProcess'),
+    decideApproval: replayById('getProcess'),
+    createDiscountRule: replayById('getDiscountRule'),
   },
   operations: { ...definitionOperations, ...instanceOperations, ...ruleOperations, ...approvalOperations },
   scopeExceptions,

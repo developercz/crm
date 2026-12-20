@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { ObjectStorage } from '../../platform/storage.js'
@@ -118,6 +118,21 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
     },
   }
 
+  async function renewUpload(ctx: RequestContext, ref: ReplayRef) {
+    const tx = ctx.db as Tx
+    const a = await load(ctx, ref.resourceId!, true)
+    if (a.status !== 'pending' || !a.upload_key) return problem(409, 'conflict', msg('api.attachments.nahrani_uz_skoncilo'))
+    const expires = new Date(Date.now() + UPLOAD_SECONDS * 1000)
+    await tx.updateTable('attachments.attachments').set({ upload_expires_at: expires }).where('id', '=', a.id).execute()
+    const upload = await storage.presignPut(a.upload_key, { sha256Hex: a.sha256, size: Number(a.size_bytes), contentType: a.mime, expiresSeconds: UPLOAD_SECONDS })
+    await audit(ctx, 'attachment.upload_renewed', a.id)
+    return {
+      status: 201,
+      body: { id: a.id, document_id: a.document_id, version: a.version, upload_url: upload.url, upload_headers: upload.headers, expires_at: expires.toISOString() },
+      headers: { ETag: etag(a.revision) },
+    }
+  }
+
   return {
     id: 'attachments',
     category: 'domain',
@@ -150,6 +165,13 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
     jobs: [cleanupJob],
     async mergeParticipant(ctx, entity, mergedId, survivorId) {
       await (ctx.db as Tx).updateTable('attachments.attachments').set({ parent_id: survivorId }).where('parent_type', '=', entity).where('parent_id', '=', mergedId).execute()
+    },
+    // Opakování podle klíče idempotence (ADR-142). Opakované zahájení nahrání nezaloží další verzi. Verze čekající
+    // na nahrání dostane novou předpodepsanou URL a novou lhůtu, jinak 409, protože nahrání už skončilo.
+    replays: {
+      initAttachmentUpload: { ref: (body) => ({ resourceId: body.id, resultIds: null }), read: renewUpload },
+      completeAttachmentUpload: replayById('getAttachment'),
+      archiveAttachment: replayById('getAttachment'),
     },
     operations: {
       async initAttachmentUpload(ctx) {

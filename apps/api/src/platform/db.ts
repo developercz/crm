@@ -59,6 +59,7 @@ export type Database = {
     result_ids: ColumnType<unknown, string | null | undefined, string | null>
     problem_type: ColumnType<string | null, string | null | undefined, string | null>
     problem_key: ColumnType<string | null, string | null | undefined, string | null>
+    problem_args: ColumnType<unknown, string | null | undefined, string | null>
     created_at: Timestamp
   }
   'platform.audit_events': {

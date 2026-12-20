@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import { policyStorePort, type PolicyStore } from '../../platform/policies.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
@@ -108,6 +108,21 @@ const policyStore: PolicyStore = async (db) => {
   return (row?.values ?? {}) as Record<string, unknown>
 }
 
+// Opakování založení důvodu a nastavení náhledu metadat e-mailů (ADR-142). Kontrakt nemá čtení jedné položky.
+// Obě operace jsou jen pro správce, oprávnění ověřila platforma u zápisu. Odkaz je kód důvodu se seznamem
+// a klíč scope s typem scope, oba bez osobních údajů.
+async function readReasonCode(ctx: RequestContext, ref: ReplayRef) {
+  const row = await ctx.db.selectFrom('settings.reason_codes').selectAll().where('list', '=', String(ref.resultIds!.list)).where('code', '=', ref.resourceId!).executeTakeFirst()
+  if (!row) throw problems.notFound()
+  return { status: 200, body: toReasonCode(row), headers: { ETag: etag(row.version) } }
+}
+
+async function readMailVisibility(ctx: RequestContext, ref: ReplayRef) {
+  const row = await ctx.db.selectFrom('settings.mail_visibility').selectAll().where('scope_type', '=', ref.resultIds!.scope_type as 'company' | 'team').where('scope_key', '=', ref.resourceId!).executeTakeFirst()
+  if (!row) throw problems.notFound()
+  return { status: 200, body: toMailVisibility(row), headers: { ETag: etag(row.version) } }
+}
+
 export const settingsModule: ModuleDefinition = {
   id: 'settings',
   category: 'platform',
@@ -116,6 +131,13 @@ export const settingsModule: ModuleDefinition = {
   implements: [implement(policyStorePort, policyStore)],
   personalData: false,
   erasurePhase: null,
+  replays: {
+    createReasonCode: { ref: (body) => ({ resourceId: body.code, resultIds: { list: body.list } }), read: readReasonCode },
+    setMailVisibility: {
+      ref: (body) => ({ resourceId: body.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : body.scope_id, resultIds: { scope_type: body.scope_type } }),
+      read: readMailVisibility,
+    },
+  },
   operations: {
     async getPolicies(ctx) {
       const { body } = await policiesBody(ctx)

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import { implement, type ModuleDefinition, type PortResolver, type RequestContext } from '../../platform/modules.js'
+import { implement, replayById, type ModuleDefinition, type PortResolver, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
@@ -191,6 +191,24 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
       const tx = ctx.db as Tx
       if (entity === 'account') await tx.updateTable('leads.leads').set({ converted_account_id: survivorId }).where('converted_account_id', '=', mergedId).execute()
       if (entity === 'contact') await tx.updateTable('leads.leads').set({ converted_contact_id: survivorId }).where('converted_contact_id', '=', mergedId).execute()
+    },
+    // Opakování podle klíče idempotence čte aktuální stav leadu (ADR-142). Identifikátory složených odpovědí jdou z result_ids,
+    // takže opakování vrátí stejné identifikátory jako první odpověď.
+    replays: {
+      createLead: {
+        ref: (body) => ({ resourceId: body.lead.id, resultIds: { duplicate_candidate_ids: body.duplicate_candidate_ids } }),
+        read: 'getLead',
+        compose: (lead, ref) => ({ lead, duplicate_candidate_ids: ref.resultIds!.duplicate_candidate_ids }),
+      },
+      changeLeadStatus: replayById('getLead'),
+      convertLead: {
+        ref: (body) => ({
+          resourceId: body.lead.id,
+          resultIds: { account_id: body.account_id, contact_id: body.contact_id, deal_id: body.deal_id, transferred_process_ids: body.transferred_process_ids, cancelled_process_ids: body.cancelled_process_ids },
+        }),
+        read: 'getLead',
+        compose: (lead, ref) => ({ lead, ...ref.resultIds }),
+      },
     },
     operations: {
       async listLeads(ctx) {

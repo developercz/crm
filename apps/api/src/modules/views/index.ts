@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { refById, type ModuleDefinition, type ReplayRef, type ReplaySpec, type RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
 import type { FieldError } from '../../platform/problem.js'
 import { msg, problems } from '../../platform/problem.js'
@@ -63,6 +63,15 @@ async function loadForChange(ctx: RequestContext, id: string): Promise<Row> {
 
 const myTeam = async (ctx: RequestContext) => currentTeam(ctx.db, ctx.principal.id, await ctx.policies.today())
 
+// Pohled pro opakování createView a archiveView (ADR-142). Kontrakt nemá čtení jednoho pohledu, viditelnost je stejná
+// jako u seznamu, včetně archivovaného pohledu, který opakování archivace vrací.
+async function readView(ctx: RequestContext, ref: ReplayRef) {
+  const r = await ctx.db.selectFrom('views.views').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
+  if (!r || !visible(ctx, r, await myTeam(ctx))) throw problems.notFound()
+  return { status: 200, body: toView(r), headers: { ETag: etag(r.version) } }
+}
+const replayView: ReplaySpec = { ref: refById, read: readView }
+
 // Změny pohledů týmu se auditují, soukromé pohledy jsou osobní nastavení.
 async function auditTeam(ctx: RequestContext, r: Row, action: string, fields: string[]) {
   if (r.visibility !== 'team') return
@@ -76,6 +85,7 @@ export const viewsModule: ModuleDefinition = {
   migrations: 'views',
   personalData: false,
   erasurePhase: null,
+  replays: { createView: replayView, archiveView: replayView },
   operations: {
     async listViews(ctx) {
       const entity = ctx.query.entity_type as Entity
