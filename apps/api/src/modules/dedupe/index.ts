@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import type { Selectable } from 'kysely'
-import { implement, type MergeEntity, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { sql, type Selectable } from 'kysely'
+import { implement, type ErasureRecord, type MergeEntity, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
 import { leadDuplicatesPort } from '../leads/ports.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { accountMatches, accountSnapshot, accountState, contactMatches, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
-import { leadInfo, leadMatches, leadSnapshot, mergeLeads } from '../leads/index.js'
+import { accountMatches, accountSnapshot, accountState, contactMatches, contactNode, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
+import { leadInfo, leadMatches, leadNode, leadSnapshot, mergeLeads } from '../leads/index.js'
 
 type CandidateRow = Selectable<Database['dedupe.candidates']>
 type LinkRow = Selectable<Database['dedupe.record_links']>
@@ -102,6 +102,73 @@ async function createLink(ctx: RequestContext, entity: MergeEntity, a: string, b
   return link
 }
 
+type Match = { id: string; score: number }
+
+async function matchesOf(db: Db | Tx, entity: MergeEntity, id: string): Promise<Match[]> {
+  return entity === 'account' ? accountMatches(db, id) : entity === 'contact' ? contactMatches(db, id) : leadMatches(db, id)
+}
+
+// Zámek výmazu proti detekci shod (ADR-89, ADR-95). Detekce drží sdílený zámek od čtení zámků výmazu po uložení kandidáta,
+// zápis a uvolnění zámků výmazu výhradní. Fáze 1 výmazu tak po svém potvrzení nenechá kandidáta s příchozími údaji
+// uloženého souběžnou detekcí, protože buď detekci počká a kandidáta anonymizuje, nebo detekce uvidí zámek.
+async function detectionLock(tx: Tx) {
+  await sql`SELECT pg_advisory_xact_lock_shared(hashtext('dedupe.erasure_locks'))`.execute(tx)
+}
+async function erasureLock(tx: Tx) {
+  await sql`SELECT pg_advisory_xact_lock(hashtext('dedupe.erasure_locks'))`.execute(tx)
+}
+
+// Žádost, která záznam zamyká, pro každý zamčený záznam. Účty se výmazu netýkají.
+async function lockedBy(db: Db | Tx, entity: MergeEntity, ids: string[]): Promise<Map<string, string>> {
+  if (entity === 'account' || !ids.length) return new Map()
+  const rows = await db.selectFrom('dedupe.erasure_locks').select(['record_id', 'request_id']).where('record_type', '=', entity).where('record_id', 'in', ids).orderBy('created_at').execute()
+  const out = new Map<string, string>()
+  for (const r of rows) if (!out.has(r.record_id)) out.set(r.record_id, r.request_id)
+  return out
+}
+
+// Zápis zámků zahrnutých záznamů žádosti. Po zpracovaném uvolnění se zámek nezapíše, aby nezůstal viset.
+async function writeLocks(tx: Tx, requestId: string, records: ErasureRecord[]) {
+  if (!records.length) return
+  if (await tx.selectFrom('dedupe.erasure_results').select('request_id').where('request_id', '=', requestId).executeTakeFirst()) return
+  await tx
+    .insertInto('dedupe.erasure_locks')
+    .values(records.map((r) => ({ record_type: r.record_type, record_id: r.record_id, request_id: requestId })))
+    .onConflict((oc) => oc.columns(['record_type', 'record_id', 'request_id']).doNothing())
+    .execute()
+}
+
+// Uložení shod nového záznamu. Shoda se zamčeným záznamem, nebo když je zamčený sám nový záznam, se odloží jen s identifikátory
+// a kandidát s příchozími údaji nevznikne (ADR-89, ADR-98). Ostatní shody se uloží jako kandidáti s aktuálním snímkem.
+async function placeMatches(tx: Tx, entity: MergeEntity, id: string, matches: Match[]) {
+  if (!matches.length) return
+  const locks = await lockedBy(tx, entity, [id, ...matches.map((m) => m.id)])
+  const deferred: { match: Match; requestId: string }[] = []
+  const open: Match[] = []
+  for (const m of matches) {
+    const requestId = locks.get(id) ?? locks.get(m.id)
+    if (requestId) deferred.push({ match: m, requestId })
+    else open.push(m)
+  }
+  if (deferred.length) {
+    await tx
+      .insertInto('dedupe.deferred_pairs')
+      .values(deferred.map((d) => ({ entity_type: entity, record_id: id, candidate_id: d.match.id, request_id: d.requestId })))
+      .onConflict((oc) => oc.columns(['entity_type', 'record_id', 'candidate_id']).doNothing())
+      .execute()
+  }
+  if (!open.length) return
+  const snap = entity === 'account' ? await accountSnapshot(tx, id) : entity === 'contact' ? await contactSnapshot(tx, id) : await leadSnapshot(tx, id)
+  const { id: _id, owner_id: _owner, ...incoming } = (snap ?? {}) as Record<string, unknown>
+  for (const m of open) {
+    await tx
+      .insertInto('dedupe.candidates')
+      .values({ entity_type: entity, incoming: JSON.stringify(incoming), record_id: id, candidate_id: m.id, score: m.score, status: 'open', resolution: null, decided_by: null, decided_at: null, version: 1 })
+      .onConflict((oc) => oc.columns(['entity_type', 'record_id', 'candidate_id']).doNothing())
+      .execute()
+  }
+}
+
 // Detekce shod po vzniku záznamu. Příchozí údaje kandidáta jsou osobní údaje, výmaz je anonymizuje (ADR-83).
 const detect: Handler = {
   name: 'dedupe.detect',
@@ -109,17 +176,54 @@ const detect: Handler = {
   async handle(event, { db }) {
     const entity = event.type.split('.')[0] as MergeEntity
     const id = (event.data as Record<string, string>)[`${entity}_id`]!
-    const matches = entity === 'account' ? await accountMatches(db, id) : entity === 'contact' ? await contactMatches(db, id) : await leadMatches(db, id)
-    if (!matches.length) return
-    const snap = entity === 'account' ? await accountSnapshot(db, id) : entity === 'contact' ? await contactSnapshot(db, id) : await leadSnapshot(db, id)
-    const { id: _id, owner_id: _owner, ...incoming } = (snap ?? {}) as Record<string, unknown>
-    for (const m of matches) {
-      await db
-        .insertInto('dedupe.candidates')
-        .values({ entity_type: entity, incoming: JSON.stringify(incoming), record_id: id, candidate_id: m.id, score: m.score, status: 'open', resolution: null, decided_by: null, decided_at: null, version: 1 })
-        .onConflict((oc) => oc.columns(['entity_type', 'record_id', 'candidate_id']).doNothing())
-        .execute()
-    }
+    await db.transaction().execute(async (tx) => {
+      await detectionLock(tx)
+      await placeMatches(tx, entity, id, await matchesOf(tx, entity, id))
+    })
+  },
+}
+
+// Zámek výmazu z podání žádosti (ADR-95). Od té chvíle detekce shody se zahrnutými záznamy odkládá.
+const lockAcquired: Handler = {
+  name: 'dedupe.erasure_lock_acquired',
+  types: ['privacy.erasure_lock_acquired'],
+  async handle(event, { db }) {
+    const d = event.data as { erasure_request_id: string; records: ErasureRecord[] }
+    await db.transaction().execute(async (tx) => {
+      await erasureLock(tx)
+      await writeLocks(tx, d.erasure_request_id, d.records)
+    })
+  },
+}
+
+// Uvolnění zámku výmazu (ADR-98). Po dokončeném výmazu se odložené shody žádosti zahodí a zůstane jen jejich počet.
+// Po zamítnutí nebo stažení se každá odložená shoda vyhodnotí znovu podle aktuálního stavu: sloučený nebo anonymizovaný
+// záznam se přeskočí, shoda s jiným dosud zamčeným záznamem se odloží k jeho žádosti a ostatní vzniknou jako kandidáti.
+// Opakované doručení nic nezdvojí, výsledek žádosti se zapisuje jednou.
+const lockReleased: Handler = {
+  name: 'dedupe.erasure_lock_released',
+  types: ['privacy.erasure_lock_released'],
+  async handle(event, { db }) {
+    const d = event.data as { erasure_request_id: string; cause: 'completed' | 'rejected' | 'withdrawn' }
+    await db.transaction().execute(async (tx) => {
+      await erasureLock(tx)
+      const first = await tx.insertInto('dedupe.erasure_results').values({ request_id: d.erasure_request_id, cause: d.cause, discarded: 0, processed: 0 }).onConflict((oc) => oc.column('request_id').doNothing()).returning('request_id').executeTakeFirst()
+      if (!first) return
+      await tx.deleteFrom('dedupe.erasure_locks').where('request_id', '=', d.erasure_request_id).execute()
+      const pairs = await tx.deleteFrom('dedupe.deferred_pairs').where('request_id', '=', d.erasure_request_id).returning(['entity_type', 'record_id', 'candidate_id']).execute()
+      if (d.cause === 'completed') {
+        await tx.updateTable('dedupe.erasure_results').set({ discarded: pairs.length }).where('request_id', '=', d.erasure_request_id).execute()
+        return
+      }
+      for (const p of pairs) {
+        const entity = p.entity_type as MergeEntity
+        const node = entity === 'contact' ? await contactNode(tx, p.record_id) : await leadNode(tx, p.record_id)
+        if (!node || node.mergedIntoId || node.anonymized) continue
+        const match = (await matchesOf(tx, entity, p.record_id)).find((m) => m.id === p.candidate_id)
+        if (match) await placeMatches(tx, entity, p.record_id, [match])
+      }
+      await tx.updateTable('dedupe.erasure_results').set({ processed: pairs.length }).where('request_id', '=', d.erasure_request_id).execute()
+    })
   },
 }
 
@@ -151,7 +255,13 @@ export const dedupeModule: ModuleDefinition = {
   personalData: true,
   erasurePhase: 1,
   // Příchozí údaje kandidátů k zahrnutým záznamům se smažou a otevření kandidáti uzavřou, anonymizovaný záznam sloučit nelze (ADR-83).
+  // Fáze zároveň zapíše zámky zahrnutých záznamů, kdyby odběratel privacy.erasure_lock_acquired ještě neproběhl, takže detekce
+  // po této fázi shodu odloží (ADR-95). Opakování po obnově ze zálohy zámky nezakládá, žádost je už ukončená.
   async erase(tx, scope) {
+    if (!scope.reapplied) {
+      await erasureLock(tx)
+      await writeLocks(tx, scope.requestId, scope.records)
+    }
     let candidates = 0
     for (const [entity, ids] of [['contact', scope.contactIds], ['lead', scope.leadIds]] as const) {
       if (!ids.length) continue
@@ -171,7 +281,7 @@ export const dedupeModule: ModuleDefinition = {
     }
     return { candidates }
   },
-  eventHandlers: [detect],
+  eventHandlers: [detect, lockAcquired, lockReleased],
 
   // Vazby sloučeného záznamu přejdou na přeživší, vazba na sebe sama a duplicitní vazba zaniknou (ADR-79, ADR-102).
   async mergeParticipant(ctx, entity, mergedId, survivorId) {

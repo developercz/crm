@@ -1,5 +1,5 @@
 import type { Db, Tx } from '../../platform/db.js'
-import { clearAuditReasons, writeAudit } from '../../platform/audit.js'
+import { writeAudit } from '../../platform/audit.js'
 import type { ErasureHandler } from '../../platform/modules.js'
 
 // Značka místo příjmení. Rozhraní podle anonymized_at zobrazí přeložený popisek (ADR-96).
@@ -18,7 +18,6 @@ export const eraseContacts: ErasureHandler = async (tx, scope) => {
   for (const c of done) {
     await writeAudit(tx, { actorType: 'system', actorId: null, action: 'contact.anonymized', entityType: 'contact', entityId: c.id, changedFields: ['first_name', 'last_name', 'email', 'phone', 'custom'], correlationId: scope.requestId })
   }
-  await clearAuditReasons(tx, 'contact', scope.contactIds)
   return { contacts: done.length }
 }
 

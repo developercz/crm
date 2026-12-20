@@ -10,7 +10,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
+import { CORE_ERASURE_PHASE, accountNames, accountState, contactState, insertAccount, insertContact } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -183,7 +183,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
     search: [leadSearch],
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
-    erasurePhase: 4,
+    erasurePhase: CORE_ERASURE_PHASE,
     erase: eraseLeads,
     eventHandlers: [firstContact],
     // Odkazy z konverze na sloučenou firmu nebo kontakt se přepojí na přeživší (ADR-82).

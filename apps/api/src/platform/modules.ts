@@ -58,6 +58,8 @@ export type ErasureScope = {
   records: ErasureRecord[]
   contactIds: string[]
   leadIds: string[]
+  // Výmaz uplatněný znovu po obnově ze zálohy (ADR-133). Žádost je už ukončená, zámek ani jiný průběžný stav se nezakládá.
+  reapplied: boolean
 }
 // Anonymizace modulu ve své fázi. Musí být idempotentní, opakování po selhání ji spustí znovu (ADR-67).
 // Vrací počty anonymizovaných záznamů podle typu, bez osobních údajů.

@@ -1,6 +1,6 @@
 # Katalog událostí – CRM
 
-Verze katalogu 0.10. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107 a ADR-137.
+Verze katalogu 0.11. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107 a ADR-137.
 
 Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v1 ještě měnit bez nové verze (ADR-75). Schémata jsou v `schemas/` ve formátu JSON Schema 2020-12.
 
@@ -40,6 +40,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.11:** modul `audit` je účastníkem výmazu ve vlastní fázi před vlastníky subjektu a odebírá `privacy.erasure_phase_started` jako `erasure:audit` (B9, ADR-89, ADR-107). Deduplikace odebírá `privacy.erasure_lock_acquired` a `privacy.erasure_lock_released` a během zámku odkládá shody se zahrnutými záznamy (B9, ADR-95, ADR-98). Schémata se nemění.
 - **0.10:** nová událost `user.status_changed` od platformy, publikuje ji úloha platform.user_status_sync při změně stavu uživatele v Keycloaku (ADR-138). Odebírá ji handler `processes.inactive_user`, který přeřadí přidělené kroky neaktivního uživatele (ADR-150). `discount_approval.step_assigned` a `process.assignee_changed` mají v `cause` novou hodnotu `assignee_inactive`. Při deaktivaci se `user.sensitive_access_changed` nepublikuje, protože role se nezměnily, ztrátu přístupu nese `user.status_changed` a audit (B4, OB-8).
 - **0.9:** nová událost `settings.feature_flag_changed` od modulu `settings` s pevným agregátem `feature_flags` (B3, ADR-137). Pravidlo pro handlery vypnutého modulu. Ostatní schémata se nemění (ADR-75).
 - **0.8:** nová událost `inbound.event_received` od modulu `inbound` (C1, ADR-141). Sloupec producent uvádí id modulů z registru a `platform`, příjemci rozdělení na odběratele v kódu a plánované, opravené podle ADR-109, ADR-122, ADR-133 a ADR-136. Doplněný odběratel `privacy.erasure_journal` a účastníci výmazu `erasure:<id>`. Ostatní schémata se nemění, nová verze událostí nevzniká (ADR-75).
@@ -108,10 +109,10 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `dedupe.link_updated` | 1 | `dedupe` | record_link | Vazba přesunuta na přeživší záznam při sloučení (ADR-89) | — | — |
 | `dedupe.link_removed` | 1 | `dedupe` | record_link | Vazba záznamů zrušena (ADR-79) | — | — |
 | `privacy.erasure_approved` | 1 | `privacy` | erasure_request | Schválený výmaz (ADR-59) Audit zapisuje modul privacy synchronně. | — | — |
-| `privacy.erasure_phase_started` | 1 | `privacy` | erasure_request | Začátek fáze výmazu. records jsou všechny zahrnuté záznamy včetně sloučených, zdrojového leadu a vybraných propojených (ADR-67, ADR-89) | `erasure:core`, `erasure:deals`, `erasure:leads`, `erasure:processes`, `erasure:tasks`, `erasure:activities`, `erasure:dedupe`, `erasure:attachments` | — |
+| `privacy.erasure_phase_started` | 1 | `privacy` | erasure_request | Začátek fáze výmazu. records jsou všechny zahrnuté záznamy včetně sloučených, zdrojového leadu a vybraných propojených (ADR-67, ADR-89) | `erasure:core`, `erasure:deals`, `erasure:leads`, `erasure:processes`, `erasure:tasks`, `erasure:activities`, `erasure:dedupe`, `erasure:attachments`, `erasure:audit` | — |
 | `privacy.erasure_module_finished` | 1 | `platform` | erasure_module_run | Modul dokončil nebo nedokončil svou část výmazu (ADR-67). Agregátem je běh modulu. Nese počty anonymizovaných záznamů (ADR-107). Publikuje ji společný účastník výmazu z platformy za každý modul s obsluhou výmazu (ADR-107). | `privacy.module_finished` | — |
 | `privacy.erasure_completed` | 1 | `privacy` | erasure_request | Výmaz dokončen ve všech modulech (ADR-59, ADR-67) Deník výmazů zapisuje odběratel privacy.erasure_journal (ADR-133), audit zapisuje modul privacy synchronně. | `privacy.erasure_journal` | — |
 | `privacy.erasure_failed` | 1 | `privacy` | erasure_request | Výmaz selhal nebo fáze nedoběhla ve lhůtě, žádost je failed (ADR-67, ADR-83) Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | alerting |
-| `privacy.erasure_lock_acquired` | 1 | `privacy` | erasure_request | Zahrnuté záznamy zamčeny podáním žádosti o výmaz (ADR-89, ADR-95) | — | konektory, deduplikace (odložení příchozích dat) |
+| `privacy.erasure_lock_acquired` | 1 | `privacy` | erasure_request | Zahrnuté záznamy zamčeny podáním žádosti o výmaz (ADR-89, ADR-95). Deduplikace podle něj zapíše zámky a shody se zamčenými záznamy odkládá jen s identifikátory (ADR-98). | `dedupe.erasure_lock_acquired` | konektory (odložení příchozích dat) |
 | `privacy.erasure_decision_overdue` | 1 | `privacy` | erasure_request | O žádosti o výmaz nikdo nerozhodl do lhůty z politiky erasure_decision_due_days (ADR-95) | `notifications.notify` | — |
-| `privacy.erasure_lock_released` | 1 | `privacy` | erasure_request | Zámek zahrnutých záznamů uvolněn po dokončení, zamítnutí nebo stažení žádosti (ADR-89) | — | konektory, deduplikace (zpracování odložených dat) |
+| `privacy.erasure_lock_released` | 1 | `privacy` | erasure_request | Zámek zahrnutých záznamů uvolněn po dokončení, zamítnutí nebo stažení žádosti (ADR-89). Deduplikace odložené shody při completed zahodí a eviduje počet, při rejected a withdrawn je vyhodnotí znovu (ADR-98). | `dedupe.erasure_lock_released` | konektory (zpracování odložených dat) |

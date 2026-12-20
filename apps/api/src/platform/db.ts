@@ -432,6 +432,26 @@ export type Database = {
     removed_at: Timestamp | null
     version: number
   }
+  'dedupe.erasure_locks': {
+    record_type: string
+    record_id: string
+    request_id: string
+    created_at: Timestamp
+  }
+  'dedupe.deferred_pairs': {
+    entity_type: string
+    record_id: string
+    candidate_id: string
+    request_id: string
+    created_at: Timestamp
+  }
+  'dedupe.erasure_results': {
+    request_id: string
+    cause: string
+    discarded: number
+    processed: number
+    released_at: Timestamp
+  }
   'attachments.attachments': {
     id: string
     document_id: string

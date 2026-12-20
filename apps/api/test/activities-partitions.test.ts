@@ -141,7 +141,7 @@ describe.skipIf(!DATABASE_URL)('aktivity v měsíčních partition', () => {
     const kept = await activity({ contact_id: other }, month(0, 5))
     expect(await partitionOf(ids[2]!)).toBe('activities.activities_default')
     expect((await activityIdsFor(t.db, [contact], [lead])).sort()).toEqual([...ids].sort())
-    const scope = { requestId: randomUUID(), subjectType: 'contact' as const, subjectId: contact, records: [], contactIds: [contact], leadIds: [lead] }
+    const scope = { requestId: randomUUID(), subjectType: 'contact' as const, subjectId: contact, records: [], contactIds: [contact], leadIds: [lead], reapplied: false }
     expect(await t.db.transaction().execute((tx) => activitiesModule.erase!(tx, scope))).toEqual({ activities: 3 })
     const rows = await t.db.selectFrom('activities.activities').select(['id', 'subject', 'body_snippet']).where('id', 'in', [...ids, kept]).execute()
     for (const r of rows) {
