@@ -4,7 +4,7 @@ import { sql } from 'kysely'
 import { OutboxRelay, type ModuleHandler } from '../src/platform/events.js'
 import { PermissionService } from '../src/platform/permissions.js'
 import { buildManagement } from '../src/platform/metrics.js'
-import { REPLAY_AUDIT_ACTION, auditDeniedOperator, checkOperator, listDeadLetters, replayDeadLetters, safeErrorCode } from '../src/platform/dead-letter.js'
+import { CLOSE_AUDIT_ACTION, REPLAY_AUDIT_ACTION, auditDeniedOperator, closeDeadLetters, checkOperator, listDeadLetters, replayDeadLetters, safeErrorCode } from '../src/platform/dead-letter.js'
 import { EXIT_INCOMPLETE, EXIT_OK, EXIT_USAGE, UsageError, parseReplayCommand, runReplayCommand } from '../src/platform/replay-command.js'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 
@@ -213,6 +213,91 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     }
   })
 
+  const dead = (handler: string, eventId: string, lastError: string | null = null) =>
+    t.db.insertInto('platform.inbox').values({ handler, event_id: eventId, status: 'dead', attempts: 5, last_error: lastError, processed_at: null }).execute()
+  const closedRow = (handler: string, eventId: string) =>
+    t.db.selectFrom('platform.inbox').select(['status', 'close_cause', 'last_error']).select((eb) => eb('closed_at', 'is not', null).as('has_closed_at')).where('handler', '=', handler).where('event_id', '=', eventId).executeTakeFirstOrThrow()
+
+  it('close uzavře osiřelou položku s auditem kódu příčiny a důvodu, řádek zůstává (ADR-158)', async () => {
+    const eventId = randomUUID()
+    await dead('test.close.orphan', eventId, 'Error: Jan Novák')
+    const result = await closeDeadLetters(t.db, { handler: 'test.close.orphan', eventIds: [eventId] }, opts(['test.close.orphan'], 'INC-9'))
+    expect(result.closed).toEqual([{ handler: 'test.close.orphan', event_id: eventId, cause: 'orphaned' }])
+    expect(result.rejected).toEqual([])
+    expect(await closedRow('test.close.orphan', eventId)).toEqual({ status: 'closed', close_cause: 'orphaned', last_error: null, has_closed_at: true })
+    const audit = await t.db.selectFrom('platform.audit_events').selectAll().where('action', '=', CLOSE_AUDIT_ACTION).where('entity_id', '=', `test.close.orphan:${eventId}`).execute()
+    expect(audit).toHaveLength(1)
+    expect(audit[0]).toMatchObject({ actor_type: 'user', actor_id: admin, outcome: 'success', entity_type: 'inbox', reason: 'orphaned: INC-9', correlation_id: result.correlation_id })
+    expect(await listDeadLetters(t.db, { handler: 'test.close.orphan' })).toEqual([])
+    // Opakované uzavření ani replay uzavřenou položku nezmění.
+    const again = await closeDeadLetters(t.db, { handler: 'test.close.orphan', eventIds: [eventId] }, opts(['test.close.orphan']))
+    expect(again.rejected).toEqual([{ handler: 'test.close.orphan', event_id: eventId, reason: 'not_dead' }])
+    const replay = await replayDeadLetters(t.db, { handler: 'test.close.orphan', eventIds: [eventId] }, opts(['test.close.orphan']))
+    expect(replay.rejected).toEqual([{ handler: 'test.close.orphan', event_id: eventId, reason: 'not_dead' }])
+  })
+
+  it('close uzavře položku neznámého odběratele, událost pak úklid smaže a relay ji neposílá (ADR-158)', async () => {
+    const eventId = await freshEvent()
+    await dead('test.close.removed', eventId)
+    const result = await closeDeadLetters(t.db, { handler: 'test.close.removed', all: true }, opts(['test.other']))
+    expect(result.closed).toEqual([{ handler: 'test.close.removed', event_id: eventId, cause: 'unknown_handler' }])
+    expect(await closedRow('test.close.removed', eventId)).toMatchObject({ status: 'closed', close_cause: 'unknown_handler' })
+    // Odběratel se stejným názvem se uzavřené položky nedotkne.
+    const back = counting('test.close.removed')
+    await t.db.updateTable('platform.outbox').set({ published_at: null, lease_until: null }).where('event_id', '=', eventId).execute()
+    await new OutboxRelay(t.db, [back.handler], t.events, t.policies, t.features).tick()
+    expect(back.h.calls).toBe(0)
+    await sql`UPDATE platform.outbox SET published_at = now() - interval '40 days' WHERE event_id = ${eventId}::uuid`.execute(t.db)
+    await t.scheduler.run('platform.housekeeping')
+    expect(await t.db.selectFrom('platform.outbox').select('event_id').where('event_id', '=', eventId).executeTakeFirst()).toBeUndefined()
+    expect((await closedRow('test.close.removed', eventId)).status).toBe('closed')
+  })
+
+  it('close odmítne přehratelnou položku beze změny (ADR-158)', async () => {
+    const eventId = await freshEvent()
+    await dead('test.close.replayable', eventId)
+    const result = await closeDeadLetters(t.db, { handler: 'test.close.replayable', eventIds: [eventId] }, opts(['test.close.replayable']))
+    expect(result.closed).toEqual([])
+    expect(result.rejected).toEqual([{ handler: 'test.close.replayable', event_id: eventId, reason: 'replayable' }])
+    expect((await closedRow('test.close.replayable', eventId)).status).toBe('dead')
+    expect(await t.db.selectFrom('platform.audit_events').select('id').where('action', '=', CLOSE_AUDIT_ACTION).where('entity_id', '=', `test.close.replayable:${eventId}`).execute()).toEqual([])
+  })
+
+  it('uzavřená položka se nepočítá do crm_inbox_dead (ADR-158)', async () => {
+    const management = await buildManagement(t.db, t.metrics, [], ['test.close.metric'])
+    const value = async () => {
+      const body = (await management.inject({ method: 'GET', url: '/metrics' })).body
+      return Number(body.split('\n').find((l) => l.startsWith('crm_inbox_dead{handler="test.close.metric"} '))!.split(' ')[1])
+    }
+    try {
+      const eventId = randomUUID()
+      await dead('test.close.metric', eventId)
+      expect(await value()).toBe(1)
+      await closeDeadLetters(t.db, { handler: 'test.close.metric', eventIds: [eventId] }, opts(['test.close.metric']))
+      expect(await value()).toBe(0)
+    } finally {
+      await management.close()
+    }
+  })
+
+  it('replay-cli close: operátor bez oprávnění nic nezmění a odmítnutí se audituje, výstup nenese důvod', async () => {
+    const eventId = randomUUID()
+    await dead('test.close.cli', eventId)
+    const lines: string[] = []
+    const deps = { db: t.db, knownHandlers: new Set(['test.close.cli']), roleHas: (r: string, p: string) => permissions.roleHas(r, p), out: (l: string) => void lines.push(l) }
+    const argv = (actor: string) => ['close', '--handler', 'test.close.cli', '--event', eventId, '--actor', actor, '--reason', 'INC-77 Jan Novák']
+    expect(await runReplayCommand(argv(owner), deps)).toBe(EXIT_USAGE)
+    expect((await closedRow('test.close.cli', eventId)).status).toBe('dead')
+    const correlation = JSON.parse(lines.at(-1)!).correlation_id as string
+    const denied = await t.db.selectFrom('platform.audit_events').selectAll().where('correlation_id', '=', correlation).execute()
+    expect(denied).toHaveLength(1)
+    expect(denied[0]).toMatchObject({ action: CLOSE_AUDIT_ACTION, outcome: 'denied', actor_id: owner, reason: 'not_permitted' })
+    expect(await runReplayCommand(['close', '--handler', 'test.close.cli', '--event', eventId, '--actor', admin], deps)).toBe(EXIT_USAGE)
+    expect(await runReplayCommand(argv(admin), deps)).toBe(EXIT_OK)
+    expect(JSON.parse(lines.at(-1)!).closed).toEqual([{ handler: 'test.close.cli', event_id: eventId, cause: 'orphaned' }])
+    expect(lines.join('\n')).not.toContain('Novák')
+  })
+
   it('operátor je aktivní uživatel s oprávněním crm:settings:admin, odmítnutí se audituje', async () => {
     const roleHas = (role: string, p: string) => permissions.roleHas(role, p)
     expect(await checkOperator(t.db, admin, roleHas)).toBe('ok')
@@ -260,6 +345,13 @@ describe('parametry replay-cli (ADR-135)', () => {
     expect(code(['replay', '--handler', 'h', '--all', '--event', event, '--actor', actor, '--reason', 'INC-7'])).toBe('event_and_all')
     expect(code(['replay', '--handler', 'h', '--event', 'x', '--actor', actor, '--reason', 'INC-7'])).toBe('invalid_event_id')
     expect(code(['replay', '--handler', 'h', '--event', event, '--actor', actor, '--reason', 'INC-7', '--neznamy'])).toBe('invalid_arguments')
+  })
+
+  it('uzavření má stejné povinné parametry jako přehrání', () => {
+    expect(parseReplayCommand(['close', '--handler', 'h', '--all', '--actor', actor, '--reason', 'INC-7'])).toEqual({ command: 'close', selection: { handler: 'h', all: true }, actorId: actor, reason: 'INC-7' })
+    expect(code(['close', '--handler', 'h', '--all', '--actor', actor])).toBe('missing_reason')
+    expect(code(['close', '--handler', 'h', '--all', '--reason', 'INC-7'])).toBe('missing_actor')
+    expect(code(['close', '--handler', 'h', '--actor', actor, '--reason', 'INC-7'])).toBe('missing_event')
   })
 
   it('výpis a neznámý příkaz', () => {

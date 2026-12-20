@@ -136,7 +136,8 @@ export type RelayOptions = {
 
 // Rozesílání z outboxu s leasem přes SKIP LOCKED. Každý odběratel má záznam v inboxu,
 // takže opakované doručení přeskočí. Po maxAttempts neúspěších je položka dead a čeká na replay nástrojem replay-cli,
-// který ji vrátí do failed a u doručené události omezí nové doručení na zvolené odběratele (ADR-135).
+// který ji vrátí do failed a u doručené události omezí nové doručení na zvolené odběratele (ADR-135). Položku, kterou
+// nejde přehrát, replay-cli uzavře do stavu closed (ADR-158).
 // Odběratel vypnutého modulu čeká ve stavu failed s kódem module_disabled bez započítání pokusů a do dead
 // se kvůli vypnutí nikdy nedostane. Po zapnutí se zpracuje při nejbližším pokusu v pořadí outboxu (ADR-137).
 export class OutboxRelay {
@@ -217,7 +218,8 @@ export class OutboxRelay {
         .where('handler', '=', h.name)
         .where('event_id', '=', eventId)
         .executeTakeFirst()
-      if (state?.status === 'processed') continue
+      // Uzavřená položka dead letter je konečná, relay ji nevolá (ADR-158).
+      if (state?.status === 'processed' || state?.status === 'closed') continue
       if (state?.status === 'dead') {
         dead.push(h.name)
         continue

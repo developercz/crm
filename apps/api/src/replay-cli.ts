@@ -8,7 +8,7 @@ import { runReplayCommand } from './platform/replay-command.js'
 import { s3Storage } from './platform/storage.js'
 import { createModules } from './modules/index.js'
 
-// Výpis a přehrání dead letter fronty (ADR-135). Spouští ho admin s přístupem k nasazení jako Job v image API
+// Výpis, přehrání a uzavření položek dead letter fronty (ADR-135, ADR-158). Spouští ho admin s přístupem k nasazení jako Job v image API
 // se stejným digestem a tajemstvím crm-api, postup je v docs/provoz/dead-letter-replay.md.
 // Běží pod rolí API (ADR-131): čte uživatele a oprávnění rolí, mění inbox a outbox a přidává audit.
 const config = loadConfig()

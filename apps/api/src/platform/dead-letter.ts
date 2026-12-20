@@ -7,7 +7,9 @@ import { writeAudit } from './audit.js'
 // s přístupem k nasazení jako Job v image API, každé přehrání se audituje s uživatelem CRM a důvodem.
 
 export const REPLAY_AUDIT_ACTION = 'platform.dead_letter_replayed'
-// Oprávnění operátora replay. Drží ho role admin a nejde jí odebrat, jiné roli ho přidá jen schválení druhou osobou (ADR-78).
+export const CLOSE_AUDIT_ACTION = 'platform.dead_letter_closed'
+// Oprávnění operátora replay a close z katalogu rolí, ne pevná role (ADR-158). Drží ho role admin a nejde jí odebrat,
+// jiné roli ho přidá jen schválení druhou osobou (ADR-78).
 export const REPLAY_PERMISSION = 'crm:settings:admin'
 
 export type DeadLetter = {
@@ -71,9 +73,9 @@ export async function checkOperator(db: Db, userId: string, roleHas: (role: stri
 }
 
 // Odmítnutí operátora se audituje stejně jako každé odmítnutí 403 (ADR-149). Neplatné id do auditu nepatří.
-export async function auditDeniedOperator(db: Db, userId: string, check: OperatorCheck, correlationId: string) {
+export async function auditDeniedOperator(db: Db, userId: string, check: OperatorCheck, correlationId: string, action = REPLAY_AUDIT_ACTION) {
   if (check === 'ok' || check === 'invalid_id') return
-  await writeAudit(db, { actorType: 'user', actorId: userId, action: REPLAY_AUDIT_ACTION, outcome: 'denied', entityType: 'inbox', entityId: null, changedFields: [], reason: check, correlationId })
+  await writeAudit(db, { actorType: 'user', actorId: userId, action, outcome: 'denied', entityType: 'inbox', entityId: null, changedFields: [], reason: check, correlationId })
 }
 
 export type ReplaySelection = { handler: string; eventIds: string[] } | { handler: string; all: true }
@@ -96,14 +98,18 @@ export type ReplayOptions = {
 // Vrátí zvolené položky ze stavu dead do failed, každou událost v jedné transakci. Zámek řádku outboxu drží i relay
 // při zápisu výsledku doručení, takže se replay a doručení nepřekryjí. U už doručené události se nové doručení omezí
 // na zvolené odběratele přes redelivery_handlers. Položka, která už není dead, se nezmění, takže opakovaný běh je bezpečný.
+// Události výběru: zvolené, nebo všechny položky dead odběratele v okamžiku spuštění.
+async function selectedEvents(db: Db, selection: ReplaySelection): Promise<string[]> {
+  if (!('all' in selection)) return [...new Set(selection.eventIds)]
+  const rows = await db.selectFrom('platform.inbox').select('event_id').where('handler', '=', selection.handler).where('status', '=', 'dead').orderBy('event_id').execute()
+  return rows.map((r) => r.event_id)
+}
+
 export async function replayDeadLetters(db: Db, selection: ReplaySelection, opts: ReplayOptions): Promise<ReplayResult> {
   const correlationId = opts.correlationId ?? `replay:${randomUUID()}`
   const result: ReplayResult = { correlation_id: correlationId, replayed: [], orphaned: [], rejected: [] }
   const { handler } = selection
-  const eventIds =
-    'all' in selection
-      ? (await db.selectFrom('platform.inbox').select('event_id').where('handler', '=', handler).where('status', '=', 'dead').orderBy('event_id').execute()).map((r) => r.event_id)
-      : [...new Set(selection.eventIds)]
+  const eventIds = await selectedEvents(db, selection)
   if (!opts.knownHandlers.has(handler)) {
     for (const event_id of eventIds) result.rejected.push({ handler, event_id, reason: 'unknown_handler' })
     return result
@@ -147,6 +153,56 @@ export async function replayDeadLetters(db: Db, selection: ReplaySelection, opts
     if (outcome === 'replayed') result.replayed.push(item)
     else if (outcome === 'orphaned') result.orphaned.push(item)
     else result.rejected.push({ ...item, reason: 'not_dead' })
+  }
+  return result
+}
+
+export type CloseCause = 'orphaned' | 'unknown_handler'
+export type CloseResult = {
+  correlation_id: string
+  closed: (ReplayItem & { cause: CloseCause })[]
+  rejected: (ReplayItem & { reason: 'replayable' | 'not_dead' })[]
+}
+
+// Uzavře položky dead, které nejde přehrát (ADR-158): událost v outboxu už neexistuje, nebo odběratel není v registru.
+// Přehratelnou položku odmítne, ta se má přehrát. Řádek zůstává ve stavu closed s časem a kódem příčiny, last_error
+// se vynuluje, protože může nést text výjimky (ADR-142). Audit nese kód příčiny a text důvodu operátora.
+// Uzavřená položka se nepočítá do crm_inbox_dead a nedrží událost před úklidem. Opakovaný běh nic nezmění.
+export async function closeDeadLetters(db: Db, selection: ReplaySelection, opts: ReplayOptions): Promise<CloseResult> {
+  const correlationId = opts.correlationId ?? `close:${randomUUID()}`
+  const result: CloseResult = { correlation_id: correlationId, closed: [], rejected: [] }
+  const { handler } = selection
+  const known = opts.knownHandlers.has(handler)
+  for (const eventId of await selectedEvents(db, selection)) {
+    const item = { handler, event_id: eventId }
+    const outcome = await db.transaction().execute(async (tx) => {
+      const outbox = await sql`SELECT 1 FROM platform.outbox WHERE event_id = ${eventId} FOR UPDATE`.execute(tx)
+      const inbox = await sql<{ status: string }>`
+        SELECT status FROM platform.inbox WHERE handler = ${handler} AND event_id = ${eventId} FOR UPDATE`.execute(tx)
+      if (inbox.rows[0]?.status !== 'dead') return 'not_dead' as const
+      const cause: CloseCause | null = !known ? 'unknown_handler' : outbox.rows.length ? null : 'orphaned'
+      if (!cause) return 'replayable' as const
+      await tx
+        .updateTable('platform.inbox')
+        .set({ status: 'closed', closed_at: new Date(), close_cause: cause, last_error: null })
+        .where('handler', '=', handler)
+        .where('event_id', '=', eventId)
+        .execute()
+      await writeAudit(tx, {
+        actorType: 'user',
+        actorId: opts.actorId,
+        action: CLOSE_AUDIT_ACTION,
+        entityType: 'inbox',
+        entityId: `${handler}:${eventId}`,
+        changedFields: ['status', 'closed_at', 'close_cause', 'last_error'],
+        // Kód příčiny napřed, za ním text operátora. Audit jiné pole pro kód nemá.
+        reason: `${cause}: ${opts.reason}`,
+        correlationId,
+      })
+      return cause
+    })
+    if (outcome === 'not_dead' || outcome === 'replayable') result.rejected.push({ ...item, reason: outcome })
+    else result.closed.push({ ...item, cause: outcome })
   }
   return result
 }
