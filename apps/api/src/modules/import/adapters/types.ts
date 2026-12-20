@@ -1,0 +1,57 @@
+// Rozhraní adaptéru zdroje importu (ADR-143). Adaptér čte zdroj po stránkách a vrací záznamy v neutrální podobě,
+// mapování na CRM a zápis dělá modul import stejně pro všechny zdroje. Rozhraní unese HubSpot (C6), Salesforce (C7)
+// i export CSV (C9): kurzor je neprůhledný token adaptéru, vazby jsou id záznamů zdroje a polymorfní vazby
+// se řeší podle druhu záznamu, ne podle tvaru id.
+
+export type ImportObject = 'accounts' | 'contacts' | 'leads' | 'deals' | 'activities' | 'tasks'
+export const IMPORT_OBJECTS: readonly ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
+
+export type SourceStage = { id: string; label: string; archived: boolean; closed: boolean | null; probability: number | null }
+export type SourcePipeline = { id: string; label: string; archived: boolean; stages: SourceStage[] }
+export type SourceOwner = { id: string; name: string | null; email: string | null; archived: boolean }
+
+// Katalog zdroje pro mapování. Načítá se živě a neukládá se.
+export type SourceCatalog = { accountId: string; currency: string | null; dealPipelines: SourcePipeline[]; leadPipelines: SourcePipeline[]; owners: SourceOwner[] }
+
+// Vazby záznamu na jiné záznamy zdroje podle druhu. Pořadí je pořadí zdroje, primární vazba první.
+export type SourceLinks = { accounts: string[]; contacts: string[]; deals: string[]; leads: string[] }
+
+// object je název objektu ve zdroji a s id tvoří původ záznamu v CRM.
+type Base = { object: string; id: string; ownerId: string | null }
+export type SourceAccount = Base & { kind: 'accounts'; name: string | null; ico: string | null }
+export type SourceContact = Base & { kind: 'contacts'; firstName: string | null; lastName: string | null; email: string | null; phone: string | null; links: SourceLinks }
+export type SourceLead = Base & { kind: 'leads'; pipelineId: string | null; stageId: string | null; links: SourceLinks }
+export type SourceDeal = Base & { kind: 'deals'; name: string | null; amount: string | null; currency: string | null; closeDate: string | null; pipelineId: string | null; stageId: string | null; links: SourceLinks }
+export type SourceActivity = Base & {
+  kind: 'activities'
+  activityKind: 'call' | 'email' | 'meeting' | 'note'
+  occurredAt: Date | null
+  subject: string | null
+  body: string | null
+  durationSeconds: number | null
+  links: SourceLinks
+}
+export type SourceTask = Base & { kind: 'tasks'; title: string | null; dueAt: Date | null; open: boolean; links: SourceLinks }
+export type SourceRecord = SourceAccount | SourceContact | SourceLead | SourceDeal | SourceActivity | SourceTask
+
+export type ReadOptions = { signal: AbortSignal; icoProperty: string | null }
+export type SourcePage = { records: SourceRecord[]; next: string | null }
+
+export interface ImportAdapter {
+  readonly source: string
+  catalog(signal: AbortSignal): Promise<SourceCatalog>
+  // Jedna stránka druhu záznamů od kurzoru. Archivované záznamy zdroje adaptér nevrací. next null znamená konec.
+  readPage(object: ImportObject, cursor: string | null, options: ReadOptions): Promise<SourcePage>
+}
+
+// Chyba zdroje s kódem bez textu odpovědi, který může nést osobní údaje (ADR-142).
+// transient znamená, že průchod lze opakovat později, ostatní kódy běh ukončí.
+export type SourceErrorCode = 'source_unauthorized' | 'source_forbidden' | 'source_unavailable' | 'source_daily_limit' | 'source_bad_response' | 'source_timeout'
+export class SourceError extends Error {
+  constructor(
+    readonly code: SourceErrorCode,
+    readonly transient: boolean,
+  ) {
+    super(code)
+  }
+}

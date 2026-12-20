@@ -23,7 +23,7 @@ import { FeatureFlags, featureDefinitions } from './platform/features.js'
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
 const messages = loadShippedMessages(config.messagesDir, config.sourceLocale)
-const modules = createModules({ storage: s3Storage(config.s3), messages })
+const modules = createModules({ storage: s3Storage(config.s3), messages, import: config.import })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)

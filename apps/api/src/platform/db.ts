@@ -403,6 +403,54 @@ export type Database = {
     duration_seconds: number | null
     created_at: Timestamp
   } & Origin
+  'import.mappings': {
+    source: string
+    version: number
+    document: Json
+    changed_by: string | null
+    changed_at: Timestamp
+  }
+  'import.runs': {
+    id: string
+    source: string
+    mode: string
+    status: string
+    stop_reason: string | null
+    error_code: string | null
+    scope: Json
+    mapping: Json
+    mapping_version: number
+    dry_run_id: string | null
+    source_account_id: string | null
+    default_owner_id: string | null
+    default_phone_prefix: string
+    current_object: string | null
+    cursor: string | null
+    counts: Json
+    issue_count: Generated<number>
+    failures: Generated<number>
+    created_by: string
+    created_at: Timestamp
+    started_at: Timestamp | null
+    finished_at: Timestamp | null
+    version: Generated<number>
+  }
+  'import.run_issues': {
+    id: Generated<string>
+    run_id: string
+    severity: string
+    object: string
+    source_object: string | null
+    source_id: string | null
+    field: string | null
+    code: string
+    created_at: Timestamp
+  }
+  'import.run_planned': {
+    run_id: string
+    source_object: string
+    source_id: string
+  }
   'activities.origin_keys': {
     origin_system: string
     origin_object: string

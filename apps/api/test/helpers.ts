@@ -19,7 +19,7 @@ import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platf
 import { Scheduler, jobsOf } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 import { Metrics } from '../src/platform/metrics.js'
-import type { Config } from '../src/platform/config.js'
+import type { Config, ImportConfig } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
@@ -96,7 +96,8 @@ export const INBOUND_HOST = 'inbound.test'
 // změn nastavení jako v běžícím podu (ADR-136).
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory }
+// importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -105,7 +106,10 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const runtime = await createRuntimeRole(database.url)
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
-  const appModules = opts.inbound || opts.extraModules ? [...createModules({ storage: testStorage, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}) }), ...(opts.extraModules ?? [])] : modules
+  const appModules =
+    opts.inbound || opts.extraModules || opts.importConfig
+      ? [...createModules({ storage: testStorage, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
+      : modules
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const appPorts = appModules === modules ? ports : portsOf(appModules)
 
