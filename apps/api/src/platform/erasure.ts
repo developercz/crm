@@ -29,6 +29,7 @@ export function erasureParticipant(m: ModuleDefinition): Handler {
         records: d.records,
         contactIds: d.records.filter((r) => r.record_type === 'contact').map((r) => r.record_id),
         leadIds: d.records.filter((r) => r.record_type === 'lead').map((r) => r.record_id),
+        reapplied: false,
       }
       const runId = randomUUID()
       const finished = (outcome: 'completed' | 'failed', counts: Record<string, number>, error: string | null) => ({
@@ -91,6 +92,7 @@ function scopeOf(e: ErasureJournalEntry): ErasureScope {
     records: e.records,
     contactIds: e.records.filter((r) => r.record_type === 'contact').map((r) => r.record_id),
     leadIds: e.records.filter((r) => r.record_type === 'lead').map((r) => r.record_id),
+    reapplied: true,
   }
 }
 
