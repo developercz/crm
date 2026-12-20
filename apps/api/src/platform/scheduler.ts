@@ -152,13 +152,16 @@ export class Scheduler {
   }
 }
 
-// Úklid podle ADR-61: zpracované události po 30 dnech, klíče idempotence po 24 hodinách. Dead letter zůstává.
+// Úklid podle ADR-61: zpracované události po 30 dnech, klíče idempotence po 24 hodinách. Řádek inboxu ve stavu dead
+// zůstává a s ním i událost v outboxu, na kterou odkazuje, aby ji šlo přehrát přes replay-cli i po 30 dnech (ADR-135).
 export const housekeepingJob: Job & { module: string } = {
   module: 'platform',
   name: 'platform.housekeeping',
   intervalSeconds: 3600,
   async run({ tx }) {
-    const outbox = await sql`DELETE FROM platform.outbox WHERE published_at < now() - interval '30 days'`.execute(tx)
+    const outbox = await sql`
+      DELETE FROM platform.outbox o WHERE o.published_at < now() - interval '30 days'
+        AND NOT EXISTS (SELECT 1 FROM platform.inbox i WHERE i.event_id = o.event_id AND i.status = 'dead')`.execute(tx)
     const inbox = await sql`DELETE FROM platform.inbox WHERE status = 'processed' AND processed_at < now() - interval '30 days'`.execute(tx)
     const keys = await sql`DELETE FROM platform.idempotency_keys WHERE created_at < now() - interval '24 hours'`.execute(tx)
     return Number(outbox.numAffectedRows ?? 0n) + Number(inbox.numAffectedRows ?? 0n) + Number(keys.numAffectedRows ?? 0n)

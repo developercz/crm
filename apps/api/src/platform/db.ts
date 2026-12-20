@@ -34,6 +34,7 @@ export type Database = {
     published_at: Timestamp | null
     lease_until: Timestamp | null
     attempts: Generated<number>
+    redelivery_handlers: ColumnType<string[] | null, string[] | null | undefined, string[] | null>
   }
   'platform.inbox': {
     handler: string

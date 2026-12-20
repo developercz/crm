@@ -141,11 +141,28 @@ describe.skipIf(!DATABASE_URL)('politiky, plánovač a úkoly (ADR-61, ADR-62, A
     expect((await req('GET', '/v1/tasks?deal_id=neplatne', 'owner')).statusCode).toBe(422)
   })
 
-  it('úklid maže staré klíče idempotence a zpracované události, dead letter ponechá (ADR-61)', async () => {
+  it('úklid maže staré klíče idempotence a zpracované události (ADR-61)', async () => {
     await sql`INSERT INTO platform.idempotency_keys (user_id, operation_id, key, request_hash, created_at) VALUES (${OWNER}::uuid, 'x', 'old', 'h', now() - interval '2 days')`.execute(t.db)
     await sql`UPDATE platform.outbox SET published_at = now() - interval '31 days' WHERE event_id IN (SELECT event_id FROM platform.outbox LIMIT 1)`.execute(t.db)
     expect(await t.scheduler.run('platform.housekeeping')).toBeGreaterThanOrEqual(2)
     const old = await t.db.selectFrom('platform.idempotency_keys').select('key').where('key', '=', 'old').execute()
     expect(old).toEqual([])
+  })
+
+  it('úklid nesmaže starou událost s položkou dead, starou bez ní smaže (ADR-135)', async () => {
+    const created = async () => {
+      const id = (await req('POST', '/v1/accounts', 'owner', { name: `Úklid ${randomUUID()}`, owner_id: OWNER })).json().id
+      return (await t.db.selectFrom('platform.outbox').select('event_id').where('aggregate_id', '=', id).executeTakeFirstOrThrow()).event_id
+    }
+    const [withDead, withoutDead] = [await created(), await created()]
+    await sql`UPDATE platform.outbox SET published_at = now() - interval '31 days' WHERE event_id IN (${withDead}::uuid, ${withoutDead}::uuid)`.execute(t.db)
+    await sql`INSERT INTO platform.inbox (handler, event_id, status, attempts) VALUES ('test.dead', ${withDead}::uuid, 'dead', 5)`.execute(t.db)
+    await sql`INSERT INTO platform.inbox (handler, event_id, status, attempts, processed_at) VALUES ('test.done', ${withDead}::uuid, 'processed', 1, now() - interval '31 days')`.execute(t.db)
+    await t.scheduler.run('platform.housekeeping')
+    const left = (await t.db.selectFrom('platform.outbox').select('event_id').where('event_id', 'in', [withDead, withoutDead]).execute()).map((r) => r.event_id)
+    expect(left).toEqual([withDead])
+    const inbox = await t.db.selectFrom('platform.inbox').select(['handler', 'status']).where('event_id', '=', withDead).execute()
+    // Záznam processed jiného odběratele úklid smaže i u držené události. Replay proto doručuje jen zvoleným odběratelům.
+    expect(inbox).toEqual([{ handler: 'test.dead', status: 'dead' }])
   })
 })
