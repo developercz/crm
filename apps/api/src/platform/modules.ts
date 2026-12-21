@@ -96,9 +96,12 @@ export function replayById(read: string): ReplaySpec {
 
 // Port (ADR-139): rozhraní vlastněné modulem, který cizí chování potřebuje. Implementuje ho jiný modul,
 // který proto závisí na vlastníkovi. Typový parametr je typ implementace.
-export type PortToken<T> = { readonly id: string; readonly owner: string; readonly implementation?: T }
-export function definePort<T>(owner: string, name: string): PortToken<T> {
-  return { id: `${owner}.${name}`, owner }
+// Volitelný port implementuje vypnutelný modul, bez kterého vlastník běží dál (návrh ADR k C8). Vlastník implementaci
+// použije jen se zapnutým modulem implementace a jinak operaci odmítne. Vypnutí implementujícího modulu proto
+// volitelný port neblokuje, povinný ano (ADR-155 bod 1).
+export type PortToken<T> = { readonly id: string; readonly owner: string; readonly optional: boolean; readonly implementation?: T }
+export function definePort<T>(owner: string, name: string, opts: { optional?: boolean } = {}): PortToken<T> {
+  return { id: `${owner}.${name}`, owner, optional: opts.optional ?? false }
 }
 
 // Vazba portu na implementaci. TypeScript kontroluje, že implementace odpovídá typu portu.
@@ -108,18 +111,26 @@ export function implement<T>(port: PortToken<T>, impl: T): PortBinding {
 }
 
 // Rozlišovač portů. Rozlišení je zpožděné: modul implementaci čte až při volání, takže nezáleží na pořadí vytváření modulů.
-export type PortResolver = { get<T>(port: PortToken<T>): T }
+// implementer vrací id modulu, který port implementuje. Vlastník volitelného portu podle něj ověří, že je modul zapnutý.
+export type PortResolver = { get<T>(port: PortToken<T>): T; implementer(port: PortToken<unknown>): string }
 
 export function createPortResolver(): PortResolver & { fill(modules: ModuleDefinition[]): void } {
-  let impls: Map<string, unknown> | null = null
+  let impls: Map<string, { impl: unknown; module: string }> | null = null
+  const binding = (port: PortToken<unknown>) => {
+    if (!impls) throw new Error(`Port ${port.id}: registr modulů ještě není sestavený`)
+    const b = impls.get(port.id)
+    if (!b) throw new Error(`Port ${port.id} nemá implementaci`)
+    return b
+  }
   return {
     fill(modules) {
-      impls = new Map(modules.flatMap((m) => (m.implements ?? []).map((b) => [b.port.id, b.impl] as const)))
+      impls = new Map(modules.flatMap((m) => (m.implements ?? []).map((b) => [b.port.id, { impl: b.impl, module: m.id }] as const)))
     },
     get<T>(port: PortToken<T>): T {
-      if (!impls) throw new Error(`Port ${port.id}: registr modulů ještě není sestavený`)
-      if (!impls.has(port.id)) throw new Error(`Port ${port.id} nemá implementaci`)
-      return impls.get(port.id) as T
+      return binding(port).impl as T
+    },
+    implementer(port) {
+      return binding(port).module
     },
   }
 }

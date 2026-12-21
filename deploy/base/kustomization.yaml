@@ -48,6 +48,12 @@ configMapGenerator:
       - IMPORT_RATE_RESERVE=10
       - IMPORT_TIME_BUDGET_SECONDS=20
       - IMPORT_REQUEST_TIMEOUT_MS=20000
+      # Prostředí DocuSign (ADR-144). V pilotu demo ve všech prostředích, produkční účet se nepoužije. Konektor je vypnutý,
+      # zapíná ho komponenta components/docusign spolu s tajemstvím crm/docusign a účtem v overlay, až bude konektor C3.
+      # Bez konektoru nejde uložit definici právní kontroly s fází podpisu, pilot používá definici bez ní
+      # (docs/provoz/docusign-pilot.md). Změna na production jen přes PR s revizí po schválení přechodu u DocuSign (ADR-126).
+      - DOCUSIGN_ENVIRONMENT=demo
+      - DOCUSIGN_ENABLED=false
       # Trasování OpenTelemetry (docs/provoz/observabilita-slo.md). Bez OTEL_EXPORTER_OTLP_ENDPOINT se nic neexportuje,
       # adresu sběrače nastaví overlay, až sběrač v namespace monitoring poběží. Prostředí nese overlay
       # v OTEL_RESOURCE_ATTRIBUTES (deployment.environment.name).

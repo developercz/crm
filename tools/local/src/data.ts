@@ -38,9 +38,8 @@ export const SALES_STAGES = [
   { name: 'Analýza potřeb', probability: 0.25, forecast_category: 'pipeline', order: 20 },
   { name: 'Nabídka', probability: 0.5, forecast_category: 'best_case', order: 30, gates: [{ process_type: 'presales', required_outcome: 'completed' }] },
   { name: 'Vyjednávání', probability: 0.7, forecast_category: 'commit', order: 40, gates: [{ process_type: 'discount_approval', required_outcome: 'approved' }] },
-  // Bez brány právní kontroly: spuštění právní kontroly API zatím odmítá, dokud nejsou přílohy napojené na konektor DocuSign
-  // (docs/plan/plan-do-pilotu.md, C8). Brána by znemožnila výhru každého obchodu.
-  { name: 'Smlouva', probability: 0.9, forecast_category: 'commit', order: 50 },
+  // Brána právní kontroly podle definice bez fáze podpisu, jako v pilotu (ADR-144, docs/provoz/docusign-pilot.md).
+  { name: 'Smlouva', probability: 0.9, forecast_category: 'commit', order: 50, gates: [{ process_type: 'legal_review', required_outcome: 'completed' }] },
   { name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 60, is_won: true },
   { name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 70, is_lost: true },
 ] as const
@@ -136,7 +135,9 @@ export const LEADS: LeadSpec[] = [
 ]
 
 // Scénáře obchodů. Fáze se procházejí postupně přes /stage, brány se plní podprocesy (ADR-49, ADR-72).
-// contract nahraje smlouvu jako přílohu obchodu (ADR-51).
+// contract nahraje smlouvu jako přílohu obchodu (ADR-51). legal spustí právní kontrolu této smlouvy, completed ji
+// Lucie Právníková dovede přes Posouzení a Podpis mimo CRM do Dokončeno (ADR-63, ADR-144). Fáze Smlouva a pozdější
+// ji vyžadují jako bránu.
 export type DealSpec = {
   name: string
   account: string
@@ -150,6 +151,7 @@ export type DealSpec = {
   presales?: 'running' | 'completed'
   discount?: 'pending' | 'approved' | 'partly'
   contract?: boolean
+  legal?: 'running' | 'completed'
   hold?: { days: number; reason: string }
   won?: { daysAgo: number }
   lost?: { daysAgo: number; reason: string; note: string }
@@ -162,10 +164,10 @@ export const DEALS: DealSpec[] = [
   { name: 'Rezervační portál hotelu', account: 'Hotel Pod Skalou s.r.o.', owner: 'simona', amount: 255000, list: 300000, closeInDays: 25, stage: 'Nabídka', presales: 'completed', discount: 'pending' },
   { name: 'Licence CAD pro konstrukci', account: 'Moravská sklárna s.r.o.', owner: 'ondrej', amount: 450000, list: 600000, closeInDays: 20, stage: 'Nabídka', presales: 'completed', discount: 'partly' },
   { name: 'Diagnostika a objednávky dílů', account: 'Autoservis Rychlík s.r.o.', owner: 'simona', amount: 170000, list: 200000, closeInDays: 15, stage: 'Vyjednávání', presales: 'completed', discount: 'approved' },
-  { name: 'Zálohování a obnova dat', account: 'Datová studna s.r.o.', owner: 'ondrej', amount: 380000, closeInDays: 10, stage: 'Vyjednávání', presales: 'completed', contract: true },
+  { name: 'Zálohování a obnova dat', account: 'Datová studna s.r.o.', owner: 'ondrej', amount: 380000, closeInDays: 10, stage: 'Vyjednávání', presales: 'completed', contract: true, legal: 'running' },
   { name: 'Věrnostní program lékárny', account: 'Lékárna Na Rohu s.r.o.', owner: 'simona', amount: 95000, closeInDays: 60, stage: 'Analýza potřeb', hold: { days: 30, reason: 'Zákazník čeká na schválení rozpočtu na příští rok' } },
-  { name: 'Řízení zakázek na stavbách', account: 'Stavby Horák a syn s.r.o.', owner: 'ondrej', amount: 520000, closeInDays: -5, stage: 'Vyhráno', presales: 'completed', contract: true, won: { daysAgo: 5 } },
-  { name: 'Webový obchod s tiskovinami', account: 'Tiskárna Písmeno s.r.o.', owner: 'simona', amount: 140000, closeInDays: -12, stage: 'Vyhráno', presales: 'completed', contract: true, won: { daysAgo: 12 } },
+  { name: 'Řízení zakázek na stavbách', account: 'Stavby Horák a syn s.r.o.', owner: 'ondrej', amount: 520000, closeInDays: -5, stage: 'Vyhráno', presales: 'completed', contract: true, legal: 'completed', won: { daysAgo: 5 } },
+  { name: 'Webový obchod s tiskovinami', account: 'Tiskárna Písmeno s.r.o.', owner: 'simona', amount: 140000, closeInDays: -12, stage: 'Vyhráno', presales: 'completed', contract: true, legal: 'completed', won: { daysAgo: 12 } },
   { name: 'Skladová evidence vinařství', account: 'Vinařství Na Kopci s.r.o.', owner: 'ondrej', amount: 210000, closeInDays: -8, stage: 'Prohráno', lost: { daysAgo: 8, reason: 'price', note: 'Konkurence nabídla o třetinu nižší cenu' } },
   { name: 'Portál pro obce a občany', account: 'Energie Pro Obce a.s.', owner: 'simona', amount: 1200000, closeInDays: -3, stage: 'Prohráno', lost: { daysAgo: 3, reason: 'out_sold', note: 'Zakázku získal dodavatel s referencemi z veřejné správy' } },
   { name: 'Plánování výroby', account: 'Kovovýroba Novotný s.r.o.', owner: 'marketa', amount: 330000, closeInDays: 70, stage: 'Kvalifikace' },

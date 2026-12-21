@@ -60,8 +60,9 @@ export async function definitionVersion(db: Db | Tx, definitionId: string, versi
 
 const FINAL: Record<ProcessType, Outcome> = { presales: 'completed', legal_review: 'completed', discount_approval: 'approved' }
 
-// Pravidla ProcessDefinitionWrite a StageCompletion (ADR-54, ADR-63, ADR-72, ADR-74, ADR-76).
-async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_to: string[]; stages: Partial<StageDef>[] }): Promise<FieldError[]> {
+// Pravidla ProcessDefinitionWrite a StageCompletion (ADR-54, ADR-63, ADR-72, ADR-74, ADR-76). Fázi signature posune jen
+// obálka DocuSign, proto ji lze uložit jen s konektorem zapnutým v nasazení (ADR-144).
+async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_to: string[]; stages: Partial<StageDef>[] }, signatureAvailable: boolean): Promise<FieldError[]> {
   const errors: FieldError[] = []
   const stages = [...b.stages].sort((x, y) => x.order! - y.order!)
   if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: msg('api.processes.poradi_fazi_musi_byt') })
@@ -75,6 +76,7 @@ async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_
   if (signatures.length && type !== 'legal_review') errors.push({ field: 'stages', message: msg('api.processes.fazi_signature_smi_mit') })
   if (signatures.length > 1) errors.push({ field: 'stages', message: msg('api.processes.nejvys_jedna_faze_signature') })
   if (stages[0]?.completion === 'signature') errors.push({ field: 'stages', message: msg('api.processes.faze_signature_nesmi_byt') })
+  if (signatures.length && !signatureAvailable) errors.push({ field: 'stages', message: msg('api.processes.faze_signature_bez_docusign') })
   if (type === 'discount_approval' && b.attachable_to.some((a) => a !== 'deal')) errors.push({ field: 'attachable_to', message: msg('api.processes.discount_approval_jen_na') })
   for (const [i, s] of b.stages.entries()) {
     if (s.assignee_role && !(await ctx.roleHas(s.assignee_role, 'crm:processes:write'))) {
@@ -108,72 +110,79 @@ async function audit(ctx: RequestContext, action: string, id: string) {
   await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process_definition', entityId: id, changedFields: ['name', 'stages'], correlationId: ctx.correlationId })
 }
 
-export const definitionOperations: Record<string, OperationHandler> = {
-  async listProcessDefinitions(ctx) {
-    const rows = await ctx.db.selectFrom('processes.definitions').selectAll().orderBy('type').execute()
-    return { status: 200, body: { items: rows.map(toDefinition) } }
-  },
+// Je fáze signature v nasazení použitelná, tedy je zapnutý konektor DocuSign (ADR-144)?
+export type SignatureAvailability = { signatureAvailable: boolean }
 
-  async createProcessDefinition(ctx) {
-    const tx = ctx.db as Tx
-    const b = ctx.body
-    if (!b.type) throw problems.validation([{ field: 'type', message: msg('api.processes.povinne_pri_vytvoreni') }])
-    const errors = await validate(ctx, b.type, b)
-    if (errors.length) throw problems.validation(errors)
-    await checkTranslations(ctx, 'name_translations', b.name_translations)
-    const id = randomUUID()
-    const stages = normalize(b, [])
-    const row = await tx
-      .insertInto('processes.definitions')
-      .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
-      .returningAll()
-      .executeTakeFirstOrThrow()
-      .catch((e) => {
-        if (e?.code === '23505') throw problems.conflict(msg('api.processes.definice_tohoto_typu_uz'))
-        throw e
-      })
-    await tx.insertInto('processes.definition_versions').values({ definition_id: id, version: 1, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
-    await audit(ctx, 'process_definition.created', id)
-    return { status: 201, body: toDefinition(row), headers: { ETag: etag(1) } }
-  },
+export const hasSignatureStage = (stages: StageDef[]) => stages.some((s) => s.completion === 'signature')
 
-  async getProcessDefinition(ctx) {
-    const row = await ctx.db.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
-    if (!row) throw problems.notFound()
-    // Starší verze pro podproces, který na ní běží (ADR-54, ADR-115). ETag zůstává aktuální verze pro If-Match úpravy.
-    const wanted: number | undefined = ctx.query.version
-    if (wanted !== undefined && wanted !== row.version) {
-      const v = await ctx.db.selectFrom('processes.definition_versions').selectAll().where('definition_id', '=', row.id).where('version', '=', wanted).executeTakeFirst()
-      if (!v) throw problems.notFound()
-      // Verze neukládá překlady názvu definice. Starší verze je proto vrací prázdné, aby se nemíchaly s aktuální verzí
-      // a UI ukázalo název té verze. Překlady názvů fází jsou součástí uložených fází.
-      return { status: 200, body: toDefinition({ ...row, name: v.name, name_translations: {}, attachable_to: v.attachable_to, stages: v.stages, version: v.version }), headers: { ETag: etag(row.version) } }
-    }
-    return { status: 200, body: toDefinition(row), headers: { ETag: etag(row.version) } }
-  },
+export function definitionOperations({ signatureAvailable }: SignatureAvailability): Record<string, OperationHandler> {
+  return {
+    async listProcessDefinitions(ctx) {
+      const rows = await ctx.db.selectFrom('processes.definitions').selectAll().orderBy('type').execute()
+      return { status: 200, body: { items: rows.map(toDefinition) } }
+    },
 
-  async replaceProcessDefinition(ctx) {
-    const tx = ctx.db as Tx
-    const row = await tx.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
-    if (!row) throw problems.notFound()
-    requireVersion(ctx.ifMatch, row.version)
-    const b = ctx.body
-    if (b.type && b.type !== row.type) throw problems.conflict(msg('api.processes.typ_definice_se_po'))
-    const type = row.type as ProcessType
-    const errors = await validate(ctx, type, b)
-    if (errors.length) throw problems.validation(errors)
-    await checkTranslations(ctx, 'name_translations', b.name_translations)
-    const stages = normalize(b, row.stages as StageDef[])
-    const version = row.version + 1
-    const updated = await tx
-      .updateTable('processes.definitions')
-      .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
-      .where('id', '=', row.id)
-      .returningAll()
-      .executeTakeFirstOrThrow()
-    // Běžící instance dobíhají podle verze platné při spuštění (ADR-54).
-    await tx.insertInto('processes.definition_versions').values({ definition_id: row.id, version, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
-    await audit(ctx, 'process_definition.replaced', row.id)
-    return { status: 200, body: toDefinition(updated), headers: { ETag: etag(version) } }
-  },
+    async createProcessDefinition(ctx) {
+      const tx = ctx.db as Tx
+      const b = ctx.body
+      if (!b.type) throw problems.validation([{ field: 'type', message: msg('api.processes.povinne_pri_vytvoreni') }])
+      const errors = await validate(ctx, b.type, b, signatureAvailable)
+      if (errors.length) throw problems.validation(errors)
+      await checkTranslations(ctx, 'name_translations', b.name_translations)
+      const id = randomUUID()
+      const stages = normalize(b, [])
+      const row = await tx
+        .insertInto('processes.definitions')
+        .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
+        .returningAll()
+        .executeTakeFirstOrThrow()
+        .catch((e) => {
+          if (e?.code === '23505') throw problems.conflict(msg('api.processes.definice_tohoto_typu_uz'))
+          throw e
+        })
+      await tx.insertInto('processes.definition_versions').values({ definition_id: id, version: 1, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
+      await audit(ctx, 'process_definition.created', id)
+      return { status: 201, body: toDefinition(row), headers: { ETag: etag(1) } }
+    },
+
+    async getProcessDefinition(ctx) {
+      const row = await ctx.db.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
+      if (!row) throw problems.notFound()
+      // Starší verze pro podproces, který na ní běží (ADR-54, ADR-115). ETag zůstává aktuální verze pro If-Match úpravy.
+      const wanted: number | undefined = ctx.query.version
+      if (wanted !== undefined && wanted !== row.version) {
+        const v = await ctx.db.selectFrom('processes.definition_versions').selectAll().where('definition_id', '=', row.id).where('version', '=', wanted).executeTakeFirst()
+        if (!v) throw problems.notFound()
+        // Verze neukládá překlady názvu definice. Starší verze je proto vrací prázdné, aby se nemíchaly s aktuální verzí
+        // a UI ukázalo název té verze. Překlady názvů fází jsou součástí uložených fází.
+        return { status: 200, body: toDefinition({ ...row, name: v.name, name_translations: {}, attachable_to: v.attachable_to, stages: v.stages, version: v.version }), headers: { ETag: etag(row.version) } }
+      }
+      return { status: 200, body: toDefinition(row), headers: { ETag: etag(row.version) } }
+    },
+
+    async replaceProcessDefinition(ctx) {
+      const tx = ctx.db as Tx
+      const row = await tx.selectFrom('processes.definitions').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
+      if (!row) throw problems.notFound()
+      requireVersion(ctx.ifMatch, row.version)
+      const b = ctx.body
+      if (b.type && b.type !== row.type) throw problems.conflict(msg('api.processes.typ_definice_se_po'))
+      const type = row.type as ProcessType
+      const errors = await validate(ctx, type, b, signatureAvailable)
+      if (errors.length) throw problems.validation(errors)
+      await checkTranslations(ctx, 'name_translations', b.name_translations)
+      const stages = normalize(b, row.stages as StageDef[])
+      const version = row.version + 1
+      const updated = await tx
+        .updateTable('processes.definitions')
+        .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
+        .where('id', '=', row.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      // Běžící instance dobíhají podle verze platné při spuštění (ADR-54).
+      await tx.insertInto('processes.definition_versions').values({ definition_id: row.id, version, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
+      await audit(ctx, 'process_definition.replaced', row.id)
+      return { status: 200, body: toDefinition(updated), headers: { ETag: etag(version) } }
+    },
+  }
 }

@@ -29,7 +29,7 @@ import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.28.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.29.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -137,7 +137,8 @@ export const INBOUND_HOST = 'inbound.test'
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions; logStream?: { write(line: string): void } }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps }
+// docusignEnabled zapne konektor DocuSign, podprocesy pak přijmou fázi podpisu (ADR-144).
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -148,8 +149,18 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
-    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal
-      ? [...createModules({ storage: testStorage, erasureJournal: opts.erasureJournal ?? testErasureJournal, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
+    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled
+      ? [
+          ...createModules({
+            storage: testStorage,
+            erasureJournal: opts.erasureJournal ?? testErasureJournal,
+            messages: MESSAGES,
+            ...(opts.inbound ? { inbound: opts.inbound } : {}),
+            ...(opts.importConfig ? { import: opts.importConfig } : {}),
+            ...(opts.docusignEnabled ? { docusign: { enabled: true } } : {}),
+          }),
+          ...(opts.extraModules ?? []),
+        ]
       : modules
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const appPorts = appModules === modules ? ports : portsOf(appModules)

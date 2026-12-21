@@ -163,6 +163,7 @@ jobs:
             python deploy/check-pod-security.py < "render/$env.yaml"
             python deploy/check-ingress.py < "render/$env.yaml"
             python deploy/check-erasure-journal.py < "render/$env.yaml"
+            python deploy/check-docusign.py < "render/$env.yaml"
             python deploy/check-prometheus-rules.py --promtool "$RUNNER_TEMP/promtool" < "render/$env.yaml"
           done
       - name: Vyrenderovat a ověřit každou komponentu nad overlay dev

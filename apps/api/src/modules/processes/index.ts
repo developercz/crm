@@ -1,4 +1,4 @@
-import { implement, replayById, type ModuleDefinition, type RequestContext, type ScopeExceptionProvider } from '../../platform/modules.js'
+import { implement, replayById, type ModuleDefinition, type PortResolver, type RequestContext, type ScopeExceptionProvider } from '../../platform/modules.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { clearAuditReasons } from '../../platform/audit.js'
@@ -8,7 +8,8 @@ import { sql } from 'kysely'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type GateEvaluator, type GateStatusReader } from '../deals/ports.js'
 import { leadProcessesPort, type LeadProcesses } from '../leads/ports.js'
 import { erasureDealIds } from '../leads/index.js'
-import { definitionOperations } from './definitions.js'
+import { definitionOperations, type SignatureAvailability } from './definitions.js'
+import { allProcessPorts } from './ports.js'
 import { cancelInstance, instanceOperations, reassignInactiveAssignee, toInstance, type Instance, type ProcessCtx } from './instances.js'
 import { approvalOperations, dealApprovals, discountGate, discountGateStatus, reassignInactiveApprovals, ruleOperations } from './discounts.js'
 
@@ -178,74 +179,79 @@ const inactiveUser: Handler = {
   },
 }
 
-export const processesModule: ModuleDefinition = {
-  id: 'processes',
-  category: 'domain',
-  dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
-  migrations: 'processes',
-  eventHandlers: [inactiveUser],
-  implements: [implement(gateEvaluatorPort, processGates), implement(gateStatusPort, processGateStatus), implement(approvalsPort, dealApprovals), implement(leadProcessesPort, leadProcesses)],
-  // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
-  personalData: true,
-  erasurePhase: 3,
-  // Komentáře u procesů zahrnutého leadu, procesů přenesených z něj konverzí a procesů s from_parent zahrnutého leadu (ADR-89, ADR-98).
-  // Patří sem i podprocesy obchodů zasažených výmazem: obchodu s hlavním kontaktem z výmazu a obchodu z konverze,
-  // včetně podprocesů založených až po konverzi (ADR-98, ADR-128).
-  async erase(tx, scope) {
-    const dealIds = await erasureDealIds(tx, scope)
-    if (!scope.leadIds.length && !dealIds.length) return { process_history: 0, approval_steps: 0 }
-    const leadIds = scope.leadIds
-    const ids = (
-      await tx
-        .selectFrom('processes.instances')
-        .select('id')
-        .where((eb) =>
-          eb.or([
-            ...(leadIds.length
-              ? [
-                  eb.and([eb('parent_type', '=', 'lead'), eb('parent_id', 'in', leadIds)]),
-                  eb('transferred_from_lead_id', 'in', leadIds),
-                  eb('id', 'in', eb.selectFrom('processes.history').select('process_id').where(sql<string>`from_parent->>'parent_id'`, 'in', leadIds)),
-                ]
-              : []),
-            ...(dealIds.length ? [eb.and([eb('parent_type', '=', 'deal'), eb('parent_id', 'in', dealIds)])] : []),
-          ]),
-        )
-        .execute()
-    ).map((r) => r.id)
-    if (!ids.length) return { process_history: 0, approval_steps: 0 }
-    const history = await tx.updateTable('processes.history').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
-    const steps = await tx.updateTable('processes.approval_steps').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
-    await clearAuditReasons(tx, 'process', ids)
-    return { process_history: Number(history.numUpdatedRows), approval_steps: Number(steps.numUpdatedRows) }
-  },
-  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
-  replays: {
-    createProcessDefinition: replayById('getProcessDefinition'),
-    startProcess: replayById('getProcess'),
-    transitionProcess: replayById('getProcess'),
-    cancelProcess: replayById('getProcess'),
-    reassignProcess: replayById('getProcess'),
-    decideApproval: replayById('getProcess'),
-    createDiscountRule: replayById('getDiscountRule'),
-  },
-  operations: { ...definitionOperations, ...instanceOperations, ...ruleOperations, ...approvalOperations },
-  scopeExceptions,
-  jobs: [slaJob],
-  // Podprocesy sloučeného leadu přejdou na přeživší. Aktivní podproces stejného typu jako na přeživším se zruší (ADR-82).
-  async mergeParticipant(ctx, entity, mergedId, survivorId) {
-    if (entity !== 'lead') return
-    const tx = ctx.db as Tx
-    const survivorActive = new Set(
-      (await tx.selectFrom('processes.instances').select('type').where('parent_type', '=', 'lead').where('parent_id', '=', survivorId).where('status', '=', 'active').execute()).map((r) => r.type),
-    )
-    const all = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', mergedId).forUpdate().execute()
-    for (const i of all) {
-      const current = i.status === 'active' && survivorActive.has(i.type) ? await cancelInstance(ctx, i, 'merged') : i
-      await tx.updateTable('processes.instances').set({ parent_id: survivorId, version: current.version + 1 }).where('id', '=', i.id).execute()
-      await tx.insertInto('processes.history').values({ process_id: i.id, actor_id: ctx.principal.id, change_type: 'transferred', from_parent: JSON.stringify({ parent_type: 'lead', parent_id: mergedId }) } as never).execute()
-    }
-  },
+// signatureAvailable je true jen se zapnutým konektorem DocuSign v konfiguraci nasazení (ADR-144). Bez něj nejde uložit
+// definici s fází signature a spustit právní kontrolu podle ní. Definice bez fáze signature funguje vždy.
+export function createProcessesModule(ports: PortResolver, { signatureAvailable }: SignatureAvailability): ModuleDefinition {
+  return {
+    id: 'processes',
+    category: 'domain',
+    dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
+    migrations: 'processes',
+    ports: allProcessPorts,
+    eventHandlers: [inactiveUser],
+    implements: [implement(gateEvaluatorPort, processGates), implement(gateStatusPort, processGateStatus), implement(approvalsPort, dealApprovals), implement(leadProcessesPort, leadProcesses)],
+    // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
+    personalData: true,
+    erasurePhase: 3,
+    // Komentáře u procesů zahrnutého leadu, procesů přenesených z něj konverzí a procesů s from_parent zahrnutého leadu (ADR-89, ADR-98).
+    // Patří sem i podprocesy obchodů zasažených výmazem: obchodu s hlavním kontaktem z výmazu a obchodu z konverze,
+    // včetně podprocesů založených až po konverzi (ADR-98, ADR-128).
+    async erase(tx, scope) {
+      const dealIds = await erasureDealIds(tx, scope)
+      if (!scope.leadIds.length && !dealIds.length) return { process_history: 0, approval_steps: 0 }
+      const leadIds = scope.leadIds
+      const ids = (
+        await tx
+          .selectFrom('processes.instances')
+          .select('id')
+          .where((eb) =>
+            eb.or([
+              ...(leadIds.length
+                ? [
+                    eb.and([eb('parent_type', '=', 'lead'), eb('parent_id', 'in', leadIds)]),
+                    eb('transferred_from_lead_id', 'in', leadIds),
+                    eb('id', 'in', eb.selectFrom('processes.history').select('process_id').where(sql<string>`from_parent->>'parent_id'`, 'in', leadIds)),
+                  ]
+                : []),
+              ...(dealIds.length ? [eb.and([eb('parent_type', '=', 'deal'), eb('parent_id', 'in', dealIds)])] : []),
+            ]),
+          )
+          .execute()
+      ).map((r) => r.id)
+      if (!ids.length) return { process_history: 0, approval_steps: 0 }
+      const history = await tx.updateTable('processes.history').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
+      const steps = await tx.updateTable('processes.approval_steps').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
+      await clearAuditReasons(tx, 'process', ids)
+      return { process_history: Number(history.numUpdatedRows), approval_steps: Number(steps.numUpdatedRows) }
+    },
+    // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+    replays: {
+      createProcessDefinition: replayById('getProcessDefinition'),
+      startProcess: replayById('getProcess'),
+      transitionProcess: replayById('getProcess'),
+      cancelProcess: replayById('getProcess'),
+      reassignProcess: replayById('getProcess'),
+      decideApproval: replayById('getProcess'),
+      createDiscountRule: replayById('getDiscountRule'),
+    },
+    operations: { ...definitionOperations({ signatureAvailable }), ...instanceOperations({ ports, signatureAvailable }), ...ruleOperations, ...approvalOperations },
+    scopeExceptions,
+    jobs: [slaJob],
+    // Podprocesy sloučeného leadu přejdou na přeživší. Aktivní podproces stejného typu jako na přeživším se zruší (ADR-82).
+    async mergeParticipant(ctx, entity, mergedId, survivorId) {
+      if (entity !== 'lead') return
+      const tx = ctx.db as Tx
+      const survivorActive = new Set(
+        (await tx.selectFrom('processes.instances').select('type').where('parent_type', '=', 'lead').where('parent_id', '=', survivorId).where('status', '=', 'active').execute()).map((r) => r.type),
+      )
+      const all = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', '=', mergedId).forUpdate().execute()
+      for (const i of all) {
+        const current = i.status === 'active' && survivorActive.has(i.type) ? await cancelInstance(ctx, i, 'merged') : i
+        await tx.updateTable('processes.instances').set({ parent_id: survivorId, version: current.version + 1 }).where('id', '=', i.id).execute()
+        await tx.insertInto('processes.history').values({ process_id: i.id, actor_id: ctx.principal.id, change_type: 'transferred', from_parent: JSON.stringify({ parent_type: 'lead', parent_id: mergedId }) } as never).execute()
+      }
+    },
+  }
 }
 
 export { toInstance }

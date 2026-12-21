@@ -62,7 +62,7 @@ Heslo je pro všechny testovací uživatele stejné, `LOCAL_USER_PASSWORD` z `.e
 | ondrej.obchodnik | sales | Prodej Praha, nadřízená Markéta | obchodník, vidí jen vlastní záznamy |
 | simona.prodejni | sales | Prodej Praha, nadřízená Markéta | druhá obchodnice |
 | petr.technik | sales | Podpora prodeje, nadřízený Richard | pevný řešitel předprodeje v definici podprocesu |
-| lucie.pravnikova | sales | Podpora prodeje, nadřízený Richard | pevná řešitelka právní kontroly v definici (právní kontrolu zatím nejde spustit, viz omezení) |
+| lucie.pravnikova | sales | Podpora prodeje, nadřízený Richard | pevná řešitelka fáze Posouzení v pilotní definici právní kontroly bez fáze podpisu |
 | radek.ctenar | readonly | bez týmu | jen čtení, ověření skrytých akcí |
 | vera.servisni | service | bez týmu | servis bez přístupu k leadům a obchodním procesům |
 
@@ -73,13 +73,13 @@ Předprodejce a právnička mají roli sales, protože katalog rolí v kontraktu
 Seed zakládá data výhradně přes API kontraktu, každý záznam jménem jeho vlastníka přihlášeného přes Keycloak. Druhý běh nic nezdvojí, protože každý krok nejdřív hledá existující záznam nebo stav.
 
 - Týmy Prodej Praha, Podpora prodeje a Vedení obchodu, hierarchie s platností od 1. 1. aktuálního roku.
-- Pipeline Prodej (tým Prodej Praha): Kvalifikace, Analýza potřeb, Nabídka (brána předprodej), Vyjednávání (brána schválení slevy), Smlouva, Vyhráno, Prohráno. Pipeline Servisní smlouvy bez bran pro změnu pipeline.
-- Definice podprocesů: předprodej s řešitelem Petr Technik a lhůtou 72 h, právní kontrola bez fáze podpisu s řešitelkou Lucie Právníková (ADR-144).
+- Pipeline Prodej (tým Prodej Praha): Kvalifikace, Analýza potřeb, Nabídka (brána předprodej), Vyjednávání (brána schválení slevy), Smlouva (brána právní kontrola), Vyhráno, Prohráno. Pipeline z dřívějšího běhu seedu dostane brány podle současných dat. Pipeline Servisní smlouvy bez bran pro změnu pipeline.
+- Definice podprocesů: předprodej s řešitelem Petr Technik a lhůtou 72 h, právní kontrola podle pilotní definice `docs/provoz/definice/pravni-kontrola-pilot.json` (Posouzení, Podpis mimo CRM, Dokončeno) s řešitelkou Lucie Právníková ve fázi Posouzení (ADR-144, `docs/provoz/docusign-pilot.md`). Kontejner seedu má adresář s definicí připojený jen pro čtení.
 - Pravidla slev: úroveň 1 od 10 % (přímý nadřízený), úroveň 2 od 20 % nebo od 200 000 CZK či 8 000 EUR (nadřízený nadřízeného), úroveň 3 od 30 % (fronta role admin).
 - Číselníky: výchozí položky a navíc důvod prohry „Nedostatek rozpočtu“ a důvod diskvalifikace „Mimo cílový segment“.
 - 25 firem a 32 kontaktů ze seedu a další 3 firmy a kontakty z konverze leadů. Mezi nimi jedna duplicitní firma (stejný název po normalizaci) a jeden duplicitní kontakt (stejný e-mail), které čekají ve frontě Duplicity.
 - 20 leadů: 6 nových (2 bez vlastníka), 5 kontaktovaných (jeden s běžícím předprodejem), 3 kvalifikované (jeden s dokončeným předprodejem), 3 diskvalifikované, 3 konvertované (jeden s přeneseným předprodejem).
-- 21 obchodů: v Kvalifikaci, v Analýze s běžícím předprodejem, pozastavený do +30 dní, v Nabídce se schválením slevy čekajícím na 1. úrovni (Markéta), na 2. úrovni (Richard) a na 3. úrovni ve frontě role admin, ve Vyjednávání se schválenou slevou, dva vyhrané, dva prohrané, jeden v pipeline Servisní smlouvy a tři z konverze leadů.
+- 21 obchodů: v Kvalifikaci, v Analýze s běžícím předprodejem, pozastavený do +30 dní, v Nabídce se schválením slevy čekajícím na 1. úrovni (Markéta), na 2. úrovni (Richard) a na 3. úrovni ve frontě role admin, ve Vyjednávání se schválenou slevou, ve Vyjednávání s běžící právní kontrolou smlouvy u Lucie, dva vyhrané s dokončenou právní kontrolou, dva prohrané, jeden v pipeline Servisní smlouvy a tři z konverze leadů.
 - 15 úkolů s termíny v minulosti i budoucnosti (jeden splněný), 12 aktivit k firmám a obchodům a úvodní hovory u kontaktovaných leadů.
 - 4 přílohy (smlouvy u obchodů a prezentace u firmy Strojírny Bystřice a.s.).
 - Uložené pohledy: soukromý pohled Ondřeje, sdílený pohled týmu Prodej Praha a soukromý pohled Simony.
@@ -122,7 +122,7 @@ Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací sl
 - Příchozí webhooky: `INBOUND_SOURCES` je prázdné, žádný zdroj není zapnutý (ADR-141). Cesty `/v1/inbound` na adrese CRM vrací 404 jako ingress v clusteru.
 - M365, Google Workspace: konektory nejsou nasazené, časová osa nemá e-maily, plné tělo e-mailu nelze vyzkoušet.
 - ERP: adaptér neexistuje. Produkty a položky obchodu nejsou k dispozici, sleva se zadává přes ceníkovou částku obchodu (ADR-64). Funkce margin_rules nejde zapnout (ADR-155).
-- DocuSign: konektor neexistuje. Spuštění právní kontroly API odmítá s 422 „právní kontrola vyžaduje přílohy a konektor DocuSign, které zatím nejsou nasazené“, proto pipeline Prodej nemá bránu právní kontroly (backlog C8, `docs/plan/plan-do-pilotu.md`).
+- DocuSign: konektor neexistuje (C3) a `DOCUSIGN_ENABLED` není zapnuté. Právní kontrola běží podle definice bez fáze podpisu jako v pilotu. Definici s fází podpisu API odmítne s 422 a právní kontrolu podle ní s 409 (ADR-144).
 - Redis pro kvóty se v API zatím nepoužívá, lokálně neběží.
 - S3Mock klíče neověřuje. Oddělení klíčů deníku od klíče příloh a zápis bez mazání se lokálně nevyzkouší, ověřují se na úložišti ve staging (`docs/provoz/obnova-ze-zalohy.md`, část Úložiště).
 - E-mailové notifikace z Keycloaku (zapomenuté heslo) nejsou nastavené, reset hesla jde jen v administraci Keycloaku.

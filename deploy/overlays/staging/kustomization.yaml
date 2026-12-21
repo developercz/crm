@@ -14,6 +14,8 @@ configMapGenerator:
   - name: crm-api
     behavior: merge
     literals:
+      # Prostředí DocuSign výslovně v každém overlay (ADR-144). V pilotu demo, production odmítne deploy/check-docusign.py.
+      - DOCUSIGN_ENVIRONMENT=demo
       - OIDC_ISSUER=https://auth.staging.example.cz/realms/crm
       - OIDC_AUDIENCE=crm-api
       # Prostředí v atributech stop OpenTelemetry. Adresa sběrače OTEL_EXPORTER_OTLP_ENDPOINT přibude se sběračem

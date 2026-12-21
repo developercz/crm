@@ -20,6 +20,8 @@ export class Metrics {
   private readonly userStatusFailures = new Map<string, number>()
   // Přístupové tokeny odmítnuté kvůli platnosti delší než limit nebo bez iat či exp (ADR-156).
   private rejectedTokens = 0
+  // Prostředí DocuSign nasazení a zda je konektor zapnutý, aby monitoring ukázal, proti kterému prostředí pod běží (ADR-144).
+  private docusign: { environment: string; enabled: boolean } | null = null
 
   // problem je typ problem+json odpovědi (slug ProblemError), například module-disabled. Podle něj pravidla SLO
   // rozliší záměrně vypnutý modul od selhání (docs/provoz/observabilita-slo.md). Hodnoty jsou z kódu, ne od klienta.
@@ -57,6 +59,10 @@ export class Metrics {
     this.rejectedTokens += 1
   }
 
+  docusignEnvironment(environment: string, enabled: boolean) {
+    this.docusign = { environment, enabled }
+  }
+
   userStatusCheckFailed(code: string) {
     this.userStatusFailures.set(code, (this.userStatusFailures.get(code) ?? 0) + 1)
   }
@@ -73,6 +79,10 @@ export class Metrics {
     lines.push('# TYPE crm_auth_token_lifetime_rejected_total counter', `crm_auth_token_lifetime_rejected_total ${this.rejectedTokens}`)
     lines.push('# TYPE crm_user_status_check_failures_total counter')
     for (const [code, v] of this.userStatusFailures) lines.push(`crm_user_status_check_failures_total{code="${code}"} ${v}`)
+    if (this.docusign) {
+      lines.push('# HELP crm_docusign_info Prostředí DocuSign nasazení (demo nebo production) a zapnutí konektoru', '# TYPE crm_docusign_info gauge')
+      lines.push(`crm_docusign_info{environment="${this.docusign.environment}",enabled="${this.docusign.enabled}"} 1`)
+    }
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))

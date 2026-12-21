@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.28.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.29.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -76,7 +76,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 - Stanovisko právníka (blokuje pilot).
 - Specifikace a sandbox ERP (blokuje čtení cen v F1).
-- Vývojový účet DocuSign a nastavení Connect s HMAC.
+- Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC, tajemství pod `crm/docusign` a zapnutí komponentou `deploy/components/docusign` až s konektorem C3. Před pilotem admin nastaví definici právní kontroly bez fáze podpisu a řešitele fáze Posouzení (`docs/provoz/docusign-pilot.md`).
 - Registrace addonu Shoptet v partnerské sekci (ADR-43, týden 1).
 - Ověření Google OAuth pro omezené scope Gmailu (podat v F1).
 - Výrobce PBX zatím neurčen.
@@ -118,7 +118,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ```
 docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-160 a historický ADR-11
-docs/api/crm-openapi-v1.28.yaml platný kontrakt (v0.2 až v1.27 jsou historické)
+docs/api/crm-openapi-v1.29.yaml platný kontrakt (v0.2 až v1.28 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
@@ -128,13 +128,13 @@ docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/provoz/schemas/           schéma položky deníku výmazů, kopíruje ho image (ADR-148)
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160)
+docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
 tools/local/                   lokální prostředí: compose profil local, realm, seed a ověřovací průchod v prohlížeči
-deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu), kontrola Pod Security a digestů
+deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu, konektor DocuSign), kontrola Pod Security, digestů a prostředí DocuSign
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
 .github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
 .github/workflows/release.yml  release: podepsané image, digest do overlay dev přes PR, povýšení (ADR-117)

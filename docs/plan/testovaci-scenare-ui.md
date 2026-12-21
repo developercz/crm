@@ -55,6 +55,11 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 | 3.4 | ondrej.obchodnik | Obchod Pokladní systém pro prodejny, fáze Nabídka. | Přechod projde, brána splněná. |
 | 3.5 | ondrej.obchodnik | Spustit předprodej s řešitelem sebe sama (pokud formulář výběr nabízí). | Odmítnuto, vlastník nesmí být řešitelem (ADR-97). |
 | 3.6 | petr.technik | Předprodej obchodu Integrace výroby s ERP, Zamítnout s komentářem. | Stav Zamítnutý, brána Nabídka zůstává nesplněná. |
+| 3.7 | ondrej.obchodnik | Obchod Zálohování a obnova dat (Vyjednávání, běžící právní kontrola), fáze Smlouva. | Odmítnuto, brána Právní kontrola je rozpracovaná (ADR-72). |
+| 3.8 | ondrej.obchodnik | Stejný obchod, Přílohy, archivovat Smlouva Zálohování a obnova dat.pdf. | Odmítnuto, verzi posuzuje běžící právní kontrola (ADR-63). |
+| 3.9 | lucie.pravnikova | Ke zpracování, právní kontrola obchodu Zálohování a obnova dat, stáhnout posuzovanou smlouvu, posunout do Podpis mimo CRM a pak do Dokončeno. | Smlouva se stáhne přes výjimku řešitele (ADR-99). Definice nemá fázi podpisu přes DocuSign, obě fáze posune řešitelka ručně (ADR-144). Stav Dokončeno. |
+| 3.10 | ondrej.obchodnik | Obchod Zálohování a obnova dat, fáze Smlouva. | Přechod projde, brána Právní kontrola splněná. |
+| 3.11 | alena.adminova | Nastavení, Definice podprocesů, Právní kontrola, přidat fázi s dokončením podpisem smlouvy a uložit. | Odmítnuto, fázi podpisu lze použít jen se zapnutým konektorem DocuSign (ADR-144). |
 
 ## 4. Schválení slevy na více úrovních
 
@@ -199,4 +204,4 @@ Import potřebuje skutečný zdroj s tokenem, lokální prostředí ho nemá. Ob
 
 ## Mimo rozsah lokálního prostředí
 
-Právní kontrola a podpis DocuSign, e-maily M365, produkty a položky z ERP, import dat ze skutečného zdroje a příchozí webhooky lokálně nejdou, důvody jsou v `docs/provoz/lokalni-prostredi.md`.
+Podpis přes DocuSign, e-maily M365, produkty a položky z ERP, import dat ze skutečného zdroje a příchozí webhooky lokálně nejdou, důvody jsou v `docs/provoz/lokalni-prostredi.md`.
