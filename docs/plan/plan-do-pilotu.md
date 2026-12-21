@@ -122,7 +122,7 @@ Odhady jsou **odhad** v MD. „Hned“ znamená bez externího vstupu. „Čeká
 | A2 | Položky obchodu v API: `getDealLineItems`, `replaceDealLineItems`, list_unit_price, politika line_item_price_override, částka jako součet, měny (ADR-77), `line_items_hash` a marže ve snapshotu schválení, událost `deal.line_items_changed` | Dev A | 8 až 12 | hned proti rozhraní adaptéru s náhradou |
 | A3 | `changeProcessSubject` a návrat do první ruční fáze (ADR-80, ADR-88), napojení na odvolání obálky | Dev A | 4 až 6 | hned |
 | A4 | Příchozí kanál webhooků: ověření podpisu, inbox, 202, otisk těla, host inbound v ingress, egress allowlist (ADR-25, ADR-29) | Dev A | 5 až 8 | hned, ověření v prostředí čeká na 16 |
-| A5 | Kvóty v Redisu: token bucket, denní čítače, pooly realtime a bulk | Dev A | 4 až 7 | hned, Redis v prostředí zajistí provoz |
+| A5 | Kvóty v Redisu: token bucket, denní čítače, pooly realtime a bulk. Rozhodnuto ADR-163, zadání v `docs/plan/zadani/zadani-kvoty.md`, příchozí kvóty K1 a brána odchozích volání K2 | Dev A | 9 až 14 | hned, Valkey v prostředí zajistí provoz |
 | A6 | Observabilita: OpenTelemetry, ServiceMonitor, alerty (SLO 99,5 %, `crm_erasure_requests_overdue`, dead letter, citlivá oprávnění podle ADR-90). OpenTelemetry, PodMonitor, SLO a dead letter hotové (OBS-K1, B1). Zbývá alert `crm_erasure_requests_overdue` a alert nového držitele citlivého oprávnění (ADR-90) | Dev A | zbývá 1 až 2 | hned, nasazení čeká na 17 |
 | A7 | Rozhodnout a dodělat měsíční partition z CLAUDE.md, nebo nový ADR, že stačí mazání | Dev A s vlastníkem | 1 až 4 | hned |
 | A8 | Staging: testy proti API s Keycloakem (ADR-134), test obnovy včetně `reapply-erasures` | Dev A | 6 až 9 | čeká na 9 až 14 |

@@ -19,20 +19,20 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Kubernetes bez Helmu. Kustomize s base a overlay pro každé prostředí, digest v overlay, CI renderuje a validuje každé overlay (ADR-60). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD). Měsíční partition aktivit zakládá úloha plánovače aplikace pro aktuální měsíc a tři následující, ne CronJob (ADR-140, ADR-145).
 - Postgres 16+ (CloudNativePG nebo spravovaný). Redis pro kvóty.
 - Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56). Role uživatelům jen přes Terraform s revizí druhou osobou a nový držitel citlivého oprávnění vyvolá alert (ADR-90). Přístupový token platí 5 minut (ADR-152), delší token nebo token bez iat CRM odmítne s 401 (ADR-156). Stav uživatele (aktivní, zakázaný) se přebírá z Keycloaku a kroky neaktivního uživatele se přeřadí eskalací (ADR-138, ADR-150).
-- Observabilita: metriky pro Prometheus, JSON logy bez osobních údajů, OpenTelemetry. SLO 99,5 %.
+- Observabilita: metriky pro Prometheus, JSON logy bez osobních údajů, OpenTelemetry. SLO 99,5 % dostupnosti API za 30 dní, chyba je 5xx kromě vypnutého modulu a nedostupného cizího systému, ruční instrumentace s povoleným seznamem atributů (ADR-161).
 - Zálohy: WAL archiv, PITR 30 dní, test obnovy čtvrtletně.
 
 ## Architektura
 
 - **Modulární monolit** s registrem modulů (ADR-33). Moduly se přidávají bez výpadku: rolling deploy, jen aditivní online migrace, feature flagy a kill switch (ADR-34, ADR-137, nevypnutelné jsou platform, audit, access, settings, privacy, org, i18n, inbound, core, deals, leads, processes a dedupe podle ADR-151 a ADR-155), verzované události (ADR-36) podle katalogu v `docs/events` bez osobních údajů, uchování 30 dní (ADR-61). Do prvního nasazení producenta se v1 smí měnit (ADR-75). Výmaz běží ve fázích podle registru modulů (ADR-67).
 - Oprávnění se vyhodnocují fail-closed. Prázdný seznam oprávnění jen u operací z x-authenticated-only, neznámé rozšíření nebo trasa mimo kontrakt zastaví start. Hlídá to architektonický test (ADR-94).
-- Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
+- Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, volitelný port se nepočítá do závislostí kill switche (ADR-162), modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta. Událost s položkou dead se neuklízí a přehrává se nástrojem replay-cli s auditem (ADR-135). Cache oprávnění, politik a flagů se zneplatňuje ve všech podech přes pg_notify (ADR-136).
 - Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25). Jen přes samostatný host inbound, každá operace bez tokenu musí mít ověřovač podpisu, jinak aplikace nenaběhne (ADR-141).
 - ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
 - Převod dat z HubSpotu, Salesforce a dalších CRM je modul import s adaptéry, zkušebním během a deduplikací (ADR-143). Výchozí rozsah kmenová data, otevřené obchody, aktivity za 24 měsíců (ADR-146). Leady z HubSpotu jsou kontakty ve fázi životního cyklu lead, převedou se jako leady a kontakt z nich nevznikne, ze zkušebního běhu jde jen jeden ostrý běh (ADR-160). Import smí založit obchod ve fázi s branou, s auditem (ADR-147).
-- Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk.
+- Kvóty: token bucket v Redisu (Valkey) na uživatele, denní čítače v Postgresu, oddělené pooly realtime a bulk, odchozí volání jen přes platformní bránu, při výpadku Redisu příchozí kvóta pokračuje lokálně a odchozí bulk čeká (ADR-163).
 
 ## Doménová pravidla
 
@@ -117,7 +117,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-160 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-163 a historický ADR-11
 docs/api/crm-openapi-v1.29.yaml platný kontrakt (v0.2 až v1.28 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
