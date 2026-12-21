@@ -44,8 +44,15 @@ describe('konfigurace trasování z proměnných OTEL_*', () => {
     const off = startTracing({ env: {} })
     expect(off.exporting).toBe(false)
     await off.shutdown()
-    const on = startTracing({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:1' } })
+    // Nedostupný sběrač: chyba exportu jde do logu aplikace a aplikace běží dál.
+    const errors: unknown[] = []
+    const log = { warn: (o: Record<string, unknown>, m: string) => void errors.push([m, o]), error: (o: Record<string, unknown>, m: string) => void errors.push([m, o]) }
+    const on = startTracing({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:1', OTEL_EXPORTER_OTLP_TIMEOUT: '500', OTEL_BSP_SCHEDULE_DELAY: '50' }, log })
     expect(on.exporting).toBe(true)
+    tracer().startSpan('zkouška').end()
+    for (let i = 0; i < 150 && !errors.length; i++) await new Promise((r) => setTimeout(r, 100))
+    expect(JSON.stringify(errors)).toContain('OpenTelemetry')
+    expect(JSON.stringify(errors)).toContain('ECONNREFUSED')
     await on.shutdown()
     expect(startTracing({ env: { OTEL_SDK_DISABLED: 'true', OTEL_TRACES_SAMPLER: 'nesmysl' } }).exporting).toBe(false)
     expect(() => startTracing({ env: { OTEL_TRACES_SAMPLER: 'nesmysl' } })).toThrow(/OTEL_TRACES_SAMPLER/)

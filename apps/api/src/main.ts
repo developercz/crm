@@ -21,10 +21,6 @@ import { userStatusGauge, userStatusJob } from './platform/user-status.js'
 import { FeatureFlags, featureDefinitions } from './platform/features.js'
 import { startTracing } from './platform/tracing.js'
 
-// Trasování OpenTelemetry podle proměnných OTEL_* (docs/provoz/observabilita-slo.md). Bez adresy sběrače se nic
-// neexportuje, kontext a traceparent běží dál a id stopy jsou v logu. Neplatná konfigurace zastaví start.
-const tracing = startTracing()
-
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
 const messages = loadShippedMessages(config.messagesDir, config.sourceLocale)
@@ -64,6 +60,10 @@ const app = await buildApp({
   logLevel: config.logLevel,
   inbound: config.inbound,
 })
+// Trasování OpenTelemetry podle proměnných OTEL_* (docs/provoz/observabilita-slo.md). Bez adresy sběrače se nic
+// neexportuje, kontext a traceparent běží dál a id stopy jsou v logu. Neplatná konfigurace zastaví start dřív,
+// než pod začne přijímat požadavky. Chyby exportu jdou do logu aplikace.
+const tracing = startTracing({ log: app.log })
 // Stav uživatelů z Keycloaku (ADR-138). Vypnutá synchronizace je jen výslovná volba lokálního vývoje.
 const sync = config.userStatusSync
 const platformJobs = sync.enabled

@@ -2,6 +2,8 @@ import diagnostics from 'node:diagnostics_channel'
 import type { ClientRequest, IncomingMessage } from 'node:http'
 import {
   context,
+  diag,
+  DiagLogLevel,
   propagation,
   ROOT_CONTEXT,
   SpanKind,
@@ -28,7 +30,7 @@ import {
   type SpanExporter,
   type SpanProcessor,
 } from '@opentelemetry/sdk-trace'
-import { errorCode, errorType } from './errors.js'
+import { errorCode, errorType, logError } from './errors.js'
 
 // Trasování OpenTelemetry bez automatické instrumentace (návrh ADR v docs/provoz/observabilita-slo.md).
 // Spany vytváří jen kód CRM: požadavek API (app.ts), dotaz do Postgresu (instrumentPgClient), odchozí HTTP přes
@@ -80,6 +82,8 @@ export type TracingOptions = {
   env?: Record<string, string | undefined>
   // Exportér místo OTLP z proměnných prostředí, jen pro testy. Spany se pak předávají hned (SimpleSpanProcessor).
   exporter?: SpanExporter
+  // Log chyb a varování SDK, například nedostupného sběrače. Bez něj SDK chyby exportu zahodí.
+  log?: { warn(obj: Record<string, unknown>, msg: string): void; error(obj: Record<string, unknown>, msg: string): void }
 }
 
 export type Tracing = {
@@ -112,11 +116,14 @@ function exporterFrom(env: Record<string, string | undefined>): SpanExporter | n
   const kind = (env.OTEL_TRACES_EXPORTER ?? 'otlp').trim()
   if (kind === 'none') return null
   if (kind !== 'otlp') throw new Error(`OTEL_TRACES_EXPORTER=${kind} není podporovaný, povolené jsou otlp a none`)
-  const endpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || env.OTEL_EXPORTER_OTLP_ENDPOINT
-  if (!endpoint) return null
+  const specific = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+  const generic = env.OTEL_EXPORTER_OTLP_ENDPOINT
+  if (!specific && !generic) return null
   const protocol = (env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL || env.OTEL_EXPORTER_OTLP_PROTOCOL || 'http/protobuf').trim()
   if (protocol !== 'http/protobuf') throw new Error(`OTEL_EXPORTER_OTLP_PROTOCOL=${protocol} není podporovaný, CRM exportuje jen http/protobuf`)
-  return new OTLPTraceExporter()
+  // Adresa podle specifikace: proměnná pro stopy platí, jak je, obecná adresa dostane cestu /v1/traces.
+  const url = specific || `${generic!.replace(/\/+$/, '')}/v1/traces`
+  return new OTLPTraceExporter({ url })
 }
 
 // Propagátor podle OTEL_PROPAGATORS. Podporuje jen tracecontext (W3C traceparent) a none. Baggage se nepřijímá ani
@@ -160,6 +167,16 @@ export function startTracing(opts: TracingOptions = {}): Tracing {
     .merge(detectResources({ detectors: [envDetector] }))
   const spanProcessors: SpanProcessor[] = exporter ? [opts.exporter ? new SimpleSpanProcessor({ exporter }) : new BatchSpanProcessor({ exporter, ...batchOptions(env) })] : []
   const provider = new TracerProvider({ resource, sampler, spanProcessors })
+  if (opts.log) {
+    const log = opts.log
+    // Argumenty SDK jsou chyby exportu a stavové kódy sběrače. Chyba jde do logu jen přes logError (ADR-128).
+    const fields = (args: unknown[]) => ({ otel: args.map((a) => (a instanceof Error ? logError(a) : typeof a === 'object' ? '[objekt]' : String(a))) })
+    const noop = () => {}
+    diag.setLogger(
+      { error: (m, ...a) => log.error(fields(a), `OpenTelemetry: ${m}`), warn: (m, ...a) => log.warn(fields(a), `OpenTelemetry: ${m}`), info: noop, debug: noop, verbose: noop },
+      { logLevel: DiagLogLevel.WARN, suppressOverrideMessage: true },
+    )
+  }
   const contextManager = new AsyncLocalStorageContextManager().enable()
   context.setGlobalContextManager(contextManager)
   trace.setGlobalTracerProvider(provider)
@@ -169,10 +186,15 @@ export function startTracing(opts: TracingOptions = {}): Tracing {
     exporting: exporter !== null,
     async shutdown() {
       for (const u of unsubscribers.splice(0)) u()
-      await provider.shutdown()
-      trace.disable()
-      propagation.disable()
-      context.disable()
+      // Chyba odeslání zbylých spanů se vrátí volajícímu, globální registrace se zruší vždy.
+      try {
+        await provider.shutdown()
+      } finally {
+        trace.disable()
+        propagation.disable()
+        diag.disable()
+        context.disable()
+      }
     },
   }
 }
