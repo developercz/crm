@@ -9,6 +9,7 @@ import type { PolicyReader } from './policies.js'
 import type { Principal } from './permissions.js'
 import type { User } from './auth.js'
 import type { FeatureReader } from './features.js'
+import { inboxError, logError } from './errors.js'
 
 export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
 
@@ -125,6 +126,9 @@ export type ModuleHandler = Handler & { module: string; always?: boolean }
 // Kód v inboxu u odběratele vypnutého modulu. Kód, ne text, stejně jako ostatní chyby bez osobních údajů (ADR-142).
 export const MODULE_DISABLED = 'module_disabled'
 
+// Log relay pro chyby odběratelů. V podu je to logger aplikace (app.log).
+export type RelayLog = { error(obj: Record<string, unknown>, msg: string): void }
+
 export type RelayOptions = {
   batch: number
   leaseSeconds: number
@@ -150,6 +154,7 @@ export class OutboxRelay {
     private readonly events: EventWriter,
     private readonly policies: PolicyReader,
     private readonly features: FeatureReader,
+    private readonly log: RelayLog,
     private readonly holders: PermissionHolders = noHolders,
     private readonly opts: RelayOptions = { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 5 },
   ) {}
@@ -235,7 +240,14 @@ export class OutboxRelay {
       } catch (e) {
         const attempts = (state?.attempts ?? 0) + 1
         const exhausted = attempts >= this.opts.maxAttempts
-        await this.recordInbox(h.name, eventId, exhausted ? 'dead' : 'failed', String(e).slice(0, 1000))
+        // Do inboxu jen typ, kód a id pokusu, text výjimky může nést osobní údaje. Podrobnosti jsou v logu pod stejným
+        // id pokusu, takže položku inboxu jde v logu dohledat (ADR-142).
+        const attemptId = randomUUID()
+        this.log.error(
+          { error: logError(e), handler: h.name, event_id: eventId, correlation_id: event.correlation_id, attempt_id: attemptId, attempt: attempts, dead: exhausted },
+          'odběratel události selhal',
+        )
+        await this.recordInbox(h.name, eventId, exhausted ? 'dead' : 'failed', inboxError(e, attemptId))
         if (exhausted) dead.push(h.name)
         else pending = true
       }

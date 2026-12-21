@@ -177,6 +177,20 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 | 15.3 | marketa.manazerova | Obchody, filtr záznamů neaktivních vlastníků. | Obchody Simony jsou ve frontě pro přeřazení (ADR-150). |
 | 15.4 | admin Keycloaku | Zapnout Simonu znovu. | Po další synchronizaci je Simona aktivní. |
 
+## 16. Import dat nad ukázkou
+
+Import potřebuje skutečný zdroj s tokenem, lokální prostředí ho nemá. Obrazovky se proklikají v ukázce `pnpm --filter @crm/web demo`, otevřít `http://localhost:5173/demo.html?path=/settings/import`. Pracovník běhů v ukázce posune běh každou sekundu.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 16.1 | ukázka | Nastavení, Import dat. | Zdroj HubSpot Připraven s mapováním verze 1, historie se dvěma běhy, jeden Selhalo. |
+| 16.2 | ukázka | Mapování a spuštění. | Upozornění Nemapováno: 1 otevřená fáze obchodů, 1 fáze leadů, 2 vlastníci. Prezentace má upozornění na bránu (ADR-147), uzavřené fáze se nemapují. |
+| 16.3 | ukázka | Doplnit Smlouva odeslána, Bez zájmu jako Diskvalifikovaný s důvodem a oba vlastníky, Uložit mapování. | Bez důvodu nejde uložit. Po uložení mapování verze 2 a text, že je vše namapované. |
+| 16.4 | ukázka | Zrušit zaškrtnutí Úkoly, Spustit zkušební běh. | Detail běhu, stav Čeká, Probíhá a Dokončeno bez obnovení stránky. Počty bez úkolů, 55 problémů ve dvou stránkách, filtr Varování. |
+| 16.5 | ukázka | Spustit ostrý běh, potvrdit. | Potvrzení s verzí mapování a počtem problémů, pak detail ostrého běhu se sloupcem Založeno a odkazem na zkušební běh. |
+| 16.6 | ukázka | Otevřít starší dokončený zkušební běh z historie. | Ostrý běh nejde spustit, protože se mapování od zkušebního běhu změnilo. |
+| 16.7 | ukázka | Moduly a funkce, vypnout Import dat. | Sekce Import dat zmizí z navigace nastavení (ADR-137). |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |
@@ -185,4 +199,4 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 
 ## Mimo rozsah lokálního prostředí
 
-Právní kontrola a podpis DocuSign, e-maily M365, produkty a položky z ERP a příchozí webhooky lokálně nejdou, důvody jsou v `docs/provoz/lokalni-prostredi.md`.
+Právní kontrola a podpis DocuSign, e-maily M365, produkty a položky z ERP, import dat ze skutečného zdroje a příchozí webhooky lokálně nejdou, důvody jsou v `docs/provoz/lokalni-prostredi.md`.

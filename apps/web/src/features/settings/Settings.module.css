@@ -134,3 +134,72 @@
   margin: 0;
   white-space: pre-wrap;
 }
+
+/* Import dat (ADR-143). Upozornění na nemapované položky a stav běhu nesou vlastní barvu varování, ne barvu chyby. */
+.notice {
+  border-inline-start: 4px solid var(--color-warning);
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  margin-block: var(--space-3);
+}
+.notice p {
+  margin: var(--space-1) 0 0;
+}
+.notice > p:first-child {
+  margin-block-start: 0;
+}
+.cellSelect {
+  display: grid;
+  min-inline-size: 12rem;
+}
+.cellSelect button {
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: start;
+}
+.cellSelect[data-invalid] button {
+  border-color: var(--color-danger);
+}
+.block {
+  display: block;
+}
+.runStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block: var(--space-3);
+}
+.runStatus p {
+  margin: 0;
+}
+.summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin-block: var(--space-4);
+}
+.summary dt {
+  color: var(--color-text-muted);
+}
+.summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 479px) {
+  .summary {
+    grid-template-columns: 1fr;
+  }
+  .summary dd {
+    margin-block-end: var(--space-2);
+  }
+}
+.liveRun {
+  margin-block: var(--space-4);
+}

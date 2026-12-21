@@ -1,0 +1,103 @@
+import type { ImportLeadStageMapping, ImportMapping, ImportMappingWrite, ImportObject, ImportRun, ImportRunCreate, ImportRunScope, ImportSourceCatalog, Pipeline } from '../../api/types'
+
+// Pravidla obrazovek importu (ADR-143, ADR-146, ADR-147). Úplnost mapování počítá stejně jako kontrola před během v API,
+// aby UI upozornilo na nemapované položky dřív, než je ohlásí zkušební běh nebo než zastaví ostrý běh.
+
+export const IMPORT_OBJECTS: ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
+export type LeadStatus = ImportLeadStageMapping['status']
+export const LEAD_STATUSES: LeadStatus[] = ['new', 'contacted', 'qualified', 'disqualified']
+
+// Klíč položky zdroje: pipeline a fáze. Fáze se stejným id může být ve více pipeline.
+export const sourceKey = (pipelineId: string, stageId: string) => `${pipelineId}\u0000${stageId}`
+
+export type MappingDraft = {
+  deals: Record<string, string>
+  leads: Record<string, { status: LeadStatus; reason: string | null }>
+  owners: Record<string, string>
+  ico: string
+}
+
+export function toDraft(m: ImportMapping): MappingDraft {
+  return {
+    deals: Object.fromEntries(m.deal_stages.map((x) => [sourceKey(x.source_pipeline_id, x.source_stage_id), x.stage_id])),
+    leads: Object.fromEntries(m.lead_stages.map((x) => [sourceKey(x.source_pipeline_id, x.source_stage_id), { status: x.status, reason: x.disqualification_reason_code ?? null }])),
+    owners: Object.fromEntries(m.owners.map((x) => [x.source_owner_id, x.user_id])),
+    ico: m.ico_property ?? '',
+  }
+}
+
+const split = (k: string) => {
+  const [p, s] = k.split('\u0000') as [string, string]
+  return { source_pipeline_id: p, source_stage_id: s }
+}
+
+// Celé mapování k uložení. Položky, které ve zdroji už nejsou, zůstávají, aby uložení nic neztratilo.
+export function toWrite(d: MappingDraft): ImportMappingWrite {
+  return {
+    deal_stages: Object.entries(d.deals).map(([k, stage_id]) => ({ ...split(k), stage_id })),
+    lead_stages: Object.entries(d.leads).map(([k, v]) => ({ ...split(k), status: v.status, ...(v.status === 'disqualified' ? { disqualification_reason_code: v.reason } : {}) })),
+    owners: Object.entries(d.owners).map(([source_owner_id, user_id]) => ({ source_owner_id, user_id })),
+    ico_property: d.ico.trim() || null,
+  }
+}
+
+export const sameDraft = (a: MappingDraft, b: MappingDraft) => JSON.stringify(toWrite(a)) === JSON.stringify(toWrite(b))
+
+// Otevřené nearchivované fáze CRM, do kterých smí import založit obchod. Fáze s branou je povolená (ADR-147).
+export function targetStages(pipelines: Pipeline[]) {
+  return pipelines.flatMap((p) => p.stages.filter((s) => !s.is_won && !s.is_lost && !s.archived).sort((a, b) => a.order - b.order).map((s) => ({ pipeline: p, stage: s })))
+}
+
+// Nemapované položky, které by ostrý běh zastavily: otevřené fáze obchodů a fáze leadů v nearchivovaných pipeline
+// (kontrola před během v API) a vlastníci zdroje bez uživatele. Nemapovaný vlastník zastaví běh jen bez výchozího vlastníka.
+export function unmapped(catalog: ImportSourceCatalog, d: MappingDraft) {
+  const deals = catalog.deal_pipelines
+    .filter((p) => !p.archived)
+    .flatMap((p) => p.stages.filter((s) => !s.archived && s.closed !== true && !d.deals[sourceKey(p.id, s.id)]))
+  const leads = catalog.lead_pipelines.filter((p) => !p.archived).flatMap((p) => p.stages.filter((s) => !s.archived && !d.leads[sourceKey(p.id, s.id)]))
+  const owners = catalog.owners.filter((o) => !d.owners[o.id])
+  return { deals: deals.length, leads: leads.length, owners: owners.length }
+}
+
+// Diskvalifikace z importu potřebuje kód důvodu (ADR-47). Bez něj by uložení vrátilo 422.
+export const missingReasons = (d: MappingDraft) => Object.values(d.leads).filter((v) => v.status === 'disqualified' && !v.reason).length
+
+// Výchozí začátek aktivit podle ADR-146: dnešek před 24 měsíci, stejně jako v API. Den, který v měsíci chybí, se zkrátí.
+export function activitiesDefault(today: string): string {
+  const [y, m, d] = today.split('-').map(Number) as [number, number, number]
+  const last = new Date(Date.UTC(y - 2, m, 0)).getUTCDate()
+  return new Date(Date.UTC(y - 2, m - 1, Math.min(d, last))).toISOString().slice(0, 10)
+}
+
+// Tělo createImportRun. Generované typy berou pole s výchozí hodnotou v kontraktu jako povinná, v požadavku ale
+// povinná nejsou a výchozí hodnotu doplní API (ImportRunCreate, ImportRunScope).
+export type ImportRunRequest = Omit<ImportRunCreate, 'scope' | 'default_phone_prefix'> & { scope?: Partial<ImportRunScope>; default_phone_prefix?: string }
+
+export type DryRunForm = { objects: ImportObject[]; since: string; defaultSince: string; ownerId: string | null; prefix: string }
+
+// Zkušební běh posílá jen to, co se liší od výchozího rozsahu, výchozí hodnoty doplní API (ADR-146).
+export function dryRunBody(source: ImportRunCreate['source'], f: DryRunForm): ImportRunRequest {
+  const objects = IMPORT_OBJECTS.filter((o) => f.objects.includes(o))
+  const scope: Partial<ImportRunScope> = {
+    ...(objects.length < IMPORT_OBJECTS.length ? { objects } : {}),
+    ...(f.since !== f.defaultSince ? { activities_since: f.since } : {}),
+  }
+  return {
+    source,
+    mode: 'dry_run',
+    ...(Object.keys(scope).length ? { scope } : {}),
+    ...(f.ownerId ? { default_owner_id: f.ownerId } : {}),
+    ...(f.prefix !== '+420' ? { default_phone_prefix: f.prefix } : {}),
+  }
+}
+
+export const isActive = (run: Pick<ImportRun, 'status'>) => run.status === 'queued' || run.status === 'running'
+
+// Dotazování na stav běhu: první půlminutu po sekundě, pak řidčeji až po 10 sekundách. Ukončený běh se nedotazuje.
+// React Query dotazování zastaví při opuštění obrazovky a ve skryté kartě prohlížeče.
+export function pollInterval(run: Pick<ImportRun, 'status'> | undefined, updates: number): number | false {
+  if (!run || !isActive(run)) return false
+  if (updates < 30) return 1000
+  if (updates < 60) return 3000
+  return 10_000
+}

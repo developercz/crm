@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import type { Gauge, ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { replayById, type Gauge, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventInput, Handler } from '../../platform/events.js'
 import type { Job, OwnTransactionJob } from '../../platform/scheduler.js'
@@ -413,6 +413,13 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
     eventHandlers: [moduleFinished(plan), journalHandler],
     jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan), journalMigrateJob(journal)],
     gauges: [overdueGauge],
+    // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+    replays: {
+      createErasureRequest: replayById('getErasureRequest'),
+      decideErasureRequest: replayById('getErasureRequest'),
+      withdrawErasureRequest: replayById('getErasureRequest'),
+      retryErasureRequest: replayById('getErasureRequest'),
+    },
     operations: {
       async listErasureRequests(ctx) {
         const limit: number = ctx.query.limit

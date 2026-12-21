@@ -20,7 +20,7 @@ import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platf
 import { Scheduler, jobsOf } from '../src/platform/scheduler.js'
 import { UserRegistry } from '../src/platform/users.js'
 import { Metrics } from '../src/platform/metrics.js'
-import type { Config } from '../src/platform/config.js'
+import type { Config, ImportConfig } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
 import type { ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
@@ -29,7 +29,7 @@ import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.25.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.27.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -136,7 +136,8 @@ export const INBOUND_HOST = 'inbound.test'
 // změn nastavení jako v běžícím podu (ADR-136).
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory }
+// importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -146,7 +147,10 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const runtime = await createRuntimeRole(database.url)
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
-  const appModules = opts.inbound || opts.extraModules ? [...createModules({ storage: testStorage, erasureJournal: testErasureJournal, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}) }), ...(opts.extraModules ?? [])] : modules
+  const appModules =
+    opts.inbound || opts.extraModules || opts.importConfig
+      ? [...createModules({ storage: testStorage, erasureJournal: testErasureJournal, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
+      : modules
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const appPorts = appModules === modules ? ports : portsOf(appModules)
 
@@ -225,9 +229,14 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       .setExpirationTime(now + lifetimeSeconds)
       .sign(privateKey)
   }
+  // Záznamy relay o chybách odběratelů, jak by šly do logu podu (ADR-142).
+  const relayErrors: Record<string, unknown>[] = []
+  const relayLog = { error: (obj: Record<string, unknown>) => void relayErrors.push(obj) }
   return {
     app,
     db,
+    relayLog,
+    relayErrors,
     // Připojení role API a vlastníka schémat k testovací databázi, například pro posluchače nebo pg_terminate_backend.
     databaseUrl: runtime.url,
     ownerDatabaseUrl: database.url,
@@ -255,7 +264,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     },
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
-      const relay = new OutboxRelay(db, eventHandlersOf(appModules), events, policies, features, permissions)
+      const relay = new OutboxRelay(db, eventHandlersOf(appModules), events, policies, features, relayLog, permissions)
       while ((await relay.tick()) > 0) {}
     },
     async close() {

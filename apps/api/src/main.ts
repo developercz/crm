@@ -30,7 +30,7 @@ const erasureJournal = {
   legacy: legacyErasureJournal(storage),
   validate: journalValidator(config.erasureJournal.schemaPath),
 }
-const modules = createModules({ storage, erasureJournal, messages })
+const modules = createModules({ storage, erasureJournal, messages, import: config.import })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
@@ -83,7 +83,7 @@ const management = await buildManagement(
   [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])],
   handlers.map((h) => h.name),
 )
-const relay = new OutboxRelay(db, handlers, events, policies, features, permissions)
+const relay = new OutboxRelay(db, handlers, events, policies, features, app.log, permissions)
 
 // Úlohy vypnutého modulu neběží, platí i pro úlohy s vlastními transakcemi (ADR-137).
 const scheduler = new Scheduler(db, jobsOf(modules, platformJobs), events, policies, features)

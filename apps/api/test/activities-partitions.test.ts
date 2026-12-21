@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { activitiesModule, activityIdsFor, activityInfo, partitionGauges, recordSourceActivity, type SourceActivityInput } from '../src/modules/activities/index.js'
+import { activitiesModule, activityIdsFor, activityInfo, partitionGauges, recordSourceActivity, type SourceActivityFields, type SourceActivityInput } from '../src/modules/activities/index.js'
 import { buildManagement } from '../src/platform/metrics.js'
 import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder, type RequestContext } from '../src/platform/modules.js'
@@ -41,7 +41,7 @@ describe.skipIf(!DATABASE_URL)('aktivity v měsíčních partition', () => {
       await management.close()
     }
   }
-  const source = (externalId: string, extra: Partial<SourceActivityInput> = {}): SourceActivityInput => ({
+  const source = (externalId: string, extra: Partial<SourceActivityFields> = {}): SourceActivityInput => ({
     kind: 'email',
     occurredAt: month(0, 2),
     subject: 'Zpráva',

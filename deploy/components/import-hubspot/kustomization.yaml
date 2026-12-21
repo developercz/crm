@@ -1,0 +1,22 @@
+# Zapnutí zdroje importu HubSpot v prostředí (ADR-143). Overlay ho přidá do components, až bude ve správci klíčů
+# token aplikace HubSpot jen pro čtení pod klíčem crm/import-hubspot. Bez komponenty je import bez zdroje a modul
+# vrací u běhů 409. Postup je v docs/provoz/import-dat.md.
+# Pod potřebuje odchozí HTTPS na api.hubapi.com. NetworkPolicy povolit cíl podle jména neumí, egress allowlist podle FQDN
+# je otevřený bod provozu (ADR-29, zadání 0.6 a D4) a komponenta ho proto neřeší.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+configMapGenerator:
+  - name: crm-api
+    behavior: merge
+    literals:
+      - IMPORT_SOURCES=hubspot
+patches:
+  - target: { kind: Deployment, name: crm-api }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: crm-api-import-hubspot

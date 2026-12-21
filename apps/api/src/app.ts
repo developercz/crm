@@ -5,11 +5,11 @@ import type { Db, Tx } from './platform/db.js'
 import { TokenLifetimeRejected, type Authenticator } from './platform/auth.js'
 import { teamMembershipPort, visibleOwners, type PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
-import type { HandlerResult, ModuleDefinition, PortResolver, RequestContext } from './platform/modules.js'
+import type { HandlerResult, ModuleDefinition, PortResolver, ReplayRef, RequestContext } from './platform/modules.js'
 import { checkRegistry } from './platform/modules.js'
 import { msg, ProblemError, problems, type Localization } from './platform/problem.js'
 import { parseIfMatch } from './platform/http.js'
-import { requestHash, reserve, store } from './platform/idempotency.js'
+import { checkReplays, requestHash, reserve, store, storedHeaders, storedProblem, type StoredOutcome } from './platform/idempotency.js'
 import type { Metrics } from './platform/metrics.js'
 import type { PolicyReader } from './platform/policies.js'
 import { knownUser, type UserRegistry } from './platform/users.js'
@@ -17,6 +17,7 @@ import { writeAudit } from './platform/audit.js'
 import { bodyHash, checkInbound, inboundStorePort, type InboundReason, type InboundSource, type InboundStore } from './platform/inbound.js'
 import type { Config } from './platform/config.js'
 import { checkFeatures, type FeatureFlags } from './platform/features.js'
+import { logError } from './platform/errors.js'
 
 export type AppDeps = {
   contract: Contract
@@ -50,23 +51,12 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
   return Array.isArray(v) ? v[0] : v
 }
 
-// Chyba v logu bez osobních údajů (ADR-128). Chyba Postgresu nese hodnoty řádku v detail, where i v textu zprávy,
-// proto se z ní loguje jen kód SQLSTATE a jména objektů. Ostatní chyby mají zprávu a zásobník z kódu aplikace.
-export function logError(err: unknown): { type: string; message: string; stack: string; [key: string]: unknown } {
-  const e = (err ?? {}) as { name?: string; message?: string; stack?: string; code?: unknown; constraint?: string; table?: string; column?: string; schema?: string; routine?: string }
-  if (typeof e.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code)) {
-    // První řádek zásobníku opakuje zprávu, zůstanou jen místa v kódu.
-    const frames = (e.stack ?? '').split('\n').filter((l) => l.trimStart().startsWith('at ')).join('\n')
-    return { type: 'DatabaseError', message: `SQLSTATE ${e.code}`, stack: frames, code: e.code, schema: e.schema, table: e.table, column: e.column, constraint: e.constraint, routine: e.routine }
-  }
-  return { type: e.name ?? typeof err, message: e.message ?? '', stack: e.stack ?? '', ...(typeof e.code === 'string' ? { code: e.code } : {}) }
-}
-
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const registryErrors = [
     ...checkRegistry(deps.modules),
     ...checkInbound(deps.contract, deps.modules, deps.inbound),
     ...checkFeatures(deps.modules, deps.contract.featureCatalog, deps.contract.capabilities),
+    ...checkReplays(deps.contract, deps.modules),
   ]
   const flagModules = deps.features.definitions.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort().join()
   if (flagModules !== deps.modules.map((m) => m.id).sort().join()) registryErrors.push('služba feature flagů nemá kill switch právě pro moduly registru')
@@ -397,8 +387,8 @@ async function handle(
   const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
     for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
   }
-  const scopeAllowed = (db: Db | Tx) => async (entityType: string, id: string) => {
-    if (!op.scopeException) return false
+  const scopeAllowed = (db: Db | Tx, forOp: Operation = op) => async (entityType: string, id: string) => {
+    if (!forOp.scopeException) return false
     for (const m of deps.modules) {
       if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
         await writeAudit(db, {
@@ -423,19 +413,65 @@ async function handle(
   }
   if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
 
-  const key = header(req, 'idempotency-key')
+  // Klíč idempotence platí jen u operací, které ho kontrakt deklaruje. U ostatních se hlavička nepoužije.
+  const spec = module.replays?.[op.operationId]
+  const key = op.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key') ? header(req, 'idempotency-key') : undefined
   return deps.db.transaction().execute(async (tx) => {
     const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
     if (k) {
       const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
-      const replay = await reserve(tx, { ...k, hash })
-      if (replay) return { ...replay, headers: { ...replay.headers, 'Idempotent-Replayed': 'true' } }
+      const stored = await reserve(tx, { ...k, hash })
+      if (stored) return replayed(await replay(stored))
     }
-    const result = await localized(deps, req, principal.id, await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) })))
-    if (k) await store(tx, k, { status: result.status, body: result.body ?? null, headers: result.headers ?? {} })
-    return result
+    const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
+    if (k) {
+      // checkReplays při startu zaručuje opakování každé operace s klíčem idempotence (ADR-142).
+      const headers = storedHeaders(op.responseHeaders[String(result.status)] ?? [], result.headers)
+      if (result.body instanceof ProblemError) await store(tx, k, { status: result.status, headers, problem: result.body })
+      else await store(tx, k, { status: result.status, headers, ref: spec!.ref(result.body) })
+    }
+    return localized(deps, req, principal.id, result)
+
+    // Opakování vrátí uložený stavový kód a aktuální stav záznamu přes čtení modulu v téže transakci, se stejným
+    // uživatelem, oprávněním a rozsahem dat. Záznam mimo rozsah dat dá 404. Chybová odpověď se sestaví z typu
+    // a klíče textu a přeloží do aktuálního jazyka uživatele (ADR-142).
+    async function replay(stored: StoredOutcome): Promise<HandlerResult> {
+      if (stored.kind === 'legacy') return { status: stored.status, body: stored.body, headers: stored.headers }
+      if (stored.kind === 'problem') {
+        return localized(deps, req, principal.id, { status: stored.status, body: storedProblem(stored), headers: stored.headers })
+      }
+      let current: HandlerResult
+      try {
+        current = await readCurrent(stored.ref)
+      } catch (err) {
+        if (err instanceof ProblemError && err.status === 404) return localized(deps, req, principal.id, { status: 404, body: err })
+        throw err
+      }
+      if (current.status === 404 || current.body instanceof ProblemError) return localized(deps, req, principal.id, current)
+      const etag = current.headers?.ETag
+      return {
+        status: stored.status,
+        body: spec!.compose ? spec!.compose(current.body, stored.ref) : current.body,
+        headers: { ...stored.headers, ...(etag ? { ETag: etag } : {}) },
+      }
+    }
+
+    async function readCurrent(ref: ReplayRef): Promise<HandlerResult> {
+      const read = spec!.read
+      if (typeof read !== 'string') return read(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }), ref)
+      const readOp = deps.contract.operations.get(read)!
+      deps.permissions.authorize(readOp, principal)
+      const readParams = { id: ref.resourceId }
+      const readQuery: Record<string, unknown> = {}
+      // Výchozí hodnoty parametrů dotazu čtecí operace doplní validace kontraktu.
+      deps.contract.validateParams(read, 'query', readQuery)
+      const ctx = withMerge({ ...base, op: readOp, params: readParams, query: readQuery, body: undefined, ifMatch: null, db: tx, scopeAllowed: scopeAllowed(tx, readOp) })
+      return module.operations[read]!(ctx)
+    }
   })
 }
+
+const replayed = (r: HandlerResult): HandlerResult => ({ ...r, headers: { ...r.headers, 'Idempotent-Replayed': 'true' } })
 
 // Odpověď s chybou bez výjimky, například odmítnutá verze přílohy, která se musí zapsat. Přeloží se jako výjimka.
 async function localized(deps: AppDeps, req: FastifyRequest, userId: string, result: HandlerResult): Promise<HandlerResult> {

@@ -8,6 +8,7 @@ import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
+import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountNames, accountState, contactState } from '../core/index.js'
@@ -62,6 +63,7 @@ export function toDeal(d: DealRow, stage: StageRow, accountName: string | null) 
     discount_percent: list === null ? null : discountPercent(list, amount),
     // Marže přibude s nákupními cenami z ERP. Bez nich je vždy null (ADR-53, ADR-81).
     margin_percent: null,
+    origin: originOf(d),
     version: d.version,
   }
 }
@@ -262,6 +264,118 @@ export async function insertDeal(
   })
   await audit(ctx, 'deal.created', id, Object.keys(b))
     return { deal, stage }
+}
+
+// Otevřený obchod z běhu importu (ADR-143, ADR-147). Na rozdíl od běžného založení smí vzniknout i ve fázi s branou,
+// protože ji obchod prošel ve zdrojovém CRM. Takový obchod se audituje s odkazem na běh a brány platí od prvního dalšího
+// přechodu. Pravděpodobnost a kategorie forecastu se berou z cílové fáze a zapíší do historie s příčinou import (ADR-40).
+// Nepublikuje deal.created ani deal.stage_changed. Vlastník je známý aktivní uživatel (ADR-138), firma a hlavní kontakt
+// aktivní a kontakt není zamčený výmazem (ADR-98). Obchod se stejným původem se nezakládá znovu.
+export async function importDeal(
+  w: ImportWriter,
+  b: { name: string; account_id: string; primary_contact_id: string | null; pipeline_id: string; stage_id: string; amount: Money; expected_close_date: string | null; owner_id: string },
+  origin: RecordOrigin,
+): Promise<{ result: 'created'; id: string; gated: boolean } | { result: 'existing'; id: string }> {
+  const tx = w.tx
+  const existing = await tx.selectFrom('deals.deals').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
+  if (existing) return { result: 'existing', id: existing.id }
+  await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
+  const stages = await loadStages(tx, b.pipeline_id)
+  const stage = stages.find((s) => s.id === b.stage_id)
+  if (!stages.length) throw problems.validation([{ field: 'pipeline_id', message: msg('api.deals.pipeline_neexistuje') }])
+  if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: msg('api.deals.faze_nepatri_do_pipeline') }])
+  if (stage.is_won || stage.is_lost) throw problems.invalidTransition(msg('api.deals.import_jen_otevrena_faze'))
+  const gated = gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length > 0
+  const account = await accountState(tx, b.account_id)
+  if (!account.active) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
+  if (b.primary_contact_id) {
+    const c = await contactState(tx, b.primary_contact_id)
+    if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+    if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
+  }
+  const id = randomUUID()
+  const deal = await tx
+    .insertInto('deals.deals')
+    .values({
+      id,
+      name: b.name,
+      account_id: b.account_id,
+      primary_contact_id: b.primary_contact_id,
+      pipeline_id: b.pipeline_id,
+      stage_id: stage.id,
+      currency: b.amount.currency,
+      amount: b.amount.amount,
+      list_amount: null,
+      probability: stage.probability,
+      forecast_category: stage.forecast_category,
+      expected_close_date: b.expected_close_date,
+      closed_at: null,
+      owner_id: b.owner_id,
+      actual_amount: null,
+      loss_reason_code: null,
+      loss_note: null,
+      reopened_count: 0,
+      on_hold: false,
+      on_hold_until: null,
+      hold_reason: null,
+      has_line_items: false,
+      version: 1,
+      ...originColumns(origin),
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await tx
+    .insertInto('deals.history')
+    .values({
+      deal_id: deal.id,
+      actor_id: w.actorId,
+      cause: 'import',
+      change_type: 'created',
+      currency: deal.currency,
+      amount: deal.amount,
+      probability: deal.probability,
+      forecast_category: deal.forecast_category,
+      on_hold: false,
+      on_hold_until: null,
+      actual_amount: null,
+      closed_at: null,
+      loss_reason_code: null,
+      transient: false,
+      reason: null,
+      from_stage_id: null,
+      to_stage_id: stage.id,
+      from_status: null,
+      to_status: 'open',
+      from_account_id: null,
+      from_pipeline_id: null,
+      to_pipeline_id: null,
+    } as never)
+    .execute()
+  await auditImported(w, gated ? 'deal.imported_gated_stage' : 'deal.imported', 'deal', id, Object.keys(b).filter((k) => b[k as keyof typeof b] !== null))
+  return { result: 'created', id, gated }
+}
+
+// Obchody podle původu ve zdroji, pro navázání převedených aktivit a úkolů.
+export async function dealsByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await tx.selectFrom('deals.deals').select(['id', 'origin_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.origin_id!, r.id]))
+}
+
+// Otevřené nearchivované fáze všech pipeline s příznakem brány pro založení, pro validaci mapování importu (ADR-147).
+export async function stageTargets(db: Db | Tx, ids: string[]): Promise<Map<string, { pipelineId: string; archived: boolean; open: boolean; gated: boolean }>> {
+  const out = new Map<string, { pipelineId: string; archived: boolean; open: boolean; gated: boolean }>()
+  if (!ids.length) return out
+  const pipelines = await db.selectFrom('deals.stages').select('pipeline_id').distinct().where('id', 'in', ids).execute()
+  for (const p of pipelines) {
+    const stages = await loadStages(db, p.pipeline_id)
+    const infos = stages.map(toStageInfo)
+    for (const s of stages) {
+      if (!ids.includes(s.id)) continue
+      out.set(s.id, { pipelineId: s.pipeline_id, archived: s.archived, open: !s.is_won && !s.is_lost, gated: gatesForCreation(infos, toStageInfo(s)).length > 0 })
+    }
+  }
+  return out
 }
 
 export function dealOperations(ports: PortResolver): Record<string, OperationHandler> {

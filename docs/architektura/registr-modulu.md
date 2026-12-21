@@ -25,6 +25,7 @@ Podle ADR-33, ADR-34, ADR-35, ADR-36, ADR-61, ADR-75, ADR-103 a `CLAUDE.md:27`, 
 5. Události podle katalogu `docs/events/README.md` se schématem v `docs/events/schemas/` (ADR-36, ADR-61, ADR-75).
 6. Modul s osobními údaji má `erasurePhase` a idempotentní `erase` (ADR-67, ADR-107). Hledatelný typ registruje poskytovatele v `search` (ADR-112).
 7. Každý modul má kill switch pod klíčem `module.<id>` bez změny kontraktu (ADR-34, ADR-137). Nový modul tedy může jít do produkce vypnutý a zapne se v nastavení bez nasazení. Viz kapitola Feature flagy a kill switch.
+8. Každá implementovaná operace s parametrem Idempotency-Key má v `replays` opakování (ADR-142): `ref` vytáhne z odpovědi odkaz na záznam (jen identifikátory, kódy a čísla) a `read` je buď operationId čtecí operace GET téhož modulu s parametrem cesty id (`replayById`), nebo vlastní čtení modulu s kontrolou rozsahu dat. Složenou odpověď skládá `compose` z aktuálního čtení a `result_ids`. Bez opakování aplikace nenaběhne (`checkReplays` v `apps/api/src/platform/idempotency.ts`). Vlastní čtení mají activities, views, notifications, dedupe, settings, i18n a attachments (`initAttachmentUpload` vydá novou URL pro čekající verzi).
 
 ### Co hlídají architektonické testy
 
@@ -41,6 +42,7 @@ Soubor `apps/api/test/architecture.test.ts`:
 | každá implementovaná operace je v kontraktu | 48-50 | jen směr modul → kontrakt |
 | žádná migrace neobsahuje destruktivní příkaz | 54-58 | `findDestructive` nad všemi migracemi (ADR-34, ADR-103) |
 | kontrola pozná destruktivní příkazy | 60-65 | DROP COLUMN, ALTER COLUMN TYPE, RENAME |
+| opakování podle klíče idempotence (ADR-142) | | `checkReplays` nad registrem bez chyb, opakování mají právě implementované operace s Idempotency-Key, čtení bez `compose` vrací stejné schéma jako zápis, umělé registry dokazují hlášky, do `platform.idempotency_keys` zapisuje jen `idempotency.ts` a úklid jen maže |
 
 Pravidla oprávnění podle ADR-94 testuje `apps/api/test/contract.test.ts:9-37`.
 
@@ -121,7 +123,7 @@ Vysvětlivky:
 
 | # | id | kategorie | dependsOn | schéma a migrace | OÚ | fáze výmazu | hlavní operace a cesty API | publikuje | odebírá | vývojář |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (12 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení, feature flagy, stav uživatele z Keycloaku, lease úloh, dead letter a replay, uzavření dead letter) | ne | – | žádné, úloha platformy `platform.user_status_sync` (ADR-138) | `user.sensitive_access_changed` (`apps/api/src/platform/users.ts`) a `user.status_changed` (`apps/api/src/platform/user-status.ts`) z kódu platformy, ne z modulu | – | Dev A |
+| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (13 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení, feature flagy, stav uživatele z Keycloaku, lease úloh, dead letter a replay, uzavření dead letter, odkaz na záznam v klíči idempotence) | ne | – | žádné, úloha platformy `platform.user_status_sync` (ADR-138) | `user.sensitive_access_changed` (`apps/api/src/platform/users.ts`) a `user.status_changed` (`apps/api/src/platform/user-status.ts`) z kódu platformy, ne z modulu | – | Dev A |
 | 2 | `audit` (`apps/api/src/modules/audit/index.ts:28`) | platform | platform | bez vlastního schématu, čte `platform.audit_events`, `migrations: null` | ano (důvody) | 4 | GET /v1/audit | – | `privacy.erasure_phase_started` jako `erasure:audit` | Dev A |
 | 3 | `i18n` (`apps/api/src/modules/i18n/index.ts:196`) | platform | platform | `i18n`, `migrations/i18n` (2) | ne | – | /v1/users/me/preferences (GET, PUT), /v1/settings/locales (3 operace), /v1/i18n/messages/{code} (GET, PUT) | `settings.locale_changed` | – | Dev A |
 | 4 | `settings` (`apps/api/src/modules/settings/index.ts:100`) | platform | platform, i18n, org | `settings`, `migrations/settings` (4) | ne | – | /v1/settings/reason-codes (3), /v1/settings/policies (GET, PATCH), /v1/settings/mail-visibility (GET, POST) | `settings.policies_changed`, `settings.mail_visibility_changed` | – | Dev A |
@@ -139,8 +141,9 @@ Vysvětlivky:
 | 16 | `notifications` (`apps/api/src/modules/notifications/index.ts:100`) | domain | platform, deals, processes | `notifications`, `migrations/notifications` (1) | ne | – | /v1/notifications, /{id}/read, /read-all, úloha `notifications.retention` | – | `process.assignee_changed`, `discount_approval.step_assigned`, `process.sla_breached`, `discount_approval.invalidated`, `privacy.erasure_decision_overdue`, `settings.role_change_requested` (`apps/api/src/modules/notifications/index.ts:71`) | Dev A |
 | 17 | `search` (`apps/api/src/modules/search/index.ts:21`) | domain | platform a moduly s poskytovateli hledání, dnes core, deals, leads (`apps/api/src/modules/search/index.ts:13-23`) | bez schématu, `migrations: null` | ne | – | GET /v1/search | – | – | Dev A |
 | 18 | `privacy` (`apps/api/src/modules/privacy/index.ts:316`) | domain | platform, core, leads, dedupe | `privacy`, `migrations/privacy` (1) | ne | – | /v1/privacy/erasure-requests (seznam, vytvoření, detail, /decision, /withdraw, /retry), úlohy `privacy.phase_timeout`, `privacy.decision_overdue`, `privacy.plan_sync` a `privacy.erasure_journal_migrate` (převod starého deníku z bucketu příloh, ADR-148), metrika `crm_erasure_requests_overdue` | `privacy.erasure_approved`, `privacy.erasure_phase_started`, `privacy.erasure_completed`, `privacy.erasure_failed`, `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released`, `privacy.erasure_decision_overdue` | `privacy.erasure_module_finished`, `privacy.erasure_completed` (deník výmazů v samostatném bucketu, odběratel `privacy.erasure_journal`, ADR-148) | Dev A |
+| 20 | `import` (`apps/api/src/modules/import/index.ts`, C6) | connector | platform, settings, core, leads, deals, activities, tasks, dedupe | `import`, `migrations/import` (1: mapování, běhy, problémy běhů, plánované záznamy zkušebního běhu) | ano (id osoby ve zdroji v problémech běhu) | 2 | /v1/import/sources (seznam, katalog zdroje, mapování GET a PUT), /v1/import/runs (seznam, založení, detail, problémy, zrušení), úloha `import.runner` s vlastními transakcemi pod lease, adaptér HubSpot v `adapters/hubspot.ts`. Do cizích modulů zapisuje jen přes `importAccount`, `importContact`, `importLead`, `importDeal`, `importTask`, `recordSourceActivity` a `detectImported` (ADR-139). Opakování createImportRun a cancelImportRun čtením getImportRun (ADR-142). Lze vypnout kill switchem (ADR-137) | `import.run_completed` (jen ostrý běh), výmaz | výmaz | Dev B |
 
-Souhrn kategorií: platform 5 (`platform`, `audit`, `i18n`, `settings`, `access`), domain 13. Kategorie `connector` a `extension` z ADR-38 nemá žádný modul.
+Souhrn kategorií: platform 5 (`platform`, `audit`, `i18n`, `settings`, `access`), domain 13 a `inbound`, connector 1 (`import`, C6, ADR-143). Kategorie `extension` z ADR-38 nemá žádný modul. Import je první konektor, jeho úkol C6 patří Dev B.
 
 ## 3. Pořadí výmazu po fázích
 
@@ -149,7 +152,7 @@ Plán sestavuje `erasurePlan` (`apps/api/src/platform/erasure.ts:64-68`) z modul
 | Fáze | Moduly | Co anonymizují | Zdroj |
 |---|---|---|---|
 | 1 | `dedupe` | příchozí údaje kandidátů, otevření kandidáti se zamítnou, zapíše zámky zahrnutých záznamů pro odkládání shod | `apps/api/src/modules/dedupe/index.ts` (`erase`), ADR-83, ADR-95 |
-| 2 | `tasks`, `activities`, `attachments` | název úkolu na značku anonymized, předmět a úryvek aktivit, soubory příloh v úložišti a jejich název | `apps/api/src/modules/tasks/index.ts:113-126`, `apps/api/src/modules/activities/index.ts:74-86`, `apps/api/src/modules/attachments/index.ts:129-150`, ADR-128, ADR-107 |
+| 2 | `tasks`, `activities`, `attachments`, `import` | název úkolu na značku anonymized, předmět a úryvek aktivit, soubory příloh v úložišti a jejich název, problémy běhů importu s id zahrnutých osob ve zdroji (původ na kontaktu a leadu zůstává, aby import osobu znovu nezaložil, R3 v zadání C6) | `apps/api/src/modules/tasks/index.ts:113-126`, `apps/api/src/modules/activities/index.ts:74-86`, `apps/api/src/modules/attachments/index.ts:129-150`, ADR-128, ADR-107 |
 | 3 | `deals`, `processes` | volný text obchodu a historie obchodu, komentáře historie a úrovní schválení podprocesů, důvody v auditu u obchodů a podprocesů | `apps/api/src/modules/deals/index.ts:71-87`, `apps/api/src/modules/processes/index.ts:158-189`, ADR-89, ADR-98, ADR-128 |
 | 4 | `audit` | důvody v auditu u kontaktů a leadů z výmazu, počet v `counts.audit_reasons` | `apps/api/src/modules/audit/index.ts` (`AUDIT_ERASURE_PHASE`, `erase`), `apps/api/src/platform/audit.ts` (`clearAuditReasons`), ADR-89, ADR-107 |
 | 5 | `core`, `leads` | kontakt a lead (vlastníci subjektu) | `apps/api/src/modules/core/index.ts` (`CORE_ERASURE_PHASE`), `apps/api/src/modules/core/erasure.ts`, `apps/api/src/modules/leads/index.ts` (`erasurePhase: CORE_ERASURE_PHASE`), `apps/api/src/modules/leads/erasure.ts` |
@@ -176,6 +179,9 @@ flowchart TD
     i18n
     settings
     access
+  end
+  subgraph CON[kategorie connector]
+    import
   end
   subgraph DOM[kategorie domain]
     org
@@ -252,6 +258,14 @@ flowchart TD
   privacy --> dedupe
 
   processes --> org
+  import --> platform
+  import --> settings
+  import --> core
+  import --> leads
+  import --> deals
+  import --> activities
+  import --> tasks
+  import --> dedupe
 ```
 
 Graf je acyklický a projde `checkRegistry` i testem skutečných importů.

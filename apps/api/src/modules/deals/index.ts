@@ -1,4 +1,4 @@
-import type { ModuleDefinition, PortResolver } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition, type PortResolver } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
 import { clearAuditReasons } from '../../platform/audit.js'
@@ -86,6 +86,14 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
       await clearAuditReasons(tx, 'deal', ids)
       return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows) }
     },
+    // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+    replays: {
+      createPipeline: replayById('getPipeline'),
+      createDeal: replayById('getDeal'),
+      changeDealStage: replayById('getDeal'),
+      changeDealPipeline: replayById('getDeal'),
+      setDealHold: replayById('getDeal'),
+    },
     operations: { ...pipelineOperations, ...dealOperations(ports) },
     jobs: [holdExpiryJob],
     // Obchody sloučené firmy přejdou na přeživší s historií merged_account a událostí deal.account_changed (ADR-82).
@@ -114,5 +122,5 @@ export async function dealIdsOfContacts(db: Db | Tx, contactIds: string[]): Prom
   return (await db.selectFrom('deals.deals').select('id').where('primary_contact_id', 'in', contactIds).execute()).map((r) => r.id)
 }
 
-export { insertDeal, dealInfo, dealForApproval, heldDealsDue, type DealForApproval } from './deals.js'
+export { insertDeal, importDeal, dealsByOrigin, stageTargets, dealInfo, dealForApproval, heldDealsDue, type DealForApproval } from './deals.js'
 export { teamPipeline, firstOpenStage } from './pipelines.js'

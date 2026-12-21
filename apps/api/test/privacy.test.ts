@@ -214,6 +214,30 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect((await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).statusCode).toBe(409)
   })
 
+  it('po výmazu opakování založení vrátí anonymizovaný stav a technická úložiště nenesou údaje subjektu (ADR-142)', async () => {
+    const key = randomUUID()
+    const email = `${randomUUID()}@soukromi.cz`
+    const payload = { first_name: 'Květoslava', last_name: 'Technická', email, phone: '+420777123456', owner_id: SALES }
+    const send = () => t.app.inject({ method: 'POST', url: '/v1/contacts', headers: { authorization: auth.sales!, 'idempotency-key': key }, payload })
+    const created = await send()
+    expect(created.statusCode).toBe(201)
+
+    const r = (await request({ subject_type: 'contact', subject_id: created.json().id, reason_code: 'subject_request' })).json()
+    expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
+    await t.deliver()
+    expect((await get(r.id)).status).toBe('completed')
+
+    const again = await send()
+    expect(again.statusCode).toBe(201)
+    expect(again.headers['idempotent-replayed']).toBe('true')
+    expect(again.json()).toMatchObject({ id: created.json().id, last_name: 'anonymized', email: null, phone: null })
+    const stores = JSON.stringify([
+      await t.db.selectFrom('platform.idempotency_keys').selectAll().execute(),
+      await t.db.selectFrom('platform.inbox').selectAll().execute(),
+    ])
+    expect(stores).not.toMatch(/Květoslava|Technická|soukromi\.cz|777123456/)
+  })
+
   it('výmaz kontaktu anonymizuje úkoly a komentáře podprocesů jeho obchodů i komentář rozhodnutí (ADR-128)', async () => {
     // Kontakt bez leadu je hlavním kontaktem obchodu, obchod má úkol a podproces založený přímo na obchodě.
     const subject = await contact({ last_name: 'Dvořáková' })
@@ -255,8 +279,8 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     await req('POST', '/v1/activities', 'sales', { kind: 'call', occurred_at: '2026-12-01T10:00:00Z', subject: 'Hovor s paní Vypnutou', contact_id: subject.id })
     const flag = (key: string, enabled: boolean, ifMatch?: string) =>
       t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: auth.approver!, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test výmazu' } })
-    // Vypíná se od závislých modulů: přílohy závisí na aktivitách (ADR-155).
-    for (const m of ['attachments', 'activities', 'tasks']) expect((await flag(`module.${m}`, false)).statusCode).toBe(200)
+    // Vypíná se od závislých modulů: přílohy závisí na aktivitách, import na aktivitách a úkolech (ADR-155).
+    for (const m of ['attachments', 'import', 'activities', 'tasks']) expect((await flag(`module.${m}`, false)).statusCode).toBe(200)
     try {
       const r = (await request({ subject_type: 'contact', subject_id: subject.id, reason_code: 'subject_request' })).json()
       expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
@@ -266,11 +290,12 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
       const counts = Object.fromEntries(done.modules.map((m: { module_id: string; counts: object }) => [m.module_id, m.counts]))
       expect(counts.tasks).toEqual({ tasks: 1 })
       expect(counts.activities).toEqual({ activities: 1 })
-      // Modul příloh se fáze účastnil, i když je vypnutý.
+      // Moduly příloh a importu se fáze účastnily, i když jsou vypnuté.
       expect(done.modules.find((m: { module_id: string }) => m.module_id === 'attachments').status).toBe('completed')
+      expect(counts.import).toEqual({ import_issues: 0 })
       expect((await t.db.selectFrom('tasks.tasks').select('title').where('id', '=', task.id).executeTakeFirstOrThrow()).title).toBe('anonymized')
     } finally {
-      for (const m of ['tasks', 'activities', 'attachments']) expect((await flag(`module.${m}`, true, '"1"')).statusCode).toBe(200)
+      for (const m of ['tasks', 'activities', 'import', 'attachments']) expect((await flag(`module.${m}`, true, '"1"')).statusCode).toBe(200)
     }
   })
 

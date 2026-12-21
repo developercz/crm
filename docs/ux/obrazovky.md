@@ -19,7 +19,7 @@ Cesty k souborům jsou relativní ke kořeni repozitáře. Zkratka `web/` znamen
 
 ## 1. Mapa navigace a rout
 
-Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). Oblast nebo sekce nastavení s uvedeným modulem se skryje, když je modul vypnutý kill switchem, podle flagů z `/v1/settings/features`, které načítá relace (`moduleEnabled`, ADR-137). Modul je uvedený jen u modulů, které vypnout jde, dnes u oblasti Úkoly. Oblasti, položky tlačítka + Nový a sekce jádra (core, deals, leads, processes, dedupe) se neskrývají, jádro vypnout nejde (ADR-155). Skryje se i hledání v liště (modul `search`), zvonek upozornění (`notifications`) a uložené pohledy (`views`, zůstanou výchozí pohledy). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
+Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozvržení se načítají líně. Routy samy oprávnění nehlídají. Oprávnění v tabulce určuje, kdy se položka ukáže v navigaci (`web/app/Shell.tsx`, pole `AREAS`) nebo v navigaci nastavení (`web/features/settings/SettingsLayout.tsx`, pole `SECTIONS`). Oblast nebo sekce nastavení s uvedeným modulem se skryje, když je modul vypnutý kill switchem, podle flagů z `/v1/settings/features`, které načítá relace (`moduleEnabled`, ADR-137). Modul je uvedený jen u modulů, které vypnout jde, dnes u oblasti Úkoly a sekce nastavení Import dat (modul `import`). Oblasti, položky tlačítka + Nový a sekce jádra (core, deals, leads, processes, dedupe) se neskrývají, jádro vypnout nejde (ADR-155). Skryje se i hledání v liště (modul `search`), zvonek upozornění (`notifications`) a uložené pohledy (`views`, zůstanou výchozí pohledy). O přístupu k datům rozhoduje API, obrazovka pak ukáže 403 nebo 404 (UX 1, bod 4).
 
 | Routa | Obrazovka | Komponenta | Oprávnění (viditelnost) | ux-ui.md |
 |---|---|---|---|---|
@@ -51,6 +51,9 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/settings/roles` | Role a oprávnění | `RolesPage` v `web/features/settings/RolesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/features` | Moduly a funkce | `FeaturesPage` v `web/features/settings/FeaturesPage.tsx` | `crm:settings:admin` | chybí (ADR-137) |
 | `/settings/org` | Organizace | `OrgPage` v `web/features/settings/OrgPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/import` | Import dat, zdroje a historie běhů | `ImportPage` v `web/features/settings/ImportPage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
+| `/settings/import/sources/:source` | mapování zdroje a zkušební běh | `ImportSourcePage` v `web/features/settings/ImportSourcePage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
+| `/settings/import/runs/:id` | detail běhu, výsledek, problémy, ostrý běh | `ImportRunPage` v `web/features/settings/ImportRunPage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
 | `/settings/mail` | Náhled e-mailů | `MailVisibilityPage` v `web/features/settings/MailVisibilityPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/audit` | Audit | `AuditPage` v `web/features/settings/AuditPage.tsx` | `crm:audit:read` | chybí |
 | `/settings/languages` | Jazyky | `LanguagesPage` v `web/features/settings/LanguagesPage.tsx` | `crm:settings:admin` nebo `crm:i18n:translate` | 12, 13 |
@@ -658,13 +661,14 @@ Rozvržení nastavení:
 │  Role a oprávnění    │                                                   │
 │  Moduly a funkce     │                                                   │
 │  Organizace          │                                                   │
+│  Import dat          │                                                   │
 │  Náhled e-mailů      │                                                   │
 │  Audit               │                                                   │
 │  Jazyky              │                                                   │
 └──────────────────────┴───────────────────────────────────────────────────┘
 ```
 
-Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a skrýt se při jeho vypnutí. Dnešní sekce patří nevypnutelným modulům, proto se neskrývají. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
+Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a skrýt se při jeho vypnutí. Import dat patří modulu `import` a při jeho vypnutí zmizí, ostatní sekce patří nevypnutelným modulům, proto se neskrývají. Pod 1024 px je navigace nastavení nad obsahem (`web/features/settings/Settings.module.css`). Údaj Naposledy změnil ukazuje sloupec změněno nebo věta „Naposledy změnil {name} {date}“ (`web/features/settings/ChangedCell.tsx`, ADR-123).
 
 **Politiky** (`PoliciesPage.tsx`)
 
@@ -784,6 +788,54 @@ Přiřazení platí od data, zpětné datum vyžaduje důvod. Historie je dialog
 Názvy modulů a funkcí jsou přeložené klíče podle id. Nevypnutelné moduly včetně doménového jádra mají štítek Nelze vypnout a žádnou akci (ADR-155). Dialog vyjmenuje moduly, které na modulu závisí. Dokud je některý zapnutý, vypnutí nedovolí, a zapnutí nedovolí, dokud je vypnutá závislost (ADR-155). Funkce, jejíž předpoklad nedodává žádný zapnutý modul, nemá akci, jen vysvětlení. Pravidla podle marže tak nejde zapnout, dokud adaptér ERP nedodává nákupní ceny (ADR-81, ADR-155). První změna flagu jde bez If-Match, změna uloženého s ním a 412 ukáže `ConflictAlert`. Po uložení se relace načte znovu, takže se navigace přepočítá. U Pravidel slev má pravidlo s podmínkou marže štítek „Neaktivní, dokud není zapnuta funkce Pravidla podle marže“, když je funkce vypnutá.
 
 Operace vypnutého modulu vrací 503 `module-disabled` a `ProblemAlert` ukáže „Tato část aplikace je dočasně vypnutá.“ bez tlačítka Zkusit znovu.
+
+**Import dat** (`ImportPage.tsx`, `ImportSourcePage.tsx`, `ImportRunPage.tsx`, `importRules.ts`, ADR-143, ADR-146, ADR-147)
+
+```text
+ Import dat
+ Převod firem, kontaktů, leadů, otevřených obchodů, aktivit a otevřených úkolů z jiného CRM...
+ Zdroje
+  Zdroj | Stav | Mapování | Akce
+  HubSpot | Připraven | Mapování verze 1 | [Mapování a spuštění]
+ Historie běhů
+  Založeno | Zdroj | Druh | Stav | Problémy | Akce [Detail]
+  [Načíst další]
+
+ Import ze zdroje HubSpot                              Zpět na import dat
+ Mapování verze 1 · 9. 12. 2026 10:00 · Petr Svoboda
+ Mapování                                              [Načíst zdroj znovu]
+ ┃ Nemapováno: 1 otevřená fáze obchodů, 1 fáze leadů, 2 vlastníci.
+ ┃ Nemapovaná fáze zastaví ostrý běh. Nemapovaný vlastník ho zastaví, pokud...
+ Fáze obchodů / Obchodní pipeline
+  Fáze ve zdroji | Pravděpodobnost | Fáze v CRM
+  Prezentace     | 60 %            | [Prodej · Nabídka ▾]  Fáze má bránu. Import v ní obchod založí s auditem...
+  Uzavřeno vyhráno | 100 %         | Uzavřená, obchody se nepřevádějí
+ Fáze leadů / Leady
+  Fáze ve zdroji | Stav leadu v CRM | Důvod diskvalifikace
+ Vlastníci
+  Vlastník ve zdroji | Uživatel CRM [Nemapováno ▾]
+ Vlastnost firmy s IČO [        ]                           [Uložit mapování]
+ Zkušební běh
+  Druhy záznamů ☑ Firmy ☑ Kontakty ☑ Leady ☑ Obchody ☑ Aktivity ☑ Úkoly
+  Aktivity od [2024-12-21]  ☐ Přílohy (zakázané)  Výchozí vlastník [Bez výchozího vlastníka ▾]
+  Předvolba telefonu [+420]                               [Spustit zkušební běh]
+
+ Zkušební běh ze zdroje HubSpot                        Zpět na import dat
+ [Probíhá] Běh probíhá. Právě převádí: Kontakty.     [Obnovit stav] [Zrušit běh]
+ Ostrý běh převezme rozsah, výchozího vlastníka...    [Spustit ostrý běh]
+ Spustil, Založeno, Začátek, Konec, Mapování, Rozsah, Výchozí vlastník, Předvolba, Účet ve zdroji
+ Počty po druzích záznamů
+  Druh záznamů | Přečteno | Mimo rozsah | Založí se | Už existuje | Nepřevedeno | Zamčeno výmazem | Možné duplicity
+ Problémy (57)                                       Závažnost [Vše ▾]
+  Problém | Závažnost | Druh | Id ve zdroji | Pole
+  [Načíst další]
+```
+
+Sekce je vidět jen s `crm:settings:admin` a se zapnutým modulem `import`. Zdroje se berou ze seznamu `listImportSources`, žádná obrazovka není psaná pro jeden zdroj. Název zdroje je klíč `import.source_name` s výběrem podle id, neznámý zdroj se ukáže pod svým id. Stav zdroje je Připraven, Vypnutý v nasazení nebo Chybí přístupový údaj. U nepřipraveného zdroje se katalog nečte a zkušební běh nejde spustit.
+
+Katalog zdroje se čte živě (`getImportSourceCatalog`), 502 ukáže `ProblemAlert` s kódem z API a tlačítko Načíst zdroj znovu. Mapování se ukládá celé (`replaceImportMapping`), první uložení bez If-Match, další s If-Match a 412 `ConflictAlert`. Cílové fáze jsou otevřené nearchivované fáze CRM, fáze s branou je povolená a má upozornění (ADR-147). Uzavřené fáze zdroje se nemapují. Stav Diskvalifikovaný vyžaduje důvod z číselníku, do té doby nejde uložit. Upozornění na nemapované položky počítá `importRules.ts` stejně jako kontrola před během v API: otevřené fáze obchodů a fáze leadů v nearchivovaných pipeline a vlastníci bez uživatele. Položky mapování, které zdroj už nemá, zůstávají a obrazovka je spočítá.
+
+Zkušební běh používá uložené mapování, s neuloženými změnami ho nejde spustit. Rozsah posílá jen rozdíly proti výchozímu rozsahu ADR-146, přílohy jsou zakázané s vysvětlením. Po založení přejde obrazovka na detail běhu. Běh čekající nebo běžící se dotazuje první půlminutu po sekundě, pak po 3 a nakonec po 10 sekundách, ukončený běh se nedotazuje a po opuštění obrazovky dotazování skončí (`pollInterval`). Stav je v `role="status"`. Zrušit běh jde jen u čekajícího nebo běžícího běhu, s potvrzením, If-Match a 412 v dialogu přes `ConflictAlert`. Zastavený a selhaný běh vysvětlí `stop_reason` a `error_code` a co dělat. Problémy jsou klíče textů přeložené z balíčku, se stránkováním po 50 a filtrem závažnosti. Spustit ostrý běh nabídne jen dokončený zkušební běh, jehož verze mapování se rovná aktuální verzi zdroje, jinak obrazovka řekne, že je potřeba nový zkušební běh. Potvrzení uvede verzi mapování a počet problémů. 409 a 422 z API ukáže `ProblemAlert` s textem API, 503 modulu „Tato část aplikace je dočasně vypnutá.“
 
 **Náhled e-mailů** (`MailVisibilityPage.tsx`)
 
@@ -977,6 +1029,7 @@ Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastaven�
 | Pohledy | Archivovat pohled přímo z výběru pohledu. | `apps/web/src/features/views/ViewPicker.tsx` |
 | Hromadná změna vlastníka | Výpis přeskočených záznamů s důvodem. | `apps/web/src/components/BulkActions.tsx` |
 | Přílohy | Nová verze dokumentu, archivace a štítek podepsáno. ux-ui.md přílohy jako obrazovku nepopisuje. | `apps/web/src/features/attachments/Attachments.tsx` |
+| Import dat | Sekce nastavení se zdroji, mapováním, zkušebním a ostrým během a problémy (ADR-143). ux-ui.md import nepopisuje. | `apps/web/src/features/settings/ImportPage.tsx`, `ImportSourcePage.tsx`, `ImportRunPage.tsx` |
 | Úvodní přesměrování | `/` vede na Firmy. Úvodní obrazovka ve specifikaci není. | `apps/web/src/app/App.tsx` |
 
 ### 3.3 Kde se UI a specifikace liší
@@ -1051,6 +1104,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 |---|---|
 | Firmy, stránka firmy, Kontakty, Leady, stránka leadu, Obchody, stránka obchodu, Úkoly, Ke zpracování | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Moduly a funkce a dialog vypnutí modulu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Import dat: mapování, zkušební běh, výsledek, ostrý běh | `import.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

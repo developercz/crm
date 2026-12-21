@@ -1,0 +1,452 @@
+import { useRef, useState, type Key } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Checkbox, CheckboxGroup, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Text, TextField } from 'react-aria-components'
+import { useApi } from '../../api/ApiContext'
+import { ApiError } from '../../api/client'
+import { usePipelines, useReasonCodes, useUsers } from '../../api/hooks'
+import type { ImportMapping, ImportObject, ImportRun, ImportSource, ImportSourceCatalog, ImportSourcePipeline } from '../../api/types'
+import { localized, useI18n, useT } from '../../i18n/I18n'
+import { ProblemAlert } from '../../components/ProblemAlert'
+import { ConflictAlert } from '../../components/ConflictAlert'
+import { Skeleton } from '../../components/Skeleton'
+import { today } from '../deals/stages'
+import { Changed } from './ChangedCell'
+import { sourceState, useImportSources } from './ImportPage'
+import { activitiesDefault, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type LeadStatus, type MappingDraft } from './importRules'
+import ui from '../../components/ui.module.css'
+import styles from './Settings.module.css'
+
+const NONE = '__none'
+const ICO_PATTERN = /^[A-Za-z0-9_]{1,100}$/
+const PREFIX_PATTERN = /^\+[1-9][0-9]{0,3}$/
+
+// Mapování a spuštění zkušebního běhu jednoho zdroje (ADR-143, ADR-146, ADR-147). Katalog zdroje se čte živě, mapování
+// se ukládá celé s If-Match. Zkušební běh používá uložené mapování, proto ho nejde spustit s neuloženými změnami.
+export function ImportSourcePage() {
+  const t = useT()
+  const api = useApi()
+  const { source = '' } = useParams()
+  const sources = useImportSources()
+  const mapping = useQuery({ queryKey: ['import-mapping', source], queryFn: () => api.get<ImportMapping>(`/v1/import/sources/${source}/mapping`) })
+  const src = sources.data?.items.find((s) => s.source === source)
+  const name = t('import.source_name', { source })
+  return (
+    <section aria-labelledby="import-source-title">
+      <p>
+        <Link to="/settings/import">{t('import.back')}</Link>
+      </p>
+      <h2 id="import-source-title">{t('import.source_title', { source: name })}</h2>
+      {sources.isPending || mapping.isPending ? (
+        <Skeleton lines={6} label={t('common.loading')} />
+      ) : sources.error || mapping.error ? (
+        <ProblemAlert error={sources.error ?? mapping.error} />
+      ) : !src ? (
+        <p role="alert" className={ui.alert}>
+          {t('import.source_unknown')}
+        </p>
+      ) : (
+        <SourceWorkspace key={mapping.data.version} source={src} mapping={mapping.data} />
+      )}
+    </section>
+  )
+}
+
+function SourceWorkspace({ source, mapping }: { source: ImportSource; mapping: ImportMapping }) {
+  const t = useT()
+  const api = useApi()
+  const state = sourceState(source)
+  const catalog = useQuery({
+    queryKey: ['import-catalog', source.source],
+    enabled: state === 'ready',
+    queryFn: () => api.get<ImportSourceCatalog>(`/v1/import/sources/${source.source}/catalog`),
+  })
+  const saved = toDraft(mapping)
+  const [draft, setDraft] = useState<MappingDraft>(saved)
+  const dirty = !sameDraft(draft, saved)
+  return (
+    <>
+      <p className={styles.changed}>
+        {t('import.mapping_version', { version: mapping.version })} · <Changed by={mapping.changed_by} at={mapping.changed_at} />
+      </p>
+      {state !== 'ready' ? (
+        <p role="note" className={styles.notice}>
+          {t(state === 'disabled' ? 'import.source_disabled_note' : 'import.source_unconfigured_note')}
+        </p>
+      ) : catalog.isPending ? (
+        <Skeleton lines={6} label={t('common.loading')} />
+      ) : catalog.error ? (
+        <>
+          <ProblemAlert error={catalog.error} />
+          <Button className={ui.button} onPress={() => void catalog.refetch()} isDisabled={catalog.isFetching}>
+            {t('import.catalog_reload')}
+          </Button>
+        </>
+      ) : (
+        <MappingEditor source={source.source} mapping={mapping} catalog={catalog.data} draft={draft} setDraft={setDraft} dirty={dirty} onReloadCatalog={() => void catalog.refetch()} reloading={catalog.isFetching} />
+      )}
+      <DryRunSection source={source.source} ready={state === 'ready'} dirty={dirty} />
+    </>
+  )
+}
+
+// Výběr z možností s přístupným jménem pro buňku tabulky mapování.
+function Choice({ label, value, onChange, options, invalid }: { label: string; value: string; onChange(v: string): void; options: { id: string; label: string }[]; invalid?: boolean }) {
+  return (
+    <Select aria-label={label} selectedKey={value} onSelectionChange={(k: Key | null) => k !== null && onChange(String(k))} isInvalid={invalid} className={styles.cellSelect}>
+      <Button>
+        <SelectValue />
+      </Button>
+      <Popover className={ui.popover}>
+        <ListBox className={ui.listBox} items={options}>
+          {(o) => (
+            <ListBoxItem id={o.id} className={ui.option}>
+              {o.label}
+            </ListBoxItem>
+          )}
+        </ListBox>
+      </Popover>
+    </Select>
+  )
+}
+
+function MappingEditor(props: {
+  source: string
+  mapping: ImportMapping
+  catalog: ImportSourceCatalog
+  draft: MappingDraft
+  setDraft(update: (d: MappingDraft) => MappingDraft): void
+  dirty: boolean
+  onReloadCatalog(): void
+  reloading: boolean
+}) {
+  const { source, mapping, catalog, draft, setDraft, dirty } = props
+  const t = useT()
+  const i18n = useI18n()
+  const api = useApi()
+  const queryClient = useQueryClient()
+  const crmPipelines = usePipelines()
+  const pipelines = crmPipelines.pipelines
+  const { users } = useUsers()
+  const { codes } = useReasonCodes('lead_disqualification')
+  const targets = targetStages(pipelines)
+  const targetOptions = [{ id: NONE, label: t('import.unmapped_option') }, ...targets.map(({ pipeline, stage }) => ({ id: stage.id, label: `${localized(pipeline.name, pipeline.name_translations, i18n.locale)} · ${localized(stage.name, stage.name_translations, i18n.locale)}` }))]
+  const userOptions = [{ id: NONE, label: t('import.unmapped_option') }, ...users.map((u) => ({ id: u.id, label: u.display_name }))]
+  const statusOptions = [{ id: NONE, label: t('import.unmapped_option') }, ...LEAD_STATUSES.map((s) => ({ id: s, label: t('leads.status', { status: s }) }))]
+  const reasonOptions = codes.filter((c) => c.active).map((c) => ({ id: c.code, label: c.label }))
+  const missing = unmapped(catalog, draft)
+  const reasonsMissing = missingReasons(draft)
+  const icoInvalid = draft.ico.trim() !== '' && !ICO_PATTERN.test(draft.ico.trim())
+  // Položky mapování, které se netýkají ničeho v aktuálním katalogu zdroje.
+  const known = new Set([...catalog.deal_pipelines, ...catalog.lead_pipelines].flatMap((p) => p.stages.map((s) => sourceKey(p.id, s.id))))
+  const owners = new Set(catalog.owners.map((o) => o.id))
+  const stale = [...Object.keys(draft.deals), ...Object.keys(draft.leads)].filter((k) => !known.has(k)).length + Object.keys(draft.owners).filter((k) => !owners.has(k)).length
+
+  const save = useMutation({
+    mutationFn: () => api.put<ImportMapping>(`/v1/import/sources/${source}/mapping`, toWrite(draft), mapping.version > 0 ? { ifMatch: mapping.version } : {}),
+    onSuccess: async (result) => {
+      queryClient.setQueryData(['import-mapping', source], result)
+      await queryClient.invalidateQueries({ queryKey: ['import-sources'] })
+    },
+  })
+  const conflict = save.error instanceof ApiError && save.error.status === 412
+  const reload = async () => {
+    save.reset()
+    await queryClient.invalidateQueries({ queryKey: ['import-mapping', source] })
+  }
+  const setDeal = (k: string, v: string) =>
+    setDraft((d) => {
+      const deals = { ...d.deals }
+      if (v === NONE) delete deals[k]
+      else deals[k] = v
+      return { ...d, deals }
+    })
+  const setLead = (k: string, status: string, reason: string | null) =>
+    setDraft((d) => {
+      const leads = { ...d.leads }
+      if (status === NONE) delete leads[k]
+      else leads[k] = { status: status as LeadStatus, reason: status === 'disqualified' ? reason : null }
+      return { ...d, leads }
+    })
+  const setOwner = (k: string, v: string) =>
+    setDraft((d) => {
+      const next = { ...d.owners }
+      if (v === NONE) delete next[k]
+      else next[k] = v
+      return { ...d, owners: next }
+    })
+  const pipelineTitle = (p: ImportSourcePipeline) => (
+    <h4>
+      {p.label}
+      {p.archived ? <span className={ui.badge}> {t('import.archived')}</span> : null}
+    </h4>
+  )
+
+  // Cílové fáze se posuzují až nad načtenými pipeline CRM, jinak by každá mapovaná fáze vypadala neplatně.
+  if (crmPipelines.isPending) return <Skeleton lines={6} label={t('common.loading')} />
+  if (crmPipelines.error) return <ProblemAlert error={crmPipelines.error} />
+
+  return (
+    <Form
+      aria-labelledby="import-mapping-title"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (dirty && !reasonsMissing && !icoInvalid) save.mutate()
+      }}
+    >
+      <div className={ui.toolbar}>
+        <h3 id="import-mapping-title">{t('import.mapping')}</h3>
+        <Button className={ui.button} onPress={props.onReloadCatalog} isDisabled={props.reloading}>
+          {t('import.catalog_reload')}
+        </Button>
+      </div>
+      <p className={ui.hint}>{t('import.catalog_hint', { account: catalog.account_id })}</p>
+      {missing.deals + missing.leads + missing.owners ? (
+        <div role="note" className={styles.notice}>
+          <p>{t('import.unmapped_summary', missing)}</p>
+          <p>{t('import.unmapped_effect')}</p>
+        </div>
+      ) : (
+        <p role="note" className={ui.hint}>
+          {t('import.mapping_complete')}
+        </p>
+      )}
+      {stale ? <p className={ui.hint}>{t('import.stale_entries', { count: stale })}</p> : null}
+
+      <h3>{t('import.deal_stages')}</h3>
+      {!catalog.deal_pipelines.length ? <p className={ui.hint}>{t('import.no_pipelines')}</p> : null}
+      {catalog.deal_pipelines.map((p) => (
+        <div key={p.id}>
+          {pipelineTitle(p)}
+          <div className={ui.tableContainer}>
+            <table className={ui.table}>
+              <thead>
+                <tr>
+                  <th scope="col">{t('import.source_stage')}</th>
+                  <th scope="col">{t('import.probability')}</th>
+                  <th scope="col">{t('import.target_stage')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.stages.map((s) => {
+                  const k = sourceKey(p.id, s.id)
+                  const value = draft.deals[k] ?? NONE
+                  const target = targets.find((x) => x.stage.id === value)
+                  return (
+                    <tr key={s.id}>
+                      <th scope="row">
+                        {s.label}
+                        {s.archived ? <span className={ui.badge}> {t('import.archived')}</span> : null}
+                      </th>
+                      <td>{s.probability === null ? '—' : `${Math.round(s.probability * 100)} %`}</td>
+                      <td>
+                        {s.closed === true ? (
+                          <span className={ui.hint}>{t('import.closed_stage')}</span>
+                        ) : (
+                          <>
+                            <Choice label={t('import.target_stage_for', { stage: s.label })} value={value} onChange={(v) => setDeal(k, v)} options={targetOptions} invalid={value !== NONE && !target} />
+                            {value !== NONE && !target ? <p className={ui.fieldError}>{t('import.target_invalid')}</p> : null}
+                            {target?.stage.gates?.length ? <p className={ui.hint}>{t('import.gate_note')}</p> : null}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+
+      <h3>{t('import.lead_stages')}</h3>
+      {!catalog.lead_pipelines.length ? <p className={ui.hint}>{t('import.no_pipelines')}</p> : null}
+      {catalog.lead_pipelines.map((p) => (
+        <div key={p.id}>
+          {pipelineTitle(p)}
+          <div className={ui.tableContainer}>
+            <table className={ui.table}>
+              <thead>
+                <tr>
+                  <th scope="col">{t('import.source_stage')}</th>
+                  <th scope="col">{t('import.lead_status')}</th>
+                  <th scope="col">{t('import.reason')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.stages.map((s) => {
+                  const k = sourceKey(p.id, s.id)
+                  const entry = draft.leads[k]
+                  return (
+                    <tr key={s.id}>
+                      <th scope="row">
+                        {s.label}
+                        {s.archived ? <span className={ui.badge}> {t('import.archived')}</span> : null}
+                      </th>
+                      <td>
+                        <Choice label={t('import.lead_status_for', { stage: s.label })} value={entry?.status ?? NONE} onChange={(v) => setLead(k, v, entry?.reason ?? null)} options={statusOptions} />
+                      </td>
+                      <td>
+                        {entry?.status === 'disqualified' ? (
+                          <>
+                            <Choice label={t('import.reason_for', { stage: s.label })} value={entry.reason ?? ''} onChange={(v) => setLead(k, 'disqualified', v)} options={reasonOptions} invalid={!entry.reason} />
+                            {!entry.reason ? <p className={ui.fieldError}>{t('import.reason_missing')}</p> : null}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+
+      <h3>{t('import.owners')}</h3>
+      <div className={ui.tableContainer}>
+        <table className={ui.table}>
+          <thead>
+            <tr>
+              <th scope="col">{t('import.source_owner')}</th>
+              <th scope="col">{t('import.crm_user')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {catalog.owners.map((o) => {
+              const label = o.name ?? o.email ?? t('import.owner_unnamed', { id: o.id })
+              return (
+                <tr key={o.id}>
+                  <th scope="row">
+                    {label}
+                    {o.archived ? <span className={ui.badge}> {t('import.archived_owner')}</span> : null}
+                    {o.email && o.name ? <span className={`${ui.hint} ${styles.block}`}>{o.email}</span> : null}
+                  </th>
+                  <td>
+                    <Choice label={t('import.crm_user_for', { owner: label })} value={draft.owners[o.id] ?? NONE} onChange={(v) => setOwner(o.id, v)} options={userOptions} />
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <TextField value={draft.ico} onChange={(v) => setDraft((d) => ({ ...d, ico: v }))} isInvalid={icoInvalid} maxLength={100} className={ui.field}>
+        <Label>{t('import.ico_property')}</Label>
+        <Input />
+        <Text slot="description" className={ui.hint}>
+          {t('import.ico_hint')}
+        </Text>
+        <FieldError className={ui.fieldError}>{t('import.ico_invalid')}</FieldError>
+      </TextField>
+
+      {conflict ? <ConflictAlert onReload={() => void reload()} /> : <ProblemAlert error={save.error} listErrors />}
+      <div className={ui.actions}>
+        {reasonsMissing ? <p className={ui.hint}>{t('import.reason_missing')}</p> : null}
+        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid}>
+          {t('import.save_mapping')}
+        </Button>
+      </div>
+    </Form>
+  )
+}
+
+// Zkušební běh s rozsahem podle ADR-146. Odesílá se jen to, co se liší od výchozích hodnot. Přílohy zdroj zatím nepřevádí.
+function DryRunSection({ source, ready, dirty }: { source: string; ready: boolean; dirty: boolean }) {
+  const t = useT()
+  const i18n = useI18n()
+  const api = useApi()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { users } = useUsers()
+  const defaultSince = activitiesDefault(today(i18n.timeZone))
+  const [objects, setObjects] = useState<ImportObject[]>(IMPORT_OBJECTS)
+  const [since, setSince] = useState(defaultSince)
+  const [owner, setOwner] = useState(NONE)
+  const [prefix, setPrefix] = useState('+420')
+  const key = useRef(crypto.randomUUID())
+  const start = useMutation({
+    mutationFn: () =>
+      api.post<ImportRun>('/v1/import/runs', dryRunBody(source as ImportRun['source'], { objects, since, defaultSince, ownerId: owner === NONE ? null : owner, prefix }), { idempotencyKey: key.current }),
+    onSuccess: async (run) => {
+      key.current = crypto.randomUUID()
+      queryClient.setQueryData(['import-run', run.id], run)
+      await queryClient.invalidateQueries({ queryKey: ['import-runs'] })
+      await navigate(`/settings/import/runs/${run.id}`)
+    },
+  })
+  const prefixInvalid = !PREFIX_PATTERN.test(prefix)
+  return (
+    <Form
+      aria-labelledby="import-dry-run-title"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (ready && !dirty && objects.length && !prefixInvalid && since) start.mutate()
+      }}
+    >
+      <h3 id="import-dry-run-title">{t('import.dry_run')}</h3>
+      <p className={ui.hint}>{t('import.dry_run_hint')}</p>
+      <CheckboxGroup value={objects} onChange={(v) => setObjects(v as ImportObject[])} isInvalid={!objects.length} className={ui.field}>
+        <Label>{t('import.scope_objects')}</Label>
+        {IMPORT_OBJECTS.map((o) => (
+          <Checkbox key={o} value={o} className={ui.checkbox}>
+            {t('import.object_value', { object: o })}
+          </Checkbox>
+        ))}
+        <Text slot="description" className={ui.hint}>
+          {t('import.scope_fixed')}
+        </Text>
+        <FieldError className={ui.fieldError}>{t('import.objects_required')}</FieldError>
+      </CheckboxGroup>
+      <TextField type="date" value={since} onChange={setSince} isRequired className={ui.field}>
+        <Label>{t('import.activities_since')}</Label>
+        <Input />
+        <Text slot="description" className={ui.hint}>
+          {t('import.activities_hint')}
+        </Text>
+      </TextField>
+      <Checkbox isSelected={false} isDisabled className={ui.checkbox} aria-describedby="import-attachments-hint">
+        {t('import.attachments')}
+      </Checkbox>
+      <p id="import-attachments-hint" className={ui.hint}>
+        {t('import.attachments_hint')}
+      </p>
+      <Select selectedKey={owner} onSelectionChange={(k) => k !== null && setOwner(String(k))} className={ui.field}>
+        <Label>{t('import.default_owner')}</Label>
+        <Button>
+          <SelectValue />
+        </Button>
+        <Text slot="description" className={ui.hint}>
+          {t('import.default_owner_hint')}
+        </Text>
+        <Popover className={ui.popover}>
+          <ListBox className={ui.listBox} items={[{ id: NONE, display_name: t('import.default_owner_none') }, ...users]}>
+            {(u) => (
+              <ListBoxItem id={u.id} className={ui.option}>
+                {u.display_name}
+              </ListBoxItem>
+            )}
+          </ListBox>
+        </Popover>
+      </Select>
+      <TextField value={prefix} onChange={setPrefix} isInvalid={prefixInvalid} isRequired maxLength={5} className={ui.field}>
+        <Label>{t('import.phone_prefix')}</Label>
+        <Input inputMode="tel" />
+        <Text slot="description" className={ui.hint}>
+          {t('import.phone_prefix_hint')}
+        </Text>
+        <FieldError className={ui.fieldError}>{t('import.phone_prefix_invalid')}</FieldError>
+      </TextField>
+      <ProblemAlert error={start.error} listErrors />
+      <div className={ui.actions}>
+        {dirty ? <p className={ui.hint}>{t('import.unsaved_mapping')}</p> : null}
+        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!ready || dirty || start.isPending || !objects.length || prefixInvalid || !since}>
+          {t('import.start_dry_run')}
+        </Button>
+      </div>
+    </Form>
+  )
+}

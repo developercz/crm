@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { contract, createTestApp, type TestApp } from './helpers.js'
+import { Scheduler } from '../src/platform/scheduler.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const OWNER = randomUUID()
@@ -164,5 +165,32 @@ describe.skipIf(!DATABASE_URL)('politiky, plánovač a úkoly (ADR-61, ADR-62, A
     const inbox = await t.db.selectFrom('platform.inbox').select(['handler', 'status']).where('event_id', '=', withDead).execute()
     // Záznam processed jiného odběratele úklid smaže i u držené události. Replay proto doručuje jen zvoleným odběratelům.
     expect(inbox).toEqual([{ handler: 'test.dead', status: 'dead' }])
+  })
+
+  it('stop přeruší signal úlohy s vlastními transakcemi, počká na ni a další běh nespustí (ADR-143)', async () => {
+    let started!: () => void
+    const running = new Promise<void>((r) => (started = r))
+    let aborted = false
+    const job = {
+      module: 'platform',
+      name: 'platform.test_long',
+      intervalSeconds: 3600,
+      transactions: 'own' as const,
+      leaseSeconds: 60,
+      async run({ signal }: { signal: AbortSignal }) {
+        started()
+        await new Promise<void>((r) => signal.addEventListener('abort', () => r(), { once: true }))
+        aborted = signal.aborted
+        return 1
+      },
+    }
+    const scheduler = new Scheduler(t.db, [job], t.events, t.policies, t.features)
+    const run = scheduler.run('platform.test_long')
+    await running
+    await scheduler.stop()
+    expect(await run).toBe(1)
+    expect(aborted).toBe(true)
+    expect(await scheduler.run('platform.test_long')).toBeNull()
+    expect(await t.db.selectFrom('platform.job_leases').selectAll().where('name', '=', 'platform.test_long').execute()).toEqual([])
   })
 })

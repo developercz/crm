@@ -1,4 +1,4 @@
-import type { ModuleDefinition } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition } from '../../platform/modules.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
@@ -18,6 +18,13 @@ export const coreModule: ModuleDefinition = {
   erasurePhase: CORE_ERASURE_PHASE,
   erase: eraseContacts,
   search: [accountSearch, contactSearch],
+  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+  replays: {
+    createAccount: replayById('getAccount'),
+    archiveAccount: replayById('getAccount'),
+    createContact: replayById('getContact'),
+    archiveContact: replayById('getContact'),
+  },
   operations: { ...accountOperations, ...contactOperations },
 }
 
@@ -39,8 +46,8 @@ export async function contactState(db: Db | Tx, id: string): Promise<RecordState
   }
 }
 
-export { insertAccount } from './accounts.js'
-export { insertContact } from './contacts.js'
+export { insertAccount, importAccount, accountsByOrigin } from './accounts.js'
+export { insertContact, importContact, contactsByOrigin, contactOrigins, type ImportedContactState } from './contacts.js'
 export { mergeAccounts, mergeContacts } from './merge.js'
 export { contactNode, contactsMergedInto, setContactsErasurePending, ANONYMIZED, type ContactNode } from './erasure.js'
 

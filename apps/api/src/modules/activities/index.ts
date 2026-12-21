@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import type { Gauge, ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { refById, type Gauge, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventWriter } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
+import { originColumns, originOf, type RecordOrigin } from '../../platform/origin.js'
 import { accountState, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
 import { leadInfo } from '../leads/index.js'
@@ -31,6 +32,7 @@ function toActivity(a: Row) {
     actor_id: a.actor_id,
     source_system: a.source_system,
     duration_seconds: a.duration_seconds,
+    origin: originOf(a),
   }
 }
 
@@ -61,6 +63,17 @@ async function hiddenMailActors(ctx: RequestContext): Promise<string[]> {
   return subs.filter((s) => !visible.get(s.teamId)).map((s) => s.userId)
 }
 
+// Aktivita pro opakování createActivity (ADR-142). Kontrakt nemá čtení jedné aktivity, proto rozsah hlídá modul:
+// aktivita je vidět, když je její autor v rozsahu dat uživatele a e-mail nepatří autorovi se skrytými metadaty,
+// stejně jako u getEmailBody a seznamu bez filtru.
+async function readActivity(ctx: RequestContext, ref: ReplayRef) {
+  const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
+  const owners = await ownersOf(ctx)
+  if (!a || (owners !== null && !owners.includes(a.actor_id))) throw problems.notFound()
+  if (a.kind === 'email' && (await hiddenMailActors(ctx)).includes(a.actor_id)) throw problems.notFound()
+  return { status: 200, body: toActivity(a) }
+}
+
 async function ownersOf(ctx: RequestContext) {
   return ctx.visibleOwners()
 }
@@ -69,6 +82,13 @@ async function ownersOf(ctx: RequestContext) {
 // a pro každý měsíc, který má řádky ve výchozí partition (ruční zápis do vzdálené minulosti nebo budoucnosti).
 // DDL dělá funkce ensure_partitions s právy vlastníka schématu, role API schéma měnit nesmí (ADR-131).
 // Plánovač ji spustí jen v jedné replice pod advisory zámkem. Vrací počet založených partition, neaudituje se.
+// Partition pro měsíce od from do to včetně v UTC. Import ji volá před dávkou aktivit z minulosti (ADR-140, ADR-143),
+// aby starší aktivity nešly do výchozí partition. Funkce sama drží advisory zámek proti souběžnému zakládání.
+export async function ensureActivityPartitions(tx: Tx, from: Date, to: Date): Promise<number> {
+  const month = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`
+  return (await sql<{ n: number }>`SELECT activities.ensure_partitions(${month(from)}::date, ${month(to)}::date) AS n`.execute(tx)).rows[0]!.n
+}
+
 export const partitionsJob: Job = {
   name: 'activities.partitions',
   intervalSeconds: 3600,
@@ -129,6 +149,7 @@ export const activitiesModule: ModuleDefinition = {
     const column = `${entity}_id` as 'account_id' | 'contact_id' | 'lead_id'
     await (ctx.db as Tx).updateTable('activities.activities').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
   },
+  replays: { createActivity: { ref: refById, read: readActivity } },
   operations: {
     // S filtrem záznamu vrací jeho průběh, pokud je záznam v rozsahu dat. Bez filtru aktivity autorů v rozsahu (ADR-28).
     async listActivities(ctx) {
@@ -248,7 +269,7 @@ export async function activityIdsFor(db: Db | Tx, contactIds: string[], leadIds:
 // klíči, dokud první transakce neskončí, a pak dostane duplicitu s id první aktivity.
 // Na zamčený kontakt nebo lead nic nevznikne (ADR-89, ADR-98), co s daty udělá, rozhodne volající.
 // Import podle ADR-143 událost na záznam nepublikuje, proto events smí být null.
-export type SourceActivityInput = {
+export type SourceActivityFields = {
   kind: 'call' | 'email' | 'meeting' | 'note' | 'order_status'
   occurredAt: Date
   subject?: string | null
@@ -258,35 +279,24 @@ export type SourceActivityInput = {
   dealId?: string | null
   leadId?: string | null
   actorId: string
-  sourceSystem: 'mail_m365' | 'mail_gmail' | 'telephony' | 'eshop'
-  externalId: string
   durationSeconds?: number | null
 }
+// Klíč aktivity: konektor se zdrojem a externím id, nebo původ z importu (ADR-143). Importovaná aktivita má source_system crm
+// a původ v origin, klíč původu drží tabulka origin_keys stejně jako connector_keys u konektorů (ADR-140).
+export type SourceActivityInput = SourceActivityFields &
+  ({ sourceSystem: 'mail_m365' | 'mail_gmail' | 'telephony' | 'eshop'; externalId: string; origin?: never } | { origin: RecordOrigin; sourceSystem?: never; externalId?: never })
 export type SourceActivityResult = { result: 'created' | 'duplicate'; id: string } | { result: 'locked' }
 
 export async function recordSourceActivity(
   tx: Tx,
   input: SourceActivityInput,
-  opts: { events: EventWriter | null; actor: Actor; correlationId: string },
+  opts: { events: EventWriter | null; actor: Actor; correlationId: string; importRunId?: string },
 ): Promise<SourceActivityResult> {
   const locked = (input.contactId ? (await contactState(tx, input.contactId)).locked : false) || (input.leadId ? !!(await leadInfo(tx, input.leadId))?.locked : false)
   if (locked) return { result: 'locked' }
   const id = randomUUID()
-  const key = await tx
-    .insertInto('activities.connector_keys')
-    .values({ source_system: input.sourceSystem, external_id: input.externalId, activity_id: id, occurred_at: input.occurredAt })
-    .onConflict((oc) => oc.columns(['source_system', 'external_id']).doNothing())
-    .returning('activity_id')
-    .executeTakeFirst()
-  if (!key) {
-    const existing = await tx
-      .selectFrom('activities.connector_keys')
-      .select('activity_id')
-      .where('source_system', '=', input.sourceSystem)
-      .where('external_id', '=', input.externalId)
-      .executeTakeFirstOrThrow()
-    return { result: 'duplicate', id: existing.activity_id }
-  }
+  const existingId = input.origin ? await claimOriginKey(tx, input.origin, id, input.occurredAt) : await claimConnectorKey(tx, input.sourceSystem, input.externalId, id, input.occurredAt)
+  if (existingId) return { result: 'duplicate', id: existingId }
   const row = await tx
     .insertInto('activities.activities')
     .values({
@@ -300,12 +310,17 @@ export async function recordSourceActivity(
       deal_id: input.dealId ?? null,
       lead_id: input.leadId ?? null,
       actor_id: input.actorId,
-      source_system: input.sourceSystem,
-      external_id: input.externalId,
+      source_system: input.sourceSystem ?? 'crm',
+      external_id: input.externalId ?? null,
       duration_seconds: input.durationSeconds ?? null,
+      ...(input.origin ? originColumns(input.origin) : {}),
     })
     .returningAll()
     .executeTakeFirstOrThrow()
+  // Aktivita z importu se audituje s odkazem na běh, bez předmětu a úryvku (ADR-143).
+  if (opts.importRunId) {
+    await writeAudit(tx, { actorType: opts.actor.type === 'user' ? 'user' : 'system', actorId: opts.actor.id, action: 'activity.imported', entityType: 'activity', entityId: id, changedFields: [], reason: `import_run:${opts.importRunId}`, correlationId: opts.correlationId })
+  }
   if (opts.events) {
     await opts.events.write(tx, {
       type: 'activity.created',
@@ -318,4 +333,37 @@ export async function recordSourceActivity(
     })
   }
   return { result: 'created', id }
+}
+
+// Klíč konektoru s pravidlem „při konfliktu nic“. Vrací id existující aktivity, nebo null, když klíč vznikl.
+async function claimConnectorKey(tx: Tx, sourceSystem: string, externalId: string, activityId: string, occurredAt: Date): Promise<string | null> {
+  const key = await tx
+    .insertInto('activities.connector_keys')
+    .values({ source_system: sourceSystem, external_id: externalId, activity_id: activityId, occurred_at: occurredAt })
+    .onConflict((oc) => oc.columns(['source_system', 'external_id']).doNothing())
+    .returning('activity_id')
+    .executeTakeFirst()
+  if (key) return null
+  const existing = await tx.selectFrom('activities.connector_keys').select('activity_id').where('source_system', '=', sourceSystem).where('external_id', '=', externalId).executeTakeFirstOrThrow()
+  return existing.activity_id
+}
+
+// Klíč původu z importu, stejné chování jako klíč konektoru.
+async function claimOriginKey(tx: Tx, origin: RecordOrigin, activityId: string, occurredAt: Date): Promise<string | null> {
+  const key = await tx
+    .insertInto('activities.origin_keys')
+    .values({ origin_system: origin.system, origin_object: origin.object, origin_id: origin.id, activity_id: activityId, occurred_at: occurredAt })
+    .onConflict((oc) => oc.columns(['origin_system', 'origin_object', 'origin_id']).doNothing())
+    .returning('activity_id')
+    .executeTakeFirst()
+  if (key) return null
+  const existing = await tx.selectFrom('activities.origin_keys').select('activity_id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirstOrThrow()
+  return existing.activity_id
+}
+
+// Aktivity podle původu ve zdroji, pro započtení už převedených aktivit v opakovaném běhu importu (ADR-143).
+export async function activitiesByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await tx.selectFrom('activities.origin_keys').select(['origin_id', 'activity_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.origin_id, r.activity_id]))
 }

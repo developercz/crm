@@ -6,12 +6,8 @@ import type { Handler, ModuleHandler } from './events.js'
 import type { ErasureRecord, ErasureScope, ModuleDefinition } from './modules.js'
 import type { Db } from './db.js'
 import { writeAudit } from './audit.js'
+import { errorCode } from './errors.js'
 
-// Kód chyby bez osobních údajů. Text výjimky může obsahovat hodnoty z databáze, proto se nepoužije.
-function errorCode(e: unknown): string {
-  const code = (e as { code?: unknown } | null)?.code
-  return typeof code === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : 'module_error'
-}
 
 // Účastník výmazu za modul (ADR-67). Odebírá privacy.erasure_phase_started, ve své fázi anonymizuje
 // a výsledek potvrdí privacy.erasure_module_finished ve stejné transakci. Selhání potvrdí s kódem chyby,

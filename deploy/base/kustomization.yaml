@@ -39,5 +39,12 @@ configMapGenerator:
       - USER_STATUS_SYNC_INTERVAL_SECONDS=300
       - USER_STATUS_SYNC_BATCH=50
       - USER_STATUS_SYNC_TIMEOUT_MS=5000
+      # Import dat z jiných CRM (ADR-143). Zdroj zapíná komponenta components/import-hubspot spolu s tokenem ze správce klíčů.
+      # Rezerva volání v okně limitu zdroje zůstane jiným integracím zákazníka. Průchod pracovníka je kratší než
+      # terminationGracePeriodSeconds a při ukončení podu se přeruší, běh převezme jiný pod.
+      - IMPORT_SOURCES=
+      - IMPORT_RATE_RESERVE=10
+      - IMPORT_TIME_BUDGET_SECONDS=20
+      - IMPORT_REQUEST_TIMEOUT_MS=20000
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
 # položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).

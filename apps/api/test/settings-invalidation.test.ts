@@ -112,6 +112,8 @@ describe.skipIf(!DATABASE_URL)('zneplatnění cache ve všech instancích přes 
 
   it('vypnutí modulu přes instanci A vrací 503 v instanci B do 5 s (ADR-137)', async () => {
     for (const inst of [a, b, control]) expect((await req(inst, 'GET', '/v1/tasks', sales)).statusCode).toBe(200)
+    // Import závisí na úkolech, vypíná se od závislých modulů (ADR-155).
+    expect((await req(a, 'PUT', '/v1/settings/features/module.import', admin, { enabled: false, reason: 'test B3' })).statusCode).toBe(200)
     const off = await req(a, 'PUT', '/v1/settings/features/module.tasks', admin, { enabled: false, reason: 'test B3' })
     expect(off.statusCode).toBe(200)
     expect((await within5s(() => req(b, 'GET', '/v1/tasks', sales), 503)).status).toBe(503)
@@ -119,6 +121,7 @@ describe.skipIf(!DATABASE_URL)('zneplatnění cache ve všech instancích přes 
     const on = await req(a, 'PUT', '/v1/settings/features/module.tasks', admin, { enabled: true, reason: 'test B3' }, '"1"')
     expect(on.statusCode).toBe(200)
     expect((await within5s(() => req(b, 'GET', '/v1/tasks', sales), 200)).status).toBe(200)
+    expect((await req(a, 'PUT', '/v1/settings/features/module.import', admin, { enabled: true, reason: 'test B3' }, '"1"')).statusCode).toBe(200)
   })
 
   it('po výpadku spojení posluchače platí změna z doby výpadku hned po obnovení', async () => {

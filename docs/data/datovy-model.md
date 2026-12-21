@@ -2,7 +2,7 @@
 
 Stav: popis existujícího modelu podle snapshotu větve test/e2e, commit 555eef2. Dokument popisuje výsledný stav po všech migracích v `apps/api/migrations/*/*.sql`. Nic nenavrhuje a nemění. Každé tvrzení vychází z migrací, z kódu v `apps/api/src` nebo z `docs/adr/adr-register.md` a `docs/api/crm-openapi-v1.21.yaml`. Cesty jsou relativní ke kořeni repozitáře.
 
-Souhrn: 16 schémat aplikace, 43 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14 a třemi tabulkami `dedupe` z B9), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
+Souhrn: 17 schémat aplikace, 48 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14, třemi tabulkami `dedupe` z B9 a z C6 tabulkou `activities.origin_keys` a čtyřmi tabulkami schématu `import`), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
 
 ## 1. Úvod
 
@@ -93,8 +93,8 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0008_feature_flags.sq
 | schema_migrations | historie aplikovaných migrací | module, name, checksum, applied_at | module, name | žádné | jen PK | žádné | ne | ne |
 | database_environment | značka prostředí databáze, jediný řádek, zakládá ji `migrate.ts` (ADR-140) | id (vždy 1), kind (dev, test, staging, prod), recorded_at | id | žádné | jen PK | žádné | ne | ne |
 | outbox | události ke zveřejnění, zápis v transakci změny (ADR-36) | event_id, type, version, producer, aggregate_type, aggregate_id, aggregate_version, occurred_at, correlation_id, causation_id, actor, data, published_at, lease_until, attempts, redelivery_handlers (migrace 0011, odběratelé přehrané události, ADR-135) | event_id | žádné | jen PK | outbox_unpublished (occurred_at), částečný: published_at prázdné<br>outbox_published (published_at), částečný: published_at vyplněné | ne | podle ADR-61 jen identifikátory, schéma `data` hlídá katalog událostí. Mazání zveřejněných po 30 dnech kromě událostí s položkou inboxu ve stavu dead (ADR-135) |
-| inbox | stav zpracování události každým odběratelem, dead letter | handler, event_id, status (processed, failed, dead, closed), attempts, last_error, processed_at, closed_at a close_cause (orphaned, unknown_handler) (migrace 0012, uzavření nepřehratelné položky, ADR-158) | handler, event_id | žádné (event_id do outbox bez FK) | jen PK, kontrola close_cause | inbox_dead (handler), částečný: status dead<br>inbox_dead_event (event_id), částečný: status dead (migrace 0011, úklid a replay) | ne | `last_error` ukládá text výjimky, viz 5.5. Mazání processed po 30 dnech. Dead zůstává do replay (ADR-135), closed trvale s `last_error` null (ADR-158) |
-| idempotency_keys | uložené odpovědi pro Idempotency-Key | user_id, operation_id, key, request_hash, status_code, response_body, response_headers, created_at | user_id, operation_id, key | žádné | jen PK | idempotency_created (created_at) | ne | `response_body` je kopie odpovědi a může nést osobní údaje. Neanonymizuje se, maže se po 24 hodinách |
+| inbox | stav zpracování události každým odběratelem, dead letter | handler, event_id, status (processed, failed, dead, closed), attempts, last_error, processed_at, closed_at a close_cause (orphaned, unknown_handler) (migrace 0012, uzavření nepřehratelné položky, ADR-158) | handler, event_id | žádné (event_id do outbox bez FK) | jen PK, kontrola close_cause | inbox_dead (handler), částečný: status dead<br>inbox_dead_event (event_id), částečný: status dead (migrace 0011, úklid a replay) | ne | `last_error` ukládá jen typ chyby, kód a id pokusu, podrobnosti jsou v logu pod stejným id pokusu (ADR-142, B6). Mazání processed po 30 dnech. Dead zůstává do replay (ADR-135), closed trvale s `last_error` null (ADR-158) |
+| idempotency_keys | výsledek požadavku s Idempotency-Key bez těla odpovědi (ADR-142) | user_id, operation_id, key, request_hash, status_code, response_headers, resource_id, result_ids, problem_type, problem_key, problem_args (migrace 0013), response_body, created_at | user_id, operation_id, key | žádné | jen PK, po vydání 2 B6 CHECK `response_body IS NULL` | idempotency_created (created_at) | ne | Odkaz na záznam jen ve tvaru identifikátorů, kódů a čísel, opakování čte aktuální stav záznamu. `response_body` nese jen řádky starých podů před vydáním 1 B6, maže se po 24 hodinách. Postup `docs/provoz/technicka-uloziste.md` |
 | audit_events | auditní stopa bez hodnot polí | id (bigserial), occurred_at, actor_type, actor_id, action, outcome, entity_type, entity_id, changed_fields, reason, correlation_id | id | žádné | jen PK | audit_entity (entity_type, entity_id, occurred_at sestupně)<br>audit_actor (actor_id, occurred_at sestupně)<br>audit_time (occurred_at sestupně, id sestupně)<br>audit_action (action, occurred_at sestupně, id sestupně) | ne | `reason` je volný text. Výmaz ho maže u záznamů subjektu funkcí `clearAuditReasons` (`apps/api/src/platform/audit.ts`). Typy contact a lead maže modul `audit` ve fázi 4 před vlastníky subjektu, typy deal, process a task moduly `deals`, `processes` (fáze 3) a `tasks` (fáze 2). Retence není |
 | role_permissions | přepsané přiřazení oprávnění rolím, chybějící řádek znamená výchozí z kontraktu | role, permissions (text[]), version, changed_by, changed_at | role | žádné | jen PK | žádné | ne | ne |
 | settings_version | čítač verze nastavení pro zneplatnění cache oprávnění, politik a flagů ve všech podech (ADR-136). Zvyšuje ho jen `settingsChanged` (`apps/api/src/platform/settings-version.ts`) v transakci změny spolu s `pg_notify` na kanál `crm_settings` | id (smallint, jen 1), version (bigint), changed_at | id | žádné | jen PK, kontrola id = 1 | žádné | ne | ne |
@@ -262,6 +262,23 @@ Migrace: `apps/api/migrations/privacy/0001_erasure.sql`.
 | module_runs | průběh výmazu po modulech a fázích (ADR-67, ADR-107) | request_id, module_id, phase, status, counts, error_code, deadline_at, finished_at, run_id | request_id, module_id | request_id do privacy.erasure_requests | jen PK | module_runs_deadline (deadline_at), částečný: status processing | ne | ne |
 
 Deník výmazů není tabulka. Dokončená žádost se zapíše jako objekt `erasure-journal/<id žádosti>.json` do samostatného bucketu S3 (ADR-133, ADR-148), protože obnova databáze ze zálohy ho nesmí vrátit ani smazat. Objekt nese jen `request_id`, `subject_type`, `subject_id`, `records` (typ `contact` nebo `lead` a id) a `completed_at` podle schématu `docs/provoz/schemas/erasure-journal-entry.v1.json`, žádné osobní údaje. Odpovídá řádku `erasure_requests` ve stavu `completed` a jeho `included_records` bez sloupce `inclusion`. Shodu deníku s tabulkou kontroluje `erasure-journal verify` (`docs/provoz/obnova-ze-zalohy.md`).
+
+### 2.17 import
+
+Migrace: `apps/api/migrations/import/0001_import.sql` (C6, ADR-143). Hodnoty polí ze zdroje se v modulu neukládají.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| mappings | mapování zdroje (fáze obchodů, stavy leadů, vlastníci, vlastnost IČO) jako dokument s verzí | source, version, document, changed_by, changed_at | source | žádné | jen PK | žádné | ne | ne. Nese id fází a vlastníků zdroje a id uživatelů CRM |
+| runs | běhy importu, zachycený rozsah a mapování, stav, kurzor zdroje a počty | id, source, mode, status, stop_reason, error_code, scope, mapping, mapping_version, dry_run_id, source_account_id, default_owner_id, default_phone_prefix, current_object, cursor, counts, issue_count, failures, created_by, created_at, started_at, finished_at, version | id | dry_run_id do import.runs | runs_one_active, částečný: status queued nebo running, nejvýš jeden aktivní běh | runs_list (created_at sestupně, id sestupně) | ne | ne. Kurzor je token zdroje |
+| run_issues | problémy běhu jen s klíčem textu, polem a id ve zdroji | id, run_id, severity, object, source_object, source_id, field, code, created_at | id | run_id do import.runs | jen PK | run_issues_run (run_id, id)<br>run_issues_source (source_object, source_id), částečný | ne | ano, id osoby ve zdroji. Fáze 2: řádky s původem zahrnutých kontaktů a leadů se smažou (`erase` v `apps/api/src/modules/import/index.ts`) |
+| run_planned | záznamy, které by zkušební běh založil, pro vazby dalších stránek | run_id, source_object, source_id | run_id, source_object, source_id | run_id do import.runs | jen PK | žádné | ne | ano, id ve zdroji. Po skončení běhu se smažou, výmaz je smaže hned |
+
+Původ záznamu převedeného importem (C6, ADR-143) mají sloupce `origin_system`, `origin_object` a `origin_id` v `core.accounts`, `core.contacts`, `leads.leads`, `deals.deals`, `tasks.tasks` a `activities.activities` (migrace `0004_origin.sql`, u aktivit `0003_origin.sql`). Omezení `*_origin` vyžaduje všechny tři hodnoty nebo žádnou a tvar systému `zdroj:id účtu`. Jedinečnost drží částečné indexy `*_origin_key`, u aktivit primární klíč `activities.origin_keys`. Původ zůstává i po sloučení a anonymizaci, aby import vymazanou osobu znovu nezaložil, rozhodnutí o uchování patří do stanoviska právníka k ADR-59 (R3 v zadání C6). Historie obchodu nese u obchodu z importu `cause` import.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| activities.origin_keys | klíč aktivity z importu, drží jedinečnost systému, objektu a id zdroje | origin_system, origin_object, origin_id, activity_id, occurred_at, created_at | origin_system, origin_object, origin_id | žádné (activity_id do aktivit bez FK) | jen PK | žádné | ne | ne. Výmaz ho ponechává stejně jako connector_keys |
 
 ## 3. ER diagramy
 
@@ -451,7 +468,7 @@ erDiagram
     uuid event_id PK
     text status "processed failed dead"
     int attempts
-    text last_error
+    text last_error "typ:kód:id pokusu"
     timestamptz processed_at
   }
   PLATFORM_IDEMPOTENCY_KEYS {
@@ -460,7 +477,13 @@ erDiagram
     text key PK
     text request_hash
     int status_code
-    jsonb response_body
+    jsonb response_headers
+    text resource_id
+    jsonb result_ids
+    text problem_type
+    text problem_key
+    jsonb problem_args
+    jsonb response_body "jen řádky starých podů"
     timestamptz created_at
   }
   PLATFORM_AUDIT_EVENTS {
@@ -523,6 +546,8 @@ Unikátní indexy a omezení:
 - Nejvýš jedna aktivní vazba stejné dvojice záznamů.
 - Jedno upozornění na událost a příjemce (ADR-122).
 - Aktivita ze zdroje jen jednou podle source_system a external_id přes primární klíč `activities.connector_keys` (ADR-140). Ruční aktivity klíč nemají.
+- Záznam z importu jen jednou podle systému, objektu a id zdroje přes `*_origin_key` a u aktivit přes primární klíč `activities.origin_keys` (ADR-143).
+- Nejvýš jeden čekající nebo běžící běh importu (`import.runs_one_active`).
 - Kandidát duplicity jednou na entity_type, record_id a candidate_id. U kandidátů s prázdným record_id unikátnost neplatí ze stejného důvodu.
 - Záznam nejvýš v jedné neukončené žádosti o výmaz přes primární klíč `privacy.locked_records`.
 
@@ -591,7 +616,7 @@ Hledání podle ADR-112 skládá sloupec funkcemi lower a unaccent (`apps/api/sr
 
 ADR-61 (`docs/adr/adr-register.md:46`) drží zpracované události v outboxu a inboxu 30 dní a neukončené položky dead letter fronty nechává. ADR-135 upřesňuje, že úklid nesmaže ani událost, na kterou položka dead odkazuje.
 
-- Implementováno v úloze `platform.housekeeping` každou hodinu (`apps/api/src/platform/scheduler.ts`, `housekeepingJob`): outbox se `published_at` starším 30 dní, pokud na událost neodkazuje řádek inboxu ve stavu dead (index `inbox_dead_event`), a inbox se stavem processed a `processed_at` starším 30 dní. Klíče idempotence se mažou po 24 hodinách. Tuto lhůtu ADR ani kontrakt neuvádí.
+- Implementováno v úloze `platform.housekeeping` každou hodinu (`apps/api/src/platform/scheduler.ts`, `housekeepingJob`): outbox se `published_at` starším 30 dní, pokud na událost neodkazuje řádek inboxu ve stavu dead (index `inbox_dead_event`), a inbox se stavem processed a `processed_at` starším 30 dní. Klíče idempotence se mažou po 24 hodinách, lhůtu od verze 1.26 uvádí kontrakt (ADR-142).
 - Relay po vyčerpání pokusů zapíše inbox dead a událost označí jako zveřejněnou, protože ostatní odběratelé ji zpracovali. Data pro replay zůstávají v outboxu i po 30 dnech (B1).
 - Replay je nástroj replay-cli (`apps/api/src/replay-cli.ts`, `apps/api/src/platform/dead-letter.ts`). Vrátí položku do failed s nulovými pokusy a u zveřejněné události vyplní `redelivery_handlers`, relay pak doručí jen těmto odběratelům a sloupec vynuluje. Záznamy processed ostatních odběratelů už úklid mohl smazat, proto se jim událost znovu neposílá. Postup `docs/provoz/dead-letter-replay.md`.
 - Položka dead, jejíž řádek outboxu smazal úklid před B1, je osiřelá. Replay ji nahlásí a nezmění. Osiřelou položku a položku odběratele mimo registr operátor uzavře příkazem `close`: status closed, `closed_at`, `close_cause` a `last_error` null. Uzavřená položka zůstává trvale, nepočítá se do `crm_inbox_dead` a nedrží událost před úklidem (ADR-158).
@@ -602,9 +627,10 @@ ADR-61 (`docs/adr/adr-register.md:46`) drží zpracované události v outboxu a 
 
 | Místo | Údaj | Stav |
 |---|---|---|
-| `apps/api/src/platform/events.ts:187` | `platform.inbox.last_error` ukládá `String(e)` výjimky odběratele, až 1000 znaků | text chyby může obsahovat hodnoty řádku. ADR-128 (`docs/adr/adr-register.md:113`) proto loguje chyby databáze jen kódem SQLSTATE a obsluha výmazu používá jen kód chyby (`apps/api/src/platform/erasure.ts:9-12`). Řádky dead se nemažou a výmaz je neanonymizuje |
-| `apps/api/migrations/platform/0001_init.sql:41`, `apps/api/src/platform/idempotency.ts:50-61` | `platform.idempotency_keys.response_body` je kopie odpovědi, například vytvořeného kontaktu | výmaz ji neanonymizuje, maže se až po 24 hodinách |
-| `apps/api/migrations/deals/0001_pipelines_deals.sql:32` | `deals.deals.name` je volný text, který obchodník může pojmenovat po osobě | výmaz maže jen loss_note, hold_reason a reason historie (`apps/api/src/modules/deals/index.ts:80-84`). ADR-128 řeší jen název obchodu z konverze |
+| `platform.inbox.last_error` | text výjimky odběratele | vyřešeno v B6 (ADR-142). Relay ukládá jen typ, kód a id pokusu (`apps/api/src/platform/errors.ts`, `inboxError`) a chybu loguje přes `logError` se stejným id pokusu. Řádky zapsané starým podem před vydáním 1 vyprázdní vydání 2 a omezení CHECK pak jiný tvar nepustí |
+| `platform.idempotency_keys.response_body` | kopie odpovědi, například vytvořeného kontaktu | vyřešeno v B6 (ADR-142). Nový kód tělo neukládá, opakování vrátí aktuální, tedy i anonymizovaný stav záznamu. Řádky starých podů zmizí úklidem do 24 hodin, vydání 2 sloupec vyprázdní a omezení CHECK zápis zakáže |
+| `platform.idempotency_keys.request_hash` | SHA-256 kanonického požadavku | otisk zůstává 24 hodin, aby šel odhalit jiný požadavek pod stejným klíčem. U požadavku s málo možnými hodnotami jde otisk zkoušením zvrátit. Otevřený bod B6-O2 čeká na potvrzení vlastníka |
+| `apps/api/migrations/deals/0001_pipelines_deals.sql:32` | `deals.deals.name` je volný text, který obchodník může pojmenovat po osobě | výmaz maže jen loss_note, hold_reason a reason historie (`apps/api/src/modules/deals/index.ts`). ADR-128 řeší jen název obchodu z konverze. Anonymizaci názvu podle ADR-142 B6 neimplementuje, rozsah čeká na stanovisko právníka (B6-O4 až B6-O6, D12) |
 | `apps/api/migrations/core/0001_accounts.sql:6`, `:13` | `core.accounts.name` a `custom` u firmy fyzické osoby podnikatele | firma není subjekt výmazu podle ADR-59. Rozhodnutí patří právníkovi (otevřený bod výjimek ADR-59) |
 | `apps/api/migrations/platform/0002_users.sql:5-6` | jméno a e-mail zaměstnance v `platform.users` | mimo rozsah ADR-59, retence ani anonymizace není |
 | `apps/api/migrations/org/0001_assignments.sql:12`, `apps/api/migrations/access/0001_role_changes.sql:9`, `:16` | volný text `reason` a `decision_comment` u zaměstnanců a rolí | mimo rozsah ADR-59 |

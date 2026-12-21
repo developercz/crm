@@ -19,10 +19,12 @@ import { createSearchModule } from './search/index.js'
 import { viewsModule } from './views/index.js'
 import { notificationsModule } from './notifications/index.js'
 import { createInboundModule } from './inbound/index.js'
+import { createImportModule } from './import/index.js'
 import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
 import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
+import type { ImportConfig } from '../platform/config.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
 export const platformModule: ModuleDefinition = {
@@ -38,7 +40,8 @@ export const platformModule: ModuleDefinition = {
 
 // inbound nahrazuje výchozí ověřovače, které odmítají vše. Používá se v testech a pro konektory (ADR-141).
 // erasureJournal dostane jen modul soukromí, ostatní moduly k deníku výmazů přístup nemají (ADR-148).
-export type ModuleDeps = { storage: ObjectStorage; erasureJournal: ErasureJournalDeps; messages: ShippedMessages; inbound?: InboundSource[] }
+// import nese zapnuté zdroje importu a jejich tokeny z konfigurace nasazení (ADR-143), bez něj není zapnutý žádný zdroj.
+export type ModuleDeps = { storage: ObjectStorage; erasureJournal: ErasureJournalDeps; messages: ShippedMessages; inbound?: InboundSource[]; import?: ImportConfig }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
   const ports = createPortResolver()
@@ -60,6 +63,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     viewsModule,
     notificationsModule,
     createInboundModule(deps.inbound),
+    createImportModule(deps.import),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
   const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
