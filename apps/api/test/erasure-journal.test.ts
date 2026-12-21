@@ -190,7 +190,7 @@ describe('porovnání dokončených žádostí s deníkem přes SHA-256 (ADR-159
 })
 
 describe('konfigurace deníku (ADR-148)', () => {
-  const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://a', OIDC_AUDIENCE: 'a', INBOUND_HOST: 'i.example', USER_STATUS_SYNC: 'disabled', S3_BUCKET: 'crm', S3_ACCESS_KEY_ID: 'att', S3_ENDPOINT: 'https://s3.example', S3_FORCE_PATH_STYLE: 'true' }
+  const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://a', OIDC_AUDIENCE: 'a', INBOUND_HOST: 'i.example', USER_STATUS_SYNC: 'disabled', S3_BUCKET: 'crm', S3_ACCESS_KEY_ID: 'att', S3_ENDPOINT: 'https://s3.example', S3_FORCE_PATH_STYLE: 'true', QUOTA_BACKEND: 'local' }
   const journal = { ERASURE_JOURNAL_S3_BUCKET: 'crm-journal', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jw', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js' }
 
   it('bez bucketu nebo klíčů deníku aplikace ani nástroje nenaběhnou', () => {

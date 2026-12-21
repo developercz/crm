@@ -36,6 +36,35 @@ export type Config = {
   import: ImportConfig
   // Prostředí DocuSign (ADR-144). V pilotu demo, konektor zapíná až C3 spolu s tajemstvím ze správce klíčů (ADR-30).
   docusign: DocusignConfig
+  // Kvóty (ADR-163): Redis (Valkey) a klienti poolu realtime. Limity jsou politiky, ne konfigurace.
+  quota: QuotaConfig
+}
+
+// redisUrl null znamená výslovně vypnutý Redis (QUOTA_BACKEND=local), jen pro lokální vývoj a testy. Kvóty pak běží
+// jen lokálním bucketem v podu. Adresa s uživatelem a heslem a CA přichází ze správce klíčů (crm/redis, ADR-30).
+export type QuotaConfig = { redisUrl: string | null; redisCa: string | null; realtimeClients: string[] }
+
+// Bez REDIS_URL aplikace nenaběhne. Vypnutí musí prostředí nastavit výslovně přes QUOTA_BACKEND=local, tiché přeskočení
+// kvót kvůli chybějící konfiguraci by byla obezlička (zadání kvót 3.10). Adresa musí být redis:// nebo rediss://.
+export function quotaConfig(env: NodeJS.ProcessEnv): QuotaConfig {
+  const backend = env.QUOTA_BACKEND ?? 'redis'
+  if (backend !== 'redis' && backend !== 'local') throw new Error('QUOTA_BACKEND musí být redis nebo local')
+  const realtimeClients = (env.QUOTA_REALTIME_CLIENTS ?? 'crm-web').split(',').map((x) => x.trim()).filter(Boolean)
+  if (backend === 'local') {
+    if (env.REDIS_URL) throw new Error('QUOTA_BACKEND=local nejde kombinovat s REDIS_URL')
+    return { redisUrl: null, redisCa: null, realtimeClients }
+  }
+  const raw = required(env, 'REDIS_URL')
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('REDIS_URL není platná adresa')
+  }
+  if (url.protocol !== 'redis:' && url.protocol !== 'rediss:') throw new Error('REDIS_URL musí začínat redis:// nebo rediss://')
+  const ca = env.REDIS_CA || null
+  if (ca && url.protocol !== 'rediss:') throw new Error('REDIS_CA se použije jen s adresou rediss://')
+  return { redisUrl: raw, redisCa: ca, realtimeClients }
 }
 
 // Známé zdroje importu. Zdroj přibude spolu s adaptérem v modulu import (C6 HubSpot, C7 Salesforce).
@@ -322,5 +351,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     userStatusSync: userStatusSync(env, oidcIssuer),
     import: importConfig(env),
     docusign: docusignConfig(env, secrets),
+    quota: quotaConfig(env),
   }
 }

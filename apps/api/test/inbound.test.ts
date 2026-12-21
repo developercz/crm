@@ -101,7 +101,7 @@ describe('rámec inbound: start (ADR-141)', () => {
   })
 
   it('konfigurace: host inbound je povinný a zapnutý zdroj potřebuje tajemství', () => {
-    const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://a', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', ERASURE_JOURNAL_S3_BUCKET: 'j', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jk', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js' }
+    const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://a', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', ERASURE_JOURNAL_S3_BUCKET: 'j', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jk', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js', QUOTA_BACKEND: 'local' }
     expect(() => loadConfig(base)).toThrow(/INBOUND_HOST/)
     expect(() => loadConfig({ ...base, INBOUND_HOST: 'i.example', INBOUND_SOURCES: 'docusign' })).toThrow(/tajemství/)
     expect(() => loadConfig({ ...base, INBOUND_HOST: 'i.example', INBOUND_SOURCES: 'foo' })).toThrow(/neznámý zdroj/)

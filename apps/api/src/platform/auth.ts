@@ -4,7 +4,8 @@ import { msg, ProblemError, problems } from './problem.js'
 export const ROLES = ['admin', 'sales', 'manager', 'service', 'readonly', 'bi'] as const
 export type Role = (typeof ROLES)[number]
 
-export type User = { id: string; roles: Role[]; displayName: string; email: string | null }
+// clientId je klient, který token vydal (azp). Určuje pool příchozí kvóty, token bez azp patří do poolu bulk (ADR-163).
+export type User = { id: string; roles: Role[]; displayName: string; email: string | null; clientId: string | null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -60,6 +61,7 @@ export function createAuthenticator(opts: {
       roles,
       displayName: claim('name') ?? claim('preferred_username') ?? payload.sub,
       email: claim('email'),
+      clientId: claim('azp'),
     }
   }
 }

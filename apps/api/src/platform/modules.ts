@@ -31,7 +31,8 @@ export type RequestContext = {
   roleHas(role: string, permission: string): Promise<boolean>
   // Politiky zachycené v policy_snapshot podprocesu daného typu podle kontraktu (ADR-74).
   snapshotPolicies(processType: string): string[]
-  policyCatalog: { keys: string[]; defaultOf(key: string): unknown }
+  // maxQuotaCost je nejvyšší x-quota-cost operace, kapacita bucketu poolu nesmí být menší (ADR-163).
+  policyCatalog: { keys: string[]; defaultOf(key: string): unknown; maxQuotaCost: number }
   permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
   // Parametry dotazu operace z kontraktu a jejich validace, například pro filtry uložených pohledů (ADR-121).
   queryParams: { names(operationId: string): string[]; validate(operationId: string, values: Record<string, unknown>): FieldError[] }

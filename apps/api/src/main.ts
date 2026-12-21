@@ -20,6 +20,7 @@ import { keycloakDirectory } from './platform/keycloak.js'
 import { userStatusGauge, userStatusJob } from './platform/user-status.js'
 import { FeatureFlags, featureDefinitions } from './platform/features.js'
 import { startTracing } from './platform/tracing.js'
+import { InboundQuota, RedisQuotaStore } from './platform/quota.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -40,6 +41,14 @@ const permissions = new PermissionService(db, contract, config.permissionCacheSe
 const ports = portsOf(modules)
 const policies = storedPolicies(contract, db, ports.get(policyStorePort))
 const features = new FeatureFlags(db, featureDefinitions(modules, contract.featureCatalog))
+// Redis kvót (ADR-163). Start na Redis nečeká, nedostupný Redis kvóty přepne na lokální bucket. Hlášení z doby
+// před vytvořením aplikace počkají v seznamu a zapíšou se do logu aplikace hned po jejím vytvoření.
+const pendingQuotaLog: { message: string; err: unknown }[] = []
+let quotaLog = (message: string, err: unknown): void => void pendingQuotaLog.push({ message, err })
+const quotaStore = config.quota.redisUrl
+  ? new RedisQuotaStore({ url: config.quota.redisUrl, ...(config.quota.redisCa ? { ca: config.quota.redisCa } : {}), metrics, log: (message, err) => quotaLog(message, err) })
+  : null
+const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: config.quota.realtimeClients, metrics })
 const app = await buildApp({
   contract,
   db,
@@ -60,7 +69,11 @@ const app = await buildApp({
   localization: createLocalization(db, messages, policies),
   logLevel: config.logLevel,
   inbound: config.inbound,
+  quota,
 })
+quotaLog = (message, err) => app.log.warn({ err }, message)
+for (const p of pendingQuotaLog.splice(0)) quotaLog(p.message, p.err)
+if (!quotaStore) app.log.warn('Redis kvót je vypnutý (QUOTA_BACKEND=local), kvóty běží jen lokálně v podu')
 // Trasování OpenTelemetry podle proměnných OTEL_* (docs/provoz/observabilita-slo.md). Bez adresy sběrače se nic
 // neexportuje, kontext a traceparent běží dál a id stopy jsou v logu. Neplatná konfigurace zastaví start dřív,
 // než pod začne přijímat požadavky. Chyby exportu jdou do logu aplikace.
@@ -117,6 +130,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     await relay.stop()
     await scheduler.stop()
     await settingsListener.stop()
+    await quotaStore?.close()
     await management.close()
     await db.destroy()
     // Odeslání zbylých spanů sběrači, export má vlastní časový limit z OTEL_EXPORTER_OTLP_TIMEOUT.

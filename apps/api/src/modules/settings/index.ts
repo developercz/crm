@@ -1,6 +1,7 @@
 import type { Selectable } from 'kysely'
 import { implement, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import { policyStorePort, type PolicyStore } from '../../platform/policies.js'
+import { QUOTA_BURST_POLICIES } from '../../platform/contract.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
@@ -156,6 +157,12 @@ export const settingsModule: ModuleDefinition = {
       }
       if ('default_locale' in incoming && !(await enabledLocales(ctx.db)).includes(String(incoming.default_locale))) {
         errors.push({ field: 'values.default_locale', message: msg('api.settings.jazyk_neni_zapnuty') })
+      }
+      // Kapacita bucketu poolu musí pojmout nejdražší operaci, jinak by ji uživatel nikdy neprovedl (ADR-163).
+      for (const key of QUOTA_BURST_POLICIES) {
+        if (key in incoming && Number(incoming[key]) < ctx.policyCatalog.maxQuotaCost) {
+          errors.push({ field: `values.${key}`, message: msg('api.settings.kapacita_pod_cenou_operace', { cost: ctx.policyCatalog.maxQuotaCost }) })
+        }
       }
       if (errors.length) throw problems.validation(errors)
       const current = row.values as Record<string, unknown>

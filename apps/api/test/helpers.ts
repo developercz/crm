@@ -27,6 +27,8 @@ import { SettingsListener, type SettingsListenerOptions } from '../src/platform/
 import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
+import { InboundQuota, RedisQuotaStore } from '../src/platform/quota.js'
+import { redisUrl } from './redis-helpers.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.30.yaml')
@@ -134,11 +136,17 @@ export const INBOUND_HOST = 'inbound.test'
 // inbound nahrazuje výchozí ověřovače testovacími, extraModules přidá modul konektoru, inboundConfig upraví konfiguraci hostu inbound.
 // cacheSeconds nastaví dobu platnosti cache oprávnění a politik (výchozí 0, bez cache). settingsListener zapne posluchače
 // změn nastavení jako v běžícím podu (ADR-136).
-type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions; logStream?: { write(line: string): void } }
+// redis zapne kvóty v Redisu z TEST_REDIS_URL jako v nasazení, bez něj běží kvóty lokálně jako s QUOTA_BACKEND=local (ADR-163).
+type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions; logStream?: { write(line: string): void }; redis?: boolean }
+
+// Limity příchozí kvóty v testech. Testy posílají za jednoho uživatele stovky požadavků rychle za sebou, výchozí limity
+// pro lidi u webu by je zastavily. Testy kvót si limity nastaví samy přes policies.
+export const TEST_QUOTA_POLICIES = { api_quota_realtime_per_minute: 6000, api_quota_realtime_burst: 1000, api_quota_bulk_per_minute: 6000, api_quota_bulk_burst: 1000 }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
 // docusignEnabled zapne konektor DocuSign, podprocesy pak přijmou fázi podpisu (ADR-144).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
+// testQuotaLimits false nechá limity kvót z uložených politik, například pro test změny politiky přes API (ADR-163).
+type TestOptions = InstanceOptions & { testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -172,7 +180,9 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const cacheSeconds = o.cacheSeconds ?? 0
     const permissions = new PermissionService(db, contract, cacheSeconds)
     const stored = storedPolicies(contract, db, appPorts.get(policyStorePort), cacheSeconds)
-    const policies = withOverrides(stored, opts.policies ?? {})
+    const policies = withOverrides(stored, { ...(opts.testQuotaLimits === false ? {} : TEST_QUOTA_POLICIES), ...opts.policies })
+    const quotaStore = o.redis ? new RedisQuotaStore({ url: redisUrl(), metrics }) : null
+    const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: ['crm-web'], metrics })
     const features = new FeatureFlags(db, featureDefinitions(appModules, contract.featureCatalog), cacheSeconds)
     const app = await buildApp({
       contract,
@@ -190,6 +200,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       logLevel: o.logStream ? 'info' : (process.env.TEST_LOG_LEVEL ?? 'silent'),
       ...(o.logStream ? { logStream: o.logStream } : {}),
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
+      quota,
     })
     const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
     await listener?.start()
@@ -201,9 +212,11 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       policies,
       features,
       listener,
+      quotaStore,
       async close() {
         await app.close()
         await listener?.stop()
+        await quotaStore?.close()
         await db.destroy()
       },
     }

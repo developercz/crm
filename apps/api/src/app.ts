@@ -20,6 +20,7 @@ import { checkFeatures, type FeatureFlags } from './platform/features.js'
 import { logError } from './platform/errors.js'
 import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context, type Span } from '@opentelemetry/api'
 import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.js'
+import type { InboundQuota } from './platform/quota.js'
 
 export type AppDeps = {
   contract: Contract
@@ -38,6 +39,8 @@ export type AppDeps = {
   localization: Localization
   // Host inbound a zapnuté zdroje (ADR-141).
   inbound: Config['inbound']
+  // Příchozí kvóta na uživatele a pool (ADR-163).
+  quota: InboundQuota
   // Cíl JSON logu místo standardního výstupu, jen pro testy.
   logStream?: { write(line: string): void }
 }
@@ -184,6 +187,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const route = req.routeOptions?.config as RouteConfig | undefined
     if (route?.inbound && !(err instanceof ProblemError)) deps.metrics?.observeInbound(route.operationId ?? 'unknown', 'rejected', problem.status === 413 ? 'too_large' : 'invalid_body')
     const { locale, body } = await render(req, problem)
+    for (const [k, v] of Object.entries(problem.headers)) reply.header(k, v)
     return reply.status(problem.status).header('Content-Language', locale).type('application/problem+json').send(body)
   })
   app.setNotFoundHandler(async (req, reply) => {
@@ -400,6 +404,11 @@ async function handle(
   req: FastifyRequest,
 ): Promise<HandlerResult> {
   const user = await deps.authenticate(header(req, 'authorization'))
+  requestUser.set(req, user.id)
+  // Kvóta hned po ověření tokenu, před načtením principála, zápisem users.touch, autorizací a auditem 403. Zahlcení tak
+  // nezapisuje do databáze, ani když jde o odmítnuté požadavky, a 429 vzniká před rezervací klíče idempotence (ADR-163).
+  const decision = await deps.quota.check(user, op.quotaCost)
+  if (!decision.allowed) throw problems.rateLimited(decision.retryAfterSeconds)
   const principal = await deps.permissions.principal(user)
   requestUser.set(req, principal.id)
   await deps.users?.touch(principal)
@@ -441,7 +450,7 @@ async function handle(
     knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
     roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
     snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
-    policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key) },
+    policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
     permissionCatalog: deps.contract.permissions,
     queryParams: {
       names: (operationId: string) => (deps.contract.operations.get(operationId)?.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name),
@@ -545,6 +554,6 @@ async function localized(deps: AppDeps, req: FastifyRequest, userId: string, res
   return {
     ...result,
     body: result.body.toBody(await deps.localization.translator(locale), String(req.id)),
-    headers: { ...result.headers, 'Content-Type': 'application/problem+json', 'Content-Language': locale },
+    headers: { ...result.headers, ...result.body.headers, 'Content-Type': 'application/problem+json', 'Content-Language': locale },
   }
 }

@@ -63,7 +63,7 @@ export type KnownUser = { id: string; roles: Role[]; active: boolean; permission
 export async function knownUser(db: Db | Tx, permissions: Pick<PermissionService, 'principal'>, id: string): Promise<KnownUser | null> {
   const row = await db.selectFrom('platform.users').select(['id', 'roles', 'active', 'display_name', 'email']).where('id', '=', id).executeTakeFirst()
   if (!row) return null
-  const p = await permissions.principal({ id: row.id, roles: row.roles as Role[], displayName: row.display_name, email: row.email })
+  const p = await permissions.principal({ id: row.id, roles: row.roles as Role[], displayName: row.display_name, email: row.email, clientId: null })
   return { id: row.id, roles: row.roles as Role[], active: row.active, permissions: p.permissions }
 }
 

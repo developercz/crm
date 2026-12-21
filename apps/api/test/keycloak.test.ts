@@ -123,7 +123,7 @@ describe('klient Admin API Keycloaku (ADR-138)', () => {
 })
 
 describe('konfigurace synchronizace stavu uživatelů (ADR-138)', () => {
-  const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://auth.example.cz/realms/crm', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', ERASURE_JOURNAL_S3_BUCKET: 'j', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jk', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js', INBOUND_HOST: 'i.example' }
+  const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://auth.example.cz/realms/crm', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', ERASURE_JOURNAL_S3_BUCKET: 'j', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jk', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js', INBOUND_HOST: 'i.example', QUOTA_BACKEND: 'local' }
 
   it('bez klienta účtu služby aplikace nenastartuje, vypnout jde jen výslovně', () => {
     expect(() => loadConfig(base)).toThrow(/KEYCLOAK_SYNC_CLIENT_ID/)
@@ -185,7 +185,7 @@ describe('platnost přístupového tokenu (ADR-152, ADR-156)', () => {
   })
 
   it('konfigurace ACCESS_TOKEN_MAX_SECONDS nad 300 zastaví start', () => {
-    const env = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://auth.example.cz/realms/crm', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', ERASURE_JOURNAL_S3_BUCKET: 'j', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jk', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js', INBOUND_HOST: 'i.example', USER_STATUS_SYNC: 'disabled' }
+    const env = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://auth.example.cz/realms/crm', OIDC_AUDIENCE: 'a', S3_BUCKET: 'b', ERASURE_JOURNAL_S3_BUCKET: 'j', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jk', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js', INBOUND_HOST: 'i.example', USER_STATUS_SYNC: 'disabled', QUOTA_BACKEND: 'local' }
     expect(loadConfig(env).accessTokenMaxSeconds).toBe(300)
     expect(loadConfig({ ...env, ACCESS_TOKEN_MAX_SECONDS: '300' }).accessTokenMaxSeconds).toBe(300)
     expect(loadConfig({ ...env, ACCESS_TOKEN_MAX_SECONDS: '120' }).accessTokenMaxSeconds).toBe(120)
