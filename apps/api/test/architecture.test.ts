@@ -125,6 +125,17 @@ describe('feature flagy a kill switch (ADR-137, ADR-151, ADR-155)', () => {
   })
 })
 
+describe('kvóty v kontraktu (ADR-163)', () => {
+  it('každá operace mimo inbound deklaruje 429 s Retry-After a inbound operace 429 nemají', () => {
+    const doc = parse(readFileSync(CONTRACT_PATH, 'utf8'))
+    const ops = [...contract.operations.values()]
+    expect(ops.filter((o) => !o.inbound && !o.responses.includes('429')).map((o) => o.operationId)).toEqual([])
+    expect(ops.filter((o) => o.inbound && o.responses.includes('429')).map((o) => o.operationId)).toEqual([])
+    expect(ops.filter((o) => !o.inbound && !o.responseHeaders['429']?.includes('Retry-After')).map((o) => o.operationId)).toEqual([])
+    expect(doc.components.headers.RetryAfter.schema).toEqual({ type: 'integer', minimum: 1 })
+  })
+})
+
 describe('porty modulů (ADR-139)', () => {
   const port = definePort<{ run(): number }>('a', 'runner')
   const owner = mod('a', [], { ports: [port] })
