@@ -1,6 +1,6 @@
 -- Původ záznamu převedeného modulem import (ADR-143). Jedinečný index zaručuje, že opakovaný běh záznam nezdvojí.
 -- Původ zůstává i po sloučení a anonymizaci (zadání C6, R3).
--- Historie obchodu přijímá příčinu import (sloupec cause nemá omezení výčtu, hodnotu ukotvuje kontrakt v1.26).
+-- Historie obchodu přijímá příčinu import (sloupec cause nemá omezení výčtu, hodnotu ukotvuje kontrakt v1.27).
 ALTER TABLE deals.deals ADD COLUMN origin_system text;
 ALTER TABLE deals.deals ADD COLUMN origin_object text;
 ALTER TABLE deals.deals ADD COLUMN origin_id text;

@@ -1,4 +1,4 @@
-import type { ModuleDefinition } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition } from '../../platform/modules.js'
 import { IMPORT_SOURCE_NAMES, type ImportConfig } from '../../platform/config.js'
 import { etag } from '../../platform/http.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
@@ -57,6 +57,8 @@ export function createImportModule(config: ImportConfig = NO_IMPORT): ModuleDefi
     },
     // Pracovník běhů s vlastními transakcemi pod lease. Kill switch modulu ho zastaví, běh pak čeká ve stavu running (ADR-137).
     jobs: [importRunnerJob(adapters, config)],
+    // Opakování se stejným Idempotency-Key vrátí aktuální stav běhu (ADR-142).
+    replays: { createImportRun: replayById('getImportRun'), cancelImportRun: replayById('getImportRun') },
     operations: {
       async listImportSources(ctx) {
         const items = []

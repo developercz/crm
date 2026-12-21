@@ -175,6 +175,27 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
     expect((await req('GET', `/v1/import/runs/${randomUUID()}`, 'admin')).statusCode).toBe(404)
   })
 
+  it('opakování založení a zrušení se stejným Idempotency-Key vrátí aktuální stav běhu (ADR-142)', async () => {
+    const key = randomUUID()
+    const post = (url: string, payload?: object, ifMatch?: string) =>
+      t.app.inject({ method: 'POST', url, headers: { authorization: auth.admin!, 'idempotency-key': key, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, ...(payload ? { payload } : {}) })
+    const first = await post('/v1/import/runs', { source: 'hubspot', mode: 'dry_run' })
+    expect(first.statusCode).toBe(202)
+    expect(first.headers['idempotent-replayed']).toBeUndefined()
+    const again = await post('/v1/import/runs', { source: 'hubspot', mode: 'dry_run' })
+    expect(again.statusCode).toBe(202)
+    expect(again.headers['idempotent-replayed']).toBe('true')
+    expect(again.json().id).toBe(first.json().id)
+    const cancelKey = randomUUID()
+    const cancel = () => t.app.inject({ method: 'POST', url: `/v1/import/runs/${first.json().id}/cancel`, headers: { authorization: auth.admin!, 'idempotency-key': cancelKey, 'if-match': '"1"' } })
+    expect((await cancel()).statusCode).toBe(200)
+    const repeated = await cancel()
+    expect(repeated.statusCode).toBe(200)
+    expect(repeated.headers['idempotent-replayed']).toBe('true')
+    expect(repeated.json()).toMatchObject({ status: 'cancelled', version: 2 })
+    expect(repeated.headers.etag).toBe('"2"')
+  })
+
   it('vypnutý zdroj vrací 409', async () => {
     const off = await createTestApp(DATABASE_URL!)
     try {
