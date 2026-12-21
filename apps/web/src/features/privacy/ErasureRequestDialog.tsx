@@ -9,6 +9,7 @@ import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { contactName } from '../contacts/names'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Subject = 'contact' | 'lead'
 export const ERASURE_REASONS: ErasureRequestCreate['reason_code'][] = ['subject_request', 'consent_withdrawn', 'objection', 'unlawful_processing', 'retention_expired', 'other']
@@ -96,9 +97,9 @@ export function ErasureRequestDialog({ subjectType, subjectId, onClose }: { subj
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
                 {t('privacy.create_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

@@ -7,6 +7,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { OwnerField } from '../../components/fields'
 import { normalizePhone } from '../contacts/phone'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 export const SOURCES = ['manual', 'web', 'eshop', 'import', 'referral'] as const
 
@@ -95,9 +96,9 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
           {props.submitLabel}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )

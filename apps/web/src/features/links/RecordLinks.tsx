@@ -11,6 +11,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Entity = RecordLink['entity_type']
 const PATH: Record<Entity, string> = { account: 'accounts', contact: 'contacts', lead: 'leads' }
@@ -139,9 +140,9 @@ function AddLinkDialog({ entity, recordId, onClose }: { entity: Entity; recordId
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || !target}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || !target}>
                 {t('links.add')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>
@@ -185,9 +186,9 @@ function RemoveLinkDialog({ link, onClose }: { link: RecordLink; onClose(): void
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={remove.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={remove.isPending}>
                 {t('links.remove')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

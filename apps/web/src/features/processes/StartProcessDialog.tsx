@@ -9,6 +9,7 @@ import { useUsers } from '../../api/hooks'
 import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Startable = 'presales' | 'discount_approval' | 'legal_review'
 const AUTO = 'auto'
@@ -143,9 +144,9 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={start.isPending || (type === 'legal_review' && !contract)}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={start.isPending || (type === 'legal_review' && !contract)}>
                 {t('processes.start')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

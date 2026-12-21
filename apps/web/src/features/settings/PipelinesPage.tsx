@@ -16,6 +16,7 @@ import { GATE_TYPES, pipelineIssues, toPipelineWrite, type DraftStage, type Gate
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const CATEGORIES: DraftStage['forecast_category'][] = ['pipeline', 'best_case', 'commit', 'omitted', 'closed']
 
@@ -255,9 +256,9 @@ function PipelineEditor({ pipeline }: { pipeline?: Pipeline }) {
           </ul>
         ) : null}
         <div className={ui.actions}>
-          <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || issues.length > 0}>
+          <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || issues.length > 0}>
             {t('common.save')}
-          </Button>
+          </SubmitButton>
         </div>
       </Form>
     </section>

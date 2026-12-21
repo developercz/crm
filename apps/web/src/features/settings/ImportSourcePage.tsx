@@ -16,6 +16,7 @@ import { sourceState, useImportSources } from './ImportPage'
 import { activitiesDefault, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type LeadStatus, type MappingDraft } from './importRules'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const NONE = '__none'
 const ICO_PATTERN = /^[A-Za-z0-9_]{1,100}$/
@@ -350,9 +351,9 @@ function MappingEditor(props: {
       {conflict ? <ConflictAlert onReload={() => void reload()} /> : <ProblemAlert error={save.error} listErrors />}
       <div className={ui.actions}>
         {reasonsMissing ? <p className={ui.hint}>{t('import.reason_missing')}</p> : null}
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid}>
           {t('import.save_mapping')}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )
@@ -447,9 +448,9 @@ function DryRunSection({ source, ready, dirty }: { source: string; ready: boolea
       <ProblemAlert error={start.error} listErrors />
       <div className={ui.actions}>
         {dirty ? <p className={ui.hint}>{t('import.unsaved_mapping')}</p> : null}
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!ready || dirty || start.isPending || !objects.length || prefixInvalid || !since}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!ready || dirty || start.isPending || !objects.length || prefixInvalid || !since}>
           {t('import.start_dry_run')}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )

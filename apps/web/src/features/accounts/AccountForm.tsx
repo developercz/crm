@@ -5,6 +5,7 @@ import { useUsers } from '../../api/hooks'
 import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Úprava firmy jedním uložením celého formuláře, protože PATCH nese If-Match celého záznamu (UX 6).
 // Posílají se jen změněná pole. IČO a DIČ spravuje ERP a jsou jen pro čtení (ADR-55).
@@ -47,9 +48,9 @@ export function AccountForm(props: { account: Account; pending: boolean; error: 
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
           {t('common.save')}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )

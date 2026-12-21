@@ -3,11 +3,13 @@ import type { Problem } from './types'
 // Chyba z API ve tvaru problem+json. Texty jsou už přeložené do jazyka uživatele (ADR-110).
 // replayed je odpověď na opakovaný požadavek se stejným Idempotency-Key (hlavička Idempotent-Replayed, ADR-142).
 // 404 s tímto příznakem znamená, že změna se provedla, ale záznam už uživatel nemá v rozsahu dat.
+// retryAfter je hlavička Retry-After v sekundách u 429 a 503 upstream-throttled (ADR-163), jinak null.
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly problem: Problem,
     readonly replayed = false,
+    readonly retryAfter: number | null = null,
   ) {
     super(problem.title)
   }
@@ -50,6 +52,17 @@ export type ApiDeps = {
   token(): Promise<string | null>
   // Volá se při 401 po neúspěšném tichém obnovení tokenu.
   unauthorized(): void
+  // Čekání před opakováním GET po 429, v testech náhrada časovače.
+  sleep?(ms: number): Promise<void>
+}
+
+// GET po odpovědi 429 se jednou sám zopakuje, když Retry-After je nejvýš tolik sekund. Zápisy se neopakují (ADR-163).
+export const GET_RETRY_MAX_SECONDS = 5
+
+// Retry-After v celých sekundách. Kontrakt ho posílá jako celé číslo nejméně 1, datum HTTP se nepoužívá.
+export function retryAfterSeconds(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) return null
+  return Math.max(1, Number(value))
 }
 
 export function createApi(deps: ApiDeps): Api {
@@ -63,11 +76,20 @@ export function createApi(deps: ApiDeps): Api {
     const headers: Record<string, string> = { Accept: 'application/json, application/problem+json', ...init.headers }
     if (token) headers.Authorization = `Bearer ${token}`
     if (init.body !== undefined) headers['Content-Type'] = 'application/json'
-    const res = await deps.fetch(url.pathname + url.search, { method, headers, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) })
+    const send = () => deps.fetch(url.pathname + url.search, { method, headers, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) })
+    let res = await send()
+    if (res.status === 429 && method === 'GET') {
+      const wait = retryAfterSeconds(res.headers.get('Retry-After'))
+      if (wait !== null && wait <= GET_RETRY_MAX_SECONDS) {
+        await res.body?.cancel()
+        await (deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(wait * 1000)
+        res = await send()
+      }
+    }
     if (res.status === 401) deps.unauthorized()
     if (!res.ok) {
       const problem = (await res.json().catch(() => ({ type: 'about:blank', title: res.statusText, status: res.status }))) as Problem
-      throw new ApiError(res.status, problem, res.headers.get('Idempotent-Replayed') === 'true')
+      throw new ApiError(res.status, problem, res.headers.get('Idempotent-Replayed') === 'true', retryAfterSeconds(res.headers.get('Retry-After')))
     }
     const etag = parseEtag(res.headers.get('ETag'))
     if (res.status === 204) return { body: undefined as T, etag }

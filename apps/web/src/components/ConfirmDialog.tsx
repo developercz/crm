@@ -3,6 +3,7 @@ import { ApiError } from '../api/client'
 import { useT } from '../i18n/I18n'
 import { ProblemAlert } from './ProblemAlert'
 import { ConflictAlert } from './ConflictAlert'
+import { SubmitButton } from './SubmitButton'
 import ui from './ui.module.css'
 
 // Potvrzení nevratné akce s popisem důsledku a tlačítkem pojmenovaným podle akce, ne „OK“ (UX 8).
@@ -21,9 +22,9 @@ export function ConfirmDialog(props: { isOpen: boolean; onOpenChange(open: boole
             <Button className={ui.button} slot="close" autoFocus>
               {t('common.cancel')}
             </Button>
-            <Button className={`${ui.button} ${ui.primary}`} isDisabled={props.pending} onPress={props.onConfirm}>
+            <SubmitButton className={`${ui.button} ${ui.primary}`} isDisabled={props.pending} onPress={props.onConfirm}>
               {props.action}
-            </Button>
+            </SubmitButton>
           </div>
         </Dialog>
       </Modal>

@@ -13,6 +13,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Role = RolePermissions['role']
 const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi']
@@ -170,9 +171,9 @@ function RoleEditor({ role, onClose }: { role: RolePermissions; onClose(): void 
         <Button className={ui.button} onPress={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
           {t('common.save')}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )
@@ -221,9 +222,9 @@ function PendingChange({ change }: { change: RolePermissionChange }) {
             <Label>{t('roles.withdraw_reason')}</Label>
             <TextArea rows={1} />
           </TextField>
-          <Button type="submit" className={ui.button} isDisabled={act.isPending}>
+          <SubmitButton type="submit" className={ui.button} isDisabled={act.isPending}>
             {t('roles.withdraw')}
-          </Button>
+          </SubmitButton>
         </Form>
       ) : rejecting ? (
         <Form
@@ -240,9 +241,9 @@ function PendingChange({ change }: { change: RolePermissionChange }) {
             <Button className={ui.button} onPress={() => setRejecting(false)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" className={ui.button} isDisabled={act.isPending}>
+            <SubmitButton type="submit" className={ui.button} isDisabled={act.isPending}>
               {t('processes.deny')}
-            </Button>
+            </SubmitButton>
           </div>
         </Form>
       ) : (

@@ -15,6 +15,7 @@ import { checkTranslation } from './icu'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const CODE = /^[a-z]{2,3}(-[A-Z]{2})?$/
 const NONE = 'none'
@@ -186,9 +187,9 @@ function LocaleDialog({ locale, locales, isDefault, onClose }: { locale: Locale 
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

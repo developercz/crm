@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { CURRENCIES, parseAmount, amountForInput } from '../deals/money'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Role = NonNullable<DiscountRule['approver']['role']>
 const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi']
@@ -249,9 +250,9 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>
