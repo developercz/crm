@@ -46,5 +46,11 @@ configMapGenerator:
       - IMPORT_RATE_RESERVE=10
       - IMPORT_TIME_BUDGET_SECONDS=20
       - IMPORT_REQUEST_TIMEOUT_MS=20000
+      # Prostředí DocuSign (ADR-144). V pilotu demo ve všech prostředích, produkční účet se nepoužije. Konektor je vypnutý,
+      # zapíná ho komponenta components/docusign spolu s tajemstvím crm/docusign a účtem v overlay, až bude konektor C3.
+      # Bez konektoru nejde uložit definici právní kontroly s fází podpisu, pilot používá definici bez ní
+      # (docs/provoz/docusign-pilot.md). Změna na production jen přes PR s revizí po schválení přechodu u DocuSign (ADR-126).
+      - DOCUSIGN_ENVIRONMENT=demo
+      - DOCUSIGN_ENABLED=false
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
 # položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).

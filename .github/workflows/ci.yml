@@ -155,6 +155,7 @@ jobs:
             python deploy/check-pod-security.py < "render/$env.yaml"
             python deploy/check-ingress.py < "render/$env.yaml"
             python deploy/check-erasure-journal.py < "render/$env.yaml"
+            python deploy/check-docusign.py < "render/$env.yaml"
           done
       - name: Vyrenderovat a ověřit každou komponentu nad overlay dev
         # Komponenta, kterou zatím žádné overlay nepoužívá, například zdroj importu (ADR-143), se ověří nad dočasným overlay.
