@@ -21,12 +21,12 @@ export type SourceLinks = { accounts: string[]; contacts: string[]; deals: strin
 type Base = { object: string; id: string; ownerId: string | null }
 export type SourceAccount = Base & { kind: 'accounts'; name: string | null; ico: string | null }
 export type SourceContact = Base & { kind: 'contacts'; firstName: string | null; lastName: string | null; email: string | null; phone: string | null; links: SourceLinks }
-// Osoba leadu přímo na záznamu zdroje (Salesforce Lead). U HubSpotu null, lead tam přebírá osobu z navázaného kontaktu.
+// Osoba leadu na záznamu zdroje: kontakt HubSpotu ve fázi životního cyklu lead (ADR-160) nebo Lead Salesforce.
 export type SourcePerson = { firstName: string | null; lastName: string | null; email: string | null; phone: string | null; companyName: string | null }
 // Převedený lead zdroje (Salesforce IsConverted). Nepřevádí se jako lead, jen jako odkaz z id leadu na kontakt, firmu
 // a obchod, na které ve zdroji převedl, aby se aktivity s vazbou na lead navázaly na kontakt (ADR-143, C7).
 export type SourceLeadConversion = { contactId: string | null; accountId: string | null; dealId: string | null }
-export type SourceLead = Base & { kind: 'leads'; pipelineId: string | null; stageId: string | null; links: SourceLinks; person: SourcePerson | null; converted: SourceLeadConversion | null }
+export type SourceLead = Base & { kind: 'leads'; pipelineId: string | null; stageId: string | null; links: SourceLinks; person: SourcePerson; converted: SourceLeadConversion | null }
 // closed a won jsou příznaky záznamu ve zdroji (Salesforce IsClosed, IsWon), null když je zdroj u záznamu neuvádí.
 export type SourceDeal = Base & {
   kind: 'deals'

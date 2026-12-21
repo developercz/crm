@@ -331,7 +331,6 @@
   "api.import.neplatny_telefon": "telefon nejde převést na E.164, záznam se převede bez něj",
   "api.import.firma_nenalezena": "navázaná firma nebyla převedena, kontakt se převede bez firmy",
   "api.import.osoba_zamcena_nebo_vymazana": "navázaná osoba je zamčená žádostí o výmaz nebo anonymizovaná (ADR-98)",
-  "api.import.lead_bez_kontaktu": "lead nemá převedený kontakt, ze kterého by vzal jméno",
   "api.import.neplatna_castka": "částka není nezáporné číslo",
   "api.import.nepodporovana_mena": "měna obchodu není CZK ani EUR",
   "api.import.obchod_bez_firmy": "obchod nemá převedenou firmu",

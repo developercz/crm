@@ -4,7 +4,7 @@ import type { ImportConfig } from '../../platform/config.js'
 import type { JobContext, OwnTransactionContext, OwnTransactionJob } from '../../platform/scheduler.js'
 import type { ImportWriter, RecordOrigin } from '../../platform/origin.js'
 import { ProblemError } from '../../platform/problem.js'
-import { accountNames, accountsByOrigin, contactsByOrigin, contactSnapshot, importAccount, importContact, type ImportedContactState } from '../core/index.js'
+import { accountNames, accountsByOrigin, contactsByOrigin, importAccount, importContact, type ImportedContactState } from '../core/index.js'
 import { importLead, leadsByOrigin } from '../leads/index.js'
 import { dealsByOrigin, importDeal, stageTargets } from '../deals/index.js'
 import { activitiesByOrigin, ensureActivityPartitions, recordSourceActivity } from '../activities/index.js'
@@ -131,45 +131,25 @@ async function processContact(ctx: PageContext, r: Extract<SourceRecord, { kind:
   return 'created'
 }
 
-// Lead HubSpotu je navázaný na kontakt, jméno, e-mail a telefon se berou z převedeného kontaktu, název firmy z převedené firmy.
-// Lead Salesforce nese osobu přímo. Převedený lead Salesforce se nepřevádí, jen se zapíše odkaz na jeho kontakt, firmu
-// a obchod ve zdroji a lead se započte jako mimo rozsah (ADR-143, C7).
+// Lead nese osobu přímo: u HubSpotu kontakt ve fázi životního cyklu lead (ADR-160), u Salesforce objekt Lead. Název firmy
+// je z leadu, jinak z převedené firmy, na kterou je lead ve zdroji navázaný. Převedený lead Salesforce se nepřevádí, jen se
+// zapíše odkaz na jeho kontakt, firmu a obchod ve zdroji a lead se započte jako mimo rozsah (ADR-143, C7).
 async function processLead(ctx: PageContext, r: Extract<SourceRecord, { kind: 'leads' }>): Promise<Outcome> {
   if (r.converted) {
     ctx.conversions.push({ leadId: r.id, to: r.converted })
     return 'out_of_scope'
   }
-  if (r.person) return processPersonLead(ctx, r, r.person)
-  const target = ctx.mapping.lead_stages.find((m) => key(m.source_pipeline_id, m.source_stage_id) === key(r.pipelineId, r.stageId))
-  if (!target) return unmappedStage(ctx, r, 'lead_stage', r.stageId), 'failed'
-  const contact = r.links.contacts.map((i) => ctx.resolved.contacts.get(i)).find(Boolean)
-  if (contact && (contact.locked || contact.anonymized)) return issue(ctx, r, 'warning', 'contact', 'api.import.osoba_zamcena_nebo_vymazana'), 'locked'
-  const ownerId = owner(ctx, r, true)
-  if (ownerId === undefined) return 'failed'
-  if (!contact) {
-    if (ctx.dry && r.links.contacts.some((i) => isPlanned(ctx, 'contacts', i))) return 'created'
-    return issue(ctx, r, 'error', 'contact', 'api.import.lead_bez_kontaktu'), 'failed'
-  }
-  const person = (await contactSnapshot(ctx.tx, contact.id))!
-  const account = firstAccount(ctx, r.links.accounts)
-  const companyName = account.id ? ((await accountNames(ctx.tx, [account.id])).get(account.id) ?? null) : null
-  const out = await importLead(
-    ctx.w,
-    { first_name: person.first_name, last_name: person.last_name, company_name: companyName, email: person.email, phone: person.phone, owner_id: ownerId, status: target.status, disqualification_reason_code: target.disqualification_reason_code },
-    origin(ctx, r),
-  )
-  if (out.result === 'existing') return 'existing'
-  ctx.counts.dedupe_candidates += (await detectImported(ctx.tx, 'lead', out.id)).candidates
-  return 'created'
-}
-
-async function processPersonLead(ctx: PageContext, r: Extract<SourceRecord, { kind: 'leads' }>, p: NonNullable<Extract<SourceRecord, { kind: 'leads' }>['person']>): Promise<Outcome> {
+  const p = r.person
   const target = ctx.mapping.lead_stages.find((m) => key(m.source_pipeline_id, m.source_stage_id) === key(r.pipelineId, r.stageId))
   if (!target) return unmappedStage(ctx, r, 'lead_stage', r.stageId), 'failed'
   if (!p.lastName) return issue(ctx, r, 'error', 'last_name', 'api.import.chybi_prijmeni'), 'failed'
   if (p.lastName.length > 100) return issue(ctx, r, 'error', 'last_name', 'api.import.prilis_dlouhe'), 'failed'
   if (p.firstName && p.firstName.length > 100) return issue(ctx, r, 'error', 'first_name', 'api.import.prilis_dlouhe'), 'failed'
   let companyName = p.companyName
+  if (!companyName) {
+    const account = firstAccount(ctx, r.links.accounts)
+    companyName = account.id ? ((await accountNames(ctx.tx, [account.id])).get(account.id) ?? null) : null
+  }
   if (companyName && companyName.length > 200) {
     issue(ctx, r, 'warning', 'company_name', 'api.import.nazev_firmy_vynechan')
     companyName = null

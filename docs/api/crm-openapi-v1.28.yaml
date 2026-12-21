@@ -79,7 +79,8 @@ info:
     Verze 1.26: pravidla opakování požadavku s Idempotency-Key v odstavci Hlavičky, hlavička Idempotent-Replayed u úspěšných
     odpovědí operací s Idempotency-Key, opakování vrací aktuální stav záznamu, ne uloženou kopii odpovědi, opakované
     initAttachmentUpload vydá novou URL pro tutéž verzi nebo vrátí 409 (ADR-142).
-    Verze 1.28: zdroj importu salesforce (ADR-143, C7), rezerva denního limitu API zdroje min_remaining_api_requests v rozsahu běhu,
+    Verze 1.28: leady z HubSpotu jsou kontakty ve fázi životního cyklu lead se stavem hs_lead_status (ADR-160),
+    zdroj importu salesforce (ADR-143, C7), rezerva denního limitu API zdroje min_remaining_api_requests v rozsahu běhu,
     příznak výhry won u fáze v katalogu zdroje, důvody zastavení source_api_reserve a stage_inconsistent.
     Verze 1.27: modul import v /v1/import se zdroji, katalogem zdroje, mapováním, zkušebním a ostrým během a přehledem problémů
     (ADR-143), výchozí rozsah běhu (ADR-146), obchod z importu ve fázi s branou (ADR-147), původ origin u firmy, kontaktu, leadu,
@@ -2338,7 +2339,7 @@ components:
       required: [id, label, archived, closed, won, probability]
       properties:
         id: { type: string }
-        label: { type: string }
+        label: { type: string, description: 'Popisek ve zdroji. Prázdný popisek má stav pro záznamy bez hodnoty, například kontakt HubSpotu ve fázi lead bez hs_lead_status (id _none), UI ho pojmenuje vlastním textem.' }
         archived: { type: boolean }
         closed: { type: [boolean, 'null'], description: 'Fáze uzavírá záznam ve zdroji. Null, když ho zdroj neuvádí.' }
         won: { type: [boolean, 'null'], description: 'Fáze znamená výhru ve zdroji (Salesforce IsWon). Null, když ho zdroj neuvádí, například HubSpot.' }
@@ -2374,7 +2375,12 @@ components:
         account_id: { type: string, description: 'Id účtu ve zdroji, u HubSpotu id portálu, u Salesforce 18znakové id organizace. Je součástí původu záznamů.' }
         currency: { type: [string, 'null'], description: Hlavní měna účtu zdroje }
         deal_pipelines: { type: array, items: { $ref: '#/components/schemas/ImportSourcePipeline' } }
-        lead_pipelines: { type: array, items: { $ref: '#/components/schemas/ImportSourcePipeline' } }
+        lead_pipelines:
+          type: array
+          items: { $ref: '#/components/schemas/ImportSourcePipeline' }
+          description: |
+            Stavy leadů zdroje. U HubSpotu jedna pipeline s id lead: leady jsou kontakty ve fázi životního cyklu lead a stavem je
+            hs_lead_status, objekt Leads se nepoužívá (ADR-160). U Salesforce pipeline Lead se stavy LeadStatus bez převedených.
         owners: { type: array, items: { $ref: '#/components/schemas/ImportSourceOwner' } }
 
     ImportDealStageMapping:

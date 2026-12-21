@@ -15,7 +15,7 @@ const RECENT = new Date(Date.now() - 30 * 86_400_000).toISOString()
 const OLD = new Date(Date.now() - 900 * 86_400_000).toISOString()
 
 // Osobní údaje testovacích dat, které se nesmí objevit v auditu, problémech ani událostech (ADR-143).
-const PERSONAL = ['Eva', 'Malá', 'eva@example.cz', '777 123 456', '+420777123456', 'Nováček', 'dup@example.cz']
+const PERSONAL = ['Eva', 'Malá', 'eva@example.cz', '777 123 456', '+420777123456', 'Nováček', 'dup@example.cz', 'Leadová', 'lucie@example.cz']
 
 const obj = (id: string, properties: Record<string, string | null>, associations?: FakeObject['associations']): FakeObject => ({ id, properties, ...(associations ? { associations } : {}) })
 
@@ -30,8 +30,9 @@ function sourceData(): Record<string, FakeObject[]> {
       obj('k1', { firstname: 'Eva', lastname: 'Malá', email: 'Eva@Example.cz', phone: '777 123 456', hubspot_owner_id: '501' }, { companies: [{ id: 'c1', type: 'contact_to_company' }] }),
       obj('k2', { firstname: 'Bez', lastname: null, email: null, phone: null, hubspot_owner_id: '501' }),
       obj('k3', { firstname: 'Petr', lastname: 'Nováček', email: 'dup@example.cz', phone: 'nedostupný', hubspot_owner_id: '501' }),
+      // Kontakt ve fázi životního cyklu lead je v CRM lead, ne kontakt (ADR-160).
+      obj('k4', { firstname: 'Lucie', lastname: 'Leadová', email: 'lucie@example.cz', phone: null, company: null, lifecyclestage: 'lead', hs_lead_status: 'NEW', hubspot_owner_id: '501' }, { companies: [{ id: 'c1', type: 'contact_to_company' }] }),
     ],
-    leads: [obj('l1', { hs_pipeline: 'lp', hs_pipeline_stage: 'new-stage', hubspot_owner_id: '501' }, { contacts: [{ id: 'k1' }], companies: [{ id: 'c1' }] })],
     deals: [
       obj('d1', { dealname: 'Dodávka', amount: '1500.555', deal_currency_code: null, closedate: '2027-03-31T00:00:00Z', pipeline: 'default', dealstage: 'qualified', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }], contacts: [{ id: 'k1' }] }),
       obj('d2', { dealname: 'Pokročilý', amount: '90000', deal_currency_code: 'EUR', closedate: null, pipeline: 'default', dealstage: 'proposal', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] }),
@@ -45,7 +46,10 @@ function sourceData(): Record<string, FakeObject[]> {
     ],
     emails: [obj('e1', { hs_timestamp: RECENT, hs_email_subject: 'Nabídka', hs_email_text: 'Dobrý den, posílám nabídku. S pozdravem Eva Malá', hubspot_owner_id: '501' }, { contacts: [{ id: 'k1' }] })],
     meetings: [],
-    notes: [obj('n1', { hs_timestamp: RECENT, hs_note_body: 'Poznámka k firmě', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] })],
+    notes: [
+      obj('n1', { hs_timestamp: RECENT, hs_note_body: 'Poznámka k firmě', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] }),
+      obj('n2', { hs_timestamp: RECENT, hs_note_body: 'Poznámka k leadu', hubspot_owner_id: '501' }, { contacts: [{ id: 'k4' }] }),
+    ],
     tasks: [
       obj('t1', { hs_task_subject: 'Zavolat zpět', hs_task_status: 'NOT_STARTED', hs_timestamp: '2027-01-15T09:00:00Z', hubspot_owner_id: '501' }, { deals: [{ id: 'd1' }] }),
       obj('t2', { hs_task_subject: 'Hotový', hs_task_status: 'COMPLETED', hs_timestamp: '2026-01-15T09:00:00Z', hubspot_owner_id: '501' }, { deals: [{ id: 'd1' }] }),
@@ -108,7 +112,7 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
           ],
         },
       ],
-      leadPipelines: [{ id: 'lp', label: 'Leady', stages: [{ id: 'new-stage', label: 'Nový' }] }],
+      leadStatuses: [{ label: 'Nový', value: 'NEW' }],
       owners: [{ id: '501', firstName: 'Jana', email: 'jana@example.cz' }],
       objects: sourceData(),
       pageSize: 2,
@@ -135,7 +139,10 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
         { source_pipeline_id: 'default', source_stage_id: 'qualified', stage_id: stage('Kvalifikace') },
         { source_pipeline_id: 'default', source_stage_id: 'proposal', stage_id: stage('Nabídka') },
       ],
-      lead_stages: [{ source_pipeline_id: 'lp', source_stage_id: 'new-stage', status: 'new' }],
+      lead_stages: [
+        { source_pipeline_id: 'lead', source_stage_id: 'NEW', status: 'new' },
+        { source_pipeline_id: 'lead', source_stage_id: '_none', status: 'new' },
+      ],
       owners: [{ source_owner_id: '501', user_id: SALES }],
       ico_property: 'ico_cz',
     })
@@ -157,7 +164,7 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     expect(run.counts.contacts).toMatchObject({ read: 3, created: 2, failed: 1, dedupe_candidates: 1 })
     expect(run.counts.leads).toMatchObject({ read: 1, created: 1 })
     expect(run.counts.deals).toMatchObject({ read: 5, created: 2, out_of_scope: 1, failed: 2 })
-    expect(run.counts.activities).toMatchObject({ read: 4, created: 3, out_of_scope: 1 })
+    expect(run.counts.activities).toMatchObject({ read: 5, created: 4, out_of_scope: 1 })
     expect(run.counts.tasks).toMatchObject({ read: 2, created: 1, out_of_scope: 1 })
     const found = await issues(run.id)
     expect(found.map((i) => `${i.object}:${i.source_id}:${i.field}:${i.code}`).sort()).toEqual(
@@ -183,7 +190,7 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     expect(live.status).toBe('completed')
     expect(live.counts.accounts).toMatchObject({ created: 2, failed: 1 })
     const after = await domainCounts()
-    expect(after).toEqual({ ...before, accounts: before.accounts + 2, contacts: before.contacts + 2, leads: before.leads + 1, deals: before.deals + 2, activities: before.activities + 3, tasks: before.tasks + 1, candidates: before.candidates + 2 })
+    expect(after).toEqual({ ...before, accounts: before.accounts + 2, contacts: before.contacts + 2, leads: before.leads + 1, deals: before.deals + 2, activities: before.activities + 4, tasks: before.tasks + 1, candidates: before.candidates + 2 })
 
     const accounts = (await req('GET', '/v1/accounts?limit=200', 'admin')).json().items as { name: string; ico: string | null; owner_id: string; origin: unknown }[]
     expect(accounts.find((a) => a.name === 'Alfa s.r.o.')).toMatchObject({ ico: '12345678', owner_id: SALES, origin: { system: 'hubspot:4242', object: 'companies', id: 'c1' } })
@@ -194,8 +201,11 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     expect(contacts.find((c) => c.origin?.id === 'k3')!.phone).toBeNull()
     for (const c of contacts) expect(contract.validateSchema('Contact', c)).toEqual([])
 
-    const lead = (await req('GET', '/v1/leads?limit=200', 'admin')).json().items.find((l: { origin: { id: string } | null }) => l.origin?.id === 'l1')
-    expect(lead).toMatchObject({ last_name: 'Malá', company_name: 'Alfa s.r.o.', source: 'import', status: 'new', owner_id: SALES })
+    const lead = (await req('GET', '/v1/leads?limit=200', 'admin')).json().items.find((l: { origin: { id: string } | null }) => l.origin?.id === 'k4')
+    expect(lead).toMatchObject({ first_name: 'Lucie', last_name: 'Leadová', email: 'lucie@example.cz', company_name: 'Alfa s.r.o.', source: 'import', status: 'new', owner_id: SALES, origin: { system: 'hubspot:4242', object: 'contacts', id: 'k4' } })
+    expect(contacts.some((c) => c.origin?.id === 'k4')).toBe(false)
+    const leadActivities = (await req('GET', `/v1/activities?lead_id=${lead.id}`, 'admin')).json().items as { origin: { id: string } }[]
+    expect(leadActivities.map((a) => a.origin.id)).toEqual(['n2'])
 
     const deals = (await req('GET', '/v1/deals?limit=200', 'admin')).json().items as { id: string; name: string; amount: { amount: string; currency: string }; stage_id: string; probability: number; primary_contact_id: string | null; origin: { id: string } | null; expected_close_date?: string }[]
     const d1 = deals.find((d) => d.origin?.id === 'd1')!
@@ -241,7 +251,8 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
       expect(r.counts.accounts).toMatchObject({ created: 0, existing: 2 })
       expect(r.counts.contacts).toMatchObject({ created: 0, existing: 2 })
       expect(r.counts.deals).toMatchObject({ created: 0, existing: 2 })
-      expect(r.counts.activities).toMatchObject({ created: 0, existing: 3 })
+      expect(r.counts.activities).toMatchObject({ created: 0, existing: 4 })
+      expect(r.counts.leads).toMatchObject({ created: 0, existing: 1 })
       expect(r.counts.tasks).toMatchObject({ created: 0, existing: 1 })
     }
     expect(await domainCounts()).toEqual(before)

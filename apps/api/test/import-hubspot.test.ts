@@ -29,7 +29,7 @@ describe('adaptér HubSpot (ADR-143)', () => {
           ],
         },
       ],
-      leadPipelines: [{ id: 'lead-pipeline-id', label: 'Leady', stages: [{ id: 'new-stage-id', label: 'Nový' }] }],
+      leadStatuses: [{ label: 'Nový', value: 'NEW' }, { label: 'Bez zájmu', value: 'UNQUALIFIED' }, { label: 'Skrytý', value: 'OLD', hidden: true }],
       owners: [{ id: '501', firstName: 'Jana', lastName: 'Nová', email: 'jana@example.cz' }, { id: '502', firstName: 'Petr', email: 'petr@example.cz', archived: true }],
       pageSize: 2,
     })
@@ -47,13 +47,26 @@ describe('adaptér HubSpot (ADR-143)', () => {
       { id: 'closedwon', label: 'Vyhráno', archived: false, closed: true, won: null, probability: 1 },
       { id: 'legacy', label: 'Stará', archived: true, closed: null, won: null, probability: null },
     ])
-    expect(c.leadPipelines.map((p) => p.id)).toEqual(['lead-pipeline-id'])
+    // Leady jsou kontakty ve fázi lead, stavy z možností hs_lead_status a stav bez hodnoty s prázdným popiskem (ADR-160).
+    expect(c.leadPipelines).toEqual([
+      {
+        id: 'lead',
+        label: 'Lead Status',
+        archived: false,
+        stages: [
+          { id: 'NEW', label: 'Nový', archived: false, closed: null, won: null, probability: null },
+          { id: 'UNQUALIFIED', label: 'Bez zájmu', archived: false, closed: null, won: null, probability: null },
+          { id: 'OLD', label: 'Skrytý', archived: true, closed: null, won: null, probability: null },
+          { id: '_none', label: '', archived: false, closed: null, won: null, probability: null },
+        ],
+      },
+    ])
     expect(c.owners).toEqual([
       { id: '501', name: 'Jana Nová', email: 'jana@example.cz', archived: false },
       { id: '502', name: 'Petr', email: 'petr@example.cz', archived: true },
     ])
     expect(hs.requests.every((r) => r.authorization === `Bearer ${hs.token}`)).toBe(true)
-    expect(hs.requests.map((r) => r.path)).toEqual(['/account-info/2026-09/details', '/crm/pipelines/2026-09/deals', '/crm/pipelines/2026-09/leads', '/crm/owners/2026-09', '/crm/owners/2026-09'])
+    expect(hs.requests.map((r) => r.path)).toEqual(['/account-info/2026-09/details', '/crm/pipelines/2026-09/deals', '/crm/properties/2026-09/contacts/hs_lead_status', '/crm/owners/2026-09', '/crm/owners/2026-09'])
   })
 
   it('firmy po stránkách s kurzorem, jen nearchivované, s vlastností IČO z mapování', async () => {
@@ -83,6 +96,34 @@ describe('adaptér HubSpot (ADR-143)', () => {
     expect(hs.requests.at(-1)!.query.associations).toBe('companies')
   })
 
+  it('leady: kontakty ve fázi životního cyklu lead jsou leady s osobou a stavem, ostatní kontakty jsou kontakty', async () => {
+    hs.objects.contacts = [
+      { id: '11', properties: { firstname: 'Eva', lastname: 'Malá', email: 'eva@example.cz', phone: null, mobilephone: null, company: null, lifecyclestage: 'customer', hs_lead_status: null, hubspot_owner_id: '501' } },
+      { id: '12', properties: { firstname: 'Jan', lastname: 'Lead', email: 'jan@example.cz', phone: '777 000 111', mobilephone: null, company: 'Firma z formuláře', lifecyclestage: 'lead', hs_lead_status: 'NEW', hubspot_owner_id: '501' }, associations: { companies: [{ id: '3', type: 'contact_to_company' }] } },
+      { id: '13', properties: { firstname: null, lastname: 'Bezstavový', email: null, phone: null, mobilephone: null, company: null, lifecyclestage: 'lead', hs_lead_status: null, hubspot_owner_id: null } },
+    ]
+    const a = adapter()
+    const all = async (object: 'contacts' | 'leads') => {
+      const out = []
+      let cursor: string | null = null
+      do {
+        const p = await read(a, object, cursor)
+        out.push(...p.records)
+        cursor = p.next
+      } while (cursor)
+      return out
+    }
+    expect((await all('contacts')).map((r) => [r.kind, r.id])).toEqual([['contacts', '11']])
+    expect(await all('leads')).toEqual([
+      { kind: 'leads', object: 'contacts', id: '12', ownerId: '501', pipelineId: 'lead', stageId: 'NEW', links: { accounts: ['3'], contacts: [], deals: [], leads: [] }, person: { firstName: 'Jan', lastName: 'Lead', email: 'jan@example.cz', phone: '777 000 111', companyName: 'Firma z formuláře' }, converted: null },
+      { kind: 'leads', object: 'contacts', id: '13', ownerId: null, pipelineId: 'lead', stageId: '_none', links: { accounts: [], contacts: [], deals: [], leads: [] }, person: { firstName: null, lastName: 'Bezstavový', email: null, phone: null, companyName: null }, converted: null },
+    ])
+    // Oba druhy čtou seznam kontaktů, objekt Leads HubSpotu se nepoužívá.
+    expect(new Set(hs.requests.map((r) => r.path))).toEqual(new Set(['/crm/objects/2026-09/contacts']))
+    expect(hs.requests.at(-1)!.query.properties!.split(',')).toEqual(expect.arrayContaining(['lifecyclestage', 'hs_lead_status', 'company']))
+    expect(a.objectNames.leads).toBe('contacts')
+  })
+
   it('aktivity: hovory, e-maily, schůzky a poznámky za sebou s kurzorem, délky v sekundách a časy v ms i ISO', async () => {
     hs.objects.calls = [{ id: 'c1', properties: { hs_timestamp: '1767225600000', hs_call_title: 'Hovor', hs_call_body: 'Tělo', hs_call_duration: '61500', hubspot_owner_id: '501' }, associations: { deals: [{ id: 'd1' }] } }]
     hs.objects.emails = []
@@ -106,6 +147,7 @@ describe('adaptér HubSpot (ADR-143)', () => {
     ])
     expect(seen[0]!.occurredAt!.toISOString()).toBe('2026-01-01T00:00:00.000Z')
     expect(seen[0]!.links.deals).toEqual(['d1'])
+    expect(hs.requests.at(-1)!.query.associations).toBe('companies,contacts,deals')
     expect(hubspotTime('nesmysl')).toBeNull()
   })
 
