@@ -229,8 +229,11 @@ services:
       SEED_CLIENT_SECRET: ${LOCAL_SEED_CLIENT_SECRET:-}
       LOCAL_USER_PASSWORD: ${LOCAL_USER_PASSWORD:-}
       NODE_OPTIONS: --dns-result-order=ipv4first
+      # Pilotní definice právní kontroly bez fáze podpisu z provozní dokumentace (ADR-144).
+      DEFINITIONS_DIR: /definice
     volumes:
       - ./tools/local:/seed:ro
+      - ./docs/provoz/definice:/definice:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

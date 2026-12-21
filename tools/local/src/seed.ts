@@ -1,6 +1,8 @@
 // Seed testovacích dat lokálního prostředí výhradně přes API kontraktu. Každý krok nejdřív zjistí, zda záznam nebo stav
 // už existuje, takže opakovaný běh nic nezdvojí. Záznamy zakládá jejich vlastník přihlášený přes Keycloak, aby audit
 // a historie odpovídaly běžnému provozu. Spuštění: tools/local/up.sh, nebo ručně viz docs/provoz/lokalni-prostredi.md.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { Api, ApiError, Keycloak, czk, dateFromNow, daysFromNow, env, log, sha256, type LocalUser, type S } from './lib.ts'
 import {
   ACCOUNTS,
@@ -28,6 +30,10 @@ import {
 const kc = new Keycloak(env('KEYCLOAK_URL'), process.env.KEYCLOAK_REALM ?? 'crm', env('SEED_CLIENT_ID'), env('SEED_CLIENT_SECRET'), env('LOCAL_USER_PASSWORD'))
 const api = new Api(env('CRM_API_URL'), kc)
 const admin = USERS.alena
+// Pilotní definice právní kontroly bez fáze podpisu z provozní dokumentace (ADR-144). V kontejneru seedu je adresář
+// připojený zvlášť (compose.yaml, DEFINITIONS_DIR), jinak se čte přímo z repozitáře.
+const DEFINITIONS_DIR = process.env.DEFINITIONS_DIR ?? resolve(import.meta.dirname, '../../../docs/provoz/definice')
+const LEGAL_PILOT = JSON.parse(readFileSync(resolve(DEFINITIONS_DIR, 'pravni-kontrola-pilot.json'), 'utf8')) as S['ProcessDefinitionWrite']
 const u = (key: UserKey): LocalUser => USERS[key]
 
 type Pipeline = S['Pipeline']
@@ -43,6 +49,7 @@ const state = {
   deals: new Map<string, Deal>(),
   leads: new Map<string, Lead>(),
   presalesDone: '',
+  legalStages: [] as string[],
 }
 
 function stageId(pipeline: 'sales' | 'service', name: string): string {
@@ -94,8 +101,19 @@ async function reasonCodes() {
 // 4. Pipeline s branami (ADR-49, ADR-54, ADR-72).
 async function pipelines() {
   const items = (await api.get<{ items: Pipeline[] }>(admin, '/v1/pipelines')).items
-  const ensure = async (key: 'sales' | 'service', name: string, stages: readonly object[], teamId: string | null) => {
-    const found = items.find((p) => p.name === name) ?? (await api.post<Pipeline>(admin, '/v1/pipelines', { name, team_id: teamId, stages }))
+  const ensure = async (key: 'sales' | 'service', name: string, stages: readonly { name: string; gates?: readonly { process_type: string; required_outcome: string }[] }[], teamId: string | null) => {
+    let found = items.find((p) => p.name === name) ?? (await api.post<Pipeline>(admin, '/v1/pipelines', { name, team_id: teamId, stages }))
+    // Pipeline z dřívějšího běhu seedu nemusí mít brány podle současných dat, například bránu právní kontroly (C8).
+    const gatesOf = (gates: readonly { process_type: string; required_outcome: string }[] | undefined) => (gates ?? []).map((g) => `${g.process_type}:${g.required_outcome}`).sort().join()
+    const stale = found.stages.filter((x) => !x.archived).some((x) => gatesOf(x.gates) !== gatesOf(stages.find((spec) => spec.name === x.name)?.gates))
+    if (stale) {
+      found = await api.call<Pipeline>(admin, `/v1/pipelines/${found.id}`, {
+        method: 'PUT',
+        ifMatch: found.version,
+        body: { name: found.name, team_id: found.team_id ?? null, stages: found.stages.map((x) => ({ ...x, gates: x.archived ? x.gates ?? [] : (stages.find((spec) => spec.name === x.name)?.gates ?? []) })) },
+      })
+      log(`pipeline ${name}: brány podle testovacích dat`)
+    }
     state.pipelines.set(key, found)
   }
   await ensure('sales', SALES_PIPELINE, SALES_STAGES, state.teams.get('sales')!)
@@ -103,7 +121,8 @@ async function pipelines() {
   log('pipeline Prodej a Servisní smlouvy')
 }
 
-// 5. Definice podprocesů: pevný řešitel předprodeje a právní kontroly, právní kontrola bez fáze podpisu (ADR-54, ADR-63, ADR-144).
+// 5. Definice podprocesů: pevný řešitel předprodeje, právní kontrola podle pilotní definice bez fáze podpisu
+// s řešitelkou Lucií Právníkovou (ADR-54, ADR-63, ADR-144).
 async function definitions() {
   const defs = (await api.get<{ items: S['ProcessDefinition'][] }>(admin, '/v1/process-definitions')).items
   const presales = defs.find((d) => d.type === 'presales')!
@@ -129,18 +148,16 @@ async function definitions() {
     })
     log('předprodej: řešitel Petr Technik')
   }
-  const manual = legal.stages.filter((s) => s.completion !== 'signature')
-  if (legal.stages.length !== manual.length || legal.stages[0]?.assignee_user_id !== USERS.lucie.id) {
-    const [first, ...rest] = manual
-    await api.call(admin, `/v1/process-definitions/${legal.id}`, {
-      method: 'PUT',
-      ifMatch: legal.version,
-      body: { name: legal.name, attachable_to: legal.attachable_to, stages: [stage(first!, { assignee_user_id: USERS.lucie.id, sla_hours: 48 }), ...rest.map((s) => stage(s))] },
-    })
-    log('právní kontrola: řešitelka Lucie Právníková, bez fáze podpisu')
+  const pilotStages = LEGAL_PILOT.stages.map((s, i) => ({ ...s, ...(i === 0 ? { assignee_user_id: USERS.lucie.id } : {}) }))
+  const shape = (stages: readonly { name: string; completion?: string; terminal_outcome?: string; assignee_user_id?: string | null }[]) =>
+    JSON.stringify(stages.map((s) => [s.name, s.completion ?? 'manual', s.terminal_outcome ?? 'none', s.assignee_user_id ?? null]))
+  if (shape(legal.stages) !== shape(pilotStages)) {
+    await api.call(admin, `/v1/process-definitions/${legal.id}`, { method: 'PUT', ifMatch: legal.version, body: { ...LEGAL_PILOT, stages: pilotStages } })
+    log('právní kontrola: pilotní definice bez fáze podpisu, řešitelka Lucie Právníková')
   }
   const fresh = (await api.get<{ items: S['ProcessDefinition'][] }>(admin, '/v1/process-definitions')).items
   state.presalesDone = fresh.find((d) => d.type === 'presales')!.stages.find((s) => s.terminal_outcome === 'completed')!.id
+  state.legalStages = fresh.find((d) => d.type === 'legal_review')!.stages.map((s) => s.id)
 }
 
 // 6. Pravidla schválení slevy na třech úrovních (ADR-50, ADR-76, ADR-77).
@@ -233,6 +250,20 @@ async function attachment(owner: LocalUser, parentType: S['AttachmentInit']['par
   return init.id!
 }
 
+// Právní kontrola smlouvy: spustí vlastník s posuzovanou verzí, řešitelku určí definice. completed ji Lucie Právníková
+// posune všemi fázemi pilotní definice až do Dokončeno, takže brána fáze Smlouva projde (ADR-63, ADR-72, ADR-144).
+async function legalReview(owner: LocalUser, deal: Deal, attachmentId: string, target: 'running' | 'completed') {
+  let [p] = await processes(owner, 'deal', deal.id, 'legal_review')
+  if (!p) p = await api.post<Process>(owner, '/v1/processes', { type: 'legal_review', parent_type: 'deal', parent_id: deal.id, attachment_id: attachmentId })
+  if (target !== 'completed') return
+  while (p.status === 'active') {
+    const next: string | undefined = state.legalStages[state.legalStages.indexOf(p.stage_id) + 1]
+    if (!next) throw new Error(`Právní kontrola obchodu ${deal.name} nemá další fázi`)
+    p = await api.post<Process>(USERS.lucie, `/v1/processes/${p.id}/transition`, { stage_id: next }, p.version)
+  }
+  if (p.status !== 'completed') throw new Error(`Právní kontrola obchodu ${deal.name} skončila ve stavu ${p.status}`)
+}
+
 // Malé platné PDF s jedním řádkem textu bez diakritiky, aby šlo otevřít v prohlížeči.
 function pdf(title: string): Uint8Array<ArrayBuffer> {
   const text = ascii(title) === '' ? 'Dokument' : title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[()\\]/g, '')
@@ -319,7 +350,11 @@ async function dealScenario(spec: DealSpec) {
   await step('Analýza potřeb')
   if (spec.presales) await presales(owner, 'deal', deal.id, spec.presales)
   if (spec.discount) await discount(owner, deal, spec.discount)
-  if (spec.contract) await attachment(owner, 'deal', deal.id, `Smlouva ${deal.name}.pdf`, `Smlouva ${deal.name}`)
+  const contract = spec.contract ? await attachment(owner, 'deal', deal.id, `Smlouva ${deal.name}.pdf`, `Smlouva ${deal.name}`) : null
+  if (spec.legal) {
+    if (!contract) throw new Error(`Obchod ${deal.name} má právní kontrolu bez smlouvy`)
+    await legalReview(owner, deal, contract, spec.legal)
+  }
   deal = await freshDeal(owner, deal.id)
   await step('Nabídka')
   await step('Vyjednávání')
