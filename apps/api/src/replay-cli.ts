@@ -13,7 +13,7 @@ import { createModules, noErasureJournal } from './modules/index.js'
 // Běží pod rolí API (ADR-131): čte uživatele a oprávnění rolí, mění inbox a outbox a přidává audit.
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
-const modules = createModules({ storage: s3Storage(config.s3), erasureJournal: noErasureJournal, messages: loadShippedMessages(config.messagesDir, config.sourceLocale) })
+const modules = createModules({ storage: s3Storage(config.s3), erasureJournal: noErasureJournal, messages: loadShippedMessages(config.messagesDir, config.sourceLocale), docusign: config.docusign })
 const { db } = createDb(config.databaseUrl)
 const permissions = new PermissionService(db, contract, 0)
 try {

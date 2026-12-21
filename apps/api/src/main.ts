@@ -30,7 +30,7 @@ const erasureJournal = {
   legacy: legacyErasureJournal(storage),
   validate: journalValidator(config.erasureJournal.schemaPath),
 }
-const modules = createModules({ storage, erasureJournal, messages, import: config.import })
+const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 metrics.docusignEnvironment(config.docusign.environment, config.docusign.enabled)

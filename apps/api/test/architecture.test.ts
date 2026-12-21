@@ -168,6 +168,20 @@ describe('porty modulů (ADR-139)', () => {
     resolver.fill([owner])
     expect(() => resolver.get(port)).toThrow('a.runner nemá implementaci')
   })
+
+  it('implementace volitelného portu vlastníka neváže, vypnout ji jde a vlastník zná její modul (ADR-155, C8)', () => {
+    const soft = definePort<{ run(): number }>('a', 'soft', { optional: true })
+    const registry = [mod('a', [], { ports: [port, soft] }), impl('b', ['a']), mod('c', ['a'], { implements: [implement(soft, { run: () => 2 })] })]
+    expect(checkRegistry(registry)).toEqual([])
+    const a = featureDefinitions(registry, []).find((d) => d.moduleId === 'a')!
+    expect(a.requires).toEqual(['b'])
+    const resolver = createPortResolver()
+    resolver.fill(registry)
+    expect(resolver.implementer(soft)).toBe('c')
+    expect(resolver.get(soft).run()).toBe(2)
+    // V produkčním registru podprocesy nevyžadují přílohy, takže kill switch příloh zůstává (ADR-137).
+    expect(featureDefinitions(modules, contract.featureCatalog).find((d) => d.moduleId === 'processes')!.requires).not.toContain('attachments')
+  })
 })
 
 describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {

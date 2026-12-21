@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import { replayById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
+import { implement, replayById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { ObjectStorage } from '../../platform/storage.js'
@@ -12,6 +12,7 @@ import { dealInfo } from '../deals/index.js'
 import { leadInfo } from '../leads/index.js'
 import { activityIdsFor, activityInfo } from '../activities/index.js'
 import { attachmentInUse } from '../processes/index.js'
+import { subjectAttachmentsPort, type SubjectAttachments } from '../processes/ports.js'
 
 type Row = Selectable<Database['attachments.attachments']>
 type ParentType = 'account' | 'contact' | 'deal' | 'lead' | 'activity'
@@ -87,6 +88,13 @@ async function event(ctx: RequestContext, a: Row, type: string, data: Record<str
   await ctx.events.write(ctx.db as Tx, { type, aggregateType: 'attachment', aggregateId: a.id, aggregateVersion: a.revision, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data })
 }
 
+// Posuzovaná verze smlouvy pro právní kontrolu se sdíleným zámkem řádku (ADR-63). Archivace zamyká řádek výhradně,
+// takže spuštění právní kontroly a archivace stejné verze se navzájem vyloučí.
+const subjectAttachments: SubjectAttachments = async (tx, id) => {
+  const a = await tx.selectFrom('attachments.attachments').select(['id', 'parent_type', 'parent_id', 'status']).where('id', '=', id).forShare().executeTakeFirst()
+  return a ? { id: a.id, parentType: a.parent_type, parentId: a.parent_id, status: a.status } : null
+}
+
 // Přílohy ve verzích v úložišti S3 (ADR-51, ADR-106).
 export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinition {
   // Po vypršení URL pro nahrání se dočasný klíč smaže u každé verze, potvrzené, zamítnuté i anonymizované.
@@ -138,6 +146,7 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
     category: 'domain',
     dependsOn: ['platform', 'core', 'deals', 'leads', 'activities', 'processes'],
     migrations: 'attachments',
+    implements: [implement(subjectAttachmentsPort, subjectAttachments)],
     // Přílohy subjektu se anonymizují ve fázi před vlastníkem subjektu (ADR-59, ADR-67).
     personalData: true,
     erasurePhase: 2,
