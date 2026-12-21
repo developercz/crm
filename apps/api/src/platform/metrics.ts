@@ -178,7 +178,8 @@ export class Metrics {
 // Sondy a metriky na odděleném portu mimo API, aby trasy API zůstaly jen z kontraktu (ADR-94, ADR-103).
 // handlers jsou názvy odběratelů z registru. crm_inbox_dead má řadu pro každého z nich i s nulou a navíc pro odběratele
 // mimo registr, kteří položky dead ještě mají (ADR-135). Názvy odběratelů nejsou osobní údaje.
-export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = [], handlers: string[] = []): Promise<FastifyInstance> {
+// lines jsou další řádky metrik se štítky čtené při každém sběru, například dnešní spotřeba odchozích volání (ADR-163).
+export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = [], handlers: string[] = [], lines: (() => Promise<string[]>)[] = []): Promise<FastifyInstance> {
   const app = Fastify({ logger: false })
   app.get('/healthz', async () => ({ status: 'ok' }))
   app.get('/readyz', async (_req, reply) => {
@@ -196,6 +197,7 @@ export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] 
     for (const d of await countDeadLetters(db)) dead.set(d.handler, d.count)
     const extra: string[] = []
     for (const g of gauges) extra.push(`# HELP ${g.name} ${g.help}`, `# TYPE ${g.name} gauge`, `${g.name} ${await g.read(db)}`)
+    for (const l of lines) extra.push(...(await l()))
     reply.type('text/plain; version=0.0.4')
     return metrics.render([
       ...extra,

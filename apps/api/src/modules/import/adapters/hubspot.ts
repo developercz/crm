@@ -1,4 +1,5 @@
-import { SourceError, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourcePipeline, type SourceRecord } from './types.js'
+import type { OutboundCall, OutboundGateway } from '../../../platform/outbound.js'
+import { SourceError, type CatalogCall, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourcePipeline, type SourceRecord } from './types.js'
 
 // Adaptér HubSpot (ADR-143). Čte jen pro čtení tokenem aplikace v hlavičce Authorization: Bearer. Token vydá soukromá aplikace
 // účtu, od 26. 10. 2026 aplikace se statickým tokenem na nové vývojářské platformě, starší soukromé aplikace dál fungují.
@@ -10,14 +11,18 @@ const PAGE_SIZE = 100
 const RATE_LIMIT_RETRIES = 5
 const SERVER_ERROR_RETRIES = 3
 
+// Volání jdou přes bránu odchozích volání (ADR-163). Brána čte hlavičky X-HubSpot-RateLimit-*, sdílí čekání po 429
+// mezi pody a nechává rezervu okna jiným integracím zákazníka podle politiky outbound_partner_reserve_percent.
 export type HubSpotOptions = {
   token: string
   baseUrl: string
-  // Počet volání v okně limitu, který adaptér nechá jiným integracím zákazníka (zadání C6, R4).
-  rateReserve: number
   requestTimeoutMs: number
+  outbound: OutboundGateway
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
+
+// Rozsah limitu v bráně. Nasazení má jeden účet HubSpot, limit platí pro účet (zadání kvót 3.8).
+const SCOPE = 'hubspot'
 
 type HubSpotObject = { id: string; properties: Record<string, string | null | undefined>; archived?: boolean; associations?: Record<string, { results?: { id: string; type?: string }[] }> }
 type HubSpotList = { results: HubSpotObject[]; paging?: { next?: { after?: string } } }
@@ -105,35 +110,29 @@ function pipeline(p: { id: string; label: string; archived?: boolean; stages?: {
 
 export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
   const sleep = opts.sleep ?? defaultSleep
-  // Kdy smí jít další volání, aby zůstala rezerva limitu pro jiné integrace.
-  let notBefore = 0
 
-  async function call<T>(path: string, query: Record<string, string>, signal: AbortSignal): Promise<T> {
+  async function call<T>(path: string, query: Record<string, string>, c: OutboundCall): Promise<T> {
+    const signal = c.signal
     const url = new URL(path, opts.baseUrl)
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
     let rateLimited = 0
     let serverErrors = 0
     for (;;) {
-      const wait = notBefore - Date.now()
-      if (wait > 0) await sleep(wait, signal)
       let res: Response
       try {
-        res = await fetch(url, { headers: { Authorization: `Bearer ${opts.token}`, Accept: 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(opts.requestTimeoutMs)]) })
+        res = await opts.outbound.fetch({ ...c, system: 'hubspot', scope: SCOPE, url, init: { headers: { Authorization: `Bearer ${opts.token}`, Accept: 'application/json' } }, timeoutMs: opts.requestTimeoutMs })
       } catch (e) {
-        if (signal.aborted) throw e
-        if (++serverErrors > SERVER_ERROR_RETRIES) throw new SourceError((e as Error)?.name === 'TimeoutError' ? 'source_timeout' : 'source_unavailable', true)
+        if (signal.aborted || !(e instanceof Error) || !['TimeoutError', 'TypeError'].includes(e.name)) throw e
+        if (++serverErrors > SERVER_ERROR_RETRIES) throw new SourceError(e.name === 'TimeoutError' ? 'source_timeout' : 'source_unavailable', true)
         await sleep(1000 * 2 ** (serverErrors - 1), signal)
         continue
       }
-      const interval = Number(res.headers.get('x-hubspot-ratelimit-interval-milliseconds')) || 10_000
-      const remaining = res.headers.get('x-hubspot-ratelimit-remaining')
-      if (remaining !== null && Number(remaining) <= opts.rateReserve) notBefore = Date.now() + interval
       if (res.status === 429) {
-        // Denní limit se obnoví o půlnoci v pásmu účtu, běh se zastaví a admin ho spustí znovu. Krátkodobý limit se počká.
+        // Denní limit se obnoví o půlnoci v pásmu účtu, běh se zastaví a admin ho spustí znovu. Krátkodobý limit počká
+        // brána: odpověď 429 zapsala sdílené čekání na délku okna a další volání ho dodrží ve všech podech.
         const body = (await res.json().catch(() => ({}))) as { policyName?: string }
         if (body.policyName === 'DAILY') throw new SourceError('source_daily_limit', false)
         if (++rateLimited > RATE_LIMIT_RETRIES) throw new SourceError('source_unavailable', true)
-        notBefore = Date.now() + interval
         continue
       }
       if (res.status >= 500) {
@@ -151,11 +150,11 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
     }
   }
 
-  async function list(type: string, after: string | null, extraProperties: string[], signal: AbortSignal): Promise<HubSpotList> {
+  async function list(type: string, after: string | null, extraProperties: string[], c: OutboundCall): Promise<HubSpotList> {
     const query: Record<string, string> = { limit: String(PAGE_SIZE), archived: 'false', properties: [...PROPERTIES[type]!, ...extraProperties].join(',') }
     if (ASSOCIATIONS[type]!.length) query.associations = ASSOCIATIONS[type]!.join(',')
     if (after) query.after = after
-    const body = await call<HubSpotList>(`/crm/objects/${HUBSPOT_API_VERSION}/${type}`, query, signal)
+    const body = await call<HubSpotList>(`/crm/objects/${HUBSPOT_API_VERSION}/${type}`, query, c)
     if (!Array.isArray(body.results)) throw new SourceError('source_bad_response', false)
     return body
   }
@@ -187,12 +186,13 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
     // Lead CRM z HubSpotu má původ v objektu contacts (ADR-160).
     objectNames: { accounts: 'companies', contacts: 'contacts', deals: 'deals', leads: 'contacts' },
 
-    async catalog(signal): Promise<SourceCatalog> {
-      const account = await call<{ portalId?: number; companyCurrency?: string }>(`/account-info/${HUBSPOT_API_VERSION}/details`, {}, signal)
+    async catalog(signal, how?: CatalogCall): Promise<SourceCatalog> {
+      const c: OutboundCall = { signal, pool: how?.pool ?? 'bulk', ...(how?.deadline !== undefined ? { deadline: how.deadline } : {}) }
+      const account = await call<{ portalId?: number; companyCurrency?: string }>(`/account-info/${HUBSPOT_API_VERSION}/details`, {}, c)
       if (account.portalId === undefined) throw new SourceError('source_bad_response', false)
-      const deals = await call<{ results?: unknown[] }>(`/crm/pipelines/${HUBSPOT_API_VERSION}/deals`, {}, signal)
+      const deals = await call<{ results?: unknown[] }>(`/crm/pipelines/${HUBSPOT_API_VERSION}/deals`, {}, c)
       // Stavy leadu jsou možnosti vlastnosti hs_lead_status kontaktu. Skrytá možnost je archivovaná.
-      const status = await call<{ label?: string; options?: { label?: string; value?: string; hidden?: boolean; displayOrder?: number }[] }>(`/crm/properties/${HUBSPOT_API_VERSION}/contacts/hs_lead_status`, {}, signal)
+      const status = await call<{ label?: string; options?: { label?: string; value?: string; hidden?: boolean; displayOrder?: number }[] }>(`/crm/properties/${HUBSPOT_API_VERSION}/contacts/hs_lead_status`, {}, c)
       if (!Array.isArray(status.options)) throw new SourceError('source_bad_response', false)
       const options = [...status.options].filter((o) => o.value).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
       const owners: SourceCatalog['owners'] = []
@@ -202,7 +202,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
           const page: { results?: { id: string; firstName?: string; lastName?: string; email?: string; archived?: boolean }[]; paging?: { next?: { after?: string } } } = await call(
             `/crm/owners/${HUBSPOT_API_VERSION}`,
             { limit: '100', archived, ...(after ? { after } : {}) },
-            signal,
+            c,
           )
           for (const o of page.results ?? []) owners.push({ id: String(o.id), name: [o.firstName, o.lastName].filter(Boolean).join(' ') || null, email: o.email ?? null, archived: archived === 'true' })
           after = page.paging?.next?.after ?? null
@@ -229,15 +229,15 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
     },
 
     async readPage(object: ImportObject, cursor: string | null, options: ReadOptions): Promise<SourcePage> {
-      const { signal } = options
+      const c: OutboundCall = { signal: options.signal, pool: 'bulk', ...(options.deadline !== undefined ? { deadline: options.deadline } : {}) }
       if (object === 'accounts') {
-        const b = await list('companies', cursor, options.icoProperty ? [options.icoProperty] : [], signal)
+        const b = await list('companies', cursor, options.icoProperty ? [options.icoProperty] : [], c)
         return { records: b.results.map((o) => ({ kind: 'accounts', object: 'companies', id: String(o.id), ownerId: owner(o), name: text(o.properties.name), ico: options.icoProperty ? text(o.properties[options.icoProperty]) : null })), next: next(b) }
       }
       // Kontakty a leady čtou stejný seznam kontaktů a dělí ho podle fáze životního cyklu (ADR-160). Seznam kontaktů
       // filtrovat neumí a vyhledávání má nižší limity a strop počtu výsledků, proto se kontakty čtou dvakrát.
       if (object === 'contacts') {
-        const b = await list('contacts', cursor, [], signal)
+        const b = await list('contacts', cursor, [], c)
         return {
           records: b.results
             .filter((o) => !isLead(o))
@@ -246,7 +246,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
         }
       }
       if (object === 'leads') {
-        const b = await list('contacts', cursor, [], signal)
+        const b = await list('contacts', cursor, [], c)
         return {
           records: b.results.filter(isLead).map((o) => {
             const l = links(o)
@@ -266,7 +266,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
         }
       }
       if (object === 'deals') {
-        const b = await list('deals', cursor, [], signal)
+        const b = await list('deals', cursor, [], c)
         return {
           records: b.results.map((o) => ({
             kind: 'deals',
@@ -287,7 +287,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
         }
       }
       if (object === 'tasks') {
-        const b = await list('tasks', cursor, [], signal)
+        const b = await list('tasks', cursor, [], c)
         return {
           records: b.results.map((o) => ({ kind: 'tasks', object: 'tasks', id: String(o.id), ownerId: owner(o), title: text(o.properties.hs_task_subject), dueAt: hubspotTime(o.properties.hs_timestamp), open: o.properties.hs_task_status !== 'COMPLETED', links: links(o) })),
           next: next(b),
@@ -296,7 +296,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
       // Aktivity jsou čtyři objekty HubSpotu za sebou. Kurzor nese objekt a token stránky, například emails|abc.
       const [type, after] = cursor ? (cursor.split('|', 2) as [ActivityType, string]) : [ACTIVITY_TYPES[0], '']
       if (!ACTIVITY_TYPES.includes(type)) throw new SourceError('source_bad_response', false)
-      const b = await list(type, after || null, [], signal)
+      const b = await list(type, after || null, [], c)
       const following = next(b)
       const index = ACTIVITY_TYPES.indexOf(type)
       const nextCursor = following ? `${type}|${following}` : index + 1 < ACTIVITY_TYPES.length ? `${ACTIVITY_TYPES[index + 1]}|` : null

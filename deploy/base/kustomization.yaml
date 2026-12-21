@@ -43,9 +43,8 @@ configMapGenerator:
       - USER_STATUS_SYNC_TIMEOUT_MS=5000
       # Import dat z jiných CRM (ADR-143). Zdroj zapíná komponenta components/import-hubspot nebo components/import-salesforce
       # proměnnou IMPORT_<ZDROJ>_ENABLED spolu s tajemstvím ze správce klíčů. Bez komponenty není zapnutý žádný zdroj.
-      # Rezerva volání v okně limitu zdroje zůstane jiným integracím zákazníka. Průchod pracovníka je kratší než
-      # terminationGracePeriodSeconds a při ukončení podu se přeruší, běh převezme jiný pod.
-      - IMPORT_RATE_RESERVE=10
+      # Rezervu limitu zdroje pro jiné integrace zákazníka určuje politika outbound_partner_reserve_percent (ADR-163).
+      # Průchod pracovníka je kratší než terminationGracePeriodSeconds a při ukončení podu se přeruší, běh převezme jiný pod.
       - IMPORT_TIME_BUDGET_SECONDS=20
       - IMPORT_REQUEST_TIMEOUT_MS=20000
       # Prostředí DocuSign (ADR-144). V pilotu demo ve všech prostředích, produkční účet se nepoužije. Konektor je vypnutý,
@@ -60,6 +59,9 @@ configMapGenerator:
       # Klienti realmu, jejichž tokeny čerpají z poolu realtime příchozí kvóty, ostatní klienti a token bez azp z poolu bulk.
       # Klienty spravuje Terraform realmu, proto konfigurace prostředí, ne politika. Limity jsou politiky (ADR-163).
       - QUOTA_REALTIME_CLIENTS=crm-web
+      # maxReplicas HPA. Při výpadku Redisu dostane každý pod jen tento díl limitu odchozích volání realtime (ADR-163).
+      # Overlay, které mění maxReplicas, mění i tuto hodnotu, shodu hlídá deploy/check-quota.py.
+      - API_MAX_REPLICAS=4
       - OTEL_SERVICE_NAME=crm-api
       - OTEL_TRACES_SAMPLER=parentbased_always_on
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,

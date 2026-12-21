@@ -10,7 +10,7 @@ import { SEARCH_TYPES } from '../src/platform/search.js'
 import { eventHandlersOf } from '../src/platform/erasure.js'
 import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platform/features.js'
 import { jobsOf } from '../src/platform/scheduler.js'
-import { SETTINGS_TABLES, checkImportGraph, checkJournalImports, JOURNAL_ACCESS, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
+import { REDIS_CLIENT_ACCESS, globalFetchUses, redisClientImports, SETTINGS_TABLES, checkImportGraph, checkJournalImports, JOURNAL_ACCESS, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -133,6 +133,28 @@ describe('kvóty v kontraktu (ADR-163)', () => {
     expect(ops.filter((o) => o.inbound && o.responses.includes('429')).map((o) => o.operationId)).toEqual([])
     expect(ops.filter((o) => !o.inbound && !o.responseHeaders['429']?.includes('Retry-After')).map((o) => o.operationId)).toEqual([])
     expect(doc.components.headers.RetryAfter.schema).toEqual({ type: 'integer', minimum: 1 })
+  })
+
+  it('moduly nevolají síť globálním fetch, jen přes bránu odchozích volání platformy', () => {
+    expect(globalFetchUses(readSources())).toEqual([])
+  })
+
+  it('kontrola fetch pozná přímé volání, globalThis.fetch i předání odkazu a nechá název vlastnosti', () => {
+    const files = [
+      src('modules/x/a.ts', 'export const a = () => fetch("https://x")'),
+      src('modules/x/b.ts', 'export const b = () => globalThis.fetch("https://x")'),
+      src('modules/x/c.ts', 'const f = fetch\nexport const c = f'),
+      src('modules/x/d.ts', 'export const d = (o: { fetch(): void }) => o.fetch()\nconst e = { fetch: 1 }'),
+      src('platform/e.ts', 'export const e = () => fetch("https://x")'),
+    ]
+    expect(globalFetchUses(files)).toEqual(['src/modules/x/a.ts:1', 'src/modules/x/b.ts:1', 'src/modules/x/c.ts:1'])
+  })
+
+  it('klienta Redisu importuje jen platforma kvót a brána odchozích volání', () => {
+    const files = redisClientImports(readSources())
+    expect(files.length).toBeGreaterThan(0)
+    expect(files.filter((f) => !REDIS_CLIENT_ACCESS.includes(f))).toEqual([])
+    expect(redisClientImports([src('modules/x/a.ts', "import { createClient } from 'redis'"), src('modules/x/b.ts', "import type { RedisClientType } from '@redis/client'")])).toEqual(['modules/x/a.ts', 'modules/x/b.ts'])
   })
 })
 

@@ -10,7 +10,7 @@ const SALES = randomUUID()
 const INACTIVE = randomUUID()
 
 // Zdroj je zapnutý proti falešnému serveru HubSpot, pracovník v tomto souboru neběží.
-const importConfig = (hs: FakeHubSpot, token = hs.token): ImportConfig => ({ enabled: ['hubspot'], sources: { hubspot: { token, baseUrl: hs.url } }, rateReserve: 0, timeBudgetSeconds: 5, requestTimeoutMs: 1000 })
+const importConfig = (hs: FakeHubSpot, token = hs.token): ImportConfig => ({ enabled: ['hubspot'], sources: { hubspot: { token, baseUrl: hs.url } }, timeBudgetSeconds: 5, requestTimeoutMs: 1000 })
 
 describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-143, ADR-146, ADR-147)', () => {
   let t: TestApp

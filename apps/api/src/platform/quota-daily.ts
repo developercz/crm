@@ -109,6 +109,17 @@ export class DailyQuota {
   }
 }
 
+// Dnešní spotřeba odchozích volání podle systému z Postgresu pro metriku crm_outbound_daily_usage (zadání kvót 3.9).
+// Každý pod hlásí stejný součet, pravidla berou max.
+export async function outboundUsageLines(daily: DailyQuota): Promise<string[]> {
+  const usage = await daily.today('out:')
+  return [
+    '# HELP crm_outbound_daily_usage Dnešní počet odchozích volání podle systému v pásmu company_timezone',
+    '# TYPE crm_outbound_daily_usage gauge',
+    ...[...usage].sort(([a], [b]) => a.localeCompare(b)).map(([key, n]) => `crm_outbound_daily_usage{system="${key.slice(4)}"} ${n}`),
+  ]
+}
+
 // Úklid starých dnů v platform.housekeeping.
 export async function purgeQuotaDaily(tx: Tx): Promise<number> {
   const r = await sql`DELETE FROM platform.quota_daily_usage WHERE day < current_date - ${QUOTA_DAILY_RETENTION_DAYS}::int`.execute(tx)

@@ -292,3 +292,31 @@ export function checkJournalImports(sources: Source[], access: Record<string, st
   }
   return errors
 }
+
+// Volání sítě mimo bránu odchozích volání (ADR-163). Hlásí každý odkaz na globální fetch v modulech, i globalThis.fetch,
+// kromě názvu vlastnosti nebo metody (například outbound.fetch nebo deps.fetch). Výsledek je soubor:řádek.
+export function globalFetchUses(sources: Source[]): string[] {
+  const out: string[] = []
+  for (const s of sources) {
+    if (!s.file.startsWith('modules/')) continue
+    const sf = parseFile(s.file, s.text)
+    const visit = (n: ts.Node) => {
+      if (ts.isIdentifier(n) && n.text === 'fetch') {
+        const p = n.parent
+        const isName =
+          (ts.isPropertyAccessExpression(p) && p.name === n && !(ts.isIdentifier(p.expression) && ['globalThis', 'window', 'global'].includes(p.expression.text))) ||
+          ((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertySignature(p) || ts.isMethodSignature(p) || ts.isPropertyDeclaration(p)) && p.name === n)
+        if (!isName) out.push(`src/${s.file}:${lineOf(sf, n)}`)
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+  }
+  return out
+}
+
+// Soubory, které importují klienta Redisu. Smí jen platforma kvót a brána odchozích volání (ADR-163).
+export const REDIS_CLIENT_ACCESS = ['platform/quota.ts', 'platform/outbound.ts']
+export function redisClientImports(sources: Source[]): string[] {
+  return sources.filter((s) => importsOf(s.file, s.text).some((i) => i.spec === 'redis' || i.spec.startsWith('@redis/'))).map((s) => s.file)
+}

@@ -225,11 +225,13 @@ describe('konfigurace Redisu kvót (ADR-163)', () => {
     expect(() => quotaConfig({ REDIS_URL: 'http://redis:6379' })).toThrow(/redis:\/\//)
     expect(() => quotaConfig({ REDIS_URL: 'redis://redis:6379', REDIS_CA: 'pem' })).toThrow(/rediss/)
     expect(() => quotaConfig({ QUOTA_BACKEND: 'local', REDIS_URL: 'redis://x' })).toThrow(/QUOTA_BACKEND/)
-    expect(quotaConfig({ QUOTA_BACKEND: 'local' })).toEqual({ redisUrl: null, redisCa: null, realtimeClients: ['crm-web'] })
-    expect(quotaConfig({ REDIS_URL: 'rediss://crm-api:x@redis.crm-redis.svc:6379', REDIS_CA: 'pem', QUOTA_REALTIME_CLIENTS: 'crm-web, crm-mobile' })).toEqual({
+    expect(quotaConfig({ QUOTA_BACKEND: 'local' })).toEqual({ redisUrl: null, redisCa: null, realtimeClients: ['crm-web'], maxReplicas: 1 })
+    expect(() => quotaConfig({ QUOTA_BACKEND: 'local', API_MAX_REPLICAS: '0' })).toThrow(/API_MAX_REPLICAS/)
+    expect(quotaConfig({ REDIS_URL: 'rediss://crm-api:x@redis.crm-redis.svc:6379', REDIS_CA: 'pem', QUOTA_REALTIME_CLIENTS: 'crm-web, crm-mobile', API_MAX_REPLICAS: '6' })).toEqual({
       redisUrl: 'rediss://crm-api:x@redis.crm-redis.svc:6379',
       redisCa: 'pem',
       realtimeClients: ['crm-web', 'crm-mobile'],
+      maxReplicas: 6,
     })
   })
 })

@@ -28,6 +28,7 @@ import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
 import { InboundQuota, RedisQuotaStore } from '../src/platform/quota.js'
+import { OutboundGateway } from '../src/platform/outbound.js'
 import { redisUrl } from './redis-helpers.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
@@ -154,6 +155,8 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)), 'test')
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
   const runtime = await createRuntimeRole(database.url)
+  // Brána odchozích volání pro zdroje importu bez Redisu, s politikami testu (ADR-163).
+  const outbound = new OutboundGateway({ store: null, policies: { get: async <T,>(key: string) => (key in (opts.policies ?? {}) ? opts.policies![key] : contract.policyDefault(key)) as T }, maxReplicas: 1 })
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
@@ -164,7 +167,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
             erasureJournal: opts.erasureJournal ?? testErasureJournal,
             messages: MESSAGES,
             ...(opts.inbound ? { inbound: opts.inbound } : {}),
-            ...(opts.importConfig ? { import: opts.importConfig } : {}),
+            ...(opts.importConfig ? { import: opts.importConfig, outbound } : {}),
             ...(opts.docusignEnabled ? { docusign: { enabled: true } } : {}),
           }),
           ...(opts.extraModules ?? []),

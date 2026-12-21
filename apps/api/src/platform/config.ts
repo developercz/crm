@@ -42,7 +42,9 @@ export type Config = {
 
 // redisUrl null znamená výslovně vypnutý Redis (QUOTA_BACKEND=local), jen pro lokální vývoj a testy. Kvóty pak běží
 // jen lokálním bucketem v podu. Adresa s uživatelem a heslem a CA přichází ze správce klíčů (crm/redis, ADR-30).
-export type QuotaConfig = { redisUrl: string | null; redisCa: string | null; realtimeClients: string[] }
+// maxReplicas je maxReplicas HPA API (API_MAX_REPLICAS). Při výpadku Redisu dostane každý pod jen tento díl limitu
+// odchozích volání realtime, aby pody dohromady nepřekročily limit zdroje (zadání kvót 3.5).
+export type QuotaConfig = { redisUrl: string | null; redisCa: string | null; realtimeClients: string[]; maxReplicas: number }
 
 // Bez REDIS_URL aplikace nenaběhne. Vypnutí musí prostředí nastavit výslovně přes QUOTA_BACKEND=local, tiché přeskočení
 // kvót kvůli chybějící konfiguraci by byla obezlička (zadání kvót 3.10). Adresa musí být redis:// nebo rediss://.
@@ -50,9 +52,11 @@ export function quotaConfig(env: NodeJS.ProcessEnv): QuotaConfig {
   const backend = env.QUOTA_BACKEND ?? 'redis'
   if (backend !== 'redis' && backend !== 'local') throw new Error('QUOTA_BACKEND musí být redis nebo local')
   const realtimeClients = (env.QUOTA_REALTIME_CLIENTS ?? 'crm-web').split(',').map((x) => x.trim()).filter(Boolean)
+  const maxReplicas = int(env, 'API_MAX_REPLICAS', 1)
+  if (maxReplicas < 1) throw new Error('API_MAX_REPLICAS musí být aspoň 1')
   if (backend === 'local') {
     if (env.REDIS_URL) throw new Error('QUOTA_BACKEND=local nejde kombinovat s REDIS_URL')
-    return { redisUrl: null, redisCa: null, realtimeClients }
+    return { redisUrl: null, redisCa: null, realtimeClients, maxReplicas }
   }
   const raw = required(env, 'REDIS_URL')
   let url: URL
@@ -64,7 +68,7 @@ export function quotaConfig(env: NodeJS.ProcessEnv): QuotaConfig {
   if (url.protocol !== 'redis:' && url.protocol !== 'rediss:') throw new Error('REDIS_URL musí začínat redis:// nebo rediss://')
   const ca = env.REDIS_CA || null
   if (ca && url.protocol !== 'rediss:') throw new Error('REDIS_CA se použije jen s adresou rediss://')
-  return { redisUrl: raw, redisCa: ca, realtimeClients }
+  return { redisUrl: raw, redisCa: ca, realtimeClients, maxReplicas }
 }
 
 // Známé zdroje importu. Zdroj přibude spolu s adaptérem v modulu import (C6 HubSpot, C7 Salesforce).
@@ -79,13 +83,12 @@ export type HubSpotSourceConfig = { token: string; baseUrl: string }
 export type SalesforceSourceConfig = { loginUrl: string; audience: string; apiVersion: string; clientId: string; username: string; privateKey: string }
 export type ImportSourcesConfig = { hubspot?: HubSpotSourceConfig; salesforce?: SalesforceSourceConfig }
 
-// rateReserve je počet volání v okně limitu zdroje, který import nechá jiným integracím zákazníka (zadání C6, R4).
+// Rezervu limitu zdroje pro jiné integrace zákazníka určuje politika outbound_partner_reserve_percent (ADR-163).
 // timeBudgetSeconds omezuje jeden průchod pracovníka, aby lease úlohy pokryl celý průchod. requestTimeoutMs je limit
 // jednoho volání zdroje.
 export type ImportConfig = {
   enabled: ImportSourceName[]
   sources: ImportSourcesConfig
-  rateReserve: number
   timeBudgetSeconds: number
   requestTimeoutMs: number
 }
@@ -112,6 +115,8 @@ function httpsUrl(env: NodeJS.ProcessEnv, name: string, fallback?: string): stri
 // jinak by běh selhal až za provozu. Tajemství se do chybových hlášek nedostanou.
 export function importConfig(env: NodeJS.ProcessEnv): ImportConfig {
   if (env.IMPORT_SOURCES) throw new Error('IMPORT_SOURCES už neplatí, zdroj zapíná IMPORT_<ZDROJ>_ENABLED=true')
+  // Pravidlo, které se může měnit, nepatří do proměnné prostředí. Zapomenutá proměnná by tiše nic neřídila (ADR-163).
+  if (env.IMPORT_RATE_RESERVE !== undefined) throw new Error('IMPORT_RATE_RESERVE už neplatí, rezervu pro jiné integrace určuje politika outbound_partner_reserve_percent')
   const flag = (name: string) => {
     const v = env[name]
     if (v === undefined || v === '' || v === 'false') return false
@@ -145,7 +150,6 @@ export function importConfig(env: NodeJS.ProcessEnv): ImportConfig {
   return {
     enabled,
     sources,
-    rateReserve: int(env, 'IMPORT_RATE_RESERVE', 10),
     timeBudgetSeconds,
     requestTimeoutMs: int(env, 'IMPORT_REQUEST_TIMEOUT_MS', 20000),
   }

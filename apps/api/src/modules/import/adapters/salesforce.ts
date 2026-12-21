@@ -1,7 +1,8 @@
 import { sign } from 'node:crypto'
 import type { SalesforceSourceConfig } from '../../../platform/config.js'
+import type { OutboundCall, OutboundGateway } from '../../../platform/outbound.js'
 import { CsvError, csvRecords } from './csv.js'
-import { SourceError, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourceRecord } from './types.js'
+import { SourceError, type CatalogCall, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourceRecord } from './types.js'
 
 // Adaptér Salesforce (ADR-143, C7). Přihlášení tokem OAuth 2.0 JWT bearer aplikace pro externí klienty s certifikátem,
 // bez interaktivního přihlášení a bez sdíleného tajemství. Token platí za integračního uživatele jen pro čtení.
@@ -20,8 +21,11 @@ const POLL_MAX_DELAY_MS = 5_000
 // Platnost podepsaného tvrzení JWT. Salesforce toleruje rozdíl hodin tři minuty.
 const ASSERTION_SECONDS = 180
 
+// Volání jdou přes bránu odchozích volání (ADR-163). Rezerva denního limitu běhu min_remaining_api_requests zůstává
+// v adaptéru, protože platí pro běh, ne pro firmu (ADR-160, C7), a klouzavé denní okno nemá pevný konec.
 export type SalesforceOptions = SalesforceSourceConfig & {
   requestTimeoutMs: number
+  outbound: OutboundGateway
   pollBudgetMs?: number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
   now?: () => number
@@ -261,22 +265,23 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
   // Zbývající denní volání podle hlavičky Sforce-Limit-Info poslední odpovědi, null dokud ji zdroj neposlal.
   let lastRemaining: number | null = null
 
-  async function send(url: URL, init: RequestInit, signal: AbortSignal): Promise<Response> {
+  // Odpověď 429 a 503 s Retry-After zapíše brána do sdíleného čekání pro všechny pody, odstup 1, 2 a 4 s řídí adaptér.
+  async function send(url: URL, init: RequestInit, c: OutboundCall): Promise<Response> {
     let failures = 0
     for (;;) {
       let res: Response
       try {
-        res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(opts.requestTimeoutMs)]) })
+        res = await opts.outbound.fetch({ ...c, system: 'salesforce', scope: 'salesforce', url, init: { ...init, redirect: 'error' }, timeoutMs: opts.requestTimeoutMs })
       } catch (e) {
-        if (signal.aborted) throw e
-        if (++failures > SERVER_ERROR_RETRIES) throw new SourceError((e as Error)?.name === 'TimeoutError' ? 'source_timeout' : 'source_unavailable', true)
-        await sleep(1000 * 2 ** (failures - 1), signal)
+        if (c.signal.aborted || !(e instanceof Error) || !['TimeoutError', 'TypeError'].includes(e.name)) throw e
+        if (++failures > SERVER_ERROR_RETRIES) throw new SourceError(e.name === 'TimeoutError' ? 'source_timeout' : 'source_unavailable', true)
+        await sleep(1000 * 2 ** (failures - 1), c.signal)
         continue
       }
       if (res.status >= 500 || res.status === 429) {
         await res.body?.cancel()
         if (++failures > SERVER_ERROR_RETRIES) throw new SourceError('source_unavailable', true)
-        await sleep(1000 * 2 ** (failures - 1), signal)
+        await sleep(1000 * 2 ** (failures - 1), c.signal)
         continue
       }
       return res
@@ -292,11 +297,11 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
   }
 
   // Přístupový token z koncového bodu My Domain. Tok JWT bearer obnovovací token nevydává, nový se získá novým tvrzením.
-  async function authenticate(signal: AbortSignal) {
+  async function authenticate(c: OutboundCall) {
     const res = await send(
       new URL('/services/oauth2/token', opts.loginUrl),
       { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion() }).toString() },
-      signal,
+      c,
     )
     // Odmítnuté tvrzení (invalid_grant, invalid_client) je 400. Text odpovědi se nepředává (ADR-142).
     if (res.status === 400 || res.status === 401) {
@@ -327,14 +332,14 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
   }
 
   // Volání API instance. Prošlý token (401) se jednou obnoví. Vyčerpaný denní limit je 403 s REQUEST_LIMIT_EXCEEDED.
-  async function call(method: 'GET' | 'POST', path: string, init: { query?: Record<string, string>; json?: unknown; accept?: string; notFound?: 'source_job_expired' }, signal: AbortSignal): Promise<Response> {
+  async function call(method: 'GET' | 'POST', path: string, init: { query?: Record<string, string>; json?: unknown; accept?: string; notFound?: 'source_job_expired' }, c: OutboundCall): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
-      if (!session) await authenticate(signal)
+      if (!session) await authenticate(c)
       const url = new URL(path, session!.instance)
       for (const [k, v] of Object.entries(init.query ?? {})) url.searchParams.set(k, v)
       const headers: Record<string, string> = { Authorization: `Bearer ${session!.token}`, Accept: init.accept ?? 'application/json' }
       if (init.json !== undefined) headers['Content-Type'] = 'application/json'
-      const res = await send(url, { method, headers, ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}) }, signal)
+      const res = await send(url, { method, headers, ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}) }, c)
       const usage = /api-usage=(\d+)\/(\d+)/.exec(res.headers.get('sforce-limit-info') ?? '')
       if (usage) lastRemaining = Number(usage[2]) - Number(usage[1])
       if (res.status === 401 && attempt === 0) {
@@ -353,31 +358,31 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
     }
   }
 
-  async function json<T>(method: 'GET' | 'POST', path: string, init: Parameters<typeof call>[2], signal: AbortSignal): Promise<T> {
-    const body = await (await call(method, path, init, signal)).json().catch(() => null)
+  async function json<T>(method: 'GET' | 'POST', path: string, init: Parameters<typeof call>[2], c: OutboundCall): Promise<T> {
+    const body = await (await call(method, path, init, c)).json().catch(() => null)
     if (!body || typeof body !== 'object') throw new SourceError('source_bad_response', false)
     return body as T
   }
 
   // REST dotaz SOQL se stránkováním přes nextRecordsUrl. Jen pro malý katalog.
-  async function query<T>(soql: string, signal: AbortSignal): Promise<T[]> {
+  async function query<T>(soql: string, c: OutboundCall): Promise<T[]> {
     const out: T[] = []
-    let page = await json<QueryResult<T>>('GET', `${dataPath}/query`, { query: { q: soql } }, signal)
+    let page = await json<QueryResult<T>>('GET', `${dataPath}/query`, { query: { q: soql } }, c)
     for (;;) {
       if (!Array.isArray(page.records)) throw new SourceError('source_bad_response', false)
       out.push(...page.records)
       if (page.done !== false || !page.nextRecordsUrl) return out
       if (!page.nextRecordsUrl.startsWith(`${dataPath}/query/`)) throw new SourceError('source_bad_response', false)
-      page = await json<QueryResult<T>>('GET', page.nextRecordsUrl, {}, signal)
+      page = await json<QueryResult<T>>('GET', page.nextRecordsUrl, {}, c)
     }
   }
 
   // Rezerva denního limitu (zadání C7.4). Před založením úlohy se čtou limity organizace, mezi tím stačí hlavička
   // Sforce-Limit-Info z odpovědí. Prostředek limitů vyžaduje oprávnění View Setup and Configuration.
-  async function ensureReserve(options: ReadOptions, fresh: boolean) {
+  async function ensureReserve(options: ReadOptions, c: OutboundCall, fresh: boolean) {
     if (options.minRemainingApiRequests === null) return
     if (fresh) {
-      const limits = await json<Limits>('GET', `${dataPath}/limits`, {}, options.signal)
+      const limits = await json<Limits>('GET', `${dataPath}/limits`, {}, c)
       const remaining = limits.DailyApiRequests?.Remaining
       if (typeof remaining !== 'number') throw new SourceError('source_bad_response', false)
       lastRemaining = remaining
@@ -385,41 +390,41 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
     if (lastRemaining !== null && lastRemaining < options.minRemainingApiRequests) throw new SourceError('source_api_reserve', false)
   }
 
-  async function describedFields(sobject: string, signal: AbortSignal): Promise<Set<string>> {
-    const d = await json<{ fields?: { name?: string }[] }>('GET', `${dataPath}/sobjects/${sobject}/describe`, {}, signal)
+  async function describedFields(sobject: string, c: OutboundCall): Promise<Set<string>> {
+    const d = await json<{ fields?: { name?: string }[] }>('GET', `${dataPath}/sobjects/${sobject}/describe`, {}, c)
     if (!Array.isArray(d.fields)) throw new SourceError('source_bad_response', false)
     return new Set(d.fields.map((f) => f.name).filter((n): n is string => !!n))
   }
 
-  async function createJob(plan: Plan, options: ReadOptions): Promise<string> {
-    const fields = plan.describe ? await describedFields(plan.sobject, options.signal) : null
+  async function createJob(plan: Plan, options: ReadOptions, c: OutboundCall): Promise<string> {
+    const fields = plan.describe ? await describedFields(plan.sobject, c) : null
     if (plan.sobject === 'Account' && options.icoProperty) {
       // Pole IČO musí existovat a být integračnímu uživateli viditelné, jinak by úloha selhala až ve zdroji.
       if (!SOQL_FIELD.test(options.icoProperty) || !fields!.has(options.icoProperty)) throw new SourceError('source_query_rejected', false)
     }
-    const job = await json<{ id?: string }>('POST', `${dataPath}/jobs/query`, { json: { operation: plan.operation, query: plan.soql(options, fields), contentType: 'CSV', columnDelimiter: 'COMMA', lineEnding: 'LF' } }, options.signal)
+    const job = await json<{ id?: string }>('POST', `${dataPath}/jobs/query`, { json: { operation: plan.operation, query: plan.soql(options, fields), contentType: 'CSV', columnDelimiter: 'COMMA', lineEnding: 'LF' } }, c)
     if (!job.id || !/^[A-Za-z0-9]{15,18}$/.test(job.id)) throw new SourceError('source_bad_response', false)
     return job.id
   }
 
   // Čeká na dokončení úlohy nejvýš pollBudget. Selhaná nebo přerušená úloha běh ukončí (zadání C7.4).
-  async function waitForJob(jobId: string, signal: AbortSignal): Promise<boolean> {
+  async function waitForJob(jobId: string, c: OutboundCall): Promise<boolean> {
     let waited = 0
     let delay = 1000
     for (;;) {
-      const job = await json<{ state?: string }>('GET', `${dataPath}/jobs/query/${jobId}`, { notFound: 'source_job_expired' }, signal)
+      const job = await json<{ state?: string }>('GET', `${dataPath}/jobs/query/${jobId}`, { notFound: 'source_job_expired' }, c)
       if (job.state === 'JobComplete') return true
       if (job.state === 'Failed' || job.state === 'Aborted') throw new SourceError('source_job_failed', false)
       if (job.state !== 'UploadComplete' && job.state !== 'InProgress') throw new SourceError('source_bad_response', false)
       if (waited + delay > pollBudget) return false
-      await sleep(delay, signal)
+      await sleep(delay, c.signal)
       waited += delay
       delay = Math.min(delay * 2, POLL_MAX_DELAY_MS)
     }
   }
 
-  async function results(jobId: string, locator: string | null, signal: AbortSignal): Promise<{ rows: Row[]; next: string | null }> {
-    const res = await call('GET', `${dataPath}/jobs/query/${jobId}/results`, { query: { maxRecords: String(RESULT_PAGE), ...(locator ? { locator } : {}) }, accept: 'text/csv', notFound: 'source_job_expired' }, signal)
+  async function results(jobId: string, locator: string | null, c: OutboundCall): Promise<{ rows: Row[]; next: string | null }> {
+    const res = await call('GET', `${dataPath}/jobs/query/${jobId}/results`, { query: { maxRecords: String(RESULT_PAGE), ...(locator ? { locator } : {}) }, accept: 'text/csv', notFound: 'source_job_expired' }, c)
     const header = res.headers.get('sforce-locator')
     const csv = await res.text()
     if (header === null) throw new SourceError('source_bad_response', false)
@@ -435,18 +440,19 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
     source: 'salesforce',
     objectNames: { accounts: 'Account', contacts: 'Contact', deals: 'Opportunity', leads: 'Lead' },
 
-    async catalog(signal): Promise<SourceCatalog> {
-      const [org] = await query<{ Id?: string; DefaultCurrencyIsoCode?: string | null }>('SELECT Id, DefaultCurrencyIsoCode FROM Organization', signal)
+    async catalog(signal, how?: CatalogCall): Promise<SourceCatalog> {
+      const c: OutboundCall = { signal, pool: how?.pool ?? 'bulk', ...(how?.deadline !== undefined ? { deadline: how.deadline } : {}) }
+      const [org] = await query<{ Id?: string; DefaultCurrencyIsoCode?: string | null }>('SELECT Id, DefaultCurrencyIsoCode FROM Organization', c)
       if (!org?.Id) throw new SourceError('source_bad_response', false)
       const stages = await query<{ ApiName: string; MasterLabel: string | null; IsActive: boolean; IsClosed: boolean; IsWon: boolean; DefaultProbability: number | null }>(
         'SELECT ApiName, MasterLabel, IsActive, IsClosed, IsWon, DefaultProbability, SortOrder FROM OpportunityStage ORDER BY SortOrder',
-        signal,
+        c,
       )
       // Převedené stavy leadu se nemapují, převedený lead se nepřevádí jako lead, jen jako odkaz (ADR-143).
-      const statuses = await query<{ ApiName: string; MasterLabel: string | null; IsConverted: boolean }>('SELECT ApiName, MasterLabel, IsConverted, SortOrder FROM LeadStatus ORDER BY SortOrder', signal)
-      const users = await query<{ Id: string; Name: string | null; Email: string | null; IsActive: boolean }>('SELECT Id, Name, Email, IsActive FROM User ORDER BY Name', signal)
+      const statuses = await query<{ ApiName: string; MasterLabel: string | null; IsConverted: boolean }>('SELECT ApiName, MasterLabel, IsConverted, SortOrder FROM LeadStatus ORDER BY SortOrder', c)
+      const users = await query<{ Id: string; Name: string | null; Email: string | null; IsActive: boolean }>('SELECT Id, Name, Email, IsActive FROM User ORDER BY Name', c)
       // Vlastníkem leadu a úkolu může být fronta.
-      const queues = await query<{ Id: string; Name: string | null; Email: string | null }>("SELECT Id, Name, Email FROM Group WHERE Type = 'Queue' ORDER BY Name", signal)
+      const queues = await query<{ Id: string; Name: string | null; Email: string | null }>("SELECT Id, Name, Email FROM Group WHERE Type = 'Queue' ORDER BY Name", c)
       return {
         accountId: salesforceId18(org.Id)!,
         currency: org.DefaultCurrencyIsoCode ?? null,
@@ -478,11 +484,12 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
       const cursor = parseCursor(rawCursor)
       const plan = plans[cursor.step]
       if (!plan) throw new SourceError('source_bad_response', false)
+      const c: OutboundCall = { signal: options.signal, pool: 'bulk', ...(options.deadline !== undefined ? { deadline: options.deadline } : {}) }
       let jobId = cursor.jobId
-      await ensureReserve(options, !jobId)
-      if (!jobId) jobId = await createJob(plan, options)
-      if (!(await waitForJob(jobId, options.signal))) return { records: [], next: formatCursor({ step: cursor.step, jobId, locator: null }) }
-      const page = await results(jobId, cursor.locator, options.signal)
+      await ensureReserve(options, c, !jobId)
+      if (!jobId) jobId = await createJob(plan, options, c)
+      if (!(await waitForJob(jobId, c))) return { records: [], next: formatCursor({ step: cursor.step, jobId, locator: null }) }
+      const page = await results(jobId, cursor.locator, c)
       const records = page.rows.map((r) => {
         if (!r.Id) throw new SourceError('source_bad_response', false)
         return plan.toRecord(r, options)

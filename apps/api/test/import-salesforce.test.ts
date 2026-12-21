@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { salesforceAdapter, salesforceId18, salesforceTime } from '../src/modules/import/adapters/salesforce.js'
 import { SourceError, type ImportObject, type SourceActivity, type SourceDeal, type SourceLead, type SourcePage } from '../src/modules/import/adapters/types.js'
 import { startFakeSalesforce, type FakeSalesforce } from './fake-salesforce.js'
+import { testGateway } from './outbound-helpers.js'
 
 // Adaptér Salesforce proti falešnému serveru podle ověřené dokumentace (ADR-143, C7). Bez databáze a bez skutečného API.
 describe('adaptér Salesforce (ADR-143, C7)', () => {
   let sf: FakeSalesforce
   const slept: number[] = []
-  const sleep = async (ms: number) => {
-    slept.push(ms)
-  }
-  const adapter = (over: { username?: string; privateKey?: string; pollBudgetMs?: number } = {}) =>
-    salesforceAdapter({
+  // Adaptér volá zdroj přes bránu odchozích volání (ADR-163).
+  const adapter = (over: { username?: string; privateKey?: string; pollBudgetMs?: number } = {}) => {
+    const { gateway, sleep } = testGateway({ slept })
+    return salesforceAdapter({
       loginUrl: sf.url,
       audience: 'https://login.salesforce.com',
       apiVersion: '68.0',
@@ -21,7 +21,9 @@ describe('adaptér Salesforce (ADR-143, C7)', () => {
       requestTimeoutMs: 2000,
       pollBudgetMs: over.pollBudgetMs ?? 15_000,
       sleep,
+      outbound: gateway,
     })
+  }
   type Adapter = ReturnType<typeof adapter>
   const options = (over: { ico?: string | null; min?: number | null; since?: string } = {}) => ({ signal: new AbortController().signal, icoProperty: over.ico ?? null, activitiesSince: over.since ?? '2025-01-01', minRemainingApiRequests: over.min === undefined ? null : over.min })
   // Celý druh záznamů přes všechny stránky. Prázdná stránka s kurzorem znamená nedokončenou úlohu.
