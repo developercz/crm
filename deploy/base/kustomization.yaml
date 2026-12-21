@@ -57,6 +57,9 @@ configMapGenerator:
       # Trasování OpenTelemetry (docs/provoz/observabilita-slo.md). Bez OTEL_EXPORTER_OTLP_ENDPOINT se nic neexportuje,
       # adresu sběrače nastaví overlay, až sběrač v namespace monitoring poběží. Prostředí nese overlay
       # v OTEL_RESOURCE_ATTRIBUTES (deployment.environment.name).
+      # Klienti realmu, jejichž tokeny čerpají z poolu realtime příchozí kvóty, ostatní klienti a token bez azp z poolu bulk.
+      # Klienty spravuje Terraform realmu, proto konfigurace prostředí, ne politika. Limity jsou politiky (ADR-163).
+      - QUOTA_REALTIME_CLIENTS=crm-web
       - OTEL_SERVICE_NAME=crm-api
       - OTEL_TRACES_SAMPLER=parentbased_always_on
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,

@@ -1,0 +1,90 @@
+# Jednotkové testy alertů kvót pro promtool test rules (ADR-163, docs/provoz/kvoty.md). Soubor pravidel vytvoří
+# deploy/check-prometheus-rules.py z PrometheusRule crm-api.
+rule_files:
+  - crm-api.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Jeden pod hlásí otevřený jistič Redisu déle než 5 minut, druhý ještě ne. Alert stačí na jeden pod.
+  - interval: 1m
+    input_series:
+      - series: 'crm_quota_backend_up{namespace="crm-prod",pod="a"}'
+        values: '1 1 0x10'
+      - series: 'crm_quota_backend_up{namespace="crm-prod",pod="b"}'
+        values: '1x12'
+      - series: 'crm_quota_backend_up{namespace="crm-staging",pod="c"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CrmQuotaBackendDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: CrmQuotaBackendDown
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: Redis kvót v crm-prod je nedostupný, kvóty běží lokálně v podech a hromadná odchozí volání čekají
+              runbook: docs/provoz/kvoty.md
+
+  # 2 odmítnutí na 98 povolených a 50 lokálních za minutu je 1,3 % v poolu realtime. Pool bulk se nepočítá.
+  - interval: 1m
+    input_series:
+      - series: 'crm_quota_decisions_total{namespace="crm-prod",pod="a",pool="realtime",result="allowed"}'
+        values: '0+98x40'
+      - series: 'crm_quota_decisions_total{namespace="crm-prod",pod="a",pool="realtime",result="local"}'
+        values: '0+50x40'
+      - series: 'crm_quota_decisions_total{namespace="crm-prod",pod="a",pool="realtime",result="limited"}'
+        values: '0+2x40'
+      - series: 'crm_quota_decisions_total{namespace="crm-prod",pod="a",pool="bulk",result="limited"}'
+        values: '0+500x40'
+      - series: 'crm_quota_decisions_total{namespace="crm-staging",pod="b",pool="realtime",result="allowed"}'
+        values: '0+999x40'
+      - series: 'crm_quota_decisions_total{namespace="crm-staging",pod="b",pool="realtime",result="limited"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: CrmQuotaLimitedHigh
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: Kvóta v crm-prod odmítá víc než 1 % požadavků z webu
+              runbook: docs/provoz/kvoty.md
+
+  # Graph vrací 429 trvale, DocuSign jen krátce. Vlastní bucket brány (source local) alert nespouští.
+  - interval: 1m
+    input_series:
+      - series: 'crm_outbound_throttled_total{namespace="crm-prod",pod="a",system="graph",source="remote"}'
+        values: '0+1x60'
+      - series: 'crm_outbound_throttled_total{namespace="crm-prod",pod="a",system="docusign",source="remote"}'
+        values: '0 1 2 2x57'
+      - series: 'crm_outbound_throttled_total{namespace="crm-prod",pod="a",system="erp",source="local"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: CrmOutboundRemoteThrottled
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, system: graph, severity: warning }
+            exp_annotations:
+              summary: Externí systém graph v crm-prod vrací 429 nebo 503 s Retry-After déle než 30 minut
+              runbook: docs/provoz/kvoty.md
+
+  # Čekání realtime na ERP: polovina volání čeká 2 až 5 s, p95 je nad 1 s. Čekání bulk se nepočítá.
+  - interval: 1m
+    input_series:
+      - series: 'crm_outbound_wait_seconds_bucket{namespace="crm-prod",pod="a",system="erp",pool="realtime",le="1"}'
+        values: '0+10x40'
+      - series: 'crm_outbound_wait_seconds_bucket{namespace="crm-prod",pod="a",system="erp",pool="realtime",le="5"}'
+        values: '0+20x40'
+      - series: 'crm_outbound_wait_seconds_bucket{namespace="crm-prod",pod="a",system="erp",pool="realtime",le="+Inf"}'
+        values: '0+20x40'
+      - series: 'crm_outbound_wait_seconds_bucket{namespace="crm-prod",pod="a",system="hubspot",pool="bulk",le="1"}'
+        values: '0x40'
+      - series: 'crm_outbound_wait_seconds_bucket{namespace="crm-prod",pod="a",system="hubspot",pool="bulk",le="+Inf"}'
+        values: '0+20x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: CrmOutboundRealtimeWait
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, system: erp, severity: warning }
+            exp_annotations:
+              summary: Akce uživatelů v crm-prod čekají na volání systému erp déle než 1 s (p95)
+              runbook: docs/provoz/kvoty.md

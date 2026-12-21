@@ -112,3 +112,43 @@ spec:
           annotations:
             summary: Kontrola deníku výmazů neproběhla déle než 36 hodin
             runbook: docs/provoz/obnova-ze-zalohy.md
+    # Kvóty (ADR-163). Výpadek Redisu neznamená výpadek CRM, příchozí kvóta běží lokálně v podu a odchozí bulk čeká,
+    # proto severity warning. Podíl odmítnutí v poolu realtime nad 1 % znamená nízký limit nebo smyčku v UI.
+    # Odchozí alerty hlásí, že externí systém CRM brzdí nebo uživatelé čekají na token brány. Postup je v docs/provoz/kvoty.md.
+    - name: crm-quota
+      rules:
+        - alert: CrmQuotaBackendDown
+          expr: min by (namespace) (crm_quota_backend_up) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Redis kvót v {{ $labels.namespace }} je nedostupný, kvóty běží lokálně v podech a hromadná odchozí volání čekají
+            runbook: docs/provoz/kvoty.md
+        - alert: CrmQuotaLimitedHigh
+          expr: |
+            sum by (namespace) (rate(crm_quota_decisions_total{pool="realtime",result="limited"}[15m]))
+              / sum by (namespace) (rate(crm_quota_decisions_total{pool="realtime"}[15m])) > 0.01
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Kvóta v {{ $labels.namespace }} odmítá víc než 1 % požadavků z webu
+            runbook: docs/provoz/kvoty.md
+        - alert: CrmOutboundRemoteThrottled
+          expr: sum by (namespace, system) (rate(crm_outbound_throttled_total{source="remote"}[15m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Externí systém {{ $labels.system }} v {{ $labels.namespace }} vrací 429 nebo 503 s Retry-After déle než 30 minut
+            runbook: docs/provoz/kvoty.md
+        - alert: CrmOutboundRealtimeWait
+          expr: |
+            histogram_quantile(0.95, sum by (namespace, system, le) (rate(crm_outbound_wait_seconds_bucket{pool="realtime"}[15m]))) > 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Akce uživatelů v {{ $labels.namespace }} čekají na volání systému {{ $labels.system }} déle než 1 s (p95)
+            runbook: docs/provoz/kvoty.md

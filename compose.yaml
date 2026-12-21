@@ -1,5 +1,5 @@
 # Lokální Postgres pro vývoj a integrační testy. Heslo je jen pro lokální kontejner.
-# `docker compose up -d` spustí jen služby postgres a s3 pro testy. Služby s profilem local tvoří celé lokální CRM
+# `docker compose up -d` spustí jen služby postgres, s3 a redis pro testy. Služby s profilem local tvoří celé lokální CRM
 # pro ruční průchod UI (docs/provoz/lokalni-prostredi.md). Spouští je tools/local/up.sh s tajemstvími z .env.local,
 # které skript vygeneruje a které nikdy nejde do gitu (ADR-30). Bez .env.local mají proměnné prázdnou hodnotu
 # a služby profilu local nenaběhnou, testovací služby to neovlivní.
@@ -15,6 +15,15 @@ services:
     environment:
       COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm,crm-erasure-journal
     ports: ["9090:9090"]
+  # Valkey pro testy kvót (ADR-163), TEST_REDIS_URL=redis://localhost:6379. Stejný obraz a digest jako CI. Bez persistence,
+  # bez hesla a jen na 127.0.0.1, protože slouží jen testům na tomto počítači.
+  redis:
+    image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    user: "999:999"
+    read_only: true
+    tmpfs: [/data]
+    ports: ["127.0.0.1:6379:6379"]
 
   # Databáze CRM a Keycloaku. Role crm_owner vlastní schémata a spouští migrace, API běží pod crm_app (ADR-131).
   local-postgres:
@@ -51,6 +60,28 @@ services:
     volumes:
       - local-s3:/tmp
     ports: ["127.0.0.1:8082:9090"]
+
+  # Redis (Valkey) kvót jako v clusteru: bez persistence, výchozí uživatel vypnutý, uživatel ACL crm-api jen s prefixem crm:q:*
+  # a příkazy, které potřebují skripty kvót (docs/provoz/kvoty.md). Heslo z .env.local, TLS lokálně není, síť je jen lokální.
+  local-redis:
+    profiles: [local]
+    image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru",
+        "--user", "default", "off", "--user", "crm-api", "on", ">${LOCAL_REDIS_PASSWORD:-}", "~crm:q:*", "resetchannels", "-@all",
+        "+evalsha", "+eval", "+script|load", "+ping", "+hello", "+auth", "+client|setname", "+client|setinfo",
+        "+time", "+get", "+set", "+hmget", "+hset", "+pexpire", "+zremrangebyscore", "+zcard", "+zadd", "+zrange", "+zrem"]
+    environment:
+      REDISCLI_AUTH: ${LOCAL_REDIS_PASSWORD:-}
+    user: "999:999"
+    read_only: true
+    tmpfs: [/data]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli --user crm-api ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   # Keycloak v režimu dev nad vlastní databází, realm crm se importuje při prvním startu (ADR-23).
   # Pevný hostname dává tokenům vydavatele http://localhost:8081/realms/crm i při volání přes interní adresu,
@@ -129,6 +160,9 @@ services:
       KEYCLOAK_SYNC_CLIENT_SECRET: ${LOCAL_KEYCLOAK_SYNC_CLIENT_SECRET:-}
       # Kratší interval, aby se zakázání uživatele v Keycloaku dalo ověřit do minuty.
       USER_STATUS_SYNC_INTERVAL_SECONDS: "60"
+      # Redis kvót s uživatelem ACL a heslem z .env.local (ADR-163). Klient crm-web čerpá z poolu realtime.
+      REDIS_URL: redis://crm-api:${LOCAL_REDIS_PASSWORD:-}@local-redis:6379
+      QUOTA_REALTIME_CLIENTS: crm-web
       VALIDATE_EVENTS: "true"
       LOG_LEVEL: info
       # localhost uvnitř kontejneru je jen IPv4, Docker v kontejnerech IPv6 vypíná.
@@ -141,6 +175,7 @@ services:
       local-migrate: { condition: service_completed_successfully }
       local-keycloak: { condition: service_healthy }
       local-s3: { condition: service_started }
+      local-redis: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9000/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 3s

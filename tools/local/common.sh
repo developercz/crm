@@ -6,7 +6,7 @@ ENV_FILE="$ROOT/.env.local"
 REALM_TEMPLATE="$ROOT/tools/local/keycloak/crm-realm.template.json"
 REALM_FILE="$ROOT/tools/local/.generated/crm-realm.json"
 # Služby profilu local v pořadí spuštění. Testovací služby postgres a s3 se nespouští.
-LOCAL_SERVICES=(local-postgres local-s3 local-keycloak local-migrate local-api local-api-egress local-web)
+LOCAL_SERVICES=(local-postgres local-s3 local-redis local-keycloak local-migrate local-api local-api-egress local-web)
 LOCAL_PORTS=(8080 8081 8082 5433)
 CRM_URL="http://localhost:8080"
 KEYCLOAK_URL="http://localhost:8081"
@@ -40,9 +40,10 @@ random_secret() {
 }
 
 # Tajemství v .env.local. Klíče zapisovače a čtenáře deníku výmazů jsou oddělené od klíče příloh (ADR-148).
+# LOCAL_REDIS_PASSWORD je heslo uživatele ACL crm-api v Redisu kvót (ADR-163), uživatel je v compose.yaml pevný.
 SECRET_NAMES=(LOCAL_POSTGRES_PASSWORD LOCAL_CRM_OWNER_DB_PASSWORD LOCAL_CRM_APP_DB_PASSWORD LOCAL_KEYCLOAK_DB_PASSWORD
   LOCAL_KEYCLOAK_ADMIN_PASSWORD LOCAL_KEYCLOAK_SYNC_CLIENT_SECRET LOCAL_SEED_CLIENT_SECRET LOCAL_S3_SECRET_ACCESS_KEY
-  LOCAL_ERASURE_JOURNAL_WRITER_SECRET LOCAL_ERASURE_JOURNAL_READER_SECRET LOCAL_USER_PASSWORD)
+  LOCAL_ERASURE_JOURNAL_WRITER_SECRET LOCAL_ERASURE_JOURNAL_READER_SECRET LOCAL_REDIS_PASSWORD LOCAL_USER_PASSWORD)
 
 # Při prvním běhu vygeneruje .env.local s tajemstvími. Existující hodnoty se nemění, chybějící tajemství
 # (například po přidání nového v novější verzi skriptu) se doplní na konec souboru (ADR-30, tajemství nikdy v gitu).
