@@ -32,6 +32,7 @@ Výstup Jobu uvádí položku jen zdrojem (`journal` je samostatný bucket, `leg
 | `key_mismatch` | název objektu nesedí s `request_id` v obsahu |
 | `completed_at` | čas dokončení nejde přečíst |
 | `conflict` | stejná žádost má v samostatném bucketu a ve starém prefixu jiný obsah |
+| `mismatch` | jen u kontrol deníku: obsah položky nesedí s dokončenou žádostí v databázi |
 
 1. Aplikaci nepouštět k provozu, dokud položka není vyřešená. Uplatnění se zastavilo celé, takže se nečeká jen na jednu položku, ale na všechny výmazy z deníku.
 2. Ve verzovaném bucketu deníku vypsat verze objektu a obnovit poslední platnou verzi. S Object Lock předchozí verze nikdo nesmazal. Obnovu verze dělá správce úložiště mimo klíče API i čtenáře.
@@ -41,15 +42,48 @@ Výstup Jobu uvádí položku jen zdrojem (`journal` je samostatný bucket, `leg
 
 ## Kontrola deníku
 
-Příkaz `erasure-journal verify` porovná deník s dokončenými žádostmi v databázi. Spouští se Jobem podle části Spuštění nástrojů s příkazem `["node", "dist/erasure-journal-cli.js", "verify"]` a výstup je jeden řádek JSON:
+Deník se kontroluje dvakrát: denní úlohou v API a úplně nástrojem `erasure-journal verify`. Obě kontroly sdílí stejné porovnání dokončených žádostí s deníkem (`checkCompleted` v `apps/api/src/platform/erasure.ts`). Každá dokončená žádost musí mít položku, jejíž SHA-256 se rovná kanonickému zápisu položky vytvořené z žádosti v databázi.
+
+### Denní kontrola a alerty (ADR-159)
+
+Úloha `privacy.erasure_journal_check` běží v API pod klíčem zapisovače, který umí jen `HeadObject` a `PutObject`. Proto ověřuje každou dokončenou žádost starší 15 minut přes `HeadObject` na očekávaný klíč `erasure-journal/<id>.json` a porovná vrácený SHA-256. Žádost bez položky hledá ve starém prefixu v bucketu příloh. Bucket deníku nevypisuje a jeho obsah nečte, práva zapisovače se kvůli kontrole nerozšiřují. Úloha se zkouší každou hodinu a úspěšnou kontrolu opakuje po 23 hodinách. Výsledek uloží do `privacy.journal_checks` (počty a v `problems` klíče s důvody, bez osobních údajů) a každý pod ho vystaví na portu 9000:
+
+| Metrika | Význam |
+|---|---|
+| `crm_erasure_journal_missing` | dokončené žádosti bez položky v deníku i ve starém prefixu |
+| `crm_erasure_journal_invalid` | položka v bucketu deníku s jiným SHA-256, než vyplývá z žádosti, nebo neplatná položka ve starém prefixu |
+| `crm_erasure_journal_conflict` | platná položka ve starém prefixu s jiným obsahem, než vyplývá z žádosti |
+| `crm_erasure_journal_legacy_only` | položka zatím jen ve starém prefixu, převod ji ještě nepřesunul |
+| `crm_erasure_journal_last_check_timestamp_seconds` | čas poslední úspěšné kontroly, 0 bez kontroly |
+
+| Alert | Podmínka | Severity |
+|---|---|---|
+| `CrmErasureJournalMissing` | `missing` > 0 | critical |
+| `CrmErasureJournalInvalid` | `invalid` + `conflict` > 0 | critical |
+| `CrmErasureJournalLegacyPending` | `legacy_only` > 0 déle než 26 hodin | warning |
+| `CrmErasureJournalCheckStale` | poslední úspěšná kontrola starší než 36 hodin | warning |
+
+Postup při alertu:
+
+1. Zjistit klíče: `SELECT checked_at, problems FROM privacy.journal_checks` pod rolí API, nebo spustit `erasure-journal verify`.
+2. `missing`: odběratel `privacy.erasure_journal` položku nezapsal. Zkontrolovat dead letter (`docs/provoz/dead-letter-replay.md`) a přehrát událost `privacy.erasure_completed` odběrateli `privacy.erasure_journal`.
+3. `invalid` nebo `conflict` v bucketu deníku: obsah objektu nesedí s žádostí. Postupovat jako u neplatné položky výše: obnovit platnou verzi objektu z verzovaného bucketu, ověřit `erasure-journal verify`. Zápis odběratele jiný obsah nepřepíše, takže položku nejde opravit přehráním.
+4. `invalid` nebo `conflict` ve starém prefixu: úloha převodu takovou položku nepřesune. Rozhodnout podle žádosti v databázi, správce úložiště položku ve starém prefixu opraví nebo smaže a převod pak zapíše platnou.
+5. `CrmErasureJournalCheckStale`: v logu API hledat chybu úlohy `privacy.erasure_journal_check` (nedostupné úložiště, chybějící klíč zapisovače). Kontrola proběhne do hodiny po odstranění příčiny.
+
+Po nápravě spustit `erasure-journal verify`. Nástroj uloží svůj výsledek do `privacy.journal_checks` stejně jako denní úloha, takže metriky a alerty odpovídají hned a další denní kontrola proběhne za 23 hodin.
+
+### Úplná kontrola nástrojem
+
+Příkaz `erasure-journal verify` porovná deník s dokončenými žádostmi v databázi a navíc vypíše oba umístění celá, takže najde i neplatné položky bez žádosti a rozpory mezi umístěními. Spouští se Jobem podle části Spuštění nástrojů s příkazem `["node", "dist/erasure-journal-cli.js", "verify"]` a výstup je jeden řádek JSON:
 
 - `completed` počet dokončených žádostí v databázi, `journal_entries` platné položky v samostatném bucketu, `legacy_entries` položky jen ve starém prefixu
 - `missing` id dokončených žádostí bez položky v deníku, `legacy_only` id žádostí, které drží jen starý prefix
 - `journal_only` položky bez žádosti v databázi, po obnově ze zálohy běžné
-- `invalid` neplatné položky ve tvaru jako u `reapply-erasures`
+- `invalid` neplatné položky ve tvaru jako u `reapply-erasures`, navíc s důvodem `mismatch`, když obsah položky nesedí s dokončenou žádostí
 - `ok` true, když `missing`, `legacy_only` i `invalid` jsou prázdné. Kód ukončení 0 při `ok`, jinak 1.
 
-Žádost dokončená v posledních minutách může v deníku chybět, protože odběratel `privacy.erasure_journal` ji ještě nezpracoval. Trvale chybějící položka znamená dead letter odběratele, postup je v `docs/provoz/dead-letter-replay.md`. Kontrola se spouští po převodu deníku (viz níže), při testu obnovy a vždy před odstraněním starého prefixu.
+Nástroj stejně jako denní úloha vynechá žádosti dokončené v posledních 15 minutách, protože odběratel `privacy.erasure_journal` je ještě nemusel zapsat. Výsledek uloží do `privacy.journal_checks`, odkud ho čtou metriky (viz výše). Trvale chybějící položka znamená dead letter odběratele, postup je v `docs/provoz/dead-letter-replay.md`. Kontrola se spouští po převodu deníku (viz níže), při testu obnovy a vždy před odstraněním starého prefixu.
 
 ## Přechod ze starého prefixu v bucketu příloh (ADR-148)
 
