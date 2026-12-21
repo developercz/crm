@@ -9,6 +9,7 @@ Zadání vycházejí z commitu 555eef2 a z ADR-135 až ADR-144. Popisují změny
 | `zadani-hranice-modulu-a-vymaz.md` | B5 porty a test importů, B9 audit jako fáze výmazu, B11 integrita pnpm a sken | 9 až 15 | Dev A |
 | `zadani-data.md` | B14 partitioning aktivit, B8 indexy a řazení, B13 oprava CLAUDE.md | 8 až 11,5 | Dev A, vlastník |
 | `zadani-integrace-a-import.md` | C1 host inbound, C6 import a HubSpot, C7 Salesforce, C8 DocuSign demo | 28 až 47 | Dev B, část Dev A |
+| `zadani-kvoty.md` | A5 kvóty: K1 příchozí kvóty, Redis (Valkey), 429 a politiky, K2 brána odchozích volání s pooly realtime a bulk a denní čítače. Návrh k rozhodnutí vlastníka (D-K1 až D-K13) s návrhem ADR | 9 až 14, Dev C 0,5 až 1 | Dev A, UI Dev C |
 
 Opravy jádra dohromady 44 až 67 MD, většinou Dev A. Integrace a import 28 až 47 MD pro Dev B a obrazovky importu 4 až 6 MD pro Dev C. Konektory M365, DocuSign a ERP (C2 až C4) mají vlastní odhady v plánu do pilotu.
 
