@@ -21,7 +21,7 @@ tools/local/up.sh
 Skript při prvním běhu:
 
 1. Ověří Docker a volné porty.
-2. Vygeneruje náhodná hesla a tajemství klientů do `.env.local` v kořeni repozitáře. Soubor je v `.gitignore` a skript ho při dalších bězích nemění (ADR-30).
+2. Vygeneruje náhodná hesla a tajemství klientů do `.env.local` v kořeni repozitáře, včetně oddělených tajemství zapisovače a čtenáře deníku výmazů (ADR-148). Soubor je v `.gitignore` a skript při dalších bězích existující hodnoty nemění, jen doplní tajemství, které v souboru chybí, například po aktualizaci repozitáře (ADR-30).
 3. Dosadí tajemství do šablony realmu `tools/local/keycloak/crm-realm.template.json`. Výsledek je v `tools/local/.generated/crm-realm.json`, také mimo git.
 4. Spustí `docker compose --profile local up -d --build` se službami lokálního prostředí a počká na zdraví Keycloaku, API a webu.
 5. Spustí seed testovacích dat přes API (`tools/local/src/seed.ts` v kontejneru Node).
@@ -45,7 +45,7 @@ Výsledek končí řádkem „Výsledek: N z N kontrol prošlo“. Heslo čte z 
 |---|---|---|
 | CRM | http://localhost:8080 | web a API na stejném původu, API pod `/v1` |
 | Keycloak | http://localhost:8081 | realm `crm`, administrace http://localhost:8081/admin, uživatel `admin`, heslo `LOCAL_KEYCLOAK_ADMIN_PASSWORD` z `.env.local` |
-| Úložiště příloh (S3Mock) | http://localhost:8082 | bucket `crm`, prohlížeč sem nahrává a stahuje předpodepsanou URL |
+| Úložiště příloh (S3Mock) | http://localhost:8082 | bucket `crm`, prohlížeč sem nahrává a stahuje předpodepsanou URL. Druhý bucket `crm-erasure-journal` je deník výmazů (ADR-148), prohlížeč do něj nepřistupuje |
 | Postgres | 127.0.0.1:5433 | databáze `crm` (role `crm_owner` a `crm_app`) a `keycloak`, hesla v `.env.local` |
 | Metriky API | jen uvnitř kontejneru, port 9000 | `tools/local/compose.sh exec local-api node -e "fetch('http://127.0.0.1:9000/metrics').then(r=>r.text()).then(console.log)"` |
 
@@ -95,17 +95,20 @@ tools/local/reset.sh -y --new-secrets   # bez dotazu a s novými hesly
 
 Další příkazy docker compose jen přes `tools/local/compose.sh`, který předá tajemství z `.env.local`, například `tools/local/compose.sh logs -f local-api` nebo `tools/local/compose.sh ps`. Přímé `docker compose up` bez `--env-file .env.local` by služby vytvořilo znovu s prázdnými hesly.
 
-Testovací použití compose zůstává beze změny: `docker compose up -d` spustí jen Postgres a S3Mock pro integrační testy na portech 5432 a 9090. Lokální prostředí s nimi nekoliduje.
+Testovací použití compose zůstává beze změny: `docker compose up -d` spustí jen Postgres a S3Mock pro integrační testy na portech 5432 a 9090. S3Mock zakládá buckety `crm` a `crm-erasure-journal`, další buckety si integrační testy zakládají samy. Lokální prostředí s nimi nekoliduje.
+
+Deník výmazů (ADR-148) lokálně zkontroluje `tools/local/compose.sh run --rm local-erasure-tools`, opakování výmazů po obnově `tools/local/compose.sh run --rm local-erasure-tools node dist/reapply-erasures-cli.js`. Postup a význam výstupu jsou v `docs/provoz/obnova-ze-zalohy.md`.
 
 ## Jak je to zapojené
 
 | Služba compose | Co dělá |
 |---|---|
 | `local-postgres` | Postgres 16 se svazkem `crm-local-pg`. Inicializační skript `tools/local/postgres/init-crm.sh` založí role `crm_owner`, `crm_app`, `keycloak` a databáze `crm` a `keycloak` (ADR-131). |
-| `local-s3` | S3Mock se svazkem `crm-local-s3`. Podporuje kontrolní součty SHA-256 u PutObject a CopyObject (ADR-129) a CORS pro každý původ, takže prohlížeč nahrává přímo předpodepsanou URL (ADR-106). |
+| `local-s3` | S3Mock se svazkem `crm-local-s3` a buckety `crm` (přílohy) a `crm-erasure-journal` (deník výmazů, ADR-148). Podporuje kontrolní součty SHA-256 u PutObject a CopyObject (ADR-129) a CORS pro každý původ, takže prohlížeč nahrává přímo předpodepsanou URL (ADR-106). |
 | `local-keycloak` | Keycloak 26.8.3 v režimu dev nad databází `keycloak`, při prvním startu importuje realm `crm`. Pevný hostname `http://localhost:8081` dává tokenům stejného vydavatele i při volání přes interní adresu. |
 | `local-migrate` | Job migrací z image API pod `crm_owner` s `CRM_DB_ENVIRONMENT=dev` a `APP_DB_ROLE=crm_app`. |
-| `local-api` | API z `Dockerfile`, běží pod `crm_app`, kořen jen pro čtení, bez capabilities. JWKS a Admin API Keycloaku čte přes interní adresu `local-keycloak:8080`. |
+| `local-api` | API z `Dockerfile`, běží pod `crm_app`, kořen jen pro čtení, bez capabilities. JWKS a Admin API Keycloaku čte přes interní adresu `local-keycloak:8080`. Do deníku výmazů zapisuje klíčem zapisovače `local-erasure-journal-writer` s tajemstvím `LOCAL_ERASURE_JOURNAL_WRITER_SECRET`. |
+| `local-erasure-tools` | Profil `tools`, spouští se jen příkazem `run`. Image API s klíčem čtenáře deníku `local-erasure-journal-reader` (`LOCAL_ERASURE_JOURNAL_READER_SECRET`) a klíčem příloh, bez klíče zapisovače, jako Job s tajemstvím `crm-erasure-tools` v clusteru. Výchozí příkaz je `erasure-journal verify`. |
 | `local-api-egress` | nginx ve stejném síťovém jmenném prostoru jako API, přeposílá `localhost:8082` na S3Mock. API tak podepisuje předpodepsané URL na adresu, kterou zná prohlížeč. V clusteru tuto roli plní veřejné DNS jméno úložiště. |
 | `local-web` | Web z `Dockerfile.web` beze změny image. Prostředí dodá `tools/local/web/nginx.conf` s proxy `/v1` na API (v clusteru ingress), `security.conf` s CSP pro Keycloak a úložiště a `config.json`. |
 | `local-seed` | Node 26 spouští `tools/local/src/seed.ts` bez instalace závislostí (jen vestavěné moduly, typy z kontraktu se při běhu odstraní). |
@@ -121,7 +124,7 @@ Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací sl
 - ERP: adaptér neexistuje. Produkty a položky obchodu nejsou k dispozici, sleva se zadává přes ceníkovou částku obchodu (ADR-64). Funkce margin_rules nejde zapnout (ADR-155).
 - DocuSign: konektor neexistuje. Spuštění právní kontroly API odmítá s 422 „právní kontrola vyžaduje přílohy a konektor DocuSign, které zatím nejsou nasazené“, proto pipeline Prodej nemá bránu právní kontroly (backlog C8, `docs/plan/plan-do-pilotu.md`).
 - Redis pro kvóty se v API zatím nepoužívá, lokálně neběží.
-- Deník výmazů je v bucketu příloh pod `erasure-journal/`. Samostatný bucket podle ADR-148 API zatím nepodporuje (konfigurace má jen `S3_BUCKET`).
+- S3Mock klíče neověřuje. Oddělení klíčů deníku od klíče příloh a zápis bez mazání se lokálně nevyzkouší, ověřují se na úložišti ve staging (`docs/provoz/obnova-ze-zalohy.md`, část Úložiště).
 - E-mailové notifikace z Keycloaku (zapomenuté heslo) nejsou nastavené, reset hesla jde jen v administraci Keycloaku.
 
 ## Známá omezení a nálezy

@@ -18,6 +18,11 @@ class DocsOnly(unittest.TestCase):
     def test_schema_udalosti_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/events/schemas/deal.created.v1.json']))
 
+    def test_schema_deniku_vymazu_neni_dokumentace(self):
+        # Schéma kopíruje image a API podle něj ověřuje položky deníku (ADR-148).
+        self.assertFalse(docs.docs_only(['docs/provoz/schemas/erasure-journal-entry.v1.json']))
+        self.assertTrue(docs.docs_only(['docs/provoz/obnova-ze-zalohy.md']))
+
     def test_kod_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/plan/backlog-po-revizi.md', 'apps/api/src/app.ts']))
 

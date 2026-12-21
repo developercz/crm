@@ -88,7 +88,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - CORS úložiště příloh pro adresu CRM, protože prohlížeč nahrává a stahuje přímo předpodepsanou URL (ADR-106, ADR-116).
 - Prostředí staging a prod v GitHubu s povinným schválením povýšení, přístup clusteru k balíčkům v ghcr.io a aplikace ArgoCD pro každé overlay (ADR-117).
 - GitHub App pro zakládání PR s digesty a potom ochrana hlavní větve s povinnou revizí a kontrolami CI (ADR-126).
-- Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106). Úložiště musí podporovat kontrolní součty SHA-256 u PutObject a CopyObject, jinak nahrání neprojde (ADR-129). Prefix erasure-journal/ bez pravidla mazání, v produkci s verzováním nebo Object Lock (ADR-133).
+- Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106). Úložiště musí podporovat kontrolní součty SHA-256 u PutObject a CopyObject, jinak nahrání neprojde (ADR-129). Samostatný bucket deníku výmazů bez pravidla mazání a bez CORS, v produkci s Object Lock nebo verzováním, klíč zapisovače bez mazání v crm/erasure-journal-writer a klíč čtenáře v crm/erasure-journal-reader, práva ověřit ve staging. Postup převodu starého prefixu erasure-journal/ z bucketu příloh je v `docs/provoz/obnova-ze-zalohy.md` (ADR-133, ADR-148).
 - Databázové role v Postgresu: vlastník schémat pro migrace a crm_app pro API, tajemství crm/migrate a crm/api ve správci klíčů (ADR-131).
 - Egress allowlist podle FQDN pro integrace, volba podle síťového řešení clusteru (zadání C1).
 - Volba skeneru zranitelností image a prahu blokace (zadání B11).
@@ -117,7 +117,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-158 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-159 a historický ADR-11
 docs/api/crm-openapi-v1.27.yaml platný kontrakt (v0.2 až v1.26 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
@@ -126,8 +126,9 @@ docs/ux/obrazovky.md           katalog obrazovek podle implementace
 docs/architektura/             registr modulů podle kódu
 docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
+docs/provoz/schemas/           schéma položky deníku výmazů, kopíruje ho image (ADR-148)
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy (ADR-133), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu (ADR-143)
+docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu (ADR-143)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111

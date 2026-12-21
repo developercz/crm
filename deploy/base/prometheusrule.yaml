@@ -1,5 +1,5 @@
-# Alerty měsíčních partition aktivit (ADR-140, ADR-145), synchronizace stavu uživatelů z Keycloaku (ADR-138) a dead letter
-# fronty událostí (ADR-135). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
+# Alerty měsíčních partition aktivit (ADR-140, ADR-145), synchronizace stavu uživatelů z Keycloaku (ADR-138), dead letter
+# fronty událostí (ADR-135) a kontroly deníku výmazů (ADR-159). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
 # Pravidlo načte jen Prometheus s operátorem, který čte PrometheusRule. Jinak se musí dodat podle správy Promethea
 # v clusteru, otevřený bod je v CLAUDE.md. Postup při alertu je v docs/provoz/partition-aktivit.md.
 apiVersion: monitoring.coreos.com/v1
@@ -76,3 +76,39 @@ spec:
           annotations:
             summary: Odběratel výmazu osobních údajů {{ $labels.handler }} má položky v dead letter frontě
             runbook: docs/provoz/dead-letter-replay.md
+    # Denní kontrola deníku výmazů úlohou privacy.erasure_journal_check (ADR-159). Chybějící nebo neplatná položka znamená,
+    # že obnova ze zálohy by vrátila osobní údaje vymazaného subjektu (ADR-59), proto severity critical. Úloha zkouší kontrolu
+    # každou hodinu a úspěšnou opakuje po 23 hodinách, 36 hodin bez úspěchu znamená zastavenou úlohu nebo nedostupné úložiště.
+    # Čas 0 bez jediné kontroly alert na stáří spustí také. Každý pod hlásí stejné hodnoty z databáze, proto max.
+    - name: crm-erasure-journal
+      rules:
+        - alert: CrmErasureJournalMissing
+          expr: max(crm_erasure_journal_missing) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Dokončená žádost o výmaz nemá položku v deníku výmazů
+            runbook: docs/provoz/obnova-ze-zalohy.md
+        - alert: CrmErasureJournalInvalid
+          expr: max(crm_erasure_journal_invalid) + max(crm_erasure_journal_conflict) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Deník výmazů má neplatnou nebo rozpornou položku dokončené žádosti
+            runbook: docs/provoz/obnova-ze-zalohy.md
+        - alert: CrmErasureJournalLegacyPending
+          expr: max(crm_erasure_journal_legacy_only) > 0
+          for: 26h
+          labels:
+            severity: warning
+          annotations:
+            summary: Položky deníku výmazů zůstávají jen ve starém prefixu v bucketu příloh
+            runbook: docs/provoz/obnova-ze-zalohy.md
+        - alert: CrmErasureJournalCheckStale
+          expr: time() - max(crm_erasure_journal_last_check_timestamp_seconds) > 36 * 3600
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Kontrola deníku výmazů neproběhla déle než 36 hodin
+            runbook: docs/provoz/obnova-ze-zalohy.md

@@ -7,12 +7,13 @@ import { createDb, type Db } from '../src/platform/db.js'
 import { createAuthenticator, type Role } from '../src/platform/auth.js'
 import { PermissionService } from '../src/platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from '../src/platform/events.js'
-import { eventHandlersOf } from '../src/platform/erasure.js'
+import { eventHandlersOf, journalValidator, type ErasureJournalDeps, type ErasureJournalReader } from '../src/platform/erasure.js'
+import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { grantRuntime, migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder, portsOf } from '../src/platform/modules.js'
-import { createModules, noStorage } from '../src/modules/index.js'
+import { createModules, noErasureJournal, noStorage } from '../src/modules/index.js'
 import { createLocalization } from '../src/modules/i18n/index.js'
-import { s3Storage } from '../src/platform/storage.js'
+import { legacyErasureJournal, s3ErasureJournalReader, s3ErasureJournalWriter, s3Storage, type ErasureJournalStorageConfig } from '../src/platform/storage.js'
 import { loadShippedMessages } from '../src/platform/messages.js'
 import { buildApp } from '../src/app.js'
 import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platform/policies.js'
@@ -80,13 +81,52 @@ export async function createRuntimeRole(databaseUrl: string) {
   }
 }
 
-// S3Mock v testech, pokud je k dispozici (ADR-106).
-export const testStorage = process.env.TEST_S3_ENDPOINT
-  ? s3Storage({ endpoint: process.env.TEST_S3_ENDPOINT, region: 'eu-central-1', bucket: 'crm', forcePathStyle: true, accessKeyId: 'test', secretAccessKey: 'test' })
-  : noStorage
+// S3Mock v testech, pokud je k dispozici (ADR-106). S3Mock zakládá jen bucket příloh crm, ostatní buckety zakládají testy.
+const S3_ENDPOINT = process.env.TEST_S3_ENDPOINT
+export const testBucket = (bucket: string) => s3Storage({ endpoint: S3_ENDPOINT!, region: 'eu-central-1', bucket, forcePathStyle: true, accessKeyId: 'test', secretAccessKey: 'test' })
+export const testStorage = S3_ENDPOINT ? testBucket('crm') : noStorage
+
+const s3Client = () => new S3Client({ endpoint: S3_ENDPOINT!, region: 'eu-central-1', forcePathStyle: true, credentials: { accessKeyId: 'test', secretAccessKey: 'test' } })
+
+// Objekt zapsaný bez kontrolního součtu, jak deník zapisovalo API před ADR-148.
+export async function putRawObject(bucket: string, key: string, body: string) {
+  const client = s3Client()
+  try {
+    await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: 'application/json' }))
+  } finally {
+    client.destroy()
+  }
+}
+
+// Založí bucket v S3Mock. Existující bucket nevadí.
+export async function createTestBucket(bucket: string) {
+  const client = s3Client()
+  try {
+    await client.send(new CreateBucketCommand({ Bucket: bucket }))
+  } catch (e) {
+    const name = (e as { name?: string }).name
+    if (name !== 'BucketAlreadyOwnedByYou' && name !== 'BucketAlreadyExists') throw e
+  } finally {
+    client.destroy()
+  }
+}
+
+// Deník výmazů v samostatném bucketu s vlastními klíči (ADR-148). Starý prefix erasure-journal/ čte modul z vlastního
+// testovacího bucketu, ne z crm, aby převod nesahal na položky jiných běhů testů nad stejným S3Mock.
+export const JOURNAL_SCHEMA = resolve(ROOT, 'docs/provoz/schemas/erasure-journal-entry.v1.json')
+export const TEST_JOURNAL_BUCKET = 'crm-erasure-journal'
+export const TEST_LEGACY_BUCKET = 'crm-erasure-legacy'
+export const journalConfig = (bucket: string): ErasureJournalStorageConfig => ({ endpoint: S3_ENDPOINT!, region: 'eu-central-1', bucket, forcePathStyle: true, accessKeyId: 'test-journal', secretAccessKey: 'test-journal' })
+export const testJournal = (journalBucket = TEST_JOURNAL_BUCKET, legacyBucket = TEST_LEGACY_BUCKET): ErasureJournalDeps => ({
+  writer: s3ErasureJournalWriter(journalConfig(journalBucket)),
+  legacy: legacyErasureJournal(testBucket(legacyBucket)),
+  validate: journalValidator(JOURNAL_SCHEMA),
+})
+export const testErasureJournal = S3_ENDPOINT ? testJournal() : noErasureJournal
+export const testJournalReader = (bucket = TEST_JOURNAL_BUCKET): ErasureJournalReader => s3ErasureJournalReader(journalConfig(bucket))
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/messages')
 export const MESSAGES = loadShippedMessages(MESSAGES_DIR, 'cs-CZ')
-export const modules = createModules({ storage: testStorage, messages: MESSAGES })
+export const modules = createModules({ storage: testStorage, erasureJournal: testErasureJournal, messages: MESSAGES })
 export const ports = portsOf(modules)
 
 export const INBOUND_HOST = 'inbound.test'
@@ -97,18 +137,19 @@ export const INBOUND_HOST = 'inbound.test'
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig }
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
+  if (S3_ENDPOINT) await Promise.all([createTestBucket(TEST_JOURNAL_BUCKET), createTestBucket(TEST_LEGACY_BUCKET)])
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)), 'test')
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
   const runtime = await createRuntimeRole(database.url)
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
-    opts.inbound || opts.extraModules || opts.importConfig
-      ? [...createModules({ storage: testStorage, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
+    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal
+      ? [...createModules({ storage: testStorage, erasureJournal: opts.erasureJournal ?? testErasureJournal, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
       : modules
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const appPorts = appModules === modules ? ports : portsOf(appModules)
@@ -194,6 +235,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   return {
     app,
     db,
+    modules: appModules,
     relayLog,
     relayErrors,
     // Připojení role API a vlastníka schémat k testovací databázi, například pro posluchače nebo pg_terminate_backend.

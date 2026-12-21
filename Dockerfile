@@ -16,6 +16,7 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production \
     CONTRACT_PATH=/app/contract/crm-openapi.yaml \
     EVENTS_SCHEMA_DIR=/app/contract/events \
+    ERASURE_JOURNAL_SCHEMA_PATH=/app/contract/erasure-journal-entry.v1.json \
     MESSAGES_DIR=/app/i18n/messages \
     MIGRATIONS_DIR=/app/migrations
 WORKDIR /app
@@ -25,6 +26,7 @@ COPY --from=build /src/apps/api/dist ./dist
 COPY apps/api/migrations ./migrations
 COPY docs/api/crm-openapi-v1.27.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
+COPY docs/provoz/schemas/erasure-journal-entry.v1.json ./contract/erasure-journal-entry.v1.json
 COPY i18n/messages ./i18n/messages
 # Uživatel node (1000) bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.
 USER 1000:1000

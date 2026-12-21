@@ -13,7 +13,7 @@ metadata:
   name: crm-api
 spec:
   # Jen API, migrace a jednorázové Joby provozních nástrojů v image API (crm-api-tools, například replay-cli podle
-  # docs/provoz/dead-letter-replay.md). Web do databáze, Keycloaku ani úložiště nepřistupuje (ADR-116).
+  # docs/provoz/dead-letter-replay.md nebo reapply-erasures podle docs/provoz/obnova-ze-zalohy.md). Web do databáze, Keycloaku ani úložiště nepřistupuje (ADR-116).
   podSelector:
     matchExpressions:
       - { key: app.kubernetes.io/name, operator: In, values: [crm-api, crm-api-migrate, crm-api-tools] }
@@ -49,7 +49,7 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: keycloak }
       ports:
         - { port: 8443, protocol: TCP }
-    # Úložiště příloh S3 (ADR-106). Cíl upřesní overlay podle zvoleného úložiště.
+    # Úložiště příloh S3 a bucket deníku výmazů (ADR-106, ADR-148). Cíl upřesní overlay podle zvoleného úložiště.
     - to:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: object-storage }

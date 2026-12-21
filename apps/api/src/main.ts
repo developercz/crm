@@ -4,7 +4,7 @@ import { createDb } from './platform/db.js'
 import { createAuthenticator } from './platform/auth.js'
 import { PermissionService } from './platform/permissions.js'
 import { EventSchemas, EventWriter, OutboxRelay } from './platform/events.js'
-import { eventHandlersOf } from './platform/erasure.js'
+import { eventHandlersOf, journalValidator } from './platform/erasure.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
 import { policyStorePort, storedPolicies } from './platform/policies.js'
@@ -13,7 +13,7 @@ import { UserRegistry } from './platform/users.js'
 import { createModules } from './modules/index.js'
 import { portsOf } from './platform/modules.js'
 import { createLocalization } from './modules/i18n/index.js'
-import { s3Storage } from './platform/storage.js'
+import { legacyErasureJournal, s3ErasureJournalWriter, s3Storage } from './platform/storage.js'
 import { loadShippedMessages } from './platform/messages.js'
 import { SettingsListener } from './platform/settings-listener.js'
 import { keycloakDirectory } from './platform/keycloak.js'
@@ -23,7 +23,14 @@ import { FeatureFlags, featureDefinitions } from './platform/features.js'
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
 const messages = loadShippedMessages(config.messagesDir, config.sourceLocale)
-const modules = createModules({ storage: s3Storage(config.s3), messages, import: config.import })
+const storage = s3Storage(config.s3)
+// Deník výmazů v samostatném bucketu s klíčem jen pro zápis a starý prefix v bucketu příloh k převodu (ADR-148).
+const erasureJournal = {
+  writer: s3ErasureJournalWriter(config.erasureJournal),
+  legacy: legacyErasureJournal(storage),
+  validate: journalValidator(config.erasureJournal.schemaPath),
+}
+const modules = createModules({ storage, erasureJournal, messages, import: config.import })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)

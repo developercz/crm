@@ -18,6 +18,9 @@ configMapGenerator:
       - OIDC_AUDIENCE=crm-api
       - INBOUND_HOST=inbound.dev.example.cz
       - S3_BUCKET=crm-dev
+      # Samostatný bucket deníku výmazů bez pravidla mazání, bez CORS a v produkci s Object Lock nebo verzováním (ADR-148).
+      # Endpoint převezme API z S3_ENDPOINT, jiný se nastaví v ERASURE_JOURNAL_S3_ENDPOINT.
+      - ERASURE_JOURNAL_S3_BUCKET=crm-dev-erasure-journal
       # Adresa úložiště musí být dostupná i z prohlížečů kvůli předpodepsaným URL (ADR-106).
       - S3_ENDPOINT=https://storage.dev.example.cz
       - VALIDATE_EVENTS=true
