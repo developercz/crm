@@ -1,5 +1,6 @@
 import { Kysely, PostgresDialect, type ColumnType, type Generated, type Transaction } from 'kysely'
 import pg from 'pg'
+import { instrumentPgClient } from './tracing.js'
 
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type Json = ColumnType<unknown, string, string>
@@ -38,6 +39,8 @@ export type Database = {
     lease_until: Timestamp | null
     attempts: Generated<number>
     redelivery_handlers: ColumnType<string[] | null, string[] | null | undefined, string[] | null>
+    // Kontext stopy původce události pro odkaz ze spanu doručení. Neposílá se odběratelům.
+    traceparent: ColumnType<string | null, string | null | undefined, string | null>
   }
   'platform.inbox': {
     handler: string
@@ -683,5 +686,18 @@ pg.types.setTypeParser(1082, (value) => value)
 
 export function createDb(connectionString: string): { db: Db; pool: pg.Pool } {
   const pool = new pg.Pool({ connectionString, max: 10 })
+  // Každé nové spojení poolu dostane spany dotazů (docs/provoz/observabilita-slo.md). Bez aktivního spanu projde beze změny.
+  const server = serverOf(connectionString)
+  pool.on('connect', (client) => instrumentPgClient(client as never, server))
   return { db: new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool }
+}
+
+// Hostitel a port databáze pro atributy spanů, bez uživatele a hesla.
+function serverOf(connectionString: string): { address?: string; port?: number } {
+  try {
+    const url = new URL(connectionString)
+    return { address: url.hostname || undefined, port: Number(url.port || 5432) }
+  } catch {
+    return {}
+  }
 }

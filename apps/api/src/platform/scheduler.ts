@@ -6,6 +6,7 @@ import type { PolicyReader } from './policies.js'
 import { writeAudit } from './audit.js'
 import type { FeatureReader } from './features.js'
 import type { ModuleDefinition } from './modules.js'
+import { withSpan } from './tracing.js'
 
 // Kontext úlohy. Změny dělá systém, takže actor je system a audit nemá uživatele.
 export type JobContext = {
@@ -106,9 +107,19 @@ export class Scheduler {
     if (!(await this.features.moduleEnabled(job.module))) return null
     if (this.stopping.signal.aborted) return null
     const correlationId = `job:${name}:${randomUUID()}`
+    // Každý běh úlohy je samostatná stopa, dotazy a odchozí volání úlohy jsou její potomci. Běh, který převzal jiný
+    // pod, nemá crm.job.items.
+    return withSpan(`job ${name}`, { root: true, attributes: { 'crm.job.name': name, 'crm.correlation_id': correlationId } }, async (span) => {
+      const items = await this.runJob(job, correlationId)
+      if (items !== null) span.setAttribute('crm.job.items', items)
+      return items
+    })
+  }
+
+  private async runJob(job: ModuleJob, correlationId: string): Promise<number | null> {
     if ('transactions' in job) return this.runOwn(job, correlationId)
     return this.db.transaction().execute(async (tx) => {
-      const lock = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(hashtext(${'job:' + name})) AS ok`.execute(tx)
+      const lock = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(hashtext(${'job:' + job.name})) AS ok`.execute(tx)
       if (!lock.rows[0]?.ok) return null
       return job.run(this.context(tx, correlationId))
     })

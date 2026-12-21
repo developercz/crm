@@ -19,6 +19,11 @@ import { SettingsListener } from './platform/settings-listener.js'
 import { keycloakDirectory } from './platform/keycloak.js'
 import { userStatusGauge, userStatusJob } from './platform/user-status.js'
 import { FeatureFlags, featureDefinitions } from './platform/features.js'
+import { startTracing } from './platform/tracing.js'
+
+// Trasování OpenTelemetry podle proměnných OTEL_* (docs/provoz/observabilita-slo.md). Bez adresy sběrače se nic
+// neexportuje, kontext a traceparent běží dál a id stopy jsou v logu. Neplatná konfigurace zastaví start.
+const tracing = startTracing()
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -99,7 +104,7 @@ relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))
 scheduler.start((job, e) => app.log.error({ err: e, job }, 'chyba úlohy plánovače'))
 await app.listen({ host: '0.0.0.0', port: config.port })
 await management.listen({ host: '0.0.0.0', port: config.managementPort })
-app.log.info({ contract: contract.version }, 'CRM API běží')
+app.log.info({ contract: contract.version, tracing_export: tracing.exporting }, 'CRM API běží')
 
 // Řízené ukončení při rolling deploy: nové požadavky odmítnout, rozpracované dokončit.
 let stopping = false
@@ -113,6 +118,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     await settingsListener.stop()
     await management.close()
     await db.destroy()
+    // Odeslání zbylých spanů sběrači, export má vlastní časový limit z OTEL_EXPORTER_OTLP_TIMEOUT.
+    await tracing.shutdown().catch((e) => app.log.warn({ err: e }, 'odeslání zbylých spanů selhalo'))
     process.exit(0)
   })
 }
