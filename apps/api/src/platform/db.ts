@@ -457,6 +457,14 @@ export type Database = {
     source_object: string
     source_id: string
   }
+  'import.lead_conversions': {
+    system: string
+    lead_id: string
+    contact_id: string | null
+    account_id: string | null
+    deal_id: string | null
+    created_at: Generated<Timestamp>
+  }
   'activities.origin_keys': {
     origin_system: string
     origin_object: string

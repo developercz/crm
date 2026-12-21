@@ -169,6 +169,10 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
     expect((await req('POST', '/v1/import/runs', 'admin', { source: 'hubspot', mode: 'live', dry_run_id: run.id, scope: { objects: ['accounts'] } })).statusCode).toBe(422)
     expect((await req('POST', '/v1/import/runs', 'admin', { source: 'hubspot', mode: 'live', dry_run_id: run.id })).statusCode).toBe(409)
     expect((await req('POST', '/v1/import/runs', 'admin', { source: 'hubspot', mode: 'dry_run', scope: { attachments: true } })).statusCode).toBe(422)
+    // Rezerva limitu API platí jen pro zdroj salesforce (C7).
+    const reserve = await req('POST', '/v1/import/runs', 'admin', { source: 'hubspot', mode: 'dry_run', scope: { min_remaining_api_requests: 10 } })
+    expect(reserve.statusCode).toBe(422)
+    expect(reserve.json().errors).toMatchObject([{ field: 'scope.min_remaining_api_requests' }])
     expect((await req('POST', '/v1/import/runs', 'admin', { source: 'hubspot', mode: 'dry_run', default_owner_id: INACTIVE })).statusCode).toBe(422)
     // Zrušený zkušební běh nepublikuje událost, publikuje jen ostrý běh.
     expect(await t.db.selectFrom('platform.outbox').select('type').where('type', '=', 'import.run_completed').execute()).toEqual([])

@@ -47,9 +47,13 @@ export function toRun(r: RunRow) {
   }
 }
 
+// Výchozí rezerva denního limitu API organizace Salesforce, kterou běh nechá jiným integracím zákazníka (zadání C7.4).
+// Hodnotu potvrdí vlastník, organizace Enterprise má v základu desítky tisíc volání denně.
+export const SALESFORCE_DEFAULT_API_RESERVE = 5000
+
 // Výchozí rozsah podle ADR-146: všechny druhy záznamů, otevřené obchody, aktivity za posledních 24 měsíců
-// v časovém pásmu firmy, otevřené úkoly a bez příloh.
-async function effectiveScope(policies: PolicyReader, given: Partial<RunScope> | undefined): Promise<RunScope> {
+// v časovém pásmu firmy, otevřené úkoly a bez příloh. Rezerva limitu API jen u zdroje salesforce.
+async function effectiveScope(policies: PolicyReader, source: string, given: Partial<RunScope> | undefined): Promise<RunScope> {
   let since = given?.activities_since
   if (!since) {
     const today = await policies.today()
@@ -60,7 +64,8 @@ async function effectiveScope(policies: PolicyReader, given: Partial<RunScope> |
     since = back.toISOString().slice(0, 10)
   }
   const objects = given?.objects?.length ? IMPORT_OBJECTS.filter((o) => given.objects!.includes(o)) : [...IMPORT_OBJECTS]
-  return { objects, deals: 'open', activities_since: since, attachments: false }
+  const reserve = source === 'salesforce' ? (given?.min_remaining_api_requests ?? SALESFORCE_DEFAULT_API_RESERVE) : null
+  return { objects, deals: 'open', activities_since: since, attachments: false, min_remaining_api_requests: reserve }
 }
 
 // Událost o dokončení ostrého běhu (ADR-143). Jediná událost za běh, události jednotlivých záznamů import nepublikuje.
@@ -91,7 +96,8 @@ export function createRunOperations(enabledSources: () => string[]) {
       if (b.mode === 'dry_run') {
         if (b.dry_run_id) throw problems.validation([{ field: 'dry_run_id', message: msg('api.import.jen_u_ostreho_behu') }])
         if (b.scope?.attachments) throw problems.validation([{ field: 'scope.attachments', message: msg('api.import.prilohy_zdroj_neprevadi') }])
-        scope = await effectiveScope(ctx.policies, b.scope)
+        if (b.source !== 'salesforce' && b.scope?.min_remaining_api_requests != null) throw problems.validation([{ field: 'scope.min_remaining_api_requests', message: msg('api.import.rezerva_jen_salesforce') }])
+        scope = await effectiveScope(ctx.policies, b.source, b.scope)
         ownerId = b.default_owner_id ?? null
         prefix = b.default_phone_prefix ?? '+420'
       } else {
