@@ -34,6 +34,8 @@ export type Config = {
   userStatusSync: UserStatusSyncConfig
   // Zdroje importu dat z jiných CRM (ADR-143). Token zdroje přichází ze správce klíčů přes ExternalSecret (ADR-30).
   import: ImportConfig
+  // Prostředí DocuSign (ADR-144). V pilotu demo, konektor zapíná až C3 spolu s tajemstvím ze správce klíčů (ADR-30).
+  docusign: DocusignConfig
 }
 
 // Známé zdroje importu. Zdroj přibude spolu s adaptérem v modulu import (C6 HubSpot, C7 Salesforce).
@@ -117,6 +119,67 @@ export function importConfig(env: NodeJS.ProcessEnv): ImportConfig {
     rateReserve: int(env, 'IMPORT_RATE_RESERVE', 10),
     timeBudgetSeconds,
     requestTimeoutMs: int(env, 'IMPORT_REQUEST_TIMEOUT_MS', 20000),
+  }
+}
+
+// Prostředí DocuSign (ADR-51, ADR-144). demo je vývojové prostředí bez právní závaznosti podpisů, production produkční
+// účet po schválení přechodu u DocuSign. Hostitel OAuth je pro prostředí pevný, základní URI REST API patří účtu
+// a zjišťuje se z userinfo (demo má jediné https://demo.docusign.net). Nesoulad prostředí a hostitelů zastaví start,
+// aby se skutečná smlouva nemohla odeslat do demo prostředí ani testovací do produkce.
+export const DOCUSIGN_ENVIRONMENTS = ['demo', 'production'] as const
+export type DocusignEnvironment = (typeof DOCUSIGN_ENVIRONMENTS)[number]
+export const DOCUSIGN_OAUTH_HOSTS: Record<DocusignEnvironment, string> = { demo: 'account-d.docusign.com', production: 'account.docusign.com' }
+const DOCUSIGN_DEMO_API_HOST = 'demo.docusign.net'
+
+// Konektor vypnutý nemá účet ani tajemství, podpis smlouvy přes CRM pak není k dispozici (requestSignature 503,
+// definice právní kontroly s fází signature 422 a spuštění podle takové definice 503, ADR-144). Zapnutý konektor
+// potřebuje účet, integrační klíč, uživatele služby, soukromý klíč a klíč HMAC pro Connect, který sdílí s ověřovačem
+// zdroje docusign na hostu inbound (INBOUND_SECRET_DOCUSIGN, ADR-141). Způsob přihlášení služby dodá konektor C3.
+export type DocusignConfig =
+  | { enabled: false; environment: DocusignEnvironment; oauthHost: string }
+  | {
+      enabled: true
+      environment: DocusignEnvironment
+      oauthHost: string
+      baseUri: string
+      accountId: string
+      integrationKey: string
+      userId: string
+      privateKey: string
+    }
+
+export function docusignConfig(env: NodeJS.ProcessEnv, inboundSecrets: Record<string, string[]> = {}): DocusignConfig {
+  const environment = (env.DOCUSIGN_ENVIRONMENT || 'demo') as DocusignEnvironment
+  if (!DOCUSIGN_ENVIRONMENTS.includes(environment)) throw new Error(`DOCUSIGN_ENVIRONMENT musí být ${DOCUSIGN_ENVIRONMENTS.join(' nebo ')}`)
+  const expectedOauth = DOCUSIGN_OAUTH_HOSTS[environment]
+  const oauthHost = (env.DOCUSIGN_OAUTH_HOST || expectedOauth).toLowerCase()
+  if (oauthHost !== expectedOauth) throw new Error(`DOCUSIGN_OAUTH_HOST ${oauthHost} nepatří prostředí ${environment}, očekává se ${expectedOauth} (ADR-144)`)
+  const baseUri = env.DOCUSIGN_BASE_URI ? httpsUrl(env, 'DOCUSIGN_BASE_URI') : undefined
+  if (baseUri) {
+    const host = new URL(baseUri).hostname
+    if (environment === 'demo' && host !== DOCUSIGN_DEMO_API_HOST) throw new Error(`DOCUSIGN_BASE_URI v prostředí demo musí být https://${DOCUSIGN_DEMO_API_HOST} (ADR-144)`)
+    if (environment === 'production' && (host === DOCUSIGN_DEMO_API_HOST || !host.endsWith('.docusign.net'))) throw new Error('DOCUSIGN_BASE_URI v prostředí production musí být produkční adresa účtu *.docusign.net (ADR-144)')
+  }
+  const enabledRaw = env.DOCUSIGN_ENABLED
+  if (enabledRaw !== undefined && enabledRaw !== '' && enabledRaw !== 'true' && enabledRaw !== 'false') throw new Error('Proměnná DOCUSIGN_ENABLED musí být true nebo false')
+  if (enabledRaw !== 'true') return { enabled: false, environment, oauthHost }
+  const missing = ['DOCUSIGN_BASE_URI', 'DOCUSIGN_ACCOUNT_ID', 'DOCUSIGN_INTEGRATION_KEY', 'DOCUSIGN_USER_ID', 'DOCUSIGN_PRIVATE_KEY'].filter((n) => !env[n])
+  if (!inboundSecrets.docusign?.length) missing.push('INBOUND_SECRET_DOCUSIGN')
+  if (missing.length) throw new Error(`Zapnutý konektor DocuSign nemá kompletní konfiguraci, chybí ${missing.join(', ')}`)
+  try {
+    createPrivateKey(env.DOCUSIGN_PRIVATE_KEY!)
+  } catch {
+    throw new Error('DOCUSIGN_PRIVATE_KEY není platný soukromý klíč PEM')
+  }
+  return {
+    enabled: true,
+    environment,
+    oauthHost,
+    baseUri: baseUri!,
+    accountId: env.DOCUSIGN_ACCOUNT_ID!,
+    integrationKey: env.DOCUSIGN_INTEGRATION_KEY!,
+    userId: env.DOCUSIGN_USER_ID!,
+    privateKey: env.DOCUSIGN_PRIVATE_KEY!,
   }
 }
 
@@ -258,5 +321,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     erasureJournal: erasureJournalConfig(env, s3),
     userStatusSync: userStatusSync(env, oidcIssuer),
     import: importConfig(env),
+    docusign: docusignConfig(env, secrets),
   }
 }

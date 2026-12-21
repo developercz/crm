@@ -33,6 +33,7 @@ const erasureJournal = {
 const modules = createModules({ storage, erasureJournal, messages, import: config.import })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
+metrics.docusignEnvironment(config.docusign.environment, config.docusign.enabled)
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)
