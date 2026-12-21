@@ -79,7 +79,7 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
     expect(m.headers.etag).toBe('"0"')
     expect(contract.validateSchema('ImportMapping', m.json())).toEqual([])
     expect(m.json()).toMatchObject({ version: 0, deal_stages: [], changed_by: null })
-    expect((await req('GET', '/v1/import/sources/salesforce/mapping', 'admin')).statusCode).toBe(422)
+    expect((await req('GET', '/v1/import/sources/pipedrive/mapping', 'admin')).statusCode).toBe(422)
   })
 
   it('katalog zdroje se čte živě a nic neukládá, odmítnutý token vrací 502 bez textu zdroje', async () => {
@@ -87,7 +87,7 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
     expect(res.statusCode).toBe(200)
     expect(contract.validateSchema('ImportSourceCatalog', res.json())).toEqual([])
     expect(res.json()).toMatchObject({ source: 'hubspot', account_id: '4242', currency: 'CZK', owners: [{ id: '501', name: 'Jana', email: 'jana@example.cz', archived: false }] })
-    expect(res.json().deal_pipelines[0].stages[0]).toEqual({ id: 'appointmentscheduled', label: 'Schůzka', archived: false, closed: false, probability: 0.2 })
+    expect(res.json().deal_pipelines[0].stages[0]).toEqual({ id: 'appointmentscheduled', label: 'Schůzka', archived: false, closed: false, won: null, probability: 0.2 })
     const other = await createTestApp(DATABASE_URL!, { importConfig: importConfig(hs, 'jiny-token') })
     try {
       const admin = await other.signIn(randomUUID(), ['admin'])

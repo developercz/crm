@@ -93,7 +93,7 @@ function pipeline(p: { id: string; label: string; archived?: boolean; stages?: {
     stages: (p.stages ?? []).map((s) => {
       const probability = s.metadata?.probability !== undefined ? Number(s.metadata.probability) : NaN
       const closed = s.metadata?.isClosed === 'true' ? true : s.metadata?.isClosed === 'false' ? false : null
-      return { id: String(s.id), label: s.label, archived: !!s.archived, closed, probability: Number.isFinite(probability) ? probability : null }
+      return { id: String(s.id), label: s.label, archived: !!s.archived, closed, won: null, probability: Number.isFinite(probability) ? probability : null }
     }),
   }
 }

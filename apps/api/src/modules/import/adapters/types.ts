@@ -6,7 +6,8 @@
 export type ImportObject = 'accounts' | 'contacts' | 'leads' | 'deals' | 'activities' | 'tasks'
 export const IMPORT_OBJECTS: readonly ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
 
-export type SourceStage = { id: string; label: string; archived: boolean; closed: boolean | null; probability: number | null }
+// closed a won uvádí zdroj, null když je nezná (HubSpot výhru u fáze neuvádí).
+export type SourceStage = { id: string; label: string; archived: boolean; closed: boolean | null; won: boolean | null; probability: number | null }
 export type SourcePipeline = { id: string; label: string; archived: boolean; stages: SourceStage[] }
 export type SourceOwner = { id: string; name: string | null; email: string | null; archived: boolean }
 

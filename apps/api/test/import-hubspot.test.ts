@@ -43,9 +43,9 @@ describe('adaptér HubSpot (ADR-143)', () => {
     expect(c.accountId).toBe('4242')
     expect(c.currency).toBe('CZK')
     expect(c.dealPipelines[0]!.stages).toEqual([
-      { id: 'appointmentscheduled', label: 'Schůzka', archived: false, closed: false, probability: 0.2 },
-      { id: 'closedwon', label: 'Vyhráno', archived: false, closed: true, probability: 1 },
-      { id: 'legacy', label: 'Stará', archived: true, closed: null, probability: null },
+      { id: 'appointmentscheduled', label: 'Schůzka', archived: false, closed: false, won: null, probability: 0.2 },
+      { id: 'closedwon', label: 'Vyhráno', archived: false, closed: true, won: null, probability: 1 },
+      { id: 'legacy', label: 'Stará', archived: true, closed: null, won: null, probability: null },
     ])
     expect(c.leadPipelines.map((p) => p.id)).toEqual(['lead-pipeline-id'])
     expect(c.owners).toEqual([
