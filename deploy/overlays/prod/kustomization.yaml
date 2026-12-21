@@ -19,6 +19,9 @@ configMapGenerator:
       - DOCUSIGN_ENVIRONMENT=demo
       - OIDC_ISSUER=https://auth.example.cz/realms/crm
       - OIDC_AUDIENCE=crm-api
+      # Prostředí v atributech stop OpenTelemetry. Adresa sběrače OTEL_EXPORTER_OTLP_ENDPOINT přibude se sběračem
+      # (docs/provoz/observabilita-slo.md).
+      - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=prod
       - INBOUND_HOST=inbound.example.cz
       - S3_BUCKET=crm-prod
       # Samostatný bucket deníku výmazů bez pravidla mazání, bez CORS a v produkci s Object Lock nebo verzováním (ADR-148).

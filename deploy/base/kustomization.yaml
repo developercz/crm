@@ -20,6 +20,8 @@ resources:
   - ingress.yaml
   - ingress-inbound.yaml
   - prometheusrule.yaml
+  - prometheusrule-slo.yaml
+  - podmonitor.yaml
 configMapGenerator:
   - name: crm-api
     literals:
@@ -52,5 +54,10 @@ configMapGenerator:
       # (docs/provoz/docusign-pilot.md). Změna na production jen přes PR s revizí po schválení přechodu u DocuSign (ADR-126).
       - DOCUSIGN_ENVIRONMENT=demo
       - DOCUSIGN_ENABLED=false
+      # Trasování OpenTelemetry (docs/provoz/observabilita-slo.md). Bez OTEL_EXPORTER_OTLP_ENDPOINT se nic neexportuje,
+      # adresu sběrače nastaví overlay, až sběrač v namespace monitoring poběží. Prostředí nese overlay
+      # v OTEL_RESOURCE_ATTRIBUTES (deployment.environment.name).
+      - OTEL_SERVICE_NAME=crm-api
+      - OTEL_TRACES_SAMPLER=parentbased_always_on
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
 # položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).

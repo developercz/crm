@@ -72,9 +72,9 @@ Legenda stavu: **hotovo**, **částečně**, **chybí**.
 | Release, podpis, povýšení | hotovo | `.github/workflows/release.yml`, `deploy/set-image-digest.py`, `deploy/check-release-paths.py` | ADR-126 je ve stavu navrženo. Ověření podpisu v clusteru je navazující krok (ADR-117). |
 | Zálohy a obnova, opakování výmazů | částečně | `docs/provoz/obnova-ze-zalohy.md`, `apps/api/src/reapply-erasures-cli.ts`, `apps/api/src/erasure-journal-cli.ts`, `apps/api/src/modules/privacy/index.ts` (odběratel `privacy.erasure_journal`, úloha `privacy.erasure_journal_migrate`) | Postup a nástroje jsou, deník je v samostatném bucketu s klíči zapisovače a čtenáře a ověřením schématu (B12, ADR-148). Konfigurace WAL archivu a PITR 30 dní v repozitáři není a test obnovy neproběhl. |
 | Databázové role crm_app a vlastník schémat (ADR-131) | hotovo v kódu | `apps/api/src/platform/migrate.ts`, `apps/api/test/runtime-role.test.ts`, `deploy/base/externalsecret.yaml` | Role a tajemství v prostředí musí založit provoz. |
-| Metriky Prometheus | částečně | `apps/api/src/platform/metrics.ts` | Endpoint `/metrics` na portu 9000 s počty a histogramem. ServiceMonitor, pravidla alertů a SLO v `deploy/` nejsou. |
-| OpenTelemetry | chybí | v `apps/api/package.json` ani `apps/api/src/` žádná závislost ani kód | |
-| SLO 99,5 % | chybí | žádná definice ani alert v repozitáři | Cíl existuje jen v CLAUDE.md. |
+| Metriky Prometheus | hotovo v kódu | `apps/api/src/platform/metrics.ts`, `apps/api/src/app.ts`, `apps/api/test/http-metrics.test.ts`, `deploy/base/podmonitor.yaml` | Endpoint `/metrics` na portu 9000. Metrika požadavků započítá každou odpověď včetně chyb vyhozených výjimkou a nese typ problému (OBS-K1). Sběr přes PodMonitor, anotace prometheus.io odstraněny. Nasazení čeká na bod 17. |
+| OpenTelemetry | hotovo v kódu | `apps/api/src/platform/tracing.ts`, `apps/api/test/tracing.test.ts`, `apps/api/migrations/platform/0014_outbox_traceparent.sql` | Ruční instrumentace: požadavky, Postgres, odchozí HTTP, doručení událostí a úlohy plánovače, traceparent, trace_id v logu, atributy bez osobních údajů hlídá test. Export OTLP podle OTEL_*, adresu sběrače nastaví overlay po bodu 17 (`docs/provoz/observabilita-slo.md`). Návrh ADR čeká na vlastníka. |
+| SLO 99,5 % | hotovo v kódu | `deploy/base/prometheusrule-slo.yaml`, `deploy/prometheus/slo-test.yaml`, `deploy/check-prometheus-rules.py`, `docs/provoz/observabilita-slo.md` | Definice chyby, záznamy a alerty multi-window multi-burn-rate, alerty dostupnosti cílů, ověření promtool a jednotkovými testy v CI. SLO latence se stanoví po čtyřech týdnech pilotu. Platnost čeká na bod 17 a ověření, že cluster načítá PrometheusRule. |
 | JSON logy bez osobních údajů | hotovo | `apps/api/src/app.ts`, `apps/api/test/log-error.test.ts`, `apps/web/nginx/nginx.conf` | ADR-116, ADR-128, ADR-132. |
 
 ### 1.4 Shrnutí stavu
@@ -123,7 +123,7 @@ Odhady jsou **odhad** v MD. „Hned“ znamená bez externího vstupu. „Čeká
 | A3 | `changeProcessSubject` a návrat do první ruční fáze (ADR-80, ADR-88), napojení na odvolání obálky | Dev A | 4 až 6 | hned |
 | A4 | Příchozí kanál webhooků: ověření podpisu, inbox, 202, otisk těla, host inbound v ingress, egress allowlist (ADR-25, ADR-29) | Dev A | 5 až 8 | hned, ověření v prostředí čeká na 16 |
 | A5 | Kvóty v Redisu: token bucket, denní čítače, pooly realtime a bulk | Dev A | 4 až 7 | hned, Redis v prostředí zajistí provoz |
-| A6 | Observabilita: OpenTelemetry, ServiceMonitor, alerty (SLO 99,5 %, `crm_erasure_requests_overdue`, dead letter, citlivá oprávnění podle ADR-90) | Dev A | 6 až 9 | hned, nasazení čeká na 17 |
+| A6 | Observabilita: OpenTelemetry, ServiceMonitor, alerty (SLO 99,5 %, `crm_erasure_requests_overdue`, dead letter, citlivá oprávnění podle ADR-90). OpenTelemetry, PodMonitor, SLO a dead letter hotové (OBS-K1, B1). Zbývá alert `crm_erasure_requests_overdue` a alert nového držitele citlivého oprávnění (ADR-90) | Dev A | zbývá 1 až 2 | hned, nasazení čeká na 17 |
 | A7 | Rozhodnout a dodělat měsíční partition z CLAUDE.md, nebo nový ADR, že stačí mazání | Dev A s vlastníkem | 1 až 4 | hned |
 | A8 | Staging: testy proti API s Keycloakem (ADR-134), test obnovy včetně `reapply-erasures` | Dev A | 6 až 9 | čeká na 9 až 14 |
 | B1 | Adaptér ERP pro produkty a ceny s cache 5 až 15 minut, 503, kontraktní testy proti náhradě | Dev B | 4 až 6 | hned |

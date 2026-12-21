@@ -134,7 +134,7 @@ export const INBOUND_HOST = 'inbound.test'
 // inbound nahrazuje výchozí ověřovače testovacími, extraModules přidá modul konektoru, inboundConfig upraví konfiguraci hostu inbound.
 // cacheSeconds nastaví dobu platnosti cache oprávnění a politik (výchozí 0, bez cache). settingsListener zapne posluchače
 // změn nastavení jako v běžícím podu (ADR-136).
-type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
+type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions; logStream?: { write(line: string): void } }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
 // docusignEnabled zapne konektor DocuSign, podprocesy pak přijmou fázi podpisu (ADR-144).
@@ -187,7 +187,8 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       ports: appPorts,
       metrics,
       localization: createLocalization(db, MESSAGES, policies, 0),
-      logLevel: process.env.TEST_LOG_LEVEL ?? 'silent',
+      logLevel: o.logStream ? 'info' : (process.env.TEST_LOG_LEVEL ?? 'silent'),
+      ...(o.logStream ? { logStream: o.logStream } : {}),
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
     })
     const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
