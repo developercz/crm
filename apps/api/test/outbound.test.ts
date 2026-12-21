@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { OutboundDeferred, OutboundGateway, retryAfterMs, type OutboundDeps } from '../src/platform/outbound.js'
 import { OUTBOUND_LIMITS, OUTBOUND_SYSTEMS } from '../src/platform/outbound-limits.js'
 import { ProblemError } from '../src/platform/problem.js'
@@ -62,6 +62,10 @@ describe('brána odchozích volání (ADR-163)', () => {
 
   beforeAll(async () => {
     sys = await fakeSystem()
+  })
+  // Odpovědi externího systému patří jen testu, který je připravil. Nespotřebovaná odpověď by posunula pořadí v dalším testu.
+  beforeEach(() => {
+    sys.replies.length = 0
   })
   afterAll(async () => {
     for (const g of gateways) await g.close()
@@ -155,11 +159,20 @@ describe('brána odchozích volání (ADR-163)', () => {
   it('metriky a denní spotřeba po dávkách', async () => {
     const metrics = new Metrics()
     const added: { key: string; subject: string; count: number }[] = []
-    const g = gateway({ store: null, metrics, usage: { add: async (e) => void added.push(...e) } })
+    // Hodiny brány běží jen čekáním. Druhé volání tak čeká na sdílené Retry-After vždy, i když mezi voláními
+    // na pomalém stroji uplyne víc než sekunda skutečného času.
+    let clock = Date.now()
+    const slept: number[] = []
+    const sleep = async (ms: number) => {
+      slept.push(ms)
+      clock += ms
+    }
+    const g = gateway({ store: null, metrics, usage: { add: async (e) => void added.push(...e) }, now: () => clock, sleep })
     const scope = randomUUID()
     sys.replies.push({ status: 429, headers: { 'Retry-After': '1' } })
-    await g.fetch({ system: 'docusign', scope, url: sys.url, timeoutMs: 2000, pool: 'bulk', signal: signal() })
-    await g.fetch({ system: 'docusign', scope, url: sys.url, timeoutMs: 2000, pool: 'bulk', signal: signal() })
+    expect((await g.fetch({ system: 'docusign', scope, url: sys.url, timeoutMs: 2000, pool: 'bulk', signal: signal() })).status).toBe(429)
+    expect((await g.fetch({ system: 'docusign', scope, url: sys.url, timeoutMs: 2000, pool: 'bulk', signal: signal() })).status).toBe(200)
+    expect(slept).toEqual([1000])
     await g.flush()
     expect(added).toEqual([{ key: 'out:docusign', subject: scope, count: 2 }])
     const text = metrics.render()

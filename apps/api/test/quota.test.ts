@@ -39,6 +39,7 @@ describe('token bucket v Redisu (ADR-163)', () => {
     await ready(s, key('ready'))
     const bucket = { key: key('doplnění'), capacity: 10, perSecond: 20 }
     for (let i = 0; i < 10; i++) expect((await s.take([bucket], 1))!.allowed).toBe(true)
+    const started = performance.now()
     const denied = (await s.take([bucket], 1))!
     expect(denied.allowed).toBe(false)
     expect(denied.waitMs).toBeGreaterThan(0)
@@ -46,9 +47,11 @@ describe('token bucket v Redisu (ADR-163)', () => {
     await sleep(300)
     let allowed = 0
     while ((await s.take([bucket], 1))!.allowed) allowed++
-    // Za 300 ms se při 20 tokenech za sekundu doplní kolem 6 tokenů, tolerance pokryje plánování testu.
+    // Doplnění 20 tokenů za sekundu: za 300 ms aspoň 5 tokenů a nejvýš tolik, kolik odpovídá změřené době testu,
+    // takže výsledek nezávisí na rychlosti stroje.
+    const elapsed = performance.now() - started
     expect(allowed).toBeGreaterThanOrEqual(5)
-    expect(allowed).toBeLessThanOrEqual(9)
+    expect(allowed).toBeLessThanOrEqual(Math.ceil((elapsed * 20) / 1000) + 1)
   })
 
   it('snížení kapacity politikou ořízne uložené tokeny, zvýšení platí od dalšího požadavku bez zpětného doplnění', async () => {
@@ -86,17 +89,23 @@ describe('token bucket v Redisu (ADR-163)', () => {
     const s = testStore()
     await ready(s, key('ready'))
     const k = key('semafor')
-    for (const h of ['a', 'b', 'c', 'd']) expect((await s.semaphoreAcquire(k, 4, h, 300))!.acquired).toBe(true)
-    const fifth = (await s.semaphoreAcquire(k, 4, 'e', 300))!
+    // Dlouhý lease, aby místo během testu nevypršelo ani na pomalém stroji.
+    for (const h of ['a', 'b', 'c', 'd']) expect((await s.semaphoreAcquire(k, 4, h, 60_000))!.acquired).toBe(true)
+    const fifth = (await s.semaphoreAcquire(k, 4, 'e', 60_000))!
     expect(fifth.acquired).toBe(false)
     expect(fifth.waitMs).toBeGreaterThan(0)
-    expect(fifth.waitMs).toBeLessThanOrEqual(300)
+    expect(fifth.waitMs).toBeLessThanOrEqual(60_000)
     await s.semaphoreRelease(k, 'a')
-    expect((await s.semaphoreAcquire(k, 4, 'e', 300))!.acquired).toBe(true)
-    expect((await s.semaphoreAcquire(k, 4, 'f', 300))!.acquired).toBe(false)
-    // Držitelé b až e „spadli“ bez uvolnění, po vypršení lease je místo volné.
+    expect((await s.semaphoreAcquire(k, 4, 'e', 60_000))!.acquired).toBe(true)
+    expect((await s.semaphoreAcquire(k, 4, 'f', 60_000))!.acquired).toBe(false)
+    // Držitel s krátkým lease „spadl“ bez uvolnění. Dokud lease platí, místo je obsazené, po vypršení je volné.
+    const crashed = key('pád')
+    const leased = performance.now()
+    expect((await s.semaphoreAcquire(crashed, 1, 'x', 300))!.acquired).toBe(true)
+    const blocked = (await s.semaphoreAcquire(crashed, 1, 'y', 300))!
+    if (performance.now() - leased < 300) expect(blocked.acquired).toBe(false)
     await sleep(350)
-    expect((await s.semaphoreAcquire(k, 4, 'f', 300))!.acquired).toBe(true)
+    expect((await s.semaphoreAcquire(crashed, 1, 'y', 300))!.acquired).toBe(true)
   })
 
   it('sdílené Retry-After: čekání zapsané jednou instancí zastaví odebrání v druhé, kratší čekání ho nezkrátí', async () => {
@@ -106,12 +115,13 @@ describe('token bucket v Redisu (ADR-163)', () => {
     await ready(b, key('ready'))
     const until = key('until')
     const bucket = { key: key('bucket'), capacity: 100, perSecond: 100 }
-    expect(await a.extendUntil(until, 1000)).toBe(1000)
+    // Čekání 60 s, takže porovnání nezávisí na době mezi příkazy.
+    expect(await a.extendUntil(until, 60_000)).toBe(60_000)
     const blocked = (await b.take([bucket], 1, [until]))!
     expect(blocked.allowed).toBe(false)
-    expect(blocked.waitMs).toBeGreaterThan(800)
-    expect(await b.extendUntil(until, 100)).toBeGreaterThan(800)
-    expect((await a.take([bucket], 1, [until]))!.waitMs).toBeGreaterThan(800)
+    expect(blocked.waitMs).toBeGreaterThan(50_000)
+    expect(await b.extendUntil(until, 100)).toBeGreaterThan(50_000)
+    expect((await a.take([bucket], 1, [until]))!.waitMs).toBeGreaterThan(50_000)
     // Odmítnutí kvůli čekání token neutratilo.
     expect((await a.take([bucket], 1))!.remaining).toBe(99)
   })

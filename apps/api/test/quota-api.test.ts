@@ -35,7 +35,9 @@ describe.skipIf(!DATABASE_URL)('příchozí kvóta v API (ADR-163)', () => {
   let t: TestApp
   let second: Awaited<ReturnType<TestApp['instance']>>
   const auth: Record<string, string> = {}
-  // Každý test má vlastního uživatele, aby testy nesdílely bucket.
+  // Každý test má vlastního uživatele, aby testy nesdílely bucket. Testy s přesným počtem povolených požadavků čerpají
+  // z poolu bulk, který doplní jeden token za 6 s. Výsledek tak nezávisí na rychlosti stroje, pool realtime doplní
+  // token každou sekundu.
   const fresh = async (roles: ('admin' | 'sales' | 'readonly')[], claims: Record<string, unknown> = {}) => `Bearer ${await t.token(randomUUID(), roles, claims)}`
 
   beforeAll(async () => {
@@ -54,11 +56,11 @@ describe.skipIf(!DATABASE_URL)('příchozí kvóta v API (ADR-163)', () => {
   })
 
   it('překročení vrátí 429 rate-limited s Retry-After a přeloženým textem, bez zápisu do databáze a auditu', async () => {
-    const who = await fresh(['sales'], { azp: 'crm-web' })
+    const who = await fresh(['sales'], { azp: 'crm-integrace' })
     await send(t, who, 'GET', '/v1/users/me')
     const seen = async () => (await t.db.selectFrom('platform.users').select('last_seen_at').where('id', '=', JSON.parse(Buffer.from(who.split('.')[1]!, 'base64url').toString()).sub).executeTakeFirstOrThrow()).last_seen_at
     const { allowed, res } = await exhaust(() => send(t, who, 'GET', '/v1/accounts'))
-    expect(allowed).toBe(9)
+    expect(allowed).toBe(4)
     expect(res.headers['content-type']).toContain('application/problem+json')
     expect(Number(res.headers['retry-after'])).toBeGreaterThanOrEqual(1)
     const body = res.json()
@@ -74,21 +76,21 @@ describe.skipIf(!DATABASE_URL)('příchozí kvóta v API (ADR-163)', () => {
     expect((await t.db.selectFrom('core.accounts').select('id').execute()).length).toBe(accounts)
     expect((await t.db.selectFrom('platform.audit_events').select('id').execute()).length).toBe(auditBefore)
     expect(await seen()).toEqual(seenBefore)
-    expect(t.metrics.render()).toMatch(/crm_quota_decisions_total\{pool="realtime",result="limited"\} \d+/)
+    expect(t.metrics.render()).toMatch(/crm_quota_decisions_total\{pool="bulk",result="limited"\} \d+/)
     expect(t.metrics.render()).toMatch(/crm_http_requests_total\{operation="listAccounts",status="429",problem="rate-limited"\} \d+/)
   })
 
   it('429 přijde uživateli bez oprávnění dřív než 403, odmítnutí 403 v rámci limitu se audituje', async () => {
     const id = randomUUID()
-    const who = `Bearer ${await t.token(id, ['readonly'], { azp: 'crm-web' })}`
+    const who = `Bearer ${await t.token(id, ['readonly'], { azp: 'crm-integrace' })}`
     const denied = async () => (await t.db.selectFrom('platform.audit_events').select('id').where('actor_id', '=', id).where('outcome', '=', 'denied').execute()).length
     expect((await send(t, who, 'GET', '/v1/audit')).statusCode).toBe(403)
     expect(await denied()).toBe(1)
     const { allowed, res } = await exhaust(() => send(t, who, 'GET', '/v1/audit'))
-    expect(allowed).toBe(9)
+    expect(allowed).toBe(4)
     expect(res.statusCode).toBe(429)
     // Audit má jen odmítnutí v rámci limitu, 429 se neaudituje.
-    expect(await denied()).toBe(10)
+    expect(await denied()).toBe(5)
   })
 
   it('opakování se stejným Idempotency-Key po 429 projde jako nový požadavek', async () => {
@@ -118,27 +120,27 @@ describe.skipIf(!DATABASE_URL)('příchozí kvóta v API (ADR-163)', () => {
   })
 
   it('cena operace podle x-quota-cost: hledání stojí 2 tokeny', async () => {
-    const who = await fresh(['sales'], { azp: 'crm-web' })
+    const who = await fresh(['sales'], { azp: 'crm-integrace' })
     const { allowed } = await exhaust(() => send(t, who, 'GET', '/v1/search?q=alfa'))
-    expect(allowed).toBe(5)
+    expect(allowed).toBe(2)
   })
 
   it('dvě instance aplikace nad stejným Redisem sdílí bucket uživatele', async () => {
-    const who = await fresh(['sales'], { azp: 'crm-web' })
+    const who = await fresh(['sales'], { azp: 'crm-integrace' })
     let allowed = 0
     for (let i = 0; i < 20; i++) {
       const res = await send(i % 2 ? second : t, who, 'GET', '/v1/accounts')
       if (res.statusCode === 200) allowed++
       else expect(res.statusCode).toBe(429)
     }
-    expect(allowed).toBe(10)
+    expect(allowed).toBe(5)
   })
 
   it('souběžné požadavky na dvě instance nepovolí víc než kapacitu', async () => {
-    const who = await fresh(['sales'], { azp: 'crm-web' })
+    const who = await fresh(['sales'], { azp: 'crm-integrace' })
     const results = await Promise.all(Array.from({ length: 30 }, (_, i) => send(i % 2 ? second : t, who, 'GET', '/v1/users/me')))
-    expect(results.filter((r) => r.statusCode === 200).length).toBe(10)
-    expect(results.filter((r) => r.statusCode === 429).length).toBe(20)
+    expect(results.filter((r) => r.statusCode === 200).length).toBe(5)
+    expect(results.filter((r) => r.statusCode === 429).length).toBe(25)
   })
 })
 
@@ -186,7 +188,7 @@ describe.skipIf(!DATABASE_URL)('výpadek Redisu v API (ADR-163, zadání 3.5)', 
   let t: TestApp
 
   beforeAll(async () => {
-    t = await createTestApp(DATABASE_URL!, { policies: { api_quota_realtime_burst: 10 } })
+    t = await createTestApp(DATABASE_URL!, { policies: { api_quota_bulk_burst: 5, api_quota_bulk_per_minute: 10 } })
   })
   afterAll(async () => {
     await t?.close()
@@ -197,17 +199,17 @@ describe.skipIf(!DATABASE_URL)('výpadek Redisu v API (ADR-163, zadání 3.5)', 
     const store = new RedisQuotaStore({ url: 'redis://127.0.0.1:1', metrics: t.metrics })
     try {
       const quota = new InboundQuota({ store, policies: t.policies, realtimeClients: ['crm-web'], metrics: t.metrics })
-      const who = { id: randomUUID(), clientId: 'crm-web' }
+      const who = { id: randomUUID(), clientId: null }
       const decisions = []
-      for (let i = 0; i < 12; i++) decisions.push(await quota.check(who, 1))
-      expect(decisions.filter((d) => d.allowed).length).toBe(10)
+      for (let i = 0; i < 8; i++) decisions.push(await quota.check(who, 1))
+      expect(decisions.filter((d) => d.allowed).length).toBe(5)
       expect(store.available).toBe(false)
       const management = await buildManagement(t.db, t.metrics)
       try {
         expect((await management.inject({ method: 'GET', url: '/readyz' })).statusCode).toBe(200)
         const metrics = (await management.inject({ method: 'GET', url: '/metrics' })).body
         expect(metrics).toContain('crm_quota_backend_up 0')
-        expect(metrics).toMatch(/crm_quota_decisions_total\{pool="realtime",result="local"\} 10/)
+        expect(metrics).toMatch(/crm_quota_decisions_total\{pool="bulk",result="local"\} 5/)
         expect(metrics).toMatch(/crm_quota_backend_errors_total\{kind="connection"\} \d+/)
       } finally {
         await management.close()

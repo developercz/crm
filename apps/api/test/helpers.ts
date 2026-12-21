@@ -55,6 +55,14 @@ export async function createTestDatabase(adminUrl: string) {
     async dispose() {
       const c = new pg.Client({ connectionString: adminUrl })
       await c.connect()
+      // Pool po destroy odešle ukončení spojení, ale server ho zpracuje až po chvíli. DROP WITH FORCE by takové spojení
+      // ukončil s 57P01 a klient, který už se zavírá, by chybu vyhodil jako neobslouženou. Proto se počká, až se odpojí
+      // všechna spojení testovací databáze. Spojení, které nikdo nezavřel, ukončí až FORCE.
+      for (let i = 0; i < 100; i++) {
+        const open = await c.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()', [name])
+        if (open.rows[0].n === 0) break
+        await new Promise((r) => setTimeout(r, 20))
+      }
       await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
       await c.end()
     },
