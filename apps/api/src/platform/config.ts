@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'node:crypto'
 import { resolve } from 'node:path'
 import { INBOUND_SOURCE_NAMES } from './inbound.js'
 import { MAX_ACCESS_TOKEN_SECONDS } from './auth.js'
@@ -31,39 +32,82 @@ export type Config = {
 }
 
 // Známé zdroje importu. Zdroj přibude spolu s adaptérem v modulu import (C6 HubSpot, C7 Salesforce).
-export const IMPORT_SOURCE_NAMES = ['hubspot'] as const
+export const IMPORT_SOURCE_NAMES = ['hubspot', 'salesforce'] as const
 export type ImportSourceName = (typeof IMPORT_SOURCE_NAMES)[number]
 
-// Zapnutý zdroj má token jen pro čtení a adresu API. rateReserve je počet volání v okně limitu zdroje, který import
-// nechá jiným integracím zákazníka (zadání C6, R4). timeBudgetSeconds omezuje jeden průchod pracovníka, aby lease
-// úlohy pokryl celý průchod. requestTimeoutMs je limit jednoho volání zdroje.
-export type ImportSourceConfig = { token: string; baseUrl: string }
+// HubSpot: token aplikace jen pro čtení a adresa API (C6).
+export type HubSpotSourceConfig = { token: string; baseUrl: string }
+// Salesforce: tok JWT bearer aplikace pro externí klienty nebo propojené aplikace s certifikátem (C7). loginUrl je My Domain
+// organizace pro koncový bod tokenu, audience je https://login.salesforce.com pro produkci nebo https://test.salesforce.com
+// pro sandbox. Id klienta, uživatelské jméno integračního uživatele a soukromý klíč v PEM přichází ze správce klíčů (ADR-30).
+export type SalesforceSourceConfig = { loginUrl: string; audience: string; apiVersion: string; clientId: string; username: string; privateKey: string }
+export type ImportSourcesConfig = { hubspot?: HubSpotSourceConfig; salesforce?: SalesforceSourceConfig }
+
+// rateReserve je počet volání v okně limitu zdroje, který import nechá jiným integracím zákazníka (zadání C6, R4).
+// timeBudgetSeconds omezuje jeden průchod pracovníka, aby lease úlohy pokryl celý průchod. requestTimeoutMs je limit
+// jednoho volání zdroje.
 export type ImportConfig = {
   enabled: ImportSourceName[]
-  sources: Partial<Record<ImportSourceName, ImportSourceConfig>>
+  sources: ImportSourcesConfig
   rateReserve: number
   timeBudgetSeconds: number
   requestTimeoutMs: number
 }
 
-const IMPORT_DEFAULT_BASE_URL: Record<ImportSourceName, string> = { hubspot: 'https://api.hubapi.com' }
+// Verze API Salesforce, kterou adaptér připne. Winter '27 vydal verzi 68.0 (ověřeno 21. 12. 2026, docs/provoz/import-dat.md).
+export const SALESFORCE_DEFAULT_API_VERSION = '68.0'
+const SALESFORCE_AUDIENCES = ['https://login.salesforce.com', 'https://test.salesforce.com']
 
-// Zapnutý zdroj bez tokenu zastaví start, jinak by běh selhal až za provozu.
-export function importConfig(env: NodeJS.ProcessEnv): ImportConfig {
-  const enabled = (env.IMPORT_SOURCES ?? '').split(',').map((x) => x.trim()).filter(Boolean)
-  const sources: Partial<Record<ImportSourceName, ImportSourceConfig>> = {}
-  for (const name of IMPORT_SOURCE_NAMES) {
-    const token = env[`IMPORT_${name.toUpperCase()}_TOKEN`]
-    if (token) sources[name] = { token, baseUrl: (env[`IMPORT_${name.toUpperCase()}_BASE_URL`] ?? IMPORT_DEFAULT_BASE_URL[name]).replace(/\/$/, '') }
+function httpsUrl(env: NodeJS.ProcessEnv, name: string, fallback?: string): string {
+  const raw = env[name] || fallback
+  if (!raw) throw new Error(`Chybí proměnná ${name}`)
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`Proměnná ${name} není platná adresa`)
   }
-  for (const s of enabled) {
-    if (!(IMPORT_SOURCE_NAMES as readonly string[]).includes(s)) throw new Error(`IMPORT_SOURCES obsahuje neznámý zdroj ${s}`)
-    if (!sources[s as ImportSourceName]) throw new Error(`Zapnutý zdroj importu ${s} nemá tajemství IMPORT_${s.toUpperCase()}_TOKEN`)
+  if (url.protocol !== 'https:' || url.pathname.replace(/\/$/, '') !== '' || url.search || url.username) throw new Error(`Proměnná ${name} musí být adresa https bez cesty`)
+  return url.origin
+}
+
+// Zdroj zapíná proměnná IMPORT_<ZDROJ>_ENABLED=true, kterou nastaví komponenta zdroje v overlay. Každá komponenta tak
+// zapíná jen svůj zdroj a dvě komponenty se v jedné proměnné nepřepíšou. Zapnutý zdroj bez tajemství zastaví start,
+// jinak by běh selhal až za provozu. Tajemství se do chybových hlášek nedostanou.
+export function importConfig(env: NodeJS.ProcessEnv): ImportConfig {
+  if (env.IMPORT_SOURCES) throw new Error('IMPORT_SOURCES už neplatí, zdroj zapíná IMPORT_<ZDROJ>_ENABLED=true')
+  const flag = (name: string) => {
+    const v = env[name]
+    if (v === undefined || v === '' || v === 'false') return false
+    if (v === 'true') return true
+    throw new Error(`Proměnná ${name} musí být true nebo false`)
+  }
+  const sources: ImportSourcesConfig = {}
+  if (env.IMPORT_HUBSPOT_TOKEN) sources.hubspot = { token: env.IMPORT_HUBSPOT_TOKEN, baseUrl: (env.IMPORT_HUBSPOT_BASE_URL ?? 'https://api.hubapi.com').replace(/\/$/, '') }
+  const sf = { clientId: env.IMPORT_SALESFORCE_CLIENT_ID, username: env.IMPORT_SALESFORCE_USERNAME, privateKey: env.IMPORT_SALESFORCE_PRIVATE_KEY }
+  if (sf.clientId && sf.username && sf.privateKey) {
+    try {
+      createPrivateKey(sf.privateKey)
+    } catch {
+      throw new Error('IMPORT_SALESFORCE_PRIVATE_KEY není platný soukromý klíč PEM')
+    }
+    const audience = (env.IMPORT_SALESFORCE_AUDIENCE || SALESFORCE_AUDIENCES[0]!).replace(/\/$/, '')
+    if (!SALESFORCE_AUDIENCES.includes(audience)) throw new Error(`IMPORT_SALESFORCE_AUDIENCE musí být ${SALESFORCE_AUDIENCES.join(' nebo ')}`)
+    const apiVersion = env.IMPORT_SALESFORCE_API_VERSION || SALESFORCE_DEFAULT_API_VERSION
+    if (!/^\d{2,3}\.0$/.test(apiVersion)) throw new Error('IMPORT_SALESFORCE_API_VERSION musí mít tvar 68.0')
+    sources.salesforce = { loginUrl: httpsUrl(env, 'IMPORT_SALESFORCE_LOGIN_URL'), audience, apiVersion, clientId: sf.clientId, username: sf.username, privateKey: sf.privateKey }
+  } else if (sf.clientId || sf.username || sf.privateKey) throw new Error('Zdroj importu salesforce potřebuje IMPORT_SALESFORCE_CLIENT_ID, IMPORT_SALESFORCE_USERNAME a IMPORT_SALESFORCE_PRIVATE_KEY')
+  const enabled: ImportSourceName[] = []
+  for (const name of IMPORT_SOURCE_NAMES) {
+    const upper = name.toUpperCase()
+    if (!flag(`IMPORT_${upper}_ENABLED`)) continue
+    if (!sources[name]) throw new Error(`Zapnutý zdroj importu ${name} nemá tajemství, chybí ${name === 'hubspot' ? 'IMPORT_HUBSPOT_TOKEN' : 'IMPORT_SALESFORCE_CLIENT_ID, IMPORT_SALESFORCE_USERNAME nebo IMPORT_SALESFORCE_PRIVATE_KEY'}`)
+    enabled.push(name)
   }
   const timeBudgetSeconds = int(env, 'IMPORT_TIME_BUDGET_SECONDS', 60)
   if (timeBudgetSeconds < 1) throw new Error('IMPORT_TIME_BUDGET_SECONDS musí být aspoň 1')
   return {
-    enabled: enabled as ImportSourceName[],
+    enabled,
     sources,
     rateReserve: int(env, 'IMPORT_RATE_RESERVE', 10),
     timeBudgetSeconds,

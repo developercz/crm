@@ -73,7 +73,10 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
   it('zdroje bez tajemství, mapování ve verzi 0 bez uložení', async () => {
     const sources = await req('GET', '/v1/import/sources', 'admin')
     expect(sources.statusCode).toBe(200)
-    expect(sources.json().items).toEqual([{ source: 'hubspot', enabled: true, configured: true, mapping_version: 0 }])
+    expect(sources.json().items).toEqual([
+      { source: 'hubspot', enabled: true, configured: true, mapping_version: 0 },
+      { source: 'salesforce', enabled: false, configured: false, mapping_version: 0 },
+    ])
     expect(JSON.stringify(sources.json())).not.toContain(hs.token)
     const m = await req('GET', '/v1/import/sources/hubspot/mapping', 'admin')
     expect(m.headers.etag).toBe('"0"')
@@ -204,7 +207,10 @@ describe.skipIf(!DATABASE_URL)('modul import: mapování a běhy přes API (ADR-
       expect(res.statusCode).toBe(409)
       expect((await off.app.inject({ method: 'GET', url: '/v1/import/sources/hubspot/catalog', headers: { authorization: admin } })).statusCode).toBe(409)
       const sources = await off.app.inject({ method: 'GET', url: '/v1/import/sources', headers: { authorization: admin } })
-      expect(sources.json().items).toEqual([{ source: 'hubspot', enabled: false, configured: false, mapping_version: 0 }])
+      expect(sources.json().items).toEqual([
+        { source: 'hubspot', enabled: false, configured: false, mapping_version: 0 },
+        { source: 'salesforce', enabled: false, configured: false, mapping_version: 0 },
+      ])
     } finally {
       await off.close()
     }
