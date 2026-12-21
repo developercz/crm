@@ -11,7 +11,7 @@ configMapGenerator:
   - name: crm-api
     behavior: merge
     literals:
-      - IMPORT_SOURCES=hubspot
+      - IMPORT_HUBSPOT_ENABLED=true
 patches:
   - target: { kind: Deployment, name: crm-api }
     patch: |-

@@ -25,10 +25,15 @@ type HubSpotList = { results: HubSpotObject[]; paging?: { next?: { after?: strin
 const ACTIVITY_TYPES = ['calls', 'emails', 'meetings', 'notes'] as const
 type ActivityType = (typeof ACTIVITY_TYPES)[number]
 
+// Leady HubSpotu jsou kontakty ve fázi životního cyklu lead (ADR-160). Převedou se jako leady CRM a kontakt CRM z nich
+// nevznikne. Stav leadu je vlastnost hs_lead_status, kontakt bez ní má v katalogu stav LEAD_STATUS_EMPTY. Objekt Leads
+// HubSpotu se nepoužívá.
+export const LEAD_LIFECYCLE_STAGE = 'lead'
+export const LEAD_STATUS_EMPTY = '_none'
+
 const PROPERTIES: Record<string, string[]> = {
   companies: ['name', 'hubspot_owner_id'],
-  contacts: ['firstname', 'lastname', 'email', 'phone', 'mobilephone', 'hubspot_owner_id'],
-  leads: ['hs_pipeline', 'hs_pipeline_stage', 'hubspot_owner_id'],
+  contacts: ['firstname', 'lastname', 'email', 'phone', 'mobilephone', 'company', 'lifecyclestage', 'hs_lead_status', 'hubspot_owner_id'],
   deals: ['dealname', 'amount', 'deal_currency_code', 'closedate', 'pipeline', 'dealstage', 'hubspot_owner_id'],
   calls: ['hs_timestamp', 'hs_call_title', 'hs_call_body', 'hs_call_duration', 'hubspot_owner_id'],
   emails: ['hs_timestamp', 'hs_email_subject', 'hs_email_text', 'hubspot_owner_id'],
@@ -39,13 +44,12 @@ const PROPERTIES: Record<string, string[]> = {
 const ASSOCIATIONS: Record<string, string[]> = {
   companies: [],
   contacts: ['companies'],
-  leads: ['contacts', 'companies'],
   deals: ['companies', 'contacts'],
-  calls: ['companies', 'contacts', 'deals', 'leads'],
-  emails: ['companies', 'contacts', 'deals', 'leads'],
-  meetings: ['companies', 'contacts', 'deals', 'leads'],
-  notes: ['companies', 'contacts', 'deals', 'leads'],
-  tasks: ['companies', 'contacts', 'deals', 'leads'],
+  calls: ['companies', 'contacts', 'deals'],
+  emails: ['companies', 'contacts', 'deals'],
+  meetings: ['companies', 'contacts', 'deals'],
+  notes: ['companies', 'contacts', 'deals'],
+  tasks: ['companies', 'contacts', 'deals'],
 }
 
 const defaultSleep = (ms: number, signal: AbortSignal) =>
@@ -75,14 +79,15 @@ export function hubspotTime(v: string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d
 }
 
-// Vazby záznamu. Primární vazba bez štítku má přednost před vazbami s typem končícím na _unlabeled.
+// Vazby záznamu. Primární vazba bez štítku má přednost před vazbami s typem končícím na _unlabeled. Vazba na kontakt jde
+// i mezi vazby na leady, protože kontakt ve fázi lead je v CRM lead (ADR-160). Cíl najde modul import podle původu.
 function links(o: HubSpotObject): SourceLinks {
   const ids = (key: string) => {
     const results = o.associations?.[key]?.results ?? []
     const ordered = [...results.filter((r) => !r.type?.endsWith('unlabeled')), ...results.filter((r) => r.type?.endsWith('unlabeled'))]
     return [...new Set(ordered.map((r) => String(r.id)))]
   }
-  return { accounts: ids('companies'), contacts: ids('contacts'), deals: ids('deals'), leads: ids('leads') }
+  return { accounts: ids('companies'), contacts: ids('contacts'), deals: ids('deals'), leads: ids('contacts') }
 }
 
 function pipeline(p: { id: string; label: string; archived?: boolean; stages?: { id: string; label: string; archived?: boolean; metadata?: Record<string, string> }[] }): SourcePipeline {
@@ -93,7 +98,7 @@ function pipeline(p: { id: string; label: string; archived?: boolean; stages?: {
     stages: (p.stages ?? []).map((s) => {
       const probability = s.metadata?.probability !== undefined ? Number(s.metadata.probability) : NaN
       const closed = s.metadata?.isClosed === 'true' ? true : s.metadata?.isClosed === 'false' ? false : null
-      return { id: String(s.id), label: s.label, archived: !!s.archived, closed, probability: Number.isFinite(probability) ? probability : null }
+      return { id: String(s.id), label: s.label, archived: !!s.archived, closed, won: null, probability: Number.isFinite(probability) ? probability : null }
     }),
   }
 }
@@ -157,6 +162,8 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
 
   const next = (b: HubSpotList) => b.paging?.next?.after ?? null
   const owner = (o: HubSpotObject) => text(o.properties.hubspot_owner_id)
+  const phone = (o: HubSpotObject) => text(o.properties.phone) ?? text(o.properties.mobilephone)
+  const isLead = (o: HubSpotObject) => text(o.properties.lifecyclestage) === LEAD_LIFECYCLE_STAGE
 
   function activity(type: ActivityType, o: HubSpotObject): SourceRecord {
     const p = o.properties
@@ -177,13 +184,17 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
 
   return {
     source: 'hubspot',
-    objectNames: { accounts: 'companies', contacts: 'contacts', deals: 'deals', leads: 'leads' },
+    // Lead CRM z HubSpotu má původ v objektu contacts (ADR-160).
+    objectNames: { accounts: 'companies', contacts: 'contacts', deals: 'deals', leads: 'contacts' },
 
     async catalog(signal): Promise<SourceCatalog> {
       const account = await call<{ portalId?: number; companyCurrency?: string }>(`/account-info/${HUBSPOT_API_VERSION}/details`, {}, signal)
       if (account.portalId === undefined) throw new SourceError('source_bad_response', false)
       const deals = await call<{ results?: unknown[] }>(`/crm/pipelines/${HUBSPOT_API_VERSION}/deals`, {}, signal)
-      const leads = await call<{ results?: unknown[] }>(`/crm/pipelines/${HUBSPOT_API_VERSION}/leads`, {}, signal)
+      // Stavy leadu jsou možnosti vlastnosti hs_lead_status kontaktu. Skrytá možnost je archivovaná.
+      const status = await call<{ label?: string; options?: { label?: string; value?: string; hidden?: boolean; displayOrder?: number }[] }>(`/crm/properties/${HUBSPOT_API_VERSION}/contacts/hs_lead_status`, {}, signal)
+      if (!Array.isArray(status.options)) throw new SourceError('source_bad_response', false)
+      const options = [...status.options].filter((o) => o.value).sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0))
       const owners: SourceCatalog['owners'] = []
       for (const archived of ['false', 'true']) {
         let after: string | null = null
@@ -201,7 +212,18 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
         accountId: String(account.portalId),
         currency: account.companyCurrency ?? null,
         dealPipelines: ((deals.results ?? []) as Parameters<typeof pipeline>[0][]).map(pipeline),
-        leadPipelines: ((leads.results ?? []) as Parameters<typeof pipeline>[0][]).map(pipeline),
+        // Jedna pipeline leadů: kontakty ve fázi lead podle stavu leadu. Stav bez hodnoty má prázdný popisek, UI ho pojmenuje.
+        leadPipelines: [
+          {
+            id: LEAD_LIFECYCLE_STAGE,
+            label: status.label ?? 'hs_lead_status',
+            archived: false,
+            stages: [
+              ...options.map((o) => ({ id: o.value!, label: o.label ?? o.value!, archived: !!o.hidden, closed: null, won: null, probability: null })),
+              { id: LEAD_STATUS_EMPTY, label: '', archived: false, closed: null, won: null, probability: null },
+            ],
+          },
+        ],
         owners,
       }
     },
@@ -212,16 +234,36 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
         const b = await list('companies', cursor, options.icoProperty ? [options.icoProperty] : [], signal)
         return { records: b.results.map((o) => ({ kind: 'accounts', object: 'companies', id: String(o.id), ownerId: owner(o), name: text(o.properties.name), ico: options.icoProperty ? text(o.properties[options.icoProperty]) : null })), next: next(b) }
       }
+      // Kontakty a leady čtou stejný seznam kontaktů a dělí ho podle fáze životního cyklu (ADR-160). Seznam kontaktů
+      // filtrovat neumí a vyhledávání má nižší limity a strop počtu výsledků, proto se kontakty čtou dvakrát.
       if (object === 'contacts') {
         const b = await list('contacts', cursor, [], signal)
         return {
-          records: b.results.map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: text(o.properties.phone) ?? text(o.properties.mobilephone), links: links(o) })),
+          records: b.results
+            .filter((o) => !isLead(o))
+            .map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), links: links(o) })),
           next: next(b),
         }
       }
       if (object === 'leads') {
-        const b = await list('leads', cursor, [], signal)
-        return { records: b.results.map((o) => ({ kind: 'leads', object: 'leads', id: String(o.id), ownerId: owner(o), pipelineId: text(o.properties.hs_pipeline), stageId: text(o.properties.hs_pipeline_stage), links: links(o) })), next: next(b) }
+        const b = await list('contacts', cursor, [], signal)
+        return {
+          records: b.results.filter(isLead).map((o) => {
+            const l = links(o)
+            return {
+              kind: 'leads',
+              object: 'contacts',
+              id: String(o.id),
+              ownerId: owner(o),
+              pipelineId: LEAD_LIFECYCLE_STAGE,
+              stageId: text(o.properties.hs_lead_status) ?? LEAD_STATUS_EMPTY,
+              links: { accounts: l.accounts, contacts: [], deals: [], leads: [] },
+              person: { firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), companyName: text(o.properties.company) },
+              converted: null,
+            }
+          }),
+          next: next(b),
+        }
       }
       if (object === 'deals') {
         const b = await list('deals', cursor, [], signal)
@@ -237,6 +279,8 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
             closeDate: hubspotTime(o.properties.closedate)?.toISOString().slice(0, 10) ?? null,
             pipelineId: text(o.properties.pipeline),
             stageId: text(o.properties.dealstage),
+            closed: null,
+            won: null,
             links: links(o),
           })),
           next: next(b),

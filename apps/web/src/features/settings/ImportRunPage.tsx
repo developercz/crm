@@ -272,8 +272,8 @@ function CancelRun({ run, onReload }: { run: ImportRun; onReload(): void }) {
   )
 }
 
-// Ostrý běh jen z dokončeného zkušebního běhu se stejnou verzí mapování (ADR-143). Převezme rozsah, výchozího vlastníka
-// a předvolbu zkušebního běhu, proto je neposílá.
+// Ostrý běh jen z dokončeného zkušebního běhu se stejnou verzí mapování (ADR-143) a jen jeden (ADR-160). Převezme rozsah,
+// výchozího vlastníka a předvolbu zkušebního běhu, proto je neposílá. Když už ostrý běh vznikl, nabídne se odkaz na něj.
 function LiveRun({ run }: { run: ImportRun }) {
   const t = useT()
   const api = useApi()
@@ -289,10 +289,18 @@ function LiveRun({ run }: { run: ImportRun }) {
       queryClient.setQueryData(['import-run', live.id], live)
       setOpen(false)
       await queryClient.invalidateQueries({ queryKey: ['import-runs'] })
+      await queryClient.invalidateQueries({ queryKey: ['import-run', run.id] })
       await navigate(`/settings/import/runs/${live.id}`)
     },
   })
   const source = sources.data?.items.find((s) => s.source === run.source)
+  if (run.live_run_id) {
+    return (
+      <p role="note" className={styles.notice}>
+        {t('import.live_exists')} <Link to={`/settings/import/runs/${run.live_run_id}`}>{t('import.live_exists_link')}</Link>
+      </p>
+    )
+  }
   if (sources.error) return <ProblemAlert error={sources.error} />
   if (!source) return null
   if (source.mapping_version !== run.mapping_version) {

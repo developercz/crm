@@ -1,0 +1,29 @@
+# Zapnutí zdroje importu Salesforce v prostředí (ADR-143, C7). Overlay ho přidá do components, až bude ve správci klíčů
+# pod klíčem crm/import-salesforce id klienta, uživatelské jméno integračního uživatele a soukromý klíč. Adresa My Domain
+# organizace a audience nejsou tajemství a patří do overlay, protože se liší podle zákazníka a prostředí:
+#   configMapGenerator:
+#     - name: crm-api
+#       behavior: merge
+#       literals:
+#         - IMPORT_SALESFORCE_LOGIN_URL=https://<my-domain>.my.salesforce.com
+#         - IMPORT_SALESFORCE_AUDIENCE=https://login.salesforce.com   # sandbox: https://test.salesforce.com
+# Bez IMPORT_SALESFORCE_LOGIN_URL API nenaběhne, chyba je vidět hned při nasazení. Postup je v docs/provoz/import-dat.md.
+# Pod potřebuje odchozí HTTPS na hostitele My Domain organizace. NetworkPolicy povolit cíl podle jména neumí, egress
+# allowlist podle FQDN je otevřený bod provozu (ADR-29, zadání 0.6 a D4) a komponenta ho proto neřeší.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+configMapGenerator:
+  - name: crm-api
+    behavior: merge
+    literals:
+      - IMPORT_SALESFORCE_ENABLED=true
+patches:
+  - target: { kind: Deployment, name: crm-api }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: crm-api-import-salesforce

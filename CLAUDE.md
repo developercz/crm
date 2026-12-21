@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.27.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.28.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -31,7 +31,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta. Událost s položkou dead se neuklízí a přehrává se nástrojem replay-cli s auditem (ADR-135). Cache oprávnění, politik a flagů se zneplatňuje ve všech podech přes pg_notify (ADR-136).
 - Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25). Jen přes samostatný host inbound, každá operace bez tokenu musí mít ověřovač podpisu, jinak aplikace nenaběhne (ADR-141).
 - ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
-- Převod dat z HubSpotu, Salesforce a dalších CRM je modul import s adaptéry, zkušebním během a deduplikací (ADR-143). Výchozí rozsah kmenová data, otevřené obchody, aktivity za 24 měsíců (ADR-146). Import smí založit obchod ve fázi s branou, s auditem (ADR-147).
+- Převod dat z HubSpotu, Salesforce a dalších CRM je modul import s adaptéry, zkušebním během a deduplikací (ADR-143). Výchozí rozsah kmenová data, otevřené obchody, aktivity za 24 měsíců (ADR-146). Leady z HubSpotu jsou kontakty ve fázi životního cyklu lead, převedou se jako leady a kontakt z nich nevznikne, ze zkušebního běhu jde jen jeden ostrý běh (ADR-160). Import smí založit obchod ve fázi s branou, s auditem (ADR-147).
 - Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk.
 
 ## Doménová pravidla
@@ -60,7 +60,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Uživatelské rozhraní (ADR-71, ADR-85, ADR-96)
 
 - Ovládání má být co nejpodobnější Salesforce, aby si uživatelé zvykli snadno. Přebírají se zavedené vzory chování: stránka záznamu se souvisejícími seznamy, seznamy s uloženými filtry, pruh fází obchodu, kanban pipeline, globální hledání, rychlé akce, klávesové zkratky a pořadí kroků v běžných úlohách.
-- Kvůli autorským právům a ochranným známkám nesmí být rozhraní stejné. Vlastní vizuální styl, barvy, typografie, ikony, ilustrace a texty. Nepřebírat kód, CSS, ikony, fonty, obrázky ani grafiku Salesforce včetně Lightning Design System. Nepoužívat jejich názvy a značky (Salesforce, Lightning, Chatter, Einstein, Trailhead) v UI ani v dokumentaci pro uživatele.
+- Kvůli autorským právům a ochranným známkám nesmí být rozhraní stejné. Vlastní vizuální styl, barvy, typografie, ikony, ilustrace a texty. Nepřebírat kód, CSS, ikony, fonty, obrázky ani grafiku Salesforce včetně Lightning Design System. Nepoužívat jejich názvy a značky (Salesforce, Lightning, Chatter, Einstein, Trailhead) v UI ani v dokumentaci pro uživatele. Výjimkou je název zdrojového systému (HubSpot, Salesforce) jen jako název zdroje importu dat (ADR-160).
 - Názvy prvků jsou vlastní české. Podobnost se posuzuje u celku obrazovky, ne jen u jednotlivých prvků. Celek nesmí působit jako kopie.
 - Jazykové verze se přidávají za běhu bez nasazení (ADR-96). Výchozí jazyk firmy je politika default_locale (cs-CZ), uživatel si volí vlastní. Texty UI jsou balíčky ICU se stabilními klíči, nikdy text natvrdo v kódu. Konfigurované názvy mají překlady v polích _translations. Pravidla podobnosti a značek platí ve všech jazycích. Dokumentace projektu zůstává česky.
 
@@ -94,7 +94,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Volba skeneru zranitelností image a prahu blokace (zadání B11).
 - Ověřit, zda Prometheus v clusteru načítá pravidla PrometheusRule, jinak alerty neplatí.
 - Stanovisko právníka k uchování původního id po výmazu a k anonymizaci názvu obchodu (ADR-142, ADR-143).
-- Účty jen pro čtení v HubSpotu a v Salesforce (propojená aplikace) pro import (ADR-143). Starší soukromou aplikaci HubSpot nejde od 26. 10. 2026 založit, token vydá aplikace se statickým tokenem a distribucí private na nové vývojářské platformě, uložit pod `crm/import-hubspot` a zapnout komponentou `deploy/components/import-hubspot` (`docs/provoz/import-dat.md`).
+- Účty jen pro čtení v HubSpotu a v Salesforce pro import (ADR-143). Starší soukromou aplikaci HubSpot nejde od 26. 10. 2026 založit, token vydá aplikace se statickým tokenem a distribucí private na nové vývojářské platformě, uložit pod `crm/import-hubspot` a zapnout komponentou `deploy/components/import-hubspot`. V Salesforce nejde od Spring '26 bez žádosti na podporu založit propojenou aplikaci, použije se aplikace pro externí klienty (External Client App) s tokem JWT bearer a certifikátem a integrační uživatel jen pro čtení s oprávněním View Setup and Configuration kvůli limitům API. Id klienta, uživatelské jméno a soukromý klíč uložit pod `crm/import-salesforce`, adresu My Domain do overlay a zapnout komponentou `deploy/components/import-salesforce` (`docs/provoz/import-dat.md`).
 - Důvěrný klient crm-user-status v realmu jen s rolí view-users a jeho tajemství crm/keycloak-sync ve správci klíčů v každém prostředí, přístupový token 5 minut a ukončení relací při zakázání uživatele, vše přes Terraform (ADR-138, ADR-152). KEYCLOAK_URL na interní adresu Keycloaku propuštěnou NetworkPolicy a pevný hostname realmu ověřit ve staging. Postup v `docs/provoz/stav-uzivatelu.md`.
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 
@@ -117,8 +117,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-159 a historický ADR-11
-docs/api/crm-openapi-v1.27.yaml platný kontrakt (v0.2 až v1.26 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-160 a historický ADR-11
+docs/api/crm-openapi-v1.28.yaml platný kontrakt (v0.2 až v1.27 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
@@ -128,7 +128,7 @@ docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/provoz/schemas/           schéma položky deníku výmazů, kopíruje ho image (ADR-148)
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu (ADR-143)
+docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111

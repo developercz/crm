@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 
 export type FakeObject = { id: string; properties: Record<string, string | null>; associations?: Record<string, { id: string; type?: string }[]> }
 export type FakePipeline = { id: string; label: string; archived?: boolean; stages: { id: string; label: string; archived?: boolean; metadata?: Record<string, string> }[] }
+export type FakeOption = { label: string; value: string; hidden?: boolean; displayOrder?: number }
 export type FakeOwner = { id: string; firstName?: string; lastName?: string; email?: string; archived?: boolean }
 // Naplánovaná odpověď pro cestu: status, tělo a hlavičky. Spotřebuje se při prvním volání, které cestu obsahuje.
 export type Scripted = { pathIncludes: string; status: number; body?: unknown; headers?: Record<string, string> }
@@ -18,7 +19,8 @@ export type FakeHubSpot = {
   currency: string
   objects: Record<string, FakeObject[]>
   dealPipelines: FakePipeline[]
-  leadPipelines: FakePipeline[]
+  // Možnosti vlastnosti hs_lead_status kontaktu (stavy leadu, ADR-160).
+  leadStatuses: FakeOption[]
   owners: FakeOwner[]
   pageSize: number
   scripted: Scripted[]
@@ -32,14 +34,14 @@ export type FakeHubSpot = {
 
 const VERSION = '2026-09'
 
-export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects' | 'dealPipelines' | 'leadPipelines' | 'owners' | 'pageSize'>> = {}): Promise<FakeHubSpot> {
+export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects' | 'dealPipelines' | 'leadStatuses' | 'owners' | 'pageSize'>> = {}): Promise<FakeHubSpot> {
   const state: Omit<FakeHubSpot, 'url' | 'close'> = {
     token: 'pat-eu1-test-token',
     portalId: 4242,
     currency: 'CZK',
     objects: init.objects ?? {},
     dealPipelines: init.dealPipelines ?? [],
-    leadPipelines: init.leadPipelines ?? [],
+    leadStatuses: init.leadStatuses ?? [],
     owners: init.owners ?? [],
     pageSize: init.pageSize ?? 100,
     scripted: [],
@@ -66,7 +68,8 @@ export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects'
     if (req.headers.authorization !== `Bearer ${state.token}`) return error(res, 401, 'INVALID_AUTHENTICATION')
     if (url.pathname === `/account-info/${VERSION}/details`) return send(res, 200, { portalId: state.portalId, accountType: 'STANDARD', timeZone: 'Europe/Prague', companyCurrency: state.currency, additionalCurrencies: ['EUR'], utcOffset: '+01:00', utcOffsetMilliseconds: 3600000, uiDomain: 'app-eu1.hubspot.com', dataHostingLocation: 'eu1' })
     if (url.pathname === `/crm/pipelines/${VERSION}/deals`) return send(res, 200, { results: state.dealPipelines.map(withTimes) })
-    if (url.pathname === `/crm/pipelines/${VERSION}/leads`) return send(res, 200, { results: state.leadPipelines.map(withTimes) })
+    if (url.pathname === `/crm/properties/${VERSION}/contacts/hs_lead_status`)
+      return send(res, 200, { name: 'hs_lead_status', label: 'Lead Status', type: 'enumeration', fieldType: 'radio', groupName: 'sales_properties', hidden: false, options: state.leadStatuses.map((o, i) => ({ hidden: false, displayOrder: i, ...o })) })
     if (url.pathname === `/crm/owners/${VERSION}`) {
       const archived = query.archived === 'true'
       const all = state.owners.filter((o) => !!o.archived === archived).map((o) => ({ ...o, archived, userId: Number(o.id), type: 'PERSON', teams: [] }))

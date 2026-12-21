@@ -6,7 +6,8 @@
 export type ImportObject = 'accounts' | 'contacts' | 'leads' | 'deals' | 'activities' | 'tasks'
 export const IMPORT_OBJECTS: readonly ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
 
-export type SourceStage = { id: string; label: string; archived: boolean; closed: boolean | null; probability: number | null }
+// closed a won uvádí zdroj, null když je nezná (HubSpot výhru u fáze neuvádí).
+export type SourceStage = { id: string; label: string; archived: boolean; closed: boolean | null; won: boolean | null; probability: number | null }
 export type SourcePipeline = { id: string; label: string; archived: boolean; stages: SourceStage[] }
 export type SourceOwner = { id: string; name: string | null; email: string | null; archived: boolean }
 
@@ -20,8 +21,25 @@ export type SourceLinks = { accounts: string[]; contacts: string[]; deals: strin
 type Base = { object: string; id: string; ownerId: string | null }
 export type SourceAccount = Base & { kind: 'accounts'; name: string | null; ico: string | null }
 export type SourceContact = Base & { kind: 'contacts'; firstName: string | null; lastName: string | null; email: string | null; phone: string | null; links: SourceLinks }
-export type SourceLead = Base & { kind: 'leads'; pipelineId: string | null; stageId: string | null; links: SourceLinks }
-export type SourceDeal = Base & { kind: 'deals'; name: string | null; amount: string | null; currency: string | null; closeDate: string | null; pipelineId: string | null; stageId: string | null; links: SourceLinks }
+// Osoba leadu na záznamu zdroje: kontakt HubSpotu ve fázi životního cyklu lead (ADR-160) nebo Lead Salesforce.
+export type SourcePerson = { firstName: string | null; lastName: string | null; email: string | null; phone: string | null; companyName: string | null }
+// Převedený lead zdroje (Salesforce IsConverted). Nepřevádí se jako lead, jen jako odkaz z id leadu na kontakt, firmu
+// a obchod, na které ve zdroji převedl, aby se aktivity s vazbou na lead navázaly na kontakt (ADR-143, C7).
+export type SourceLeadConversion = { contactId: string | null; accountId: string | null; dealId: string | null }
+export type SourceLead = Base & { kind: 'leads'; pipelineId: string | null; stageId: string | null; links: SourceLinks; person: SourcePerson; converted: SourceLeadConversion | null }
+// closed a won jsou příznaky záznamu ve zdroji (Salesforce IsClosed, IsWon), null když je zdroj u záznamu neuvádí.
+export type SourceDeal = Base & {
+  kind: 'deals'
+  name: string | null
+  amount: string | null
+  currency: string | null
+  closeDate: string | null
+  pipelineId: string | null
+  stageId: string | null
+  closed: boolean | null
+  won: boolean | null
+  links: SourceLinks
+}
 export type SourceActivity = Base & {
   kind: 'activities'
   activityKind: 'call' | 'email' | 'meeting' | 'note'
@@ -34,7 +52,9 @@ export type SourceActivity = Base & {
 export type SourceTask = Base & { kind: 'tasks'; title: string | null; dueAt: Date | null; open: boolean; links: SourceLinks }
 export type SourceRecord = SourceAccount | SourceContact | SourceLead | SourceDeal | SourceActivity | SourceTask
 
-export type ReadOptions = { signal: AbortSignal; icoProperty: string | null }
+// activitiesSince z rozsahu běhu adaptér smí použít k zúžení dotazu na zdroj, rozsah ale stejně ověřuje modul import.
+// minRemainingApiRequests je rezerva denního limitu API zdroje (Salesforce), pod kterou adaptér vyhodí source_api_reserve.
+export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null }
 export type SourcePage = { records: SourceRecord[]; next: string | null }
 
 export interface ImportAdapter {
@@ -48,7 +68,20 @@ export interface ImportAdapter {
 
 // Chyba zdroje s kódem bez textu odpovědi, který může nést osobní údaje (ADR-142).
 // transient znamená, že průchod lze opakovat později, ostatní kódy běh ukončí.
-export type SourceErrorCode = 'source_unauthorized' | 'source_forbidden' | 'source_unavailable' | 'source_daily_limit' | 'source_bad_response' | 'source_timeout'
+// source_api_reserve: zbývající volání API zdroje pod rezervou běhu. source_query_rejected: zdroj odmítl dotaz, například
+// neznámé pole IČO nebo pole skryté integračnímu uživateli. source_job_failed a source_job_expired: úloha Bulk API selhala,
+// byla přerušena nebo ji zdroj po sedmi dnech smazal.
+export type SourceErrorCode =
+  | 'source_unauthorized'
+  | 'source_forbidden'
+  | 'source_unavailable'
+  | 'source_daily_limit'
+  | 'source_api_reserve'
+  | 'source_bad_response'
+  | 'source_query_rejected'
+  | 'source_job_failed'
+  | 'source_job_expired'
+  | 'source_timeout'
 export class SourceError extends Error {
   constructor(
     readonly code: SourceErrorCode,

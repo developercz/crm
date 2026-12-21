@@ -2,7 +2,7 @@
 
 Stav: popis existujícího modelu podle snapshotu větve test/e2e, commit 555eef2. Dokument popisuje výsledný stav po všech migracích v `apps/api/migrations/*/*.sql`. Nic nenavrhuje a nemění. Každé tvrzení vychází z migrací, z kódu v `apps/api/src` nebo z `docs/adr/adr-register.md` a `docs/api/crm-openapi-v1.21.yaml`. Cesty jsou relativní ke kořeni repozitáře.
 
-Souhrn: 17 schémat aplikace, 48 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14, třemi tabulkami `dedupe` z B9 a z C6 tabulkou `activities.origin_keys` a čtyřmi tabulkami schématu `import`), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
+Souhrn: 17 schémat aplikace, 49 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14, třemi tabulkami `dedupe` z B9 a z C6 tabulkou `activities.origin_keys` a pěti tabulkami schématu `import` z C6 a C7), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
 
 ## 1. Úvod
 
@@ -266,14 +266,15 @@ Deník výmazů není tabulka. Dokončená žádost se zapíše jako objekt `era
 
 ### 2.17 import
 
-Migrace: `apps/api/migrations/import/0001_import.sql` (C6, ADR-143). Hodnoty polí ze zdroje se v modulu neukládají.
+Migrace: `apps/api/migrations/import/0001_import.sql` (C6, ADR-143), `0002_lead_conversions.sql` a `0003_one_live_per_dry.sql` (C7, ADR-160). Hodnoty polí ze zdroje se v modulu neukládají.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | mappings | mapování zdroje (fáze obchodů, stavy leadů, vlastníci, vlastnost IČO) jako dokument s verzí | source, version, document, changed_by, changed_at | source | žádné | jen PK | žádné | ne | ne. Nese id fází a vlastníků zdroje a id uživatelů CRM |
-| runs | běhy importu, zachycený rozsah a mapování, stav, kurzor zdroje a počty | id, source, mode, status, stop_reason, error_code, scope, mapping, mapping_version, dry_run_id, source_account_id, default_owner_id, default_phone_prefix, current_object, cursor, counts, issue_count, failures, created_by, created_at, started_at, finished_at, version | id | dry_run_id do import.runs | runs_one_active, částečný: status queued nebo running, nejvýš jeden aktivní běh | runs_list (created_at sestupně, id sestupně) | ne | ne. Kurzor je token zdroje |
+| runs | běhy importu, zachycený rozsah a mapování, stav, kurzor zdroje a počty | id, source, mode, status, stop_reason, error_code, scope, mapping, mapping_version, dry_run_id, source_account_id, default_owner_id, default_phone_prefix, current_object, cursor, counts, issue_count, failures, created_by, created_at, started_at, finished_at, version | id | dry_run_id do import.runs | runs_one_active, částečný: status queued nebo running, nejvýš jeden aktivní běh<br>runs_one_live_per_dry (dry_run_id), částečný: ostrý běh mimo zrušený před zahájením, nejvýš jeden ostrý běh ze zkušebního (ADR-160) | runs_list (created_at sestupně, id sestupně) | ne | ne. Kurzor je token zdroje |
 | run_issues | problémy běhu jen s klíčem textu, polem a id ve zdroji | id, run_id, severity, object, source_object, source_id, field, code, created_at | id | run_id do import.runs | jen PK | run_issues_run (run_id, id)<br>run_issues_source (source_object, source_id), částečný | ne | ano, id osoby ve zdroji. Fáze 2: řádky s původem zahrnutých kontaktů a leadů se smažou (`erase` v `apps/api/src/modules/import/index.ts`) |
 | run_planned | záznamy, které by zkušební běh založil, pro vazby dalších stránek | run_id, source_object, source_id | run_id, source_object, source_id | run_id do import.runs | jen PK | žádné | ne | ano, id ve zdroji. Po skončení běhu se smažou, výmaz je smaže hned |
+| lead_conversions | odkazy převedených leadů zdroje (Salesforce) na kontakt, firmu a obchod ve zdroji, přes které se aktivity s vazbou na převedený lead navážou na kontakt. Zrcadlo zdroje, zapisuje ho zkušební i ostrý běh | system, lead_id, contact_id, account_id, deal_id, created_at | system, lead_id | žádné | jen PK | lead_conversions_contact (system, contact_id), částečný | ne | ano, id osoby ve zdroji. Fáze 2: řádky s id zahrnutého kontaktu nebo leadu ve zdroji se smažou (`erase` v `apps/api/src/modules/import/index.ts`) |
 
 Původ záznamu převedeného importem (C6, ADR-143) mají sloupce `origin_system`, `origin_object` a `origin_id` v `core.accounts`, `core.contacts`, `leads.leads`, `deals.deals`, `tasks.tasks` a `activities.activities` (migrace `0004_origin.sql`, u aktivit `0003_origin.sql`). Omezení `*_origin` vyžaduje všechny tři hodnoty nebo žádnou a tvar systému `zdroj:id účtu`. Jedinečnost drží částečné indexy `*_origin_key`, u aktivit primární klíč `activities.origin_keys`. Původ zůstává i po sloučení a anonymizaci, aby import vymazanou osobu znovu nezaložil, rozhodnutí o uchování patří do stanoviska právníka k ADR-59 (R3 v zadání C6). Historie obchodu nese u obchodu z importu `cause` import.
 
@@ -549,6 +550,7 @@ Unikátní indexy a omezení:
 - Aktivita ze zdroje jen jednou podle source_system a external_id přes primární klíč `activities.connector_keys` (ADR-140). Ruční aktivity klíč nemají.
 - Záznam z importu jen jednou podle systému, objektu a id zdroje přes `*_origin_key` a u aktivit přes primární klíč `activities.origin_keys` (ADR-143).
 - Nejvýš jeden čekající nebo běžící běh importu (`import.runs_one_active`).
+- Nejvýš jeden ostrý běh ze zkušebního běhu, mimo ostrý běh zrušený před zahájením (`import.runs_one_live_per_dry`, ADR-160).
 - Kandidát duplicity jednou na entity_type, record_id a candidate_id. U kandidátů s prázdným record_id unikátnost neplatí ze stejného důvodu.
 - Záznam nejvýš v jedné neukončené žádosti o výmaz přes primární klíč `privacy.locked_records`.
 

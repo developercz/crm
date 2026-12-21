@@ -3,6 +3,7 @@ import { IMPORT_SOURCE_NAMES, type ImportConfig } from '../../platform/config.js
 import { etag } from '../../platform/http.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { hubspotAdapter } from './adapters/hubspot.js'
+import { salesforceAdapter } from './adapters/salesforce.js'
 import { SourceError, type ImportAdapter, type SourceCatalog } from './adapters/types.js'
 import { contactOrigins } from '../core/index.js'
 import { leadOrigins } from '../leads/index.js'
@@ -19,6 +20,8 @@ export function importAdapters(config: ImportConfig): Map<string, ImportAdapter>
   const out = new Map<string, ImportAdapter>()
   const hubspot = config.sources.hubspot
   if (config.enabled.includes('hubspot') && hubspot) out.set('hubspot', hubspotAdapter({ ...hubspot, rateReserve: config.rateReserve, requestTimeoutMs: config.requestTimeoutMs }))
+  const salesforce = config.sources.salesforce
+  if (config.enabled.includes('salesforce') && salesforce) out.set('salesforce', salesforceAdapter({ ...salesforce, requestTimeoutMs: config.requestTimeoutMs }))
   return out
 }
 
@@ -43,8 +46,8 @@ export function createImportModule(config: ImportConfig = NO_IMPORT): ModuleDefi
     // Problémy běhů nesou id osoby ve zdroji, proto fáze výmazu před vlastníky subjektu (ADR-67, ADR-107).
     personalData: true,
     erasurePhase: 2,
-    // Smažou se problémy a plánované záznamy s id zahrnutých kontaktů a leadů ve zdroji. Původ na kontaktu a leadu zůstává,
-    // aby další běh osobu ze zdroje znovu nezaložil (zadání C6, R3). Opakování nic nezmění.
+    // Smažou se problémy, plánované záznamy a odkazy převedených leadů s id zahrnutých kontaktů a leadů ve zdroji (C7).
+    // Původ na kontaktu a leadu zůstává, aby další běh osobu ze zdroje znovu nezaložil (zadání C6, R3). Opakování nic nezmění.
     async erase(tx, scope) {
       const origins = [...(await contactOrigins(tx, scope.contactIds)), ...(await leadOrigins(tx, scope.leadIds))]
       let issues = 0
@@ -52,6 +55,7 @@ export function createImportModule(config: ImportConfig = NO_IMPORT): ModuleDefi
         const r = await tx.deleteFrom('import.run_issues').where('source_object', '=', o.object).where('source_id', '=', o.id).executeTakeFirst()
         issues += Number(r.numDeletedRows)
         await tx.deleteFrom('import.run_planned').where('source_object', '=', o.object).where('source_id', '=', o.id).execute()
+        await tx.deleteFrom('import.lead_conversions').where('system', '=', o.system).where((eb) => eb.or([eb('contact_id', '=', o.id), eb('lead_id', '=', o.id)])).execute()
       }
       return { import_issues: issues }
     },

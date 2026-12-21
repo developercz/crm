@@ -6,7 +6,7 @@ const MESSAGES: Record<string, string> = catalogMessages
 const OBJECTS: ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
 export const NOT_HANDLED = Symbol('not-handled')
 
-// Import dat v paměti pro testy obrazovek a ukázku (ADR-143). Tvar odpovídá kontraktu v1.27. Pracovník běhů je funkce
+// Import dat v paměti pro testy obrazovek a ukázku (ADR-143). Tvar odpovídá kontraktu v1.28. Pracovník běhů je funkce
 // advance, kterou test volá ručně a ukázka v intervalu. Krok posune každý čekající nebo běžící běh o jeden stav.
 // Zdroj je jeden, HubSpot, obrazovky ale berou seznam zdrojů z API.
 export function fakeImport(deps: { me: string; other: string; stages: { open: string; gated: string } }) {
@@ -29,26 +29,29 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
         label: 'Obchodní pipeline',
         archived: false,
         stages: [
-          { id: 'appointmentscheduled', label: 'Schůzka domluvena', archived: false, closed: false, probability: 0.2 },
-          { id: 'qualifiedtobuy', label: 'Kvalifikováno', archived: false, closed: false, probability: 0.4 },
-          { id: 'presentationscheduled', label: 'Prezentace', archived: false, closed: false, probability: 0.6 },
-          { id: 'contractsent', label: 'Smlouva odeslána', archived: false, closed: false, probability: 0.9 },
-          { id: 'closedwon', label: 'Uzavřeno vyhráno', archived: false, closed: true, probability: 1 },
-          { id: 'closedlost', label: 'Uzavřeno prohráno', archived: false, closed: true, probability: 0 },
+          { id: 'appointmentscheduled', label: 'Schůzka domluvena', archived: false, closed: false, won: null, probability: 0.2 },
+          { id: 'qualifiedtobuy', label: 'Kvalifikováno', archived: false, closed: false, won: null, probability: 0.4 },
+          { id: 'presentationscheduled', label: 'Prezentace', archived: false, closed: false, won: null, probability: 0.6 },
+          { id: 'contractsent', label: 'Smlouva odeslána', archived: false, closed: false, won: null, probability: 0.9 },
+          { id: 'closedwon', label: 'Uzavřeno vyhráno', archived: false, closed: true, won: null, probability: 1 },
+          { id: 'closedlost', label: 'Uzavřeno prohráno', archived: false, closed: true, won: null, probability: 0 },
         ],
       },
-      { id: 'old', label: 'Stará pipeline', archived: true, stages: [{ id: 'old-open', label: 'Rozpracováno', archived: false, closed: false, probability: 0.5 }] },
+      { id: 'old', label: 'Stará pipeline', archived: true, stages: [{ id: 'old-open', label: 'Rozpracováno', archived: false, closed: false, won: null, probability: 0.5 }] },
     ],
     lead_pipelines: [
+      // Leady HubSpotu jsou kontakty ve fázi životního cyklu lead, fáze je stav leadu kontaktu a stav bez hodnoty
+      // má prázdný popisek (ADR-160).
       {
-        id: 'lead-pipeline-id',
-        label: 'Leady',
+        id: 'lead',
+        label: 'Stav leadu',
         archived: false,
         stages: [
-          { id: 'new-stage-id', label: 'Nový', archived: false, closed: null, probability: null },
-          { id: 'attempting-stage-id', label: 'Kontaktujeme', archived: false, closed: null, probability: null },
-          { id: 'qualified-stage-id', label: 'Kvalifikovaný', archived: false, closed: null, probability: null },
-          { id: 'unqualified-stage-id', label: 'Bez zájmu', archived: false, closed: null, probability: null },
+          { id: 'NEW', label: 'Nový', archived: false, closed: null, won: null, probability: null },
+          { id: 'ATTEMPTED_TO_CONTACT', label: 'Kontaktujeme', archived: false, closed: null, won: null, probability: null },
+          { id: 'CONNECTED', label: 'Kvalifikovaný', archived: false, closed: null, won: null, probability: null },
+          { id: 'UNQUALIFIED', label: 'Bez zájmu', archived: false, closed: null, won: null, probability: null },
+          { id: '_none', label: '', archived: false, closed: null, won: null, probability: null },
         ],
       },
     ],
@@ -68,9 +71,10 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       { source_pipeline_id: 'default', source_stage_id: 'presentationscheduled', stage_id: deps.stages.gated },
     ],
     lead_stages: [
-      { source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'new-stage-id', status: 'new' },
-      { source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'attempting-stage-id', status: 'contacted' },
-      { source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'qualified-stage-id', status: 'qualified' },
+      { source_pipeline_id: 'lead', source_stage_id: 'NEW', status: 'new' },
+      { source_pipeline_id: 'lead', source_stage_id: 'ATTEMPTED_TO_CONTACT', status: 'contacted' },
+      { source_pipeline_id: 'lead', source_stage_id: 'CONNECTED', status: 'qualified' },
+      { source_pipeline_id: 'lead', source_stage_id: '_none', status: 'new' },
     ],
     owners: [{ source_owner_id: '101', user_id: deps.me }],
     ico_property: null,
@@ -89,7 +93,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
   }
   const scopeOf = (since = '2024-12-21', objects = OBJECTS) => ({ objects, deals: 'open' as const, activities_since: since, attachments: false })
   const run = (id: string, extra: Partial<ImportRun>): ImportRun => ({
-    id, source: 'hubspot', mode: 'dry_run', status: 'completed', stop_reason: null, error_code: null, scope: scopeOf(), dry_run_id: null, mapping_version: 1,
+    id, source: 'hubspot', mode: 'dry_run', status: 'completed', stop_reason: null, error_code: null, scope: scopeOf(), dry_run_id: null, live_run_id: null, mapping_version: 1,
     source_account_id: catalog.account_id, default_owner_id: null, default_phone_prefix: '+420', current_object: null, counts: emptyCounts(), issue_count: 0,
     created_by: deps.other, created_at: '2026-12-10T09:00:00Z', started_at: '2026-12-10T09:00:05Z', finished_at: '2026-12-10T09:04:00Z', version: 4, ...extra,
   })
@@ -212,6 +216,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
         if (!dry) throw problem(422, 'validation', undefined, [{ field: 'dry_run_id', message: MESSAGES['api.import.zkusebni_beh_neexistuje']! }])
         if (dry.status !== 'completed') throw problem(409, 'conflict', MESSAGES['api.import.zkusebni_beh_nedokoncen'])
         if (dry.mapping_version !== mapping.version) throw problem(409, 'conflict', MESSAGES['api.import.mapovani_se_zmenilo'])
+        if (dry.live_run_id) throw problem(409, 'conflict', MESSAGES['api.import.ostry_beh_uz_existuje'])
         created = run(id, {
           mode: 'live', status: 'queued', scope: structuredClone(dry.scope), dry_run_id: dry.id, mapping_version: mapping.version, default_owner_id: dry.default_owner_id,
           default_phone_prefix: dry.default_phone_prefix, source_account_id: null, created_by: deps.me, created_at: new Date().toISOString(), started_at: null, finished_at: null, version: 1,
@@ -219,6 +224,8 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       }
       if (runs.some((r) => r.status === 'queued' || r.status === 'running')) throw problem(409, 'conflict', MESSAGES['api.import.jiny_beh_probiha'])
       runs.push(created)
+      // Ze zkušebního běhu jen jeden ostrý běh (ADR-160).
+      if (created.dry_run_id) Object.assign(runs.find((r) => r.id === created.dry_run_id)!, { live_run_id: created.id })
       issues.set(id, [])
       return structuredClone(created)
     }
@@ -228,6 +235,8 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       if (!r) throw problem(404, 'not-found')
       if (o.ifMatch !== r.version) throw problem(412, 'precondition-failed')
       if (r.status !== 'queued' && r.status !== 'running') throw problem(409, 'invalid-transition', MESSAGES['api.import.beh_nelze_zrusit'])
+      // Ostrý běh zrušený před zahájením další ostrý běh ze stejného zkušebního neblokuje (ADR-160).
+      if (r.mode === 'live' && !r.started_at) Object.assign(runs.find((x) => x.id === r.dry_run_id)!, { live_run_id: null })
       Object.assign(r, { status: 'cancelled', current_object: null, finished_at: new Date().toISOString(), version: r.version + 1 })
       return structuredClone(r)
     }

@@ -82,6 +82,13 @@ describe('import dat (ADR-143)', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it('zdroj Salesforce se v UI jmenuje jen jako zdroj importu dat (ADR-160)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    fake.imports.sources.push({ source: 'salesforce', enabled: false, configured: false, mapping_version: 0 })
+    renderApp(fake, '/settings/import')
+    expect(await screen.findByRole('link', { name: 'Mapování a spuštění: Salesforce' })).toBeTruthy()
+  })
+
   it('mapování ukáže nemapované položky a fázi s branou a uloží celé mapování s If-Match', async () => {
     const fake = fakeApi({ permissions: ADMIN })
     const { container } = renderApp(fake, SOURCE)
@@ -91,6 +98,10 @@ describe('import dat (ADR-143)', () => {
     const gated = screen.getByRole('rowheader', { name: 'Prezentace' }).closest('tr')!
     expect(within(gated).getByText(/Import v ní obchod založí s auditem/)).toBeTruthy()
     expect(within(screen.getByRole('rowheader', { name: 'Uzavřeno vyhráno' }).closest('tr')!).getByText('Uzavřená, obchody se nepřevádějí')).toBeTruthy()
+    // Leady HubSpotu jsou kontakty ve fázi lead, stav bez hodnoty pojmenuje UI (ADR-160).
+    expect(screen.getByText(/Leady jsou kontakty zdroje ve fázi životního cyklu lead/)).toBeTruthy()
+    expect(screen.getByRole('rowheader', { name: 'Bez stavu' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Stav leadu v CRM pro Bez stavu/ }).textContent).toContain('Nový')
     expect(await axeViolations(container)).toEqual([])
 
     await choose(/Fáze v CRM pro Smlouva odeslána/, 'Prodej · Jednání')
@@ -111,7 +122,7 @@ describe('import dat (ADR-143)', () => {
     expect(put.opts).toEqual({ ifMatch: 1 })
     const body = put.body as ReturnType<typeof toWrite>
     expect(body.deal_stages).toContainEqual({ source_pipeline_id: 'default', source_stage_id: 'contractsent', stage_id: '40000000-0000-4000-8000-000000000003' })
-    expect(body.lead_stages).toContainEqual({ source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'unqualified-stage-id', status: 'disqualified', disqualification_reason_code: 'lost' })
+    expect(body.lead_stages).toContainEqual({ source_pipeline_id: 'lead', source_stage_id: 'UNQUALIFIED', status: 'disqualified', disqualification_reason_code: 'lost' })
     expect(body.owners).toEqual([
       { source_owner_id: '101', user_id: fake.ME },
       { source_owner_id: '102', user_id: fake.OTHER },
@@ -224,6 +235,32 @@ describe('import dat (ADR-143)', () => {
     expect(screen.getByText('Běh se zastavil')).toBeTruthy()
     expect(screen.getByText(/Zdroj má fázi bez mapování/)).toBeTruthy()
     expect(screen.getByText(/Záznamy, které ostrý běh už zapsal, zůstávají/)).toBeTruthy()
+  })
+
+  it('ze zkušebního běhu jen jeden ostrý běh: místo tlačítka odkaz na vzniklý ostrý běh (ADR-160)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const dry = fake.imports.runId(1)
+    const view = renderApp(fake, `/settings/import/runs/${dry}`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit ostrý běh' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog', { name: 'Spustit ostrý běh?' })).getByRole('button', { name: 'Spustit ostrý běh' }))
+    expect(await screen.findByRole('heading', { name: 'Ostrý běh ze zdroje HubSpot', level: 2 })).toBeTruthy()
+    const live = fake.imports.runs.find((r) => r.dry_run_id === dry)!
+    await userEvent.click(screen.getByRole('link', { name: 'Zobrazit zkušební běh' }))
+    expect(await screen.findByText(/Z tohoto zkušebního běhu už ostrý běh vznikl/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Spustit ostrý běh' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Otevřít ostrý běh' }).getAttribute('href')).toBe(`/settings/import/runs/${live.id}`)
+    expect(await axeViolations(view.container)).toEqual([])
+    view.unmount()
+
+    // Ostrý běh zrušený před zahájením nic nezapsal, tlačítko se vrátí.
+    const other = fakeApi({ permissions: ADMIN })
+    const otherDry = other.imports.runId(1)
+    other.imports.post('/v1/import/runs', { source: 'hubspot', mode: 'live', dry_run_id: otherDry }, {})
+    const queued = other.imports.runs.find((r) => r.dry_run_id === otherDry)!
+    other.imports.post(`/v1/import/runs/${queued.id}/cancel`, undefined, { ifMatch: queued.version })
+    renderApp(other, `/settings/import/runs/${otherDry}`)
+    expect(await screen.findByRole('button', { name: 'Spustit ostrý běh' })).toBeTruthy()
+    expect(screen.queryByText(/Z tohoto zkušebního běhu už ostrý běh vznikl/)).toBeNull()
   })
 
   it('po změně mapování ostrý běh ze staršího zkušebního nejde a 409 z API je srozumitelné', async () => {

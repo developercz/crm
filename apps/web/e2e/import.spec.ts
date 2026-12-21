@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { expectAccessible, expectReflow, open } from './support'
 
-// Import dat nad ukázkou (ADR-143): mapování, zkušební běh s průběhem a výsledkem, ostrý běh s potvrzením.
+// Import dat nad ukázkou (ADR-143): mapování, zkušební běh s průběhem a výsledkem, ostrý běh s potvrzením a jen jeden
+// ostrý běh ze zkušebního (ADR-160).
 // Ukázka má pracovníka běhů, který každou sekundu posune běh o jeden stav, obrazovka si stav dotazuje sama.
 test('průchod importu: mapování, zkušební běh, výsledek a ostrý běh', async ({ page }) => {
   await open(page, '/settings/import', 'Nastavení')
@@ -62,6 +63,14 @@ test('průchod importu: mapování, zkušební běh, výsledek a ostrý běh', a
   await expect(page.getByRole('heading', { level: 2, name: 'Ostrý běh ze zdroje HubSpot' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('Dokončeno')
   await expect(page.getByRole('table', { name: 'Počty po druzích záznamů' }).getByRole('columnheader', { name: 'Založeno' })).toBeVisible()
+  // Ze zkušebního běhu jen jeden ostrý běh (ADR-160): zkušební běh místo tlačítka odkáže na vzniklý ostrý běh.
+  await page.getByRole('link', { name: 'Zobrazit zkušební běh' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'Zkušební běh ze zdroje HubSpot' })).toBeVisible()
+  await expect(page.getByText(/Z tohoto zkušebního běhu už ostrý běh vznikl/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Spustit ostrý běh' })).toHaveCount(0)
+  await expectAccessible(page)
+  await page.getByRole('link', { name: 'Otevřít ostrý běh' }).click()
+  await expect(page.getByRole('heading', { level: 2, name: 'Ostrý běh ze zdroje HubSpot' })).toBeVisible()
   await page.getByRole('link', { name: 'Zpět na import dat' }).click()
   await expect(page.getByRole('grid', { name: 'Historie běhů' }).getByRole('row')).toHaveCount(5)
 })
