@@ -6,7 +6,7 @@ const MESSAGES: Record<string, string> = catalogMessages
 const OBJECTS: ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
 export const NOT_HANDLED = Symbol('not-handled')
 
-// Import dat v paměti pro testy obrazovek a ukázku (ADR-143). Tvar odpovídá kontraktu v1.27. Pracovník běhů je funkce
+// Import dat v paměti pro testy obrazovek a ukázku (ADR-143). Tvar odpovídá kontraktu v1.28. Pracovník běhů je funkce
 // advance, kterou test volá ručně a ukázka v intervalu. Krok posune každý čekající nebo běžící běh o jeden stav.
 // Zdroj je jeden, HubSpot, obrazovky ale berou seznam zdrojů z API.
 export function fakeImport(deps: { me: string; other: string; stages: { open: string; gated: string } }) {
@@ -89,7 +89,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
   }
   const scopeOf = (since = '2024-12-21', objects = OBJECTS) => ({ objects, deals: 'open' as const, activities_since: since, attachments: false })
   const run = (id: string, extra: Partial<ImportRun>): ImportRun => ({
-    id, source: 'hubspot', mode: 'dry_run', status: 'completed', stop_reason: null, error_code: null, scope: scopeOf(), dry_run_id: null, mapping_version: 1,
+    id, source: 'hubspot', mode: 'dry_run', status: 'completed', stop_reason: null, error_code: null, scope: scopeOf(), dry_run_id: null, live_run_id: null, mapping_version: 1,
     source_account_id: catalog.account_id, default_owner_id: null, default_phone_prefix: '+420', current_object: null, counts: emptyCounts(), issue_count: 0,
     created_by: deps.other, created_at: '2026-12-10T09:00:00Z', started_at: '2026-12-10T09:00:05Z', finished_at: '2026-12-10T09:04:00Z', version: 4, ...extra,
   })
@@ -212,6 +212,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
         if (!dry) throw problem(422, 'validation', undefined, [{ field: 'dry_run_id', message: MESSAGES['api.import.zkusebni_beh_neexistuje']! }])
         if (dry.status !== 'completed') throw problem(409, 'conflict', MESSAGES['api.import.zkusebni_beh_nedokoncen'])
         if (dry.mapping_version !== mapping.version) throw problem(409, 'conflict', MESSAGES['api.import.mapovani_se_zmenilo'])
+        if (dry.live_run_id) throw problem(409, 'conflict', MESSAGES['api.import.ostry_beh_uz_existuje'])
         created = run(id, {
           mode: 'live', status: 'queued', scope: structuredClone(dry.scope), dry_run_id: dry.id, mapping_version: mapping.version, default_owner_id: dry.default_owner_id,
           default_phone_prefix: dry.default_phone_prefix, source_account_id: null, created_by: deps.me, created_at: new Date().toISOString(), started_at: null, finished_at: null, version: 1,
@@ -219,6 +220,8 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       }
       if (runs.some((r) => r.status === 'queued' || r.status === 'running')) throw problem(409, 'conflict', MESSAGES['api.import.jiny_beh_probiha'])
       runs.push(created)
+      // Ze zkušebního běhu jen jeden ostrý běh (ADR-160).
+      if (created.dry_run_id) Object.assign(runs.find((r) => r.id === created.dry_run_id)!, { live_run_id: created.id })
       issues.set(id, [])
       return structuredClone(created)
     }
@@ -228,6 +231,8 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       if (!r) throw problem(404, 'not-found')
       if (o.ifMatch !== r.version) throw problem(412, 'precondition-failed')
       if (r.status !== 'queued' && r.status !== 'running') throw problem(409, 'invalid-transition', MESSAGES['api.import.beh_nelze_zrusit'])
+      // Ostrý běh zrušený před zahájením další ostrý běh ze stejného zkušebního neblokuje (ADR-160).
+      if (r.mode === 'live' && !r.started_at) Object.assign(runs.find((x) => x.id === r.dry_run_id)!, { live_run_id: null })
       Object.assign(r, { status: 'cancelled', current_object: null, finished_at: new Date().toISOString(), version: r.version + 1 })
       return structuredClone(r)
     }

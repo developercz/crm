@@ -80,6 +80,7 @@ info:
     odpovědí operací s Idempotency-Key, opakování vrací aktuální stav záznamu, ne uloženou kopii odpovědi, opakované
     initAttachmentUpload vydá novou URL pro tutéž verzi nebo vrátí 409 (ADR-142).
     Verze 1.28: leady z HubSpotu jsou kontakty ve fázi životního cyklu lead se stavem hs_lead_status (ADR-160),
+    nejvýš jeden ostrý běh ze zkušebního běhu s 409 u createImportRun a live_run_id u běhu (ADR-160),
     zdroj importu salesforce (ADR-143, C7), rezerva denního limitu API zdroje min_remaining_api_requests v rozsahu běhu,
     příznak výhry won u fáze v katalogu zdroje, důvody zastavení source_api_reserve a stage_inconsistent.
     Verze 1.27: modul import v /v1/import se zdroji, katalogem zdroje, mapováním, zkušebním a ostrým během a přehledem problémů
@@ -2498,7 +2499,7 @@ components:
 
     ImportRun:
       type: object
-      required: [id, source, mode, status, stop_reason, error_code, scope, dry_run_id, mapping_version, source_account_id, default_owner_id, default_phone_prefix, current_object, counts, issue_count, created_by, created_at, started_at, finished_at, version]
+      required: [id, source, mode, status, stop_reason, error_code, scope, dry_run_id, live_run_id, mapping_version, source_account_id, default_owner_id, default_phone_prefix, current_object, counts, issue_count, created_by, created_at, started_at, finished_at, version]
       description: |
         Běh importu (ADR-143). queued čeká na pracovníka, running běží po stránkách, completed doběhl, stopped zastavil před
         dokončením a zapsané stránky zůstávají, failed selhal, cancelled zrušil admin. Opakovaný běh pokračuje díky původu bez zdvojení.
@@ -2517,6 +2518,13 @@ components:
         error_code: { type: [string, 'null'], maxLength: 100, description: 'U failed kód chyby bez textu výjimky, například source_unauthorized, source_unavailable, source_query_rejected nebo source_job_failed' }
         scope: { $ref: '#/components/schemas/ImportRunScope' }
         dry_run_id: { type: [string, 'null'], format: uuid }
+        live_run_id:
+          type: [string, 'null']
+          format: uuid
+          readOnly: true
+          description: |
+            Jen u zkušebního běhu: ostrý běh, který z něj vznikl a další ostrý běh blokuje (ADR-160). Null, dokud ostrý běh
+            nevznikl, po zrušení ostrého běhu před zahájením a vždy u ostrého běhu.
         mapping_version: { type: integer, minimum: 0 }
         source_account_id: { type: [string, 'null'], description: 'Id účtu zdroje, zjistí se při startu běhu' }
         default_owner_id: { type: [string, 'null'], format: uuid }
@@ -5925,7 +5933,9 @@ paths:
         Založí běh ve stavu queued, zpracuje ho pracovník aplikace po stránkách (ADR-143). Ostrý běh spouští držitel
         crm:settings:admin a audituje se bez osobních údajů. Najednou smí čekat nebo běžet jen jeden běh, jinak 409.
         Vypnutý zdroj, ostrý běh bez dokončeného zkušebního běhu nebo se změněnou verzí mapování vrací 409.
-        Na konci ostrého běhu se publikuje jediná událost import.run_completed, události jednotlivých záznamů ne.
+        Ze zkušebního běhu lze spustit nejvýš jeden ostrý běh (ADR-160). Pokud z něj už ostrý běh existuje v jakémkoli stavu
+        kromě zrušeného před zahájením (cancelled bez started_at), vrací 409 a i souběžný požadavek odmítne databáze.
+        Zkušební běh ukazuje takový ostrý běh v live_run_id. Na konci ostrého běhu se publikuje jediná událost import.run_completed, události jednotlivých záznamů ne.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:

@@ -22,7 +22,20 @@ export const emptyCounts = (): RunCounts => Object.fromEntries(IMPORT_OBJECTS.ma
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
-export function toRun(r: RunRow) {
+// Ostrý běh, který ze zkušebního běhu vznikl a blokuje další (ADR-160). Stejná podmínka jako index runs_one_live_per_dry.
+export async function liveRunIds(db: Db | Tx, dryRunIds: string[]): Promise<Map<string, string>> {
+  if (!dryRunIds.length) return new Map()
+  const rows = await db
+    .selectFrom('import.runs')
+    .select(['id', 'dry_run_id'])
+    .where('mode', '=', 'live')
+    .where('dry_run_id', 'in', dryRunIds)
+    .where((eb) => eb.or([eb('status', '!=', 'cancelled'), eb('started_at', 'is not', null)]))
+    .execute()
+  return new Map(rows.map((r) => [r.dry_run_id!, r.id]))
+}
+
+export function toRun(r: RunRow, liveRunId: string | null = null) {
   return {
     id: r.id,
     source: r.source,
@@ -32,6 +45,7 @@ export function toRun(r: RunRow) {
     error_code: r.error_code,
     scope: r.scope,
     dry_run_id: r.dry_run_id,
+    live_run_id: r.mode === 'dry_run' ? liveRunId : null,
     mapping_version: r.mapping_version,
     source_account_id: r.source_account_id,
     default_owner_id: r.default_owner_id,
@@ -108,6 +122,7 @@ export function createRunOperations(enabledSources: () => string[]) {
         if (!dry || dry.mode !== 'dry_run' || dry.source !== b.source) throw problems.validation([{ field: 'dry_run_id', message: msg('api.import.zkusebni_beh_neexistuje') }])
         if (dry.status !== 'completed') throw problems.conflict(msg('api.import.zkusebni_beh_nedokoncen'))
         if (dry.mapping_version !== mapping.version) throw problems.conflict(msg('api.import.mapovani_se_zmenilo'))
+        if ((await liveRunIds(tx, [dry.id])).size) throw problems.conflict(msg('api.import.ostry_beh_uz_existuje'))
         scope = dry.scope as RunScope
         ownerId = dry.default_owner_id
         prefix = dry.default_phone_prefix
@@ -143,7 +158,8 @@ export function createRunOperations(enabledSources: () => string[]) {
         .returningAll()
         .executeTakeFirstOrThrow()
         .catch((e) => {
-          // Souběžné založení druhého běhu zastaví jedinečný index aktivního běhu.
+          // Souběžné založení zastaví jedinečný index: druhý aktivní běh, nebo druhý ostrý běh ze stejného zkušebního (ADR-160).
+          if (e?.code === '23505' && e.constraint === 'runs_one_live_per_dry') throw problems.conflict(msg('api.import.ostry_beh_uz_existuje'))
           if (e?.code === '23505') throw problems.conflict(msg('api.import.jiny_beh_probiha'))
           throw e
         })
@@ -163,13 +179,15 @@ export function createRunOperations(enabledSources: () => string[]) {
       const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
       const page = rows.slice(0, limit)
       const last = page.at(-1)
-      return { status: 200, body: { items: page.map(toRun), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
+      const live = await liveRunIds(ctx.db, page.filter((r) => r.mode === 'dry_run').map((r) => r.id))
+      return { status: 200, body: { items: page.map((r) => toRun(r, live.get(r.id) ?? null)), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
     },
 
     async getImportRun(ctx: RequestContext) {
       const r = await ctx.db.selectFrom('import.runs').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
       if (!r) throw problems.notFound()
-      return { status: 200, body: toRun(r), headers: { ETag: etag(r.version) } }
+      const live = r.mode === 'dry_run' ? await liveRunIds(ctx.db, [r.id]) : new Map<string, string>()
+      return { status: 200, body: toRun(r, live.get(r.id) ?? null), headers: { ETag: etag(r.version) } }
     },
 
     async listImportRunIssues(ctx: RequestContext) {

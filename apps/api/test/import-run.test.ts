@@ -258,6 +258,32 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     expect(await domainCounts()).toEqual(before)
   })
 
+  it('ze zkušebního běhu jen jeden ostrý běh: další 409, zkušební běh ukazuje live_run_id, zrušený před zahájením se nepočítá (ADR-160)', async () => {
+    const dry = await runToEnd((await start({ mode: 'dry_run', scope: { objects: ['accounts'] } })).id)
+    expect(dry.live_run_id).toBeNull()
+    // Ostrý běh zrušený dřív, než ho pracovník převzal, nic nezapsal a nový ostrý běh nebrání.
+    const queued = await start({ mode: 'live', dry_run_id: dry.id })
+    const q = await getRun(queued.id)
+    expect((await req('POST', `/v1/import/runs/${queued.id}/cancel`, 'admin', undefined, `"${q.version}"`)).statusCode).toBe(200)
+    expect((await getRun(dry.id)).live_run_id).toBeNull()
+    const live = await runToEnd((await start({ mode: 'live', dry_run_id: dry.id })).id)
+    expect(live.status).toBe('completed')
+    expect(live.live_run_id).toBeNull()
+    const again = await req('POST', '/v1/import/runs', 'admin', { source: 'hubspot', mode: 'live', dry_run_id: dry.id })
+    expect(again.statusCode).toBe(409)
+    expect(again.json().detail).toBe('Z tohoto zkušebního běhu už ostrý běh vznikl, pro další ostrý běh spusťte nový zkušební běh')
+    const shown = await getRun(dry.id)
+    expect(shown.live_run_id).toBe(live.id)
+    expect(contract.validateSchema('ImportRun', shown)).toEqual([])
+    const listed = (await req('GET', '/v1/import/runs?limit=200', 'admin')).json().items as { id: string; live_run_id: string | null }[]
+    expect(listed.find((r) => r.id === dry.id)!.live_run_id).toBe(live.id)
+    expect(listed.find((r) => r.id === queued.id)!.live_run_id).toBeNull()
+    // Souběh rozhodne databáze: druhý ostrý běh ze stejného zkušebního odmítne jedinečný index i bez kontroly v kódu.
+    const err = await sql`INSERT INTO import.runs (id, source, mode, status, scope, mapping, mapping_version, dry_run_id, default_phone_prefix, counts, created_by)
+      VALUES (${randomUUID()}, 'hubspot', 'live', 'failed', '{}', '{}', 1, ${dry.id}, '+420', '{}', ${ADMIN})`.execute(t.db).catch((e) => e)
+    expect([err.code, err.constraint]).toEqual(['23505', 'runs_one_live_per_dry'])
+  })
+
   it('výmaz převedeného kontaktu smaže jeho problémy, původ zůstane a další běh osobu znovu nezaloží', async () => {
     const contacts = (await req('GET', '/v1/contacts?limit=200', 'admin')).json().items as { id: string; origin: { id: string } | null }[]
     const petr = contacts.find((c) => c.origin?.id === 'k3')!

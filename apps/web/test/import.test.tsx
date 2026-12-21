@@ -226,6 +226,32 @@ describe('import dat (ADR-143)', () => {
     expect(screen.getByText(/Záznamy, které ostrý běh už zapsal, zůstávají/)).toBeTruthy()
   })
 
+  it('ze zkušebního běhu jen jeden ostrý běh: místo tlačítka odkaz na vzniklý ostrý běh (ADR-160)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const dry = fake.imports.runId(1)
+    const view = renderApp(fake, `/settings/import/runs/${dry}`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit ostrý běh' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog', { name: 'Spustit ostrý běh?' })).getByRole('button', { name: 'Spustit ostrý běh' }))
+    expect(await screen.findByRole('heading', { name: 'Ostrý běh ze zdroje HubSpot', level: 2 })).toBeTruthy()
+    const live = fake.imports.runs.find((r) => r.dry_run_id === dry)!
+    await userEvent.click(screen.getByRole('link', { name: 'Zobrazit zkušební běh' }))
+    expect(await screen.findByText(/Z tohoto zkušebního běhu už ostrý běh vznikl/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Spustit ostrý běh' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Otevřít ostrý běh' }).getAttribute('href')).toBe(`/settings/import/runs/${live.id}`)
+    expect(await axeViolations(view.container)).toEqual([])
+    view.unmount()
+
+    // Ostrý běh zrušený před zahájením nic nezapsal, tlačítko se vrátí.
+    const other = fakeApi({ permissions: ADMIN })
+    const otherDry = other.imports.runId(1)
+    other.imports.post('/v1/import/runs', { source: 'hubspot', mode: 'live', dry_run_id: otherDry }, {})
+    const queued = other.imports.runs.find((r) => r.dry_run_id === otherDry)!
+    other.imports.post(`/v1/import/runs/${queued.id}/cancel`, undefined, { ifMatch: queued.version })
+    renderApp(other, `/settings/import/runs/${otherDry}`)
+    expect(await screen.findByRole('button', { name: 'Spustit ostrý běh' })).toBeTruthy()
+    expect(screen.queryByText(/Z tohoto zkušebního běhu už ostrý běh vznikl/)).toBeNull()
+  })
+
   it('po změně mapování ostrý běh ze staršího zkušebního nejde a 409 z API je srozumitelné', async () => {
     const fake = fakeApi({ permissions: ADMIN })
     fake.imports.sources[0]!.mapping_version = 2
