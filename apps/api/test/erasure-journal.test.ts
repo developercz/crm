@@ -196,7 +196,7 @@ describe.skipIf(!DATABASE_URL)('reapply-erasures s ověřením položek (ADR-133
     await t?.close()
   })
 
-  it('neplatnou položku neuplatní a vrátí ji klíčem a důvodem, platné uplatní v pořadí dokončení s auditem', async () => {
+  it('jedna neplatná položka mezi platnými zastaví celé uplatnění, po vyřešení se platné uplatní v pořadí dokončení (ADR-159)', async () => {
     const journal = memoryBucket()
     const legacy = memoryBucket()
     const later = entry({ completed_at: '2026-12-12T08:00:00.000Z' })
@@ -205,19 +205,30 @@ describe.skipIf(!DATABASE_URL)('reapply-erasures s ověřením položek (ADR-133
     legacy.raw(journalKey(earlier.request_id), JSON.stringify(earlier))
     const bad = entry()
     journal.raw(journalKey(bad.request_id), JSON.stringify({ ...bad, records: [{ record_type: 'deal', record_id: randomUUID() }] }))
-    journal.raw('erasure-journal/rozbita.json', '{')
     const log: string[] = []
+    const sources = { journal: journal.reader, legacy: legacy.reader, validate }
+    const reapplied = async () =>
+      (await t.db.selectFrom('platform.audit_events').select('entity_id').where('action', '=', 'privacy.erasure_reapplied').where('entity_id', 'in', [earlier.request_id, later.request_id, bad.request_id]).execute()).map((a) => a.entity_id)
 
-    const r = await reapplyErasures(t.db, modules, { journal: journal.reader, legacy: legacy.reader, validate }, (m) => log.push(m))
-    expect(r.requests).toBe(2)
-    expect(r.legacy).toBe(1)
-    expect(r.invalid).toEqual([
-      { source: 'journal', key: journalKey(bad.request_id), reason: 'schema' },
-      { source: 'journal', key: 'erasure-journal/rozbita.json', reason: 'invalid_json' },
-    ])
+    const stopped = await reapplyErasures(t.db, modules, sources, (m) => log.push(m))
+    expect(stopped).toEqual({ applied: false, requests: 0, counts: {}, legacy: 1, invalid: [{ source: 'journal', key: journalKey(bad.request_id), reason: 'schema' }] })
+    expect(log.some((l) => l.startsWith('výmaz'))).toBe(false)
+    expect(log.join('\n')).not.toContain('deal')
+    expect(await reapplied()).toEqual([])
+
+    // Rozpor mezi umístěními zastaví uplatnění stejně.
+    journal.objects.delete(journalKey(bad.request_id))
+    legacy.raw(journalKey(later.request_id), serializeJournalEntry({ ...later, completed_at: '2026-12-13T08:00:00.000Z' }))
+    const conflict = await reapplyErasures(t.db, modules, sources)
+    expect(conflict.applied).toBe(false)
+    expect(conflict.invalid.map((p) => p.reason)).toEqual(['conflict', 'conflict'])
+    expect(await reapplied()).toEqual([])
+
+    legacy.objects.delete(journalKey(later.request_id))
+    const r = await reapplyErasures(t.db, modules, sources, (m) => log.push(m))
+    expect(r).toMatchObject({ applied: true, requests: 2, legacy: 1, invalid: [] })
     expect(log.filter((l) => l.startsWith('výmaz'))).toEqual([`výmaz ${earlier.request_id} uplatněn znovu`, `výmaz ${later.request_id} uplatněn znovu`])
-    const audit = await t.db.selectFrom('platform.audit_events').select('entity_id').where('action', '=', 'privacy.erasure_reapplied').where('entity_id', 'in', [earlier.request_id, later.request_id, bad.request_id]).execute()
-    expect(audit.map((a) => a.entity_id).sort()).toEqual([earlier.request_id, later.request_id].sort())
+    expect((await reapplied()).sort()).toEqual([earlier.request_id, later.request_id].sort())
   })
 
   it('kontrola deníku najde dokončenou žádost bez položky, položku jen ve starém prefixu a neplatnou položku', async () => {

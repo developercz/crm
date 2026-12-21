@@ -336,7 +336,7 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     await t.db.updateTable('tasks.tasks').set({ title: 'Zavolat paní Obnovené', anonymized_at: null }).where('id', '=', task.id).execute()
     const sources = { journal: reader, legacy: testErasureJournal.legacy, validate: testErasureJournal.validate }
     const result = await reapplyErasures(t.db, modules, sources)
-    expect(result.invalid).toEqual([])
+    expect(result).toMatchObject({ applied: true, invalid: [] })
     expect(result.requests).toBeGreaterThanOrEqual(1)
     expect((await req('GET', `/v1/leads/${lead.id}`, 'sales')).json().last_name).toBe('anonymized')
     expect((await req('GET', `/v1/tasks/${task.id}`, 'sales')).json().title).toBe('anonymized')

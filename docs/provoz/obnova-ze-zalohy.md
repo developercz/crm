@@ -1,13 +1,13 @@
 # Obnova databáze ze zálohy
 
-Postup pro obnovu Postgresu CRM z WAL archivu (PITR) nebo ze zálohy. Řídí se ADR-59, ADR-133 a ADR-148.
+Postup pro obnovu Postgresu CRM z WAL archivu (PITR) nebo ze zálohy. Řídí se ADR-59, ADR-133, ADR-148 a ADR-159.
 
 ## Proč je to potřeba
 
 Obnova k času před dokončeným výmazem osobních údajů vrátí anonymizovaná data i bez záznamu o žádosti. Proto se každý dokončený výmaz zapisuje do deníku výmazů mimo databázi. Deník je samostatný bucket úložiště S3, oddělený od bucketu příloh (ADR-148). Objekty se jmenují `erasure-journal/<id žádosti>.json` a nesou jen id žádosti, typ a id subjektu, typy a id zahrnutých záznamů a čas dokončení, žádné osobní údaje. Obnova databáze deník nevrátí ani nesmaže.
 
 - API zapisuje deník odběratelem `privacy.erasure_journal` klíčem zapisovače. Klíč smí jen `PutObject` a `HeadObject`. Položka se zapisuje kanonicky s kontrolním součtem SHA-256. Stejnou položku zápis nechá, jiný obsah pod stejným klíčem odmítne a odběratel skončí v dead letter s alertem `CrmInboxDeadLetterErasure` (`docs/provoz/dead-letter-replay.md`).
-- Nástroje `reapply-erasures` a `erasure-journal verify` čtou deník klíčem čtenáře, který smí jen `ListBucket` a `GetObject`. Každou položku ověří proti schématu `docs/provoz/schemas/erasure-journal-entry.v1.json` (v image `/app/contract/erasure-journal-entry.v1.json`) a shodě názvu objektu s `request_id`. Neplatná položka se neuplatní a nástroj skončí kódem 1.
+- Nástroje `reapply-erasures` a `erasure-journal verify` čtou deník klíčem čtenáře, který smí jen `ListBucket` a `GetObject`. Nejdřív ověří všechny položky v obou umístěních proti schématu `docs/provoz/schemas/erasure-journal-entry.v1.json` (v image `/app/contract/erasure-journal-entry.v1.json`) a shodě názvu objektu s `request_id`. Jediná neplatná nebo rozporná položka zastaví celé uplatnění, `reapply-erasures` neuplatní nic a skončí kódem 1 (ADR-159).
 - Bez bucketu deníku a obou klíčů API ani nástroje nenaběhnou. Stejný bucket nebo stejný klíč jako u příloh start zastaví.
 
 ## Postup
@@ -15,8 +15,8 @@ Obnova k času před dokončeným výmazem osobních údajů vrátí anonymizova
 1. Zastavit provoz: v ArgoCD vypnout automatickou synchronizaci a škálovat `crm-api` na 0 replik. Web může běžet, bez API nic nezapíše.
 2. Obnovit databázi podle postupu CloudNativePG nebo poskytovatele na zvolený čas.
 3. Spustit migrace, pokud obnovená databáze je ve starší verzi schématu: job `crm-api-migrate` ze stejného digestu image, jaký běží v prostředí. Job ověří značku prostředí databáze (`platform.database_environment`) proti proměnné `CRM_DB_ENVIRONMENT` z overlay a při neshodě skončí dřív, než cokoli změní (ADR-140). Obnova do prázdné instance značku nemá, první běh jobu ji zapíše z overlay, proto job spouštět jen z overlay cílového prostředí.
-4. Znovu uplatnit výmazy: Job `reapply-erasures` podle části Spuštění nástrojů s příkazem `["node", "dist/reapply-erasures-cli.js"]`. Výstup jsou řádky o uplatněných a neplatných položkách a poslední řádek JSON s `requests`, `counts` po modulech, `legacy` (počet položek přečtených ze starého prefixu v bucketu příloh) a `invalid`. Opakované spuštění je bezpečné.
-5. Pokud Job skončil kódem 1, aplikaci nepouštět k provozu a postupovat podle části Neplatná položka deníku. Platné položky Job uplatnil i tak, protože každá je doložený výmaz.
+4. Znovu uplatnit výmazy: Job `reapply-erasures` podle části Spuštění nástrojů s příkazem `["node", "dist/reapply-erasures-cli.js"]`. Výstup jsou řádky o uplatněných nebo neplatných položkách a poslední řádek JSON s `applied`, `requests`, `counts` po modulech, `legacy` (počet položek přečtených ze starého prefixu v bucketu příloh) a `invalid`. Opakované spuštění je bezpečné.
+5. Pokud Job skončil kódem 1 (`applied` false), neuplatnil se žádný výmaz. Aplikaci nepouštět k provozu, postupovat podle části Neplatná položka deníku a Job spustit znovu. Dokud Job neskončí kódem 0, databáze může obsahovat osobní údaje vymazaných subjektů.
 6. Zkontrolovat v auditu záznamy `privacy.erasure_reapplied` pro každou žádost z deníku.
 7. Vrátit `crm-api` na původní počet replik a zapnout automatickou synchronizaci.
 8. Ověřit partition aktivit. Partition založené po čase obnovy obnova nevrátí, úloha `activities.partitions` je doplní při prvním běhu po startu API. Ukazatel `crm_activities_partitions_missing` má být nula (`docs/provoz/partition-aktivit.md`).
@@ -33,11 +33,11 @@ Výstup Jobu uvádí položku jen zdrojem (`journal` je samostatný bucket, `leg
 | `completed_at` | čas dokončení nejde přečíst |
 | `conflict` | stejná žádost má v samostatném bucketu a ve starém prefixu jiný obsah |
 
-1. Aplikaci nepouštět k provozu, dokud položka není vyřešená.
+1. Aplikaci nepouštět k provozu, dokud položka není vyřešená. Uplatnění se zastavilo celé, takže se nečeká jen na jednu položku, ale na všechny výmazy z deníku.
 2. Ve verzovaném bucketu deníku vypsat verze objektu a obnovit poslední platnou verzi. S Object Lock předchozí verze nikdo nesmazal. Obnovu verze dělá správce úložiště mimo klíče API i čtenáře.
 3. U rozporu (`conflict`) porovnat obě verze s žádostí v databázi (`privacy.erasure_requests`, `included_records` a `completed_at`). Platí obsah, který odpovídá žádosti. Druhou kopii ve starém prefixu smaže správce úložiště, v samostatném bucketu obnoví platnou verzi.
-4. Neplatnou položku, kterou opravit nejde, zapsat do incidentu s názvem objektu a rozhodnutím vlastníka. Přeskočení položky znamená, že výmaz jejích záznamů se po obnově neuplatnil.
-5. Spustit Job `reapply-erasures` znovu. Kód 0 znamená, že všechny položky platí.
+4. Neplatnou položku, kterou opravit nejde, zapsat do incidentu s názvem objektu a rozhodnutím vlastníka. Nástroj položku přeskočit neumí. Odstranit ji z deníku smí jen správce úložiště mimo klíče CRM po rozhodnutí vlastníka, a to jen ve verzovaném bucketu, kde předchozí verze zůstane jako stopa. Odstranění znamená, že výmaz jejích záznamů se po obnově neuplatní, proto se záznamy z dokončené žádosti v databázi (`included_records`) ověří a případně se podá nová žádost o výmaz.
+5. Spustit Job `reapply-erasures` znovu. Kód 0 znamená, že všechny položky platí a všechny výmazy se uplatnily.
 
 ## Kontrola deníku
 

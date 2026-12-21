@@ -220,18 +220,22 @@ function scopeOf(e: ErasureJournalEntry): ErasureScope {
   }
 }
 
-export type ReapplyResult = { requests: number; counts: Record<string, number>; legacy: number; invalid: JournalProblem[] }
+export type ReapplyResult = { applied: boolean; requests: number; counts: Record<string, number>; legacy: number; invalid: JournalProblem[] }
 
-// Znovu uplatní všechny platné výmazy z deníku v pořadí dokončení a fází registru. Obsluhy modulů jsou idempotentní,
+// Znovu uplatní všechny výmazy z deníku v pořadí dokončení a fází registru. Obsluhy modulů jsou idempotentní,
 // takže záznam, který obnova nevrátila, se jen přeskočí. Každý výmaz běží v jedné transakci a zapíše audit.
-// Neplatná položka se neuplatní a vrátí se v invalid, nástroj pak skončí chybou a aplikace se nepustí k provozu (ADR-148).
-// Platné položky se uplatní i vedle neplatné, protože každá z nich je doložený výmaz.
+// Nejdřív se ověří celý deník v obou umístěních. Neplatná nebo rozporná položka zastaví celé uplatnění, neuplatní se nic
+// a výsledek nese jen klíče a důvody (ADR-148, ADR-159). Nástroj pak skončí chybou a aplikace se nepustí k provozu.
 // Spouští se po obnově ze zálohy dřív, než se aplikace pustí k provozu (runbook v docs/provoz/obnova-ze-zalohy.md).
 export async function reapplyErasures(db: Db, modules: ModuleDefinition[], sources: JournalSources, log: (m: string) => void = () => {}): Promise<ReapplyResult> {
   const plan = erasurePlan(modules)
   const byId = new Map(modules.map((m) => [m.id, m]))
   const { entries, problems, fromLegacy } = await readJournal(sources)
-  for (const p of problems) log(`neplatná položka deníku ${p.source}:${p.key} (${p.reason}), neuplatní se`)
+  if (problems.length) {
+    for (const p of problems) log(`neplatná položka deníku ${p.source}:${p.key} (${p.reason})`)
+    log(`deník má ${problems.length} neplatných nebo rozporných položek, žádný výmaz se neuplatnil`)
+    return { applied: false, requests: 0, counts: {}, legacy: fromLegacy.length, invalid: problems }
+  }
   const counts: Record<string, number> = {}
   for (const entry of entries) {
     const scope = scopeOf(entry)
@@ -245,7 +249,7 @@ export async function reapplyErasures(db: Db, modules: ModuleDefinition[], sourc
     })
     log(`výmaz ${entry.request_id} uplatněn znovu`)
   }
-  return { requests: entries.length, counts, legacy: fromLegacy.length, invalid: problems }
+  return { applied: true, requests: entries.length, counts, legacy: fromLegacy.length, invalid: [] }
 }
 
 export type MigrationResult = { migrated: number; problems: JournalProblem[] }

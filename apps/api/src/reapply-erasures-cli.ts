@@ -9,7 +9,8 @@ import { createModules, noErasureJournal } from './modules/index.js'
 // Spouští se před puštěním aplikace k provozu podle docs/provoz/obnova-ze-zalohy.md, s tajemstvím crm-erasure-tools:
 // klíč čtenáře deníku a klíč úložiště příloh, protože výmaz příloh maže soubory. Klíč zapisovače deníku nedostane.
 // Čte samostatný bucket i starý prefix erasure-journal/ v bucketu příloh, dokud ho úloha převodu nevyprázdní.
-// Kód ukončení 1 znamená neplatnou položku: aplikaci nepouštět k provozu a postupovat podle runbooku.
+// Kód ukončení 1 znamená neplatnou nebo rozpornou položku: nic se neuplatnilo, aplikaci nepouštět k provozu
+// a postupovat podle runbooku (ADR-159).
 const config = loadErasureToolConfig()
 const storage = s3Storage(config.s3)
 const modules = createModules({ storage, erasureJournal: noErasureJournal, messages: loadShippedMessages(config.messagesDir, config.sourceLocale) })
@@ -22,7 +23,7 @@ try {
     (m) => console.log(m),
   )
   console.log(JSON.stringify(result))
-  if (result.invalid.length) process.exitCode = 1
+  if (!result.applied) process.exitCode = 1
 } finally {
   await db.destroy()
 }
