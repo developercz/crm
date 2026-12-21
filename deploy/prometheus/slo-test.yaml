@@ -1,0 +1,106 @@
+# Jednotkové testy pravidel SLO pro promtool test rules (docs/provoz/observabilita-slo.md). Soubor pravidel vytvoří
+# deploy/check-prometheus-rules.py z PrometheusRule crm-api-slo a cestu v rule_files přepíše.
+rule_files:
+  - crm-api-slo.rules.yaml
+evaluation_interval: 1m
+tests:
+  # 10 chyb 500 na 100 úspěšných odpovědí za minutu je podíl 9,1 %, víc než 14,4x rozpočtu 0,5 % (7,2 %).
+  - interval: 1m
+    input_series:
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="200"}'
+        values: '0+100x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="createLead",status="500",problem="internal"}'
+        values: '0+10x60'
+      - series: 'up{job="crm-api",namespace="crm-prod",pod="a"}'
+        values: '1x60'
+    promql_expr_test:
+      - expr: round(crm:api_error_ratio:rate1h, 0.001)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{namespace="crm-prod"}'
+            value: 0.091
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CrmApiErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: critical }
+            exp_annotations:
+              summary: API CRM v crm-prod rychle spaluje rozpočet chyb SLO 99,5 %
+              runbook: docs/provoz/observabilita-slo.md
+      - eval_time: 15m
+        alertname: CrmApiTargetsDown
+        exp_alerts: []
+
+  # 503 vypnutého modulu, 503 nenasazeného konektoru, 4xx a požadavky mimo kontrakt rozpočet nespalují.
+  - interval: 1m
+    input_series:
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="200"}'
+        values: '0+100x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="503",problem="module-disabled"}'
+        values: '0+50x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listActivities",status="503",problem="connector-unavailable"}'
+        values: '0+50x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="getAccount",status="404",problem="not-found"}'
+        values: '0+50x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="unmatched",status="500",problem="internal"}'
+        values: '0+50x60'
+    promql_expr_test:
+      - expr: crm:api_error_ratio:rate1h
+        eval_time: 30m
+        exp_samples:
+          - labels: '{namespace="crm-prod"}'
+            value: 0
+      - expr: crm:api_error_budget_remaining:ratio30d
+        eval_time: 30m
+        exp_samples:
+          - labels: '{namespace="crm-prod"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CrmApiErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CrmApiErrorBudgetBurnSlow
+        exp_alerts: []
+
+  # Podíl 2 % je pod rychlým prahem (3 %), ale nad 3x rozpočtu (1,5 %), spustí jen pomalý alert. Prostředí se počítají zvlášť.
+  - interval: 1m
+    input_series:
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="200"}'
+        values: '0+98x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="502",problem="internal"}'
+        values: '0+2x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-dev",pod="b",operation="listTasks",status="200"}'
+        values: '0+100x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: CrmApiErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: CrmApiErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: API CRM v crm-prod spaluje rozpočet chyb SLO 99,5 % rychleji, než vydrží 30 dní
+              runbook: docs/provoz/observabilita-slo.md
+
+  # Pody neodpovídají na sběr a pak zmizí úplně.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="crm-api",namespace="crm-prod",pod="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: CrmApiTargetsDown
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: critical }
+            exp_annotations:
+              summary: Žádný pod API CRM v crm-prod neodpovídá na sběr metrik
+              runbook: docs/provoz/observabilita-slo.md
+      - eval_time: 30m
+        alertname: CrmApiTargetsMissing
+        exp_alerts:
+          - exp_labels: { job: crm-api, severity: critical }
+            exp_annotations:
+              summary: Prometheus nemá žádný cíl sběru metrik API CRM
+              runbook: docs/provoz/observabilita-slo.md
