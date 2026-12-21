@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import { implement, type ErasureRecord, type MergeEntity, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { implement, refById, type ErasureRecord, type MergeEntity, type ModuleDefinition, type ReplayRef, type ReplaySpec, type RequestContext } from '../../platform/modules.js'
 import { leadDuplicatesPort } from '../leads/ports.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
@@ -260,6 +260,24 @@ async function leadDuplicates(ctx: RequestContext, leadId: string): Promise<stri
   return out
 }
 
+// Opakování rozhodnutí shody a změn vazeb (ADR-142). Kontrakt nemá čtení jedné shody ani vazby, rozsah hlídá modul
+// stejně jako seznamy: oba záznamy musí být v rozsahu dat uživatele.
+async function readCandidate(ctx: RequestContext, ref: ReplayRef) {
+  const c = await ctx.db.selectFrom('dedupe.candidates').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
+  if (!c || !(await inScope(ctx, c.entity_type as MergeEntity, [c.candidate_id, c.record_id]))) throw problems.notFound()
+  return { status: 200, body: toCandidate(c), headers: { ETag: etag(c.version) } }
+}
+
+async function readLink(ctx: RequestContext, ref: ReplayRef) {
+  const l = await ctx.db.selectFrom('dedupe.record_links').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
+  if (!l) throw problems.notFound()
+  const entity = l.entity_type as MergeEntity
+  if (!ctx.principal.has(READ[entity])) throw problems.forbidden([READ[entity]])
+  if (!(await inScope(ctx, entity, [l.record_a, l.record_b]))) throw problems.notFound()
+  return { status: 200, body: toLink(l), headers: { ETag: etag(l.version) } }
+}
+const replayLink: ReplaySpec = { ref: refById, read: readLink }
+
 export const dedupeModule: ModuleDefinition = {
   id: 'dedupe',
   category: 'domain',
@@ -332,6 +350,7 @@ export const dedupeModule: ModuleDefinition = {
       .execute()
   },
 
+  replays: { decideDedupeCandidate: { ref: refById, read: readCandidate }, createRecordLink: replayLink, removeRecordLink: replayLink },
   operations: {
     // Jen shody, jejichž oba záznamy jsou v rozsahu dat uživatele (ADR-92).
     async listDedupeCandidates(ctx) {

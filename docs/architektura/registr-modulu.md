@@ -25,6 +25,7 @@ Podle ADR-33, ADR-34, ADR-35, ADR-36, ADR-61, ADR-75, ADR-103 a `CLAUDE.md:27`, 
 5. Události podle katalogu `docs/events/README.md` se schématem v `docs/events/schemas/` (ADR-36, ADR-61, ADR-75).
 6. Modul s osobními údaji má `erasurePhase` a idempotentní `erase` (ADR-67, ADR-107). Hledatelný typ registruje poskytovatele v `search` (ADR-112).
 7. Každý modul má kill switch pod klíčem `module.<id>` bez změny kontraktu (ADR-34, ADR-137). Nový modul tedy může jít do produkce vypnutý a zapne se v nastavení bez nasazení. Viz kapitola Feature flagy a kill switch.
+8. Každá implementovaná operace s parametrem Idempotency-Key má v `replays` opakování (ADR-142): `ref` vytáhne z odpovědi odkaz na záznam (jen identifikátory, kódy a čísla) a `read` je buď operationId čtecí operace GET téhož modulu s parametrem cesty id (`replayById`), nebo vlastní čtení modulu s kontrolou rozsahu dat. Složenou odpověď skládá `compose` z aktuálního čtení a `result_ids`. Bez opakování aplikace nenaběhne (`checkReplays` v `apps/api/src/platform/idempotency.ts`). Vlastní čtení mají activities, views, notifications, dedupe, settings, i18n a attachments (`initAttachmentUpload` vydá novou URL pro čekající verzi).
 
 ### Co hlídají architektonické testy
 
@@ -41,6 +42,7 @@ Soubor `apps/api/test/architecture.test.ts`:
 | každá implementovaná operace je v kontraktu | 48-50 | jen směr modul → kontrakt |
 | žádná migrace neobsahuje destruktivní příkaz | 54-58 | `findDestructive` nad všemi migracemi (ADR-34, ADR-103) |
 | kontrola pozná destruktivní příkazy | 60-65 | DROP COLUMN, ALTER COLUMN TYPE, RENAME |
+| opakování podle klíče idempotence (ADR-142) | | `checkReplays` nad registrem bez chyb, opakování mají právě implementované operace s Idempotency-Key, čtení bez `compose` vrací stejné schéma jako zápis, umělé registry dokazují hlášky, do `platform.idempotency_keys` zapisuje jen `idempotency.ts` a úklid jen maže |
 
 Pravidla oprávnění podle ADR-94 testuje `apps/api/test/contract.test.ts:9-37`.
 
@@ -121,7 +123,7 @@ Vysvětlivky:
 
 | # | id | kategorie | dependsOn | schéma a migrace | OÚ | fáze výmazu | hlavní operace a cesty API | publikuje | odebírá | vývojář |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (12 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení, feature flagy, stav uživatele z Keycloaku, lease úloh, dead letter a replay, uzavření dead letter) | ne | – | žádné, úloha platformy `platform.user_status_sync` (ADR-138) | `user.sensitive_access_changed` (`apps/api/src/platform/users.ts`) a `user.status_changed` (`apps/api/src/platform/user-status.ts`) z kódu platformy, ne z modulu | – | Dev A |
+| 1 | `platform` (`apps/api/src/modules/index.ts:24-32`) | platform | – | `platform`, `migrations/platform` (13 souborů: outbox, inbox, idempotence, audit, oprávnění rolí, uživatelé, preference, unaccent, index akcí auditu, čítač verze nastavení, feature flagy, stav uživatele z Keycloaku, lease úloh, dead letter a replay, uzavření dead letter, odkaz na záznam v klíči idempotence) | ne | – | žádné, úloha platformy `platform.user_status_sync` (ADR-138) | `user.sensitive_access_changed` (`apps/api/src/platform/users.ts`) a `user.status_changed` (`apps/api/src/platform/user-status.ts`) z kódu platformy, ne z modulu | – | Dev A |
 | 2 | `audit` (`apps/api/src/modules/audit/index.ts:28`) | platform | platform | bez vlastního schématu, čte `platform.audit_events`, `migrations: null` | ano (důvody) | 4 | GET /v1/audit | – | `privacy.erasure_phase_started` jako `erasure:audit` | Dev A |
 | 3 | `i18n` (`apps/api/src/modules/i18n/index.ts:196`) | platform | platform | `i18n`, `migrations/i18n` (2) | ne | – | /v1/users/me/preferences (GET, PUT), /v1/settings/locales (3 operace), /v1/i18n/messages/{code} (GET, PUT) | `settings.locale_changed` | – | Dev A |
 | 4 | `settings` (`apps/api/src/modules/settings/index.ts:100`) | platform | platform, i18n, org | `settings`, `migrations/settings` (4) | ne | – | /v1/settings/reason-codes (3), /v1/settings/policies (GET, PATCH), /v1/settings/mail-visibility (GET, POST) | `settings.policies_changed`, `settings.mail_visibility_changed` | – | Dev A |

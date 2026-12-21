@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import { ROLES } from '../../platform/auth.js'
@@ -126,6 +126,11 @@ export const accessModule: ModuleDefinition = {
   personalData: false,
   erasurePhase: null,
   jobs: [expiryJob],
+  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+  replays: {
+    decideRolePermissionChange: replayById('getRolePermissionChange'),
+    withdrawRolePermissionChange: replayById('getRolePermissionChange'),
+  },
   operations: {
     async listRolePermissions(ctx) {
       const items = []

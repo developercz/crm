@@ -214,6 +214,30 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect((await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).statusCode).toBe(409)
   })
 
+  it('po výmazu opakování založení vrátí anonymizovaný stav a technická úložiště nenesou údaje subjektu (ADR-142)', async () => {
+    const key = randomUUID()
+    const email = `${randomUUID()}@soukromi.cz`
+    const payload = { first_name: 'Květoslava', last_name: 'Technická', email, phone: '+420777123456', owner_id: SALES }
+    const send = () => t.app.inject({ method: 'POST', url: '/v1/contacts', headers: { authorization: auth.sales!, 'idempotency-key': key }, payload })
+    const created = await send()
+    expect(created.statusCode).toBe(201)
+
+    const r = (await request({ subject_type: 'contact', subject_id: created.json().id, reason_code: 'subject_request' })).json()
+    expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
+    await t.deliver()
+    expect((await get(r.id)).status).toBe('completed')
+
+    const again = await send()
+    expect(again.statusCode).toBe(201)
+    expect(again.headers['idempotent-replayed']).toBe('true')
+    expect(again.json()).toMatchObject({ id: created.json().id, last_name: 'anonymized', email: null, phone: null })
+    const stores = JSON.stringify([
+      await t.db.selectFrom('platform.idempotency_keys').selectAll().execute(),
+      await t.db.selectFrom('platform.inbox').selectAll().execute(),
+    ])
+    expect(stores).not.toMatch(/Květoslava|Technická|soukromi\.cz|777123456/)
+  })
+
   it('výmaz kontaktu anonymizuje úkoly a komentáře podprocesů jeho obchodů i komentář rozhodnutí (ADR-128)', async () => {
     // Kontakt bez leadu je hlavním kontaktem obchodu, obchod má úkol a podproces založený přímo na obchodě.
     const subject = await contact({ last_name: 'Dvořáková' })

@@ -76,9 +76,9 @@ info:
     seznam uživatelů jen aktivní podle Keycloaku (ADR-138), příčina přidělení assignee_inactive u kroků neaktivního uživatele
     a filtr owner_inactive seznamů firem, kontaktů, leadů a obchodů pro frontu záznamů neaktivních vlastníků (ADR-150),
     odmítnutí přístupového tokenu delšího než 300 s nebo bez iat odpovědí 401 (ADR-156).
-    Verze 1.26: modul import v /v1/import se zdroji, katalogem zdroje, mapováním, zkušebním a ostrým během a přehledem problémů
-    (ADR-143), výchozí rozsah běhu (ADR-146), obchod z importu ve fázi s branou (ADR-147), původ origin u firmy, kontaktu, leadu,
-    obchodu, aktivity a úkolu, příčina import v historii obchodu. Importovaná aktivita má source_system crm a původ v origin.
+    Verze 1.26: pravidla opakování požadavku s Idempotency-Key v odstavci Hlavičky, hlavička Idempotent-Replayed u úspěšných
+    odpovědí operací s Idempotency-Key, opakování vrací aktuální stav záznamu, ne uloženou kopii odpovědi, opakované
+    initAttachmentUpload vydá novou URL pro tutéž verzi nebo vrátí 409 (ADR-142).
     Verze 1.22: audit odmítnutí 403 jako permission.denied, rozšíření operace x-audit-denied, filtr outcome u auditu (ADR-149).
     Verze 1.12: seznam úkolů filtruje podle obchodu, firmy a leadu pro úkoly na stránce záznamu (ADR-118).
     Verze 1.11: fronta Ke zpracování v parametru queue, fronta řešitele i mimo rozsah dat, název rodiče a fáze u podprocesu,
@@ -113,6 +113,15 @@ info:
     Odpověď s přeloženým textem nese hlavičku Content-Language. Data, čísla a měny formátuje klient podle jazyka uživatele.
 
     Hlavičky: PUT, PATCH a změny stavu existujícího záznamu vyžadují If-Match. POST vyžaduje Idempotency-Key.
+
+    Idempotence (ADR-142): klíč platí 24 hodin pro uživatele a operaci. Hlavičku Idempotency-Key API použije jen u operací,
+    které ji deklarují. Stejný klíč se stejným požadavkem vrátí původní stavový kód a aktuální stav záznamu, jako by ho vrátila
+    čtecí operace, s aktuálním ETag a hlavičkou Idempotent-Replayed: true. Opakování ověří oprávnění a rozsah dat čtení,
+    záznam, který už není v rozsahu dat uživatele, vrátí 404 s touto hlavičkou. Složené odpovědi (createLead, convertLead)
+    vrátí aktuální lead a stejné identifikátory jako první odpověď. Chybovou odpověď opakování vrátí se stejným stavem a typem,
+    text v aktuálním jazyce uživatele. Jiný požadavek pod stejným klíčem vrátí 422 s typem idempotency-key-reused,
+    požadavek se stejným klíčem, který ještě běží, 409 s typem idempotency-in-progress. API tělo odpovědi neukládá,
+    proto opakování může vrátit novější verzi záznamu, než vrátil původní zápis.
     Výjimkou je POST /v1/attachments/{id}/download, který nic nemění, jen vydá novou URL a zapíše přístup do auditu.
   contact:
     name: Architektura CRM
@@ -155,7 +164,7 @@ x-permission-catalog:
     crm:users:read: { description: 'Čtení uživatelů v dosahu oprávnění', roles: [admin, manager, sales, service, readonly, bi] }
     crm:dedupe:decide: { description: 'Fronta a rozhodování duplicit včetně sloučení a vazeb záznamů (ADR-68, ADR-79, ADR-132)', roles: [admin, manager], sensitive: true }
     crm:attachments:write: { description: 'Nahrávání a archivace příloh', roles: [admin, manager, sales, service] }
-    crm:settings:admin: { description: 'Číselníky, pravidla slev, politiky, oprávnění rolí, jazykové verze, náhled e-mailů, schránky, pipeline, definice podprocesů, týmy, organizační přiřazení a import dat (ADR-143)', roles: [admin], sensitive: true }
+    crm:settings:admin: { description: 'Číselníky, pravidla slev, politiky, oprávnění rolí, jazykové verze, náhled e-mailů, schránky, pipeline, definice podprocesů, týmy a organizační přiřazení', roles: [admin], sensitive: true }
     crm:audit:read: { description: 'Čtení auditu', roles: [admin], sensitive: true }
     crm:i18n:translate: { description: 'Překlad textů UI do jazykových verzí. Překlady konfigurovaných názvů mění držitel crm:settings:admin s konfigurací (ADR-96).', roles: [admin] }
     crm:attachments:read: { description: 'Seznam, metadata a stažení příloh', roles: [admin, manager, sales, service, readonly] }
@@ -184,7 +193,6 @@ tags:
   - name: search
   - name: views
   - name: notifications
-  - name: import
 
 x-conditional-permissions-format:
   description: |
@@ -268,12 +276,6 @@ components:
         true vrátí záznamy v rozsahu dat uživatele, jejichž vlastník je podle Keycloaku neaktivní, false ostatní včetně záznamů bez vlastníka.
         Neaktivní vlastník zůstává vlastníkem a manažer záznamy najde v této frontě k přeřazení, například jako uložený pohled (ADR-150).
       schema: { type: boolean }
-    ImportSource:
-      name: source
-      in: path
-      required: true
-      description: Zdroj importu (ADR-143). C6 dodává adaptér HubSpot, další zdroje přibudou v C7 a C9.
-      schema: { $ref: '#/components/schemas/ImportSourceName' }
     Limit:
       name: limit
       in: query
@@ -308,6 +310,9 @@ components:
     ETag:
       description: Verze agregátu
       schema: { type: string }
+    IdempotentReplayed:
+      description: Odpověď na opakovaný požadavek se stejným Idempotency-Key. Tělo je aktuální stav záznamu (ADR-142).
+      schema: { type: string, enum: ['true'] }
     RetryAfter:
       schema: { type: integer }
 
@@ -454,7 +459,6 @@ components:
         status: { type: string, enum: [active, archived], readOnly: true }
         merged_into_id: { type: [string, 'null'], format: uuid, readOnly: true, description: 'Firma, do které byl záznam sloučen. Sloučený záznam je archivovaný (ADR-68).' }
         custom: { type: object, additionalProperties: true }
-        origin: { anyOf: [{ $ref: '#/components/schemas/RecordOrigin' }, { type: 'null' }], readOnly: true, description: 'Původ záznamu převedeného importem, jinak null (ADR-143)' }
         version: { type: integer, readOnly: true }
         created_at: { type: string, format: date-time, readOnly: true }
         updated_at: { type: string, format: date-time, readOnly: true }
@@ -495,7 +499,6 @@ components:
         anonymized_at: { type: [string, 'null'], format: date-time, readOnly: true, description: 'Okamžik anonymizace (ADR-59). Anonymizovaný kontakt nelze upravit ani sloučit (409).' }
         erasure_pending: { type: boolean, readOnly: true, description: 'Na kontakt běží neukončená žádost o výmaz. Úprava, archivace, sloučení a vznik navázaných záznamů vrací 409 (ADR-83, ADR-89).' }
         custom: { type: object, additionalProperties: true }
-        origin: { anyOf: [{ $ref: '#/components/schemas/RecordOrigin' }, { type: 'null' }], readOnly: true, description: 'Původ záznamu převedeného importem, jinak null (ADR-143)' }
         version: { type: integer, readOnly: true }
 
     ContactCreate:
@@ -545,7 +548,6 @@ components:
         converted_account_id: { type: [string, 'null'], format: uuid, readOnly: true, description: Firma z konverze }
         converted_contact_id: { type: [string, 'null'], format: uuid, readOnly: true, description: 'Kontakt z konverze. Výmaz kontaktu zahrne i tento lead a naopak (ADR-89).' }
         converted_deal_id: { type: [string, 'null'], format: uuid, readOnly: true, description: Obchod z konverze }
-        origin: { anyOf: [{ $ref: '#/components/schemas/RecordOrigin' }, { type: 'null' }], readOnly: true, description: 'Původ záznamu převedeného importem, jinak null (ADR-143)' }
         version: { type: integer, readOnly: true }
 
     LeadCreate:
@@ -706,7 +708,6 @@ components:
         discount_amount: { anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }], readOnly: true, description: 'list_amount minus amount. Přirážka nad ceník slevu snižuje.' }
         discount_percent: { type: [number, 'null'], maximum: 100, readOnly: true, description: 'Vypočtená sleva v procentech z list_amount, nejvýše 100. Záporná hodnota znamená přirážku (ADR-81).' }
         margin_percent: { type: [number, 'null'], maximum: 100, readOnly: true, description: 'Null, pokud chybí nákupní cena některé položky v měně obchodu nebo uživatel nemá crm:products:cost (ADR-77, ADR-81)' }
-        origin: { anyOf: [{ $ref: '#/components/schemas/RecordOrigin' }, { type: 'null' }], readOnly: true, description: 'Původ záznamu převedeného importem, jinak null (ADR-143)' }
         version: { type: integer, readOnly: true }
 
     DealCreate:
@@ -795,8 +796,8 @@ components:
         change_type: { type: string, description: 'Změna stavu open, won, lost se zapisuje jako closed nebo reopened (ADR-45). Oprava uzavíracích údajů jako close_corrected (ADR-69). Změna pipeline jako pipeline_changed (ADR-87).', enum: [created, stage_changed, pipeline_changed, amount_changed, owner_changed, closed, reopened, close_corrected, hold_changed, line_items_changed, merged_account] }
         cause:
           type: string
-          enum: [user, line_items, hold_expired, approval_invalidated, account_merged, import]
-          description: 'Původ změny. line_items u přepočtu částky z položek. Systémové změny podle politik deal_hold_expiry_action a approval_invalidation_effect (ADR-62) a sloučení firem (ADR-68). Stejný výčet používají události obchodu (ADR-75). import u založení obchodu během importu, actor_id je uživatel, který běh spustil, a obchod událost nepublikuje (ADR-143, ADR-147).'
+          enum: [user, line_items, hold_expired, approval_invalidated, account_merged]
+          description: 'Původ změny. line_items u přepočtu částky z položek. Systémové změny podle politik deal_hold_expiry_action a approval_invalidation_effect (ADR-62) a sloučení firem (ADR-68). Stejný výčet používají události obchodu (ADR-75).'
         from_stage_id: { type: [string, 'null'], format: uuid }
         to_stage_id: { type: [string, 'null'], format: uuid }
         from_status: { type: [string, 'null'], enum: [open, won, lost, null] }
@@ -1420,9 +1421,8 @@ components:
         deal_id: { type: [string, 'null'], format: uuid }
         lead_id: { type: [string, 'null'], format: uuid }
         actor_id: { type: string, format: uuid, readOnly: true }
-        source_system: { type: string, enum: [crm, mail_m365, mail_gmail, telephony, eshop], readOnly: true, description: 'Kanál, ze kterého aktivita přišla. Aktivita zapsaná v CRM i převedená importem má crm, původ převodu nese origin (ADR-143).' }
+        source_system: { type: string, enum: [crm, mail_m365, mail_gmail, telephony, eshop], readOnly: true }
         duration_seconds: { type: [integer, 'null'] }
-        origin: { anyOf: [{ $ref: '#/components/schemas/RecordOrigin' }, { type: 'null' }], readOnly: true, description: 'Původ záznamu převedeného importem, jinak null (ADR-143)' }
 
     ActivityCreate:
       type: object
@@ -1457,7 +1457,6 @@ components:
           format: date-time
           readOnly: true
           description: Čas anonymizace výmazem osobních údajů. Název úkolu pak nese jen značku a UI ukáže přeložený popisek (ADR-128).
-        origin: { anyOf: [{ $ref: '#/components/schemas/RecordOrigin' }, { type: 'null' }], readOnly: true, description: 'Původ záznamu převedeného importem, jinak null (ADR-143)' }
         version: { type: integer, readOnly: true }
 
     TaskCreate:
@@ -2284,234 +2283,6 @@ components:
         duplicate: { type: boolean, description: 'True, pokud událost už v inboxu je a znovu se nezpracuje' }
         event_id: { type: string }
 
-    RecordOrigin:
-      type: object
-      required: [system, object, id]
-      description: |
-        Původ záznamu převedeného modulem import (ADR-143). Opakovaný běh podle něj záznam nezdvojí. Původ zůstává i po sloučení
-        a anonymizaci, aby import vymazanou osobu ze zdroje znovu nezaložil.
-      properties:
-        system: { type: string, maxLength: 120, description: 'Zdroj s id účtu, například hubspot:12345 (id portálu HubSpot)' }
-        object: { type: string, maxLength: 100, description: 'Objekt zdroje, například companies, contacts, deals, calls' }
-        id: { type: string, maxLength: 200, description: Id záznamu ve zdroji }
-
-    ImportSourceName:
-      type: string
-      enum: [hubspot]
-      description: Zdroj importu s adaptérem v modulu import (ADR-143)
-
-    ImportObject:
-      type: string
-      enum: [accounts, contacts, leads, deals, activities, tasks]
-      description: Druh převáděných záznamů v pořadí převodu. Vazby mezi nimi se překládají přes původ.
-
-    ImportSource:
-      type: object
-      required: [source, enabled, configured, mapping_version]
-      description: Zdroj importu bez tajemství. Zapnutí zdroje a token jsou v konfiguraci nasazení a ve správci klíčů (ADR-30).
-      properties:
-        source: { $ref: '#/components/schemas/ImportSourceName' }
-        enabled: { type: boolean, description: Zdroj je zapnutý v konfiguraci nasazení }
-        configured: { type: boolean, description: 'Nasazení má pro zdroj tajemství. Jeho platnost se ověří až čtením katalogu.' }
-        mapping_version: { type: integer, minimum: 0, description: 'Verze mapování, 0 bez uloženého mapování' }
-
-    ImportSourceStage:
-      type: object
-      required: [id, label, archived, closed, probability]
-      properties:
-        id: { type: string }
-        label: { type: string }
-        archived: { type: boolean }
-        closed: { type: [boolean, 'null'], description: 'Fáze uzavírá záznam ve zdroji. Null, když ho zdroj neuvádí.' }
-        probability: { type: [number, 'null'], minimum: 0, maximum: 1 }
-
-    ImportSourcePipeline:
-      type: object
-      required: [id, label, archived, stages]
-      properties:
-        id: { type: string }
-        label: { type: string }
-        archived: { type: boolean }
-        stages: { type: array, items: { $ref: '#/components/schemas/ImportSourceStage' } }
-
-    ImportSourceOwner:
-      type: object
-      required: [id, name, email, archived]
-      description: Vlastník ve zdroji pro mapování na uživatele CRM. Načítá se živě a neukládá se.
-      properties:
-        id: { type: string }
-        name: { type: [string, 'null'] }
-        email: { type: [string, 'null'] }
-        archived: { type: boolean }
-
-    ImportSourceCatalog:
-      type: object
-      required: [source, account_id, currency, deal_pipelines, lead_pipelines, owners]
-      description: |
-        Pipeline, fáze a vlastníci zdroje načtení živě pro mapování (ADR-143). Nic se neukládá. Archivovaní vlastníci jsou
-        v seznamu, protože je mohou mít starší záznamy.
-      properties:
-        source: { $ref: '#/components/schemas/ImportSourceName' }
-        account_id: { type: string, description: 'Id účtu ve zdroji, u HubSpotu id portálu. Je součástí původu záznamů.' }
-        currency: { type: [string, 'null'], description: Hlavní měna účtu zdroje }
-        deal_pipelines: { type: array, items: { $ref: '#/components/schemas/ImportSourcePipeline' } }
-        lead_pipelines: { type: array, items: { $ref: '#/components/schemas/ImportSourcePipeline' } }
-        owners: { type: array, items: { $ref: '#/components/schemas/ImportSourceOwner' } }
-
-    ImportDealStageMapping:
-      type: object
-      required: [source_pipeline_id, source_stage_id, stage_id]
-      additionalProperties: false
-      properties:
-        source_pipeline_id: { type: string, minLength: 1, maxLength: 100 }
-        source_stage_id: { type: string, minLength: 1, maxLength: 100 }
-        stage_id: { type: string, format: uuid, description: 'Otevřená nearchivovaná fáze CRM. Fáze s branou je povolená (ADR-147).' }
-
-    ImportLeadStageMapping:
-      type: object
-      required: [source_pipeline_id, source_stage_id, status]
-      additionalProperties: false
-      properties:
-        source_pipeline_id: { type: string, minLength: 1, maxLength: 100 }
-        source_stage_id: { type: string, minLength: 1, maxLength: 100 }
-        status: { type: string, enum: [new, contacted, qualified, disqualified], description: 'Stav leadu v CRM. Do converted import lead nezakládá.' }
-        disqualification_reason_code: { type: [string, 'null'], maxLength: 100, description: 'Povinný u disqualified, aktivní kód číselníku lead_disqualification (ADR-47)' }
-
-    ImportOwnerMapping:
-      type: object
-      required: [source_owner_id, user_id]
-      additionalProperties: false
-      properties:
-        source_owner_id: { type: string, minLength: 1, maxLength: 100 }
-        user_id: { type: string, format: uuid, description: 'Známý aktivní uživatel CRM (ADR-138). Uživatel se musí aspoň jednou přihlásit.' }
-
-    ImportMappingWrite:
-      type: object
-      required: [deal_stages, lead_stages, owners, ico_property]
-      additionalProperties: false
-      description: |
-        Celé mapování zdroje (ADR-143). Uložení vytvoří novou verzi a audituje se. Cílová fáze musí existovat, nesmí být
-        archivovaná ani uzavřená a fáze zdroje smí být v mapování jen jednou, jinak 422. Neaktivní uživatel nebo neaktivní
-        kód důvodu vrací 422. Úplnost mapování proti zdroji ověří každý běh, nemapovaná otevřená fáze ostrý běh zastaví.
-      properties:
-        deal_stages: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/ImportDealStageMapping' } }
-        lead_stages: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/ImportLeadStageMapping' } }
-        owners: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/ImportOwnerMapping' } }
-        ico_property: { type: [string, 'null'], pattern: '^[A-Za-z0-9_]{1,100}$', description: 'Vlastnost firmy ve zdroji s IČO. Zdroj ho standardně nemá.' }
-
-    ImportMapping:
-      type: object
-      required: [source, version, deal_stages, lead_stages, owners, ico_property, changed_by, changed_at]
-      properties:
-        source: { $ref: '#/components/schemas/ImportSourceName' }
-        version: { type: integer, minimum: 0, readOnly: true, description: '0, dokud mapování nikdo neuložil' }
-        deal_stages: { type: array, items: { $ref: '#/components/schemas/ImportDealStageMapping' } }
-        lead_stages: { type: array, items: { $ref: '#/components/schemas/ImportLeadStageMapping' } }
-        owners: { type: array, items: { $ref: '#/components/schemas/ImportOwnerMapping' } }
-        ico_property: { type: [string, 'null'] }
-        changed_by: { type: [string, 'null'], format: uuid, readOnly: true }
-        changed_at: { type: [string, 'null'], format: date-time, readOnly: true }
-
-    ImportRunScope:
-      type: object
-      additionalProperties: false
-      description: |
-        Rozsah běhu (ADR-146). Výchozí jsou všechny druhy záznamů, jen otevřené obchody, aktivity za posledních 24 měsíců,
-        jen otevřené úkoly a bez příloh. Archivované záznamy zdroje se nepřevádějí. Běh vrací rozsah s doplněnými výchozími hodnotami.
-      properties:
-        objects: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/ImportObject' } }
-        deals: { type: string, enum: [open], default: open, description: 'Jen otevřené obchody (ADR-146)' }
-        activities_since: { type: string, format: date, description: 'Aktivity od tohoto dne včetně. Výchozí je dnešek před 24 měsíci v časovém pásmu firmy.' }
-        attachments: { type: boolean, default: false, description: 'Přílohy. Adaptér HubSpot je zatím nepřevádí, true vrací 422.' }
-
-    ImportRunCreate:
-      type: object
-      required: [source, mode]
-      additionalProperties: false
-      description: |
-        Zkušební běh (dry_run) převede data stejně jako ostrý, ale každou stránku vrátí zpět a nechá jen počty a problémy.
-        Ostrý běh (live) se spouští z dokončeného zkušebního běhu dry_run_id a přebírá jeho rozsah, výchozího vlastníka
-        a předvolbu. Mapování musí mít stejnou verzi jako při zkušebním běhu, jinak 409. U ostrého běhu se scope,
-        default_owner_id ani default_phone_prefix neuvádí, jinak 422.
-      properties:
-        source: { $ref: '#/components/schemas/ImportSourceName' }
-        mode: { type: string, enum: [dry_run, live] }
-        scope: { $ref: '#/components/schemas/ImportRunScope' }
-        dry_run_id: { type: string, format: uuid, description: Povinný u live }
-        default_owner_id: { type: [string, 'null'], format: uuid, description: 'Vlastník záznamů s nemapovaným vlastníkem zdroje. Bez něj je nemapovaný vlastník problém a ostrý běh zastaví.' }
-        default_phone_prefix: { type: string, pattern: '^\+[1-9][0-9]{0,3}$', default: '+420', description: 'Předvolba pro telefon bez mezinárodní předvolby při převodu na E.164' }
-
-    ImportObjectCounts:
-      type: object
-      required: [read, out_of_scope, created, existing, failed, locked, dedupe_candidates]
-      properties:
-        read: { type: integer, minimum: 0, description: Přečteno ze zdroje }
-        out_of_scope: { type: integer, minimum: 0, description: 'Mimo rozsah běhu, například uzavřený obchod nebo starší aktivita' }
-        created: { type: integer, minimum: 0, description: 'Založeno, u zkušebního běhu by bylo založeno' }
-        existing: { type: integer, minimum: 0, description: 'Záznam se stejným původem už existuje a nic se nezměnilo' }
-        failed: { type: integer, minimum: 0, description: Nepřevedeno kvůli problému }
-        locked: { type: integer, minimum: 0, description: 'Nepřevedeno, protože navázaný záznam je zamčený nebo anonymizovaný výmazem (ADR-98)' }
-        dedupe_candidates: { type: integer, minimum: 0, description: Nové kandidáty ve frontě deduplikace (ADR-68) }
-
-    ImportRunCounts:
-      type: object
-      required: [accounts, contacts, leads, deals, activities, tasks]
-      properties:
-        accounts: { $ref: '#/components/schemas/ImportObjectCounts' }
-        contacts: { $ref: '#/components/schemas/ImportObjectCounts' }
-        leads: { $ref: '#/components/schemas/ImportObjectCounts' }
-        deals: { $ref: '#/components/schemas/ImportObjectCounts' }
-        activities: { $ref: '#/components/schemas/ImportObjectCounts' }
-        tasks: { $ref: '#/components/schemas/ImportObjectCounts' }
-
-    ImportRun:
-      type: object
-      required: [id, source, mode, status, stop_reason, error_code, scope, dry_run_id, mapping_version, source_account_id, default_owner_id, default_phone_prefix, current_object, counts, issue_count, created_by, created_at, started_at, finished_at, version]
-      description: |
-        Běh importu (ADR-143). queued čeká na pracovníka, running běží po stránkách, completed doběhl, stopped zastavil před
-        dokončením a zapsané stránky zůstávají, failed selhal, cancelled zrušil admin. Opakovaný běh pokračuje díky původu bez zdvojení.
-      properties:
-        id: { type: string, format: uuid, readOnly: true }
-        source: { $ref: '#/components/schemas/ImportSourceName' }
-        mode: { type: string, enum: [dry_run, live] }
-        status: { type: string, enum: [queued, running, completed, stopped, failed, cancelled] }
-        stop_reason:
-          type: [string, 'null']
-          enum: [unmapped_stage, unmapped_owner, source_daily_limit, null]
-          description: 'U stopped: nemapovaná fáze nebo vlastník zdroje v ostrém běhu (ADR-143), vyčerpaný denní limit zdroje'
-        error_code: { type: [string, 'null'], maxLength: 100, description: 'U failed kód chyby bez textu výjimky, například source_unauthorized nebo source_unavailable' }
-        scope: { $ref: '#/components/schemas/ImportRunScope' }
-        dry_run_id: { type: [string, 'null'], format: uuid }
-        mapping_version: { type: integer, minimum: 0 }
-        source_account_id: { type: [string, 'null'], description: 'Id účtu zdroje, zjistí se při startu běhu' }
-        default_owner_id: { type: [string, 'null'], format: uuid }
-        default_phone_prefix: { type: string }
-        current_object: { anyOf: [{ $ref: '#/components/schemas/ImportObject' }, { type: 'null' }], description: Právě převáděný druh záznamů }
-        counts: { $ref: '#/components/schemas/ImportRunCounts' }
-        issue_count: { type: integer, minimum: 0 }
-        created_by: { type: string, format: uuid }
-        created_at: { type: string, format: date-time }
-        started_at: { type: [string, 'null'], format: date-time }
-        finished_at: { type: [string, 'null'], format: date-time }
-        version: { type: integer, readOnly: true }
-
-    ImportIssue:
-      type: object
-      required: [id, severity, object, source_id, field, code, created_at]
-      description: |
-        Problém běhu. Nese jen druh záznamu, id ve zdroji, název pole a klíč textu, nikdy hodnotu pole (ADR-143).
-        Text podle klíče přeloží UI z balíčku textů (ADR-108). error znamená nepřevedený záznam nebo zastavení, warning převedený
-        záznam bez některého pole.
-      properties:
-        id: { type: integer }
-        severity: { type: string, enum: [error, warning] }
-        object: { type: string, enum: [accounts, contacts, leads, deals, activities, tasks, deal_stage, lead_stage, owner, source] }
-        source_id: { type: [string, 'null'], maxLength: 200 }
-        field: { type: [string, 'null'], maxLength: 100 }
-        code: { type: string, maxLength: 200, description: 'Klíč textu, například api.import.chybi_prijmeni' }
-        created_at: { type: string, format: date-time }
-
-
 paths:
   /v1/search:
     get:
@@ -2598,6 +2369,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -2666,6 +2438,7 @@ paths:
         '200':
           description: Archivováno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -2722,6 +2495,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -2790,6 +2564,7 @@ paths:
         '200':
           description: Archivováno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -2842,6 +2617,7 @@ paths:
       tags: [leads]
       operationId: createLead
       x-required-permissions: [crm:leads:write]
+      description: Opakování se stejným Idempotency-Key vrátí aktuální lead a stejné duplicate_candidate_ids jako první odpověď (ADR-142).
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -2855,6 +2631,7 @@ paths:
             Vytvořeno. duplicate_candidate_ids obsahuje jen existující záznamy v rozsahu dat uživatele (ADR-28), bez příchozích údajů.
             Shody mimo rozsah dat jdou jen do fronty deduplikace a odpověď o nich nic neprozradí (ADR-83).
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -2935,6 +2712,7 @@ paths:
         '200':
           description: 'Stav změněn, zapsáno do auditu'
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -2964,6 +2742,8 @@ paths:
         Lead s erasure_pending nebo zamčený contact_id vrací 409 (ADR-83, ADR-98).
         Konverze zapisuje vlastníka leadu do nové firmy, kontaktu a obchodu. Pokud něco z toho zakládá a vlastník leadu
         není aktivní uživatel, vrací 422 s polem owner_id a nic nezaloží. Uživatel nejdřív změní vlastníka leadu (ADR-138).
+        Opakování se stejným Idempotency-Key vrátí aktuální lead a stejné account_id, contact_id, deal_id,
+        transferred_process_ids a cancelled_process_ids jako první odpověď (ADR-142).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -2976,6 +2756,7 @@ paths:
         '200':
           description: 'Konvertováno, vrací vznik firmy, kontaktu a obchodu. ETag je nová verze leadu.'
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3036,6 +2817,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3150,6 +2932,7 @@ paths:
         '201':
           description: 'Vytvořeno, první položka historie je created'
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3234,6 +3017,7 @@ paths:
         '200':
           description: Fáze změněna
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3289,6 +3073,7 @@ paths:
         '200':
           description: Pipeline změněna
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3348,6 +3133,7 @@ paths:
         '200':
           description: Změněno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3472,6 +3258,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3600,6 +3387,7 @@ paths:
         '201':
           description: Spuštěno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3682,6 +3470,7 @@ paths:
         '200':
           description: Posunuto
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3715,6 +3504,7 @@ paths:
         '200':
           description: Zrušeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3748,6 +3538,7 @@ paths:
         '200':
           description: Přeřazeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3781,6 +3572,7 @@ paths:
         '200':
           description: Proces je zpět v posouzení s novou verzí
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3819,6 +3611,7 @@ paths:
         '200':
           description: Rozhodnuto
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3852,6 +3645,7 @@ paths:
         '202':
           description: 'Obálka se vytváří, stav se projeví v signature procesu'
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -3911,6 +3705,8 @@ paths:
             schema: { $ref: '#/components/schemas/ActivityCreate' }
       responses:
         '201':
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           description: Vytvořeno. Aktivita je neměnná, proto odpověď nenese ETag.
           content:
             application/json:
@@ -4010,6 +3806,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4107,6 +3904,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4165,6 +3963,7 @@ paths:
         '200':
           description: Archivováno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4217,6 +4016,8 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           description: Přečteno
           content:
             application/json:
@@ -4230,11 +4031,13 @@ paths:
       tags: [notifications]
       operationId: markAllNotificationsRead
       x-required-permissions: []
-      description: Označí všechna nepřečtená upozornění uživatele jako přečtená.
+      description: Označí všechna nepřečtená upozornění uživatele jako přečtená. Opakování se stejným Idempotency-Key vrátí stejný počet updated a nic znovu neoznačí (ADR-142).
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
+          headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           description: Počet označených
           content:
             application/json:
@@ -4367,6 +4170,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4457,6 +4261,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4565,6 +4370,7 @@ paths:
         '200':
           description: Rozhodnutí zapsáno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4629,6 +4435,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4659,6 +4466,7 @@ paths:
         '200':
           description: Zrušeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4675,6 +4483,10 @@ paths:
       tags: [attachments]
       operationId: initAttachmentUpload
       x-required-permissions: [crm:attachments:write]
+      description: |
+        Založí verzi přílohy čekající na nahrání a vydá předpodepsanou URL. Opakování se stejným Idempotency-Key nezaloží
+        další verzi. Verze, která na nahrání stále čeká, dostane novou upload_url a nové expires_at. Verze, jejíž nahrání
+        už skončilo (potvrzené, zamítnuté nebo anonymizované), vrátí 409 s typem conflict (ADR-142).
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -4686,13 +4498,14 @@ paths:
         '201':
           description: Předpodepsaná URL pro nahrání
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AttachmentUpload' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: 'Navázaný záznam je zamčený výmazem (ADR-89)', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: 'Navázaný záznam je zamčený výmazem (ADR-89), nebo opakování po skončení nahrání verze (ADR-142)', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
@@ -4775,6 +4588,7 @@ paths:
         '200':
           description: Verze je dostupná
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4828,6 +4642,7 @@ paths:
         '200':
           description: Archivováno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4879,6 +4694,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -4962,6 +4778,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5253,6 +5070,7 @@ paths:
         '200':
           description: Rozhodnuto
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5284,6 +5102,7 @@ paths:
         '200':
           description: Staženo
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5332,6 +5151,7 @@ paths:
         '201':
           description: Vytvořeno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5471,6 +5291,7 @@ paths:
         '200':
           description: Nastaveno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5532,6 +5353,7 @@ paths:
         '200':
           description: Uloženo
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5587,6 +5409,7 @@ paths:
         '201':
           description: Podáno
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5641,6 +5464,7 @@ paths:
         '200':
           description: Rozhodnuto
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5672,6 +5496,7 @@ paths:
         '200':
           description: Staženo
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5700,6 +5525,7 @@ paths:
         '202':
           description: Zpracování pokračuje
           headers:
+            Idempotent-Replayed: { $ref: '#/components/headers/IdempotentReplayed' }
             ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
@@ -5709,233 +5535,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/InvalidTransition' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
-
-  /v1/import/sources:
-    get:
-      tags: [import]
-      operationId: listImportSources
-      x-required-permissions: [crm:settings:admin]
-      description: Zdroje importu s adaptérem, jejich zapnutí v nasazení a verze mapování, bez tajemství (ADR-143).
-      responses:
-        '200':
-          description: Zdroje importu
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/ImportSource' } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-
-  /v1/import/sources/{source}/catalog:
-    parameters:
-      - $ref: '#/components/parameters/ImportSource'
-    get:
-      tags: [import]
-      operationId: getImportSourceCatalog
-      x-required-permissions: [crm:settings:admin]
-      description: |
-        Pipeline, fáze a vlastníci zdroje načtení živě přes adaptér pro mapování (ADR-143). Nic se neukládá.
-        Vypnutý nebo nenakonfigurovaný zdroj vrací 409. Zdroj odmítl token nebo je nedostupný, vrací 502 s kódem v detailu.
-      responses:
-        '200':
-          description: Katalog zdroje
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportSourceCatalog' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '502': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-
-  /v1/import/sources/{source}/mapping:
-    parameters:
-      - $ref: '#/components/parameters/ImportSource'
-    get:
-      tags: [import]
-      operationId: getImportMapping
-      x-required-permissions: [crm:settings:admin]
-      description: Mapování fází, stavů leadů a vlastníků zdroje. Bez uloženého mapování vrací prázdné mapování ve verzi 0.
-      responses:
-        '200':
-          description: Mapování
-          headers:
-            ETag: { $ref: '#/components/headers/ETag' }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportMapping' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-    put:
-      tags: [import]
-      operationId: replaceImportMapping
-      x-required-permissions: [crm:settings:admin]
-      description: |
-        Nahradí celé mapování a zvýší verzi (ADR-143). Změna se audituje bez hodnot. If-Match je povinné, jakmile mapování
-        existuje, jinak 428. Běh, který už začal, používá mapování zachycené při svém založení.
-      parameters:
-        - $ref: '#/components/parameters/IfMatchOptional'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ImportMappingWrite' }
-      responses:
-        '200':
-          description: Uloženo
-          headers:
-            ETag: { $ref: '#/components/headers/ETag' }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportMapping' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '412': { $ref: '#/components/responses/PreconditionFailed' }
-        '422': { $ref: '#/components/responses/Problem' }
-        '428': { $ref: '#/components/responses/PreconditionRequired' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-
-  /v1/import/runs:
-    get:
-      tags: [import]
-      operationId: listImportRuns
-      x-required-permissions: [crm:settings:admin]
-      description: Běhy importu od nejnovějšího.
-      parameters:
-        - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Cursor'
-        - name: status
-          in: query
-          schema: { type: string, enum: [queued, running, completed, stopped, failed, cancelled] }
-      responses:
-        '200':
-          description: Běhy
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Page'
-                  - type: object
-                    properties:
-                      items: { type: array, items: { $ref: '#/components/schemas/ImportRun' } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-    post:
-      tags: [import]
-      operationId: createImportRun
-      x-required-permissions: [crm:settings:admin]
-      description: |
-        Založí běh ve stavu queued, zpracuje ho pracovník aplikace po stránkách (ADR-143). Ostrý běh spouští držitel
-        crm:settings:admin a audituje se bez osobních údajů. Najednou smí čekat nebo běžet jen jeden běh, jinak 409.
-        Vypnutý zdroj, ostrý běh bez dokončeného zkušebního běhu nebo se změněnou verzí mapování vrací 409.
-        Na konci ostrého běhu se publikuje jediná událost import.run_completed, události jednotlivých záznamů ne.
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/ImportRunCreate' }
-      responses:
-        '202':
-          description: Běh založen
-          headers:
-            ETag: { $ref: '#/components/headers/ETag' }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportRun' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-
-  /v1/import/runs/{id}:
-    parameters:
-      - $ref: '#/components/parameters/Id'
-    get:
-      tags: [import]
-      operationId: getImportRun
-      x-required-permissions: [crm:settings:admin]
-      description: Stav, průběh a počty po druzích záznamů.
-      responses:
-        '200':
-          description: Běh
-          headers:
-            ETag: { $ref: '#/components/headers/ETag' }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportRun' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-
-  /v1/import/runs/{id}/issues:
-    parameters:
-      - $ref: '#/components/parameters/Id'
-    get:
-      tags: [import]
-      operationId: listImportRunIssues
-      x-required-permissions: [crm:settings:admin]
-      description: Problémy běhu v pořadí vzniku, jen klíče textů a id ve zdroji, bez hodnot polí (ADR-143).
-      parameters:
-        - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Cursor'
-        - name: severity
-          in: query
-          schema: { type: string, enum: [error, warning] }
-      responses:
-        '200':
-          description: Problémy
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Page'
-                  - type: object
-                    properties:
-                      items: { type: array, items: { $ref: '#/components/schemas/ImportIssue' } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/Problem' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
-
-  /v1/import/runs/{id}/cancel:
-    parameters:
-      - $ref: '#/components/parameters/Id'
-    post:
-      tags: [import]
-      operationId: cancelImportRun
-      x-required-permissions: [crm:settings:admin]
-      description: |
-        Zruší běh ve stavu queued nebo running. Zapsané stránky zůstávají a další běh pokračuje díky původu bez zdvojení.
-        Jiný stav vrací 409. Zrušení se audituje.
-      parameters:
-        - $ref: '#/components/parameters/IfMatch'
-        - $ref: '#/components/parameters/IdempotencyKey'
-      responses:
-        '200':
-          description: Zrušeno
-          headers:
-            ETag: { $ref: '#/components/headers/ETag' }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ImportRun' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/InvalidTransition' }
-        '412': { $ref: '#/components/responses/PreconditionFailed' }
-        '503': { $ref: '#/components/responses/ModuleDisabled' }
 
   /v1/audit:
     get:

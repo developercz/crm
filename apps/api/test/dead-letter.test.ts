@@ -78,7 +78,7 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     const eventId = await freshEvent()
     const target = flaky('test.target')
     const other = counting('test.other')
-    const relay = new OutboxRelay(t.db, [target.handler, other.handler], t.events, t.policies, t.features, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 2 })
+    const relay = new OutboxRelay(t.db, [target.handler, other.handler], t.events, t.policies, t.features, t.relayLog, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 2 })
     for (let i = 0; i < 2; i++) {
       await expireLeases()
       await relay.tick()
@@ -96,7 +96,9 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     expect(await inboxOf(eventId)).toEqual([{ handler: 'test.target', status: 'dead', attempts: 2 }])
 
     const listed = (await listDeadLetters(t.db, { handler: 'test.target' })).find((d) => d.event_id === eventId)
-    expect(listed).toMatchObject({ handler: 'test.target', type: 'account.created', version: 1, attempts: 2, error_code: 'unclassified', event_retained: true })
+    expect(listed).toMatchObject({ handler: 'test.target', type: 'account.created', version: 1, attempts: 2, event_retained: true })
+    // Relay ukládá jen typ, kód a id pokusu (ADR-142), výpis kód předá beze změny.
+    expect(listed?.error_code).toMatch(/^Error:handler_error:[0-9a-f-]{36}$/)
     expect(JSON.stringify(listed)).not.toContain('Novák')
 
     const result = await replayDeadLetters(t.db, { handler: 'test.target', eventIds: [eventId] }, opts(['test.target', 'test.other']))
@@ -168,7 +170,7 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     expect(outbox).toEqual({ published_at: null, redelivery_handlers: null })
     const dead = counting('test.pending.dead')
     const waiting = counting('test.pending.other')
-    await new OutboxRelay(t.db, [dead.handler, waiting.handler], t.events, t.policies, t.features).tick()
+    await new OutboxRelay(t.db, [dead.handler, waiting.handler], t.events, t.policies, t.features, t.relayLog).tick()
     expect([dead.h.calls, waiting.h.calls]).toEqual([1, 1])
   })
 
@@ -245,7 +247,7 @@ describe.skipIf(!DATABASE_URL)('dead letter a replay (ADR-135)', () => {
     // Odběratel se stejným názvem se uzavřené položky nedotkne.
     const back = counting('test.close.removed')
     await t.db.updateTable('platform.outbox').set({ published_at: null, lease_until: null }).where('event_id', '=', eventId).execute()
-    await new OutboxRelay(t.db, [back.handler], t.events, t.policies, t.features).tick()
+    await new OutboxRelay(t.db, [back.handler], t.events, t.policies, t.features, t.relayLog).tick()
     expect(back.h.calls).toBe(0)
     await sql`UPDATE platform.outbox SET published_at = now() - interval '40 days' WHERE event_id = ${eventId}::uuid`.execute(t.db)
     await t.scheduler.run('platform.housekeeping')

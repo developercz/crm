@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
 import type { Job } from '../../platform/scheduler.js'
 import { ownerInScope } from '../../platform/permissions.js'
@@ -179,6 +179,10 @@ export const tasksModule: ModuleDefinition = {
     if (entity === 'contact') return
     const column = entity === 'account' ? 'account_id' : 'lead_id'
     await (ctx.db as Tx).updateTable('tasks.tasks').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
+  },
+  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+  replays: {
+    createTask: replayById('getTask'),
   },
   operations: {
     async listTasks(ctx) {

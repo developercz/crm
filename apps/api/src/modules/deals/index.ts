@@ -1,4 +1,4 @@
-import type { ModuleDefinition, PortResolver } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition, type PortResolver } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
 import { clearAuditReasons } from '../../platform/audit.js'
@@ -85,6 +85,14 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
       const history = await tx.updateTable('deals.history').set({ reason: null }).where('deal_id', 'in', ids).where('reason', 'is not', null).executeTakeFirst()
       await clearAuditReasons(tx, 'deal', ids)
       return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows) }
+    },
+    // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+    replays: {
+      createPipeline: replayById('getPipeline'),
+      createDeal: replayById('getDeal'),
+      changeDealStage: replayById('getDeal'),
+      changeDealPipeline: replayById('getDeal'),
+      setDealHold: replayById('getDeal'),
     },
     operations: { ...pipelineOperations, ...dealOperations(ports) },
     jobs: [holdExpiryJob],

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition } from '../../platform/modules.js'
+import { refById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db } from '../../platform/db.js'
 import type { EventEnvelope, Handler, HandlerTools } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
@@ -96,6 +96,13 @@ const retentionJob: Job = {
 const unreadCount = async (db: Db, userId: string) =>
   Number((await db.selectFrom('notifications.notifications').select((eb) => eb.fn.countAll().as('n')).where('recipient_id', '=', userId).where('read_at', 'is', null).executeTakeFirstOrThrow()).n)
 
+// Oznámení pro opakování markNotificationRead (ADR-142). Kontrakt nemá čtení jednoho oznámení, vidí ho jen příjemce.
+async function readNotification(ctx: RequestContext, ref: ReplayRef) {
+  const row = await ctx.db.selectFrom('notifications.notifications').selectAll().where('id', '=', ref.resourceId!).where('recipient_id', '=', ctx.principal.id).executeTakeFirst()
+  if (!row) throw problems.notFound()
+  return { status: 200, body: toNotification(row) }
+}
+
 export const notificationsModule: ModuleDefinition = {
   id: 'notifications',
   category: 'domain',
@@ -105,6 +112,14 @@ export const notificationsModule: ModuleDefinition = {
   erasurePhase: null,
   eventHandlers: [notify],
   jobs: [retentionJob],
+  replays: {
+    markNotificationRead: { ref: refById, read: readNotification },
+    // Počet označených je jediný údaj odpovědi, opakování ho vrátí z result_ids bez čtení.
+    markAllNotificationsRead: {
+      ref: (body) => ({ resourceId: null, resultIds: { updated: body.updated } }),
+      read: async (_ctx, ref) => ({ status: 200, body: { updated: ref.resultIds!.updated } }),
+    },
+  },
   operations: {
     async listNotifications(ctx) {
       const limit: number = ctx.query.limit

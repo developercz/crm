@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import type { Gauge, ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { refById, type Gauge, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventWriter } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
@@ -61,6 +61,17 @@ async function hiddenMailActors(ctx: RequestContext): Promise<string[]> {
   if (!subs.length) return []
   const visible = await mailMetadataVisible(ctx.db, subs.map((s) => s.teamId))
   return subs.filter((s) => !visible.get(s.teamId)).map((s) => s.userId)
+}
+
+// Aktivita pro opakování createActivity (ADR-142). Kontrakt nemá čtení jedné aktivity, proto rozsah hlídá modul:
+// aktivita je vidět, když je její autor v rozsahu dat uživatele a e-mail nepatří autorovi se skrytými metadaty,
+// stejně jako u getEmailBody a seznamu bez filtru.
+async function readActivity(ctx: RequestContext, ref: ReplayRef) {
+  const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
+  const owners = await ownersOf(ctx)
+  if (!a || (owners !== null && !owners.includes(a.actor_id))) throw problems.notFound()
+  if (a.kind === 'email' && (await hiddenMailActors(ctx)).includes(a.actor_id)) throw problems.notFound()
+  return { status: 200, body: toActivity(a) }
 }
 
 async function ownersOf(ctx: RequestContext) {
@@ -138,6 +149,7 @@ export const activitiesModule: ModuleDefinition = {
     const column = `${entity}_id` as 'account_id' | 'contact_id' | 'lead_id'
     await (ctx.db as Tx).updateTable('activities.activities').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
   },
+  replays: { createActivity: { ref: refById, read: readActivity } },
   operations: {
     // S filtrem záznamu vrací jeho průběh, pokud je záznam v rozsahu dat. Bez filtru aktivity autorů v rozsahu (ADR-28).
     async listActivities(ctx) {

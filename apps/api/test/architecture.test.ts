@@ -2,7 +2,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
-import { checkRegistry, createPortResolver, definePort, implement, migrationOrder, type ModuleDefinition } from '../src/platform/modules.js'
+import { checkRegistry, createPortResolver, definePort, implement, migrationOrder, replayById, type ModuleDefinition } from '../src/platform/modules.js'
+import { checkReplays } from '../src/platform/idempotency.js'
 import { DESTRUCTIVE_EXCEPTIONS, destructiveException, findDestructive, readMigrations } from '../src/platform/migrate.js'
 import { modules } from '../src/modules/index.js'
 import { SEARCH_TYPES } from '../src/platform/search.js'
@@ -479,5 +480,60 @@ describe('zápis oprávnění rolí, politik a flagů volá settingsChanged (ADR
     expect(checkSettingsWrites([src('modules/x/y.ts', other)])).toHaveLength(1)
     const nested = ["async function w(tx) {", "  const run = () => tx.deleteFrom('settings.policies').execute()", '  await run()', '  await settingsChanged(tx, "policies")', '}'].join('\n')
     expect(checkSettingsWrites([src('modules/x/y.ts', nested)])).toHaveLength(1)
+  })
+})
+
+describe('opakování podle klíče idempotence (ADR-142)', () => {
+  it('každá implementovaná operace s Idempotency-Key má opakování a čtení je GET téhož modulu', () => {
+    expect(checkReplays(contract, modules)).toEqual([])
+    const idempotent = [...contract.operations.values()].filter((o) => o.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key')).map((o) => o.operationId)
+    const implemented = new Set(modules.flatMap((m) => Object.keys(m.operations)))
+    const replayed = new Set(modules.flatMap((m) => Object.keys(m.replays ?? {})))
+    expect(idempotent.filter((id) => implemented.has(id)).sort()).toEqual([...replayed].sort())
+  })
+
+  it('čtení pro opakování vrací stejné schéma jako zápis, složené odpovědi skládá compose', () => {
+    const doc = parse(readFileSync(CONTRACT_PATH, 'utf8'))
+    const schemaOf = (id: string) => {
+      for (const item of Object.values<any>(doc.paths)) {
+        for (const op of Object.values<any>(item)) {
+          if (op?.operationId !== id) continue
+          const ok = Object.entries<any>(op.responses).find(([code]) => code.startsWith('2'))![1]
+          return JSON.stringify(ok.content?.['application/json']?.schema ?? null)
+        }
+      }
+      return 'missing'
+    }
+    for (const m of modules) {
+      for (const [id, spec] of Object.entries(m.replays ?? {})) {
+        if (typeof spec.read === 'string' && !spec.compose) expect(`${id}: ${schemaOf(spec.read)}`).toBe(`${id}: ${schemaOf(id)}`)
+      }
+    }
+  })
+
+  it('kontrola pozná chybějící opakování, čtení jiného modulu a čtení, které není GET', () => {
+    const op = async () => ({ status: 200 })
+    const a = { ...mod('a', []), operations: { createAccount: op } }
+    expect(checkReplays(contract, [a])).toEqual(['a: operace createAccount s Idempotency-Key nemá opakování (replays)'])
+    const b = { ...mod('b', []), operations: { createAccount: op }, replays: { createAccount: replayById('getAccount') } }
+    expect(checkReplays(contract, [b])).toEqual(['b: čtení getAccount pro opakování createAccount neimplementuje tentýž modul'])
+    const c = { ...mod('c', []), operations: { createAccount: op, archiveAccount: op }, replays: { createAccount: replayById('archiveAccount'), archiveAccount: replayById('getAccount'), listAccounts: replayById('getAccount') } }
+    expect(checkReplays(contract, [c])).toEqual([
+      'c: čtení archiveAccount pro opakování createAccount není operace GET kontraktu',
+      'c: čtení getAccount pro opakování archiveAccount neimplementuje tentýž modul',
+      'c: opakování operace listAccounts, kterou modul neimplementuje',
+      'c: čtení getAccount pro opakování listAccounts neimplementuje tentýž modul',
+    ])
+    const d = { ...mod('d', []), operations: { listAccounts: op, getAccount: op }, replays: { listAccounts: replayById('getAccount') } }
+    expect(checkReplays(contract, [d])).toEqual(['d: opakování operace listAccounts bez Idempotency-Key'])
+  })
+
+  it('do platform.idempotency_keys zapisuje jen idempotency.ts, úklid jen maže', () => {
+    const sites = settingsWriteSites(readSources(), ['platform.idempotency_keys'])
+    expect([...new Set(sites.map((s) => s.file))].sort()).toEqual(['src/platform/idempotency.ts', 'src/platform/scheduler.ts'])
+    const scheduler = readFileSync(resolve(import.meta.dirname, '../src/platform/scheduler.ts'), 'utf8')
+    const statements = scheduler.split('\n').filter((l) => l.includes('idempotency_keys'))
+    expect(statements.length).toBeGreaterThan(0)
+    for (const l of statements) expect(l).toMatch(/DELETE FROM platform\.idempotency_keys/)
   })
 })

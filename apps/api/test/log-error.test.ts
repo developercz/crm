@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { logError } from '../src/app.js'
+import { logError } from '../src/platform/errors.js'
 
 // Chyba v logu nesmí nést osobní údaje z řádku databáze (ADR-128).
 describe('serializace chyb do logu', () => {

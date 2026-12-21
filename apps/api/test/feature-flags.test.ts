@@ -172,7 +172,7 @@ describe.skipIf(!DATABASE_URL)('handlery a úlohy vypnutého modulu (ADR-137)', 
   it('handler vypnutého modulu čeká ve failed bez pokusů, ostatní handlery téže události běží, po zapnutí doběhne', async () => {
     const seen: string[] = []
     const handler = (name: string, module: string): ModuleHandler => ({ name, module, types: ['account.created'], handle: async (e) => void seen.push(`${name}:${e.event_id}`) })
-    const relay = new OutboxRelay(t.db, [handler('test.off', 'tasks'), handler('test.on', 'core')], t.events, t.policies, t.features)
+    const relay = new OutboxRelay(t.db, [handler('test.off', 'tasks'), handler('test.on', 'core')], t.events, t.policies, t.features, t.relayLog)
     expect((await flag('module.tasks', false)).statusCode).toBe(200)
     // Vlastník musí být známý aktivní uživatel (ADR-138), proto obchodník firmu vlastní sám.
     const account = (await t.app.inject({ method: 'POST', url: '/v1/accounts', headers: { authorization: sales, 'idempotency-key': randomUUID() }, payload: { name: 'Relay', owner_id: salesId } })).json()

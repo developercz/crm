@@ -1,4 +1,4 @@
-import type { ModuleDefinition } from '../../platform/modules.js'
+import { replayById, type ModuleDefinition } from '../../platform/modules.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
@@ -18,6 +18,13 @@ export const coreModule: ModuleDefinition = {
   erasurePhase: CORE_ERASURE_PHASE,
   erase: eraseContacts,
   search: [accountSearch, contactSearch],
+  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+  replays: {
+    createAccount: replayById('getAccount'),
+    archiveAccount: replayById('getAccount'),
+    createContact: replayById('getContact'),
+    archiveContact: replayById('getContact'),
+  },
   operations: { ...accountOperations, ...contactOperations },
 }
 

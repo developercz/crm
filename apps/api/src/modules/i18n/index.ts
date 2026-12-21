@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import type { ModuleDefinition, RequestContext } from '../../platform/modules.js'
+import { refById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems, type Localization, type Translate } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
@@ -200,6 +200,18 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
     migrations: 'i18n',
     personalData: false,
     erasurePhase: null,
+    // Opakování založení jazyka (ADR-142). Kontrakt nemá čtení jednoho jazyka, založení i čtení je jen pro správce jazyků,
+    // oprávnění ověřila platforma u zápisu. Vrací i vypnutý jazyk, jako ho vrátilo založení.
+    replays: {
+      createLocale: {
+        ref: refById,
+        read: async (ctx: RequestContext, ref: ReplayRef) => {
+          const row = await ctx.db.selectFrom('i18n.locales').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
+          if (!row) throw problems.notFound()
+          return { status: 200, body: toLocale(row), headers: { ETag: etag(row.version) } }
+        },
+      },
+    },
     operations: {
       async listLocales(ctx) {
         let q = ctx.db.selectFrom('i18n.locales').selectAll()

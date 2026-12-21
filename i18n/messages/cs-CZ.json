@@ -604,6 +604,7 @@
   "error.generic": "Něco se pokazilo. Zkuste to znovu.",
   "error.module_disabled": "Tato část aplikace je dočasně vypnutá.",
   "error.not_found": "Záznam neexistuje nebo k němu nemáte přístup.",
+  "error.replayed_not_found": "Změna se provedla, záznam už ale nemáte k dispozici.",
   "error.retry": "Zkusit znovu",
   "error.unavailable": "Služba je dočasně nedostupná.",
   "features.capability_missing": "Nejde zapnout, chybí předpoklad: {capability}",
@@ -1118,5 +1119,6 @@
   "work.queue": "{queue, select, mine {Moje} role {Moje role} unassigned {Bez řešitele} other {—}}",
   "work.queues": "Fronty",
   "work.remaining_days": "{days, plural, one {zbývá # den} few {zbývají # dny} other {zbývá # dní}}",
-  "work.remaining_hours": "{hours, plural, one {zbývá # hodina} few {zbývají # hodiny} other {zbývá # hodin}}"
+  "work.remaining_hours": "{hours, plural, one {zbývá # hodina} few {zbývají # hodiny} other {zbývá # hodin}}",
+  "api.attachments.nahrani_uz_skoncilo": "Nahrání této verze už skončilo, novou adresu pro nahrání nelze vydat"
 }
