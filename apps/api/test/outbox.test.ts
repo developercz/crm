@@ -36,7 +36,7 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
     const received: EventEnvelope[] = []
     const handler: ModuleHandler = { name: 'test.once', module: 'core', types: ['account.created'], handle: async (e) => void received.push(e) }
     await createAccount()
-    const relay = new OutboxRelay(t.db, [handler], t.events, t.policies, t.features)
+    const relay = new OutboxRelay(t.db, [handler], t.events, t.policies, t.features, t.relayLog)
     while ((await relay.tick()) > 0) {}
     const count = received.length
     expect(count).toBeGreaterThan(0)
@@ -54,11 +54,11 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
       types: ['account.created'],
       handle: async () => {
         calls++
-        throw new Error('selhání odběratele')
+        throw new Error('selhání odběratele pro Jana Malá, jana.mala@example.cz')
       },
     }
     const res = await createAccount()
-    const relay = new OutboxRelay(t.db, [failing], t.events, t.policies, t.features, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 3 })
+    const relay = new OutboxRelay(t.db, [failing], t.events, t.policies, t.features, t.relayLog, undefined, { batch: 100, leaseSeconds: 30, intervalMs: 1000, maxAttempts: 3 })
     for (let i = 0; i < 3; i++) {
       await expireLeases()
       await relay.tick()
@@ -73,6 +73,12 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
       .executeTakeFirstOrThrow()
     expect(inbox.status).toBe('dead')
     expect(inbox.attempts).toBe(3)
+    // V inboxu jen typ, kód a id pokusu, text výjimky ne (ADR-142). Záznam v logu nese stejné id pokusu.
+    expect(inbox.last_error).toMatch(/^Error:handler_error:[0-9a-f-]{36}$/)
+    expect(inbox.last_error).not.toMatch(/Jana|Malá|example/)
+    const attemptId = inbox.last_error!.split(':')[2]
+    const logged = t.relayErrors.find((r) => r.attempt_id === attemptId)
+    expect(logged).toMatchObject({ handler: 'test.failing', event_id: event.event_id, correlation_id: event.correlation_id, dead: true })
     expect(event.published_at).not.toBeNull()
     expect(calls).toBeGreaterThanOrEqual(3)
     // Událost s položkou dead přežije úklid i po 30 dnech, aby šla přehrát (ADR-135).
@@ -90,7 +96,7 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
     await t.db.insertInto('platform.inbox').values({ handler: 'test.replayed', event_id: event.event_id, status: 'failed', attempts: 0, last_error: null, processed_at: null }).execute()
     await t.db.updateTable('platform.outbox').set({ published_at: null, lease_until: null, redelivery_handlers: ['test.replayed'] }).where('event_id', '=', event.event_id).execute()
     await t.db.updateTable('platform.outbox').set({ published_at: new Date() }).where('event_id', '!=', event.event_id).where('published_at', 'is', null).execute()
-    const relay = new OutboxRelay(t.db, [handler('test.replayed'), handler('test.other')], t.events, t.policies, t.features)
+    const relay = new OutboxRelay(t.db, [handler('test.replayed'), handler('test.other')], t.events, t.policies, t.features, t.relayLog)
     await relay.tick()
     expect(calls).toEqual(['test.replayed'])
     const row = await t.db.selectFrom('platform.outbox').select(['published_at', 'redelivery_handlers']).where('event_id', '=', event.event_id).executeTakeFirstOrThrow()
@@ -116,7 +122,7 @@ describe.skipIf(!DATABASE_URL)('outbox a inbox (ADR-36, ADR-61)', () => {
       },
     }
     const dead: ModuleHandler = { name: 'test.dead', module: 'core', types: ['account.created'], handle: async () => void calls++ }
-    const relay = new OutboxRelay(t.db, [dead, replaying], t.events, t.policies, t.features)
+    const relay = new OutboxRelay(t.db, [dead, replaying], t.events, t.policies, t.features, t.relayLog)
     await relay.tick()
     expect(calls).toBe(0)
     const row = await t.db.selectFrom('platform.outbox').select(['published_at', 'lease_until']).where('event_id', '=', event.event_id).executeTakeFirstOrThrow()

@@ -24,6 +24,8 @@ export type Operation = {
   bodySchema: unknown | null
   // Dokumentované kódy odpovědí, například pro kontrolu 503 module-disabled (ADR-137).
   responses: string[]
+  // Názvy hlaviček odpovědi podle stavového kódu. Klíč idempotence ukládá jen deklarované hlavičky (ADR-142).
+  responseHeaders: Record<string, string[]>
 }
 
 // Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
@@ -240,6 +242,9 @@ export function loadContract(path: string): Contract {
         parameters: params,
         bodySchema,
         responses: Object.keys(op.responses ?? {}),
+        responseHeaders: Object.fromEntries(
+          Object.entries<Doc>(op.responses ?? {}).map(([code, r]) => [code, Object.keys((r.$ref ? resolveRef(doc, r.$ref) : r).headers ?? {})]),
+        ),
       }
       operations.set(operation.operationId, operation)
       if (bodySchema) bodyValidators.set(operation.operationId, bodyAjv.compile(forRequest(rewrite(bodySchema))))

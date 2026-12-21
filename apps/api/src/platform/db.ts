@@ -52,8 +52,14 @@ export type Database = {
     key: string
     request_hash: string
     status_code: number | null
+    // Jen řádky starých podů před vydáním 1 úkolu B6. Nový kód tělo nezapisuje (ADR-142).
     response_body: Json | null
     response_headers: Json | null
+    resource_id: ColumnType<string | null, string | null | undefined, string | null>
+    result_ids: ColumnType<unknown, string | null | undefined, string | null>
+    problem_type: ColumnType<string | null, string | null | undefined, string | null>
+    problem_key: ColumnType<string | null, string | null | undefined, string | null>
+    problem_args: ColumnType<unknown, string | null | undefined, string | null>
     created_at: Timestamp
   }
   'platform.audit_events': {

@@ -71,6 +71,29 @@ export type Gauge = { name: string; help: string; read(db: Db): Promise<number> 
 export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string> }
 export type OperationHandler = (ctx: RequestContext) => Promise<HandlerResult>
 
+// Opakování požadavku se stejným klíčem idempotence (ADR-142). Klíč neukládá tělo odpovědi, jen stav a odkaz na záznam.
+// Opakování vrátí aktuální stav záznamu tou čtecí cestou, kterou má modul, včetně oprávnění a rozsahu dat.
+// Hodnoty odkazu jsou jen identifikátory, kódy a nezáporná celá čísla, nikdy volný text. Tvar ověřuje idempotency.ts.
+export type ReplayValue = string | number | string[] | null
+export type ReplayRef = { resourceId: string | null; resultIds: Record<string, ReplayValue> | null }
+export type ReplaySpec = {
+  // Odkaz z těla úspěšné odpovědi zápisu.
+  ref(body: any): ReplayRef
+  // Čtení: operationId čtecí operace GET téhož modulu s parametrem cesty id rovným resourceId, nebo vlastní čtení modulu,
+  // které vrátí odpověď stejného tvaru jako zápis. Vlastní čtení dostane kontext zápisu a samo hlídá rozsah dat.
+  read: string | ((ctx: RequestContext, ref: ReplayRef) => Promise<HandlerResult>)
+  // Složení těla složené odpovědi z aktuálního čtení a result_ids, například lead a identifikátory z konverze.
+  compose?(body: any, ref: ReplayRef): unknown
+}
+
+// Odkaz podle id záznamu v těle odpovědi.
+export const refById = (body: { id: string | number }): ReplayRef => ({ resourceId: String(body.id), resultIds: null })
+
+// Opakování podle id záznamu v těle odpovědi a čtecí operace GET.
+export function replayById(read: string): ReplaySpec {
+  return { ref: refById, read }
+}
+
 // Port (ADR-139): rozhraní vlastněné modulem, který cizí chování potřebuje. Implementuje ho jiný modul,
 // který proto závisí na vlastníkovi. Typový parametr je typ implementace.
 export type PortToken<T> = { readonly id: string; readonly owner: string; readonly implementation?: T }
@@ -135,6 +158,9 @@ export type ModuleDefinition = {
   // Porty, které modul vlastní, a porty jiných modulů, které implementuje (ADR-139).
   ports?: PortToken<any>[]
   implements?: PortBinding[]
+  // Opakování operací s klíčem idempotence podle operationId (ADR-142). Každá implementovaná operace s parametrem
+  // Idempotency-Key ho musí mít, jinak aplikace nenaběhne (checkReplays).
+  replays?: Record<string, ReplaySpec>
 }
 
 export function checkRegistry(modules: ModuleDefinition[]): string[] {

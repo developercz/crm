@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import { implement, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { implement, replayById, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
 import { teamMembershipPort, type TeamMembership } from '../../platform/permissions.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
@@ -123,6 +123,11 @@ export const orgModule: ModuleDefinition = {
   implements: [implement(teamMembershipPort, teamMembers)],
   personalData: false,
   erasurePhase: null,
+  // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
+  replays: {
+    createOrgAssignment: replayById('getOrgAssignment'),
+    createTeam: replayById('getTeam'),
+  },
   operations: {
     async getCurrentUser(ctx) {
       const today = await ctx.policies.today()

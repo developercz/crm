@@ -28,7 +28,7 @@ import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.25.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.26.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -184,9 +184,14 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       .setExpirationTime(now + lifetimeSeconds)
       .sign(privateKey)
   }
+  // Záznamy relay o chybách odběratelů, jak by šly do logu podu (ADR-142).
+  const relayErrors: Record<string, unknown>[] = []
+  const relayLog = { error: (obj: Record<string, unknown>) => void relayErrors.push(obj) }
   return {
     app,
     db,
+    relayLog,
+    relayErrors,
     // Připojení role API a vlastníka schémat k testovací databázi, například pro posluchače nebo pg_terminate_backend.
     databaseUrl: runtime.url,
     ownerDatabaseUrl: database.url,
@@ -214,7 +219,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     },
     // Jeden průchod outboxem se všemi odběrateli modulů, jako v běžící aplikaci.
     async deliver() {
-      const relay = new OutboxRelay(db, eventHandlersOf(appModules), events, policies, features, permissions)
+      const relay = new OutboxRelay(db, eventHandlersOf(appModules), events, policies, features, relayLog, permissions)
       while ((await relay.tick()) > 0) {}
     },
     async close() {
