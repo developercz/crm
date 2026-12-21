@@ -125,7 +125,8 @@ function RunDetail({ run, refreshing, onRefresh }: { run: ImportRun; refreshing:
       </dl>
 
       <h3 id="import-counts-title">{t('import.counts')}</h3>
-      <div className={ui.tableContainer}>
+      {/* Tabulka bez ovládacích prvků se na úzké obrazovce posouvá, proto jde oblast zaměřit a posouvat klávesnicí (WCAG 2.1.1). */}
+      <div className={ui.tableContainer} role="region" aria-labelledby="import-counts-title" tabIndex={0}>
         <table className={ui.table} aria-labelledby="import-counts-title">
           <thead>
             <tr>
