@@ -48,12 +48,12 @@ tests:
       - expr: crm:api_error_ratio:rate1h
         eval_time: 30m
         exp_samples:
-          - labels: '{namespace="crm-prod"}'
+          - labels: 'crm:api_error_ratio:rate1h{namespace="crm-prod"}'
             value: 0
       - expr: crm:api_error_budget_remaining:ratio30d
         eval_time: 30m
         exp_samples:
-          - labels: '{namespace="crm-prod"}'
+          - labels: 'crm:api_error_budget_remaining:ratio30d{namespace="crm-prod"}'
             value: 1
     alert_rule_test:
       - eval_time: 30m
