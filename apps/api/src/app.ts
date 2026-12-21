@@ -21,6 +21,7 @@ import { logError } from './platform/errors.js'
 import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context, type Span } from '@opentelemetry/api'
 import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.js'
 import type { InboundQuota } from './platform/quota.js'
+import { DailyQuota } from './platform/quota-daily.js'
 
 export type AppDeps = {
   contract: Contract
@@ -70,6 +71,7 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const dailyQuota = new DailyQuota({ db: deps.db, policies: deps.policies, ...(deps.metrics ? { metrics: deps.metrics } : {}) })
   const registryErrors = [
     ...checkRegistry(deps.modules),
     ...checkInbound(deps.contract, deps.modules, deps.inbound),
@@ -211,7 +213,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       url: op.routePath,
       config: { operationId: op.operationId } satisfies RouteConfig,
       handler: async (req, reply) => {
-        const result = await inRequestContext(req, () => handleAuditingDenied(deps, module, op, fn, req))
+        const result = await inRequestContext(req, () => handleAuditingDenied(deps, dailyQuota, module, op, fn, req))
         for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
         reply.status(result.status)
         const type = result.headers?.['Content-Type'] ?? 'application/json'
@@ -362,13 +364,14 @@ async function auditTokenRejected(deps: AppDeps, op: Operation, req: FastifyRequ
 // Audit nenese tělo požadavku, jen operaci, názvy chybějících oprávnění a id korelace. 401 se neaudituje.
 async function handleAuditingDenied(
   deps: AppDeps,
+  dailyQuota: DailyQuota,
   module: ModuleDefinition,
   op: Operation,
   fn: (ctx: RequestContext) => Promise<HandlerResult>,
   req: FastifyRequest,
 ): Promise<HandlerResult> {
   try {
-    return await handle(deps, module, op, fn, req)
+    return await handle(deps, dailyQuota, module, op, fn, req)
   } catch (err) {
     if (err instanceof TokenLifetimeRejected) await auditTokenRejected(deps, op, req, err)
     const actor = requestUser.get(req)
@@ -398,6 +401,7 @@ async function handleAuditingDenied(
 
 async function handle(
   deps: AppDeps,
+  dailyQuota: DailyQuota,
   module: ModuleDefinition,
   op: Operation,
   fn: (ctx: RequestContext) => Promise<HandlerResult>,
@@ -450,6 +454,7 @@ async function handle(
     knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
     roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
     snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
+    dailyQuota,
     policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
     permissionCatalog: deps.contract.permissions,
     queryParams: {

@@ -95,6 +95,14 @@ export type Database = {
     deactivated_at: Timestamp | null
     deactivation_cause: ColumnType<'disabled' | 'deleted' | null, 'disabled' | 'deleted' | null | undefined, 'disabled' | 'deleted' | null>
   }
+  'platform.quota_daily_usage': {
+    quota_key: string
+    subject: string
+    day: string
+    count: string
+    limited_at: Timestamp | null
+    updated_at: Generated<Timestamp>
+  }
   'platform.job_leases': {
     name: string
     holder: string

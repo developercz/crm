@@ -231,13 +231,22 @@ export const activitiesModule: ModuleDefinition = {
       const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
       const owners = await ownersOf(ctx)
       const visible = !!a && (owners === null || owners.includes(a.actor_id)) && !(await hiddenMailActors(ctx)).includes(a.actor_id)
-      const audit = (outcome: 'success' | 'denied' | 'failed') =>
-        writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'mail.body_read', outcome, entityType: 'activity', entityId: ctx.params.id, changedFields: [], correlationId: ctx.correlationId })
+      const audit = (outcome: 'success' | 'denied' | 'failed', db: Db | Tx = ctx.db) =>
+        writeAudit(db, { actorType: 'user', actorId: ctx.principal.id, action: 'mail.body_read', outcome, entityType: 'activity', entityId: ctx.params.id, changedFields: [], correlationId: ctx.correlationId })
       if (!a || !visible || a.kind !== 'email') {
         await audit('denied')
         throw problems.notFound()
       }
-      await audit('failed')
+      // Denní strop zobrazení na uživatele (ADR-27, ADR-163). Čítač a záznam přístupu jsou v jedné transakci, takže
+      // selhání zápisu přístupu čítač nezvýší. Strop platí už pro náhradu bez konektoru M365, počítá se každý pokus
+      // o načtení dostupné zprávy. Konektor B4 načte tělo v téže transakci a jeho selhání čítač vrátí.
+      const limit = await ctx.policies.get<number>('mail_body_daily_limit_per_user')
+      const outcome = await (ctx.db as Db).transaction().execute(async (tx) => {
+        const r = await ctx.dailyQuota.consume(tx, { key: 'in:getEmailBody', subject: ctx.principal.id, limit })
+        if (r.allowed) await audit('failed', tx)
+        return r
+      })
+      if (!outcome.allowed) await ctx.dailyQuota.reject(outcome, { actorId: ctx.principal.id, operationId: ctx.op.operationId, correlationId: ctx.correlationId })
       throw new ProblemError(503, 'connector-unavailable', msg('api.activities.konektor_m365_neni_nasazeny'))
     },
   },

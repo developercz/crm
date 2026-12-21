@@ -9,6 +9,7 @@ import type { AnyJob } from './scheduler.js'
 import type { SearchProvider } from './search.js'
 import type { InboundSource } from './inbound.js'
 import type { FeatureDefinition, FeatureReader } from './features.js'
+import type { DailyQuota } from './quota-daily.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -42,6 +43,8 @@ export type RequestContext = {
   visibleOwners(): Promise<string[] | null>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
+  // Denní stropy citlivých operací v Postgresu (ADR-163).
+  dailyQuota: DailyQuota
 }
 
 // Účastník sloučení (ADR-68, ADR-82). Modul v téže transakci přepojí své odkazy ze sloučeného záznamu na přeživší.
