@@ -9,7 +9,7 @@ import { orgModule } from './org/index.js'
 import { settingsModule } from './settings/index.js'
 import { createLeadsModule } from './leads/index.js'
 import { createDealsModule } from './deals/index.js'
-import { processesModule } from './processes/index.js'
+import { createProcessesModule } from './processes/index.js'
 import { tasksModule } from './tasks/index.js'
 import { accessModule } from './access/index.js'
 import { activitiesModule } from './activities/index.js'
@@ -24,7 +24,7 @@ import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
 import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
-import type { ImportConfig } from '../platform/config.js'
+import type { DocusignConfig, ImportConfig } from '../platform/config.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
 export const platformModule: ModuleDefinition = {
@@ -41,7 +41,15 @@ export const platformModule: ModuleDefinition = {
 // inbound nahrazuje výchozí ověřovače, které odmítají vše. Používá se v testech a pro konektory (ADR-141).
 // erasureJournal dostane jen modul soukromí, ostatní moduly k deníku výmazů přístup nemají (ADR-148).
 // import nese zapnuté zdroje importu a jejich tokeny z konfigurace nasazení (ADR-143), bez něj není zapnutý žádný zdroj.
-export type ModuleDeps = { storage: ObjectStorage; erasureJournal: ErasureJournalDeps; messages: ShippedMessages; inbound?: InboundSource[]; import?: ImportConfig }
+// docusign určuje, zda je v nasazení zapnutý konektor DocuSign. Bez něj podprocesy nepřijmou fázi podpisu (ADR-144).
+export type ModuleDeps = {
+  storage: ObjectStorage
+  erasureJournal: ErasureJournalDeps
+  messages: ShippedMessages
+  inbound?: InboundSource[]
+  import?: ImportConfig
+  docusign?: Pick<DocusignConfig, 'enabled'>
+}
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
   const ports = createPortResolver()
@@ -54,7 +62,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     coreModule,
     createDealsModule(ports),
     createLeadsModule(ports),
-    processesModule,
+    createProcessesModule(ports, { signatureAvailable: deps.docusign?.enabled ?? false }),
     tasksModule,
     accessModule,
     activitiesModule,

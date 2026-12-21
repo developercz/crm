@@ -3,13 +3,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
-import { sql } from 'kysely'
-import type { Db, Tx } from './db.js'
+import { sql, type Selectable } from 'kysely'
+import type { Database, Db, Tx } from './db.js'
 import type { PolicyReader } from './policies.js'
 import type { Principal } from './permissions.js'
 import type { User } from './auth.js'
 import type { FeatureReader } from './features.js'
 import { inboxError, logError } from './errors.js'
+import { SpanKind } from '@opentelemetry/api'
+import { currentTraceparent, linkFromTraceparent, withSpan } from './tracing.js'
 
 export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
 
@@ -96,6 +98,7 @@ export class EventWriter {
         data: JSON.stringify(event.data),
         published_at: null,
         lease_until: null,
+        traceparent: currentTraceparent(),
       })
       .execute()
     return event
@@ -192,8 +195,29 @@ export class OutboxRelay {
     return leased.length
   }
 
+  // Každé doručení je samostatná stopa s odkazem na span, který událost zapsal. Odběratel má vlastní span pod ní.
   private async deliver(eventId: string) {
     const row = await this.db.selectFrom('platform.outbox').selectAll().where('event_id', '=', eventId).executeTakeFirstOrThrow()
+    await withSpan(
+      `process ${row.type}`,
+      {
+        kind: SpanKind.CONSUMER,
+        root: true,
+        links: linkFromTraceparent(row.traceparent),
+        attributes: {
+          'messaging.system': 'crm.outbox',
+          'messaging.operation.type': 'process',
+          'messaging.operation.name': 'process',
+          'messaging.destination.name': row.type,
+          'messaging.message.id': row.event_id,
+          'crm.correlation_id': row.correlation_id,
+        },
+      },
+      () => this.deliverRow(eventId, row),
+    )
+  }
+
+  private async deliverRow(eventId: string, row: Selectable<Database['platform.outbox']>) {
     const event: EventEnvelope = {
       event_id: row.event_id,
       type: row.type,
@@ -235,7 +259,9 @@ export class OutboxRelay {
         continue
       }
       try {
-        await h.handle(event, { db: this.db, events: this.events, policies: this.policies, holders: this.holders, features: this.features })
+        await withSpan(`handle ${h.name}`, { attributes: { 'crm.event.handler': h.name, 'messaging.destination.name': event.type } }, () =>
+          h.handle(event, { db: this.db, events: this.events, policies: this.policies, holders: this.holders, features: this.features }),
+        )
         await this.recordInbox(h.name, eventId, 'processed', null)
       } catch (e) {
         const attempts = (state?.attempts ?? 0) + 1

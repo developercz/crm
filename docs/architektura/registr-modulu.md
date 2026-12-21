@@ -81,6 +81,9 @@ Port je pojmenované rozhraní vlastněné modulem, který cizí chování potř
 | `platform.policy_store` | `platform` | `settings` |
 | `platform.team_membership` | `platform` | `org` |
 | `platform.inbound_store` | `platform` | `inbound` |
+| `processes.subject_attachments` (volitelný) | `processes` | `attachments` |
+
+Volitelný port (`definePort(..., { optional: true })`) implementuje vypnutelný modul, bez kterého vlastník běží dál. Do závislostí pro kill switch se nepočítá a vlastník před voláním ověří `ctx.features.moduleEnabled(ports.implementer(port))`. `processes.subject_attachments` čte posuzovanou verzi smlouvy pro právní kontrolu se sdíleným zámkem řádku. S vypnutým modulem `attachments` vrací spuštění `legal_review` 409 a ostatní podprocesy běží (C8). Volitelný port upřesňuje ADR-155 bod 1 a čeká na nový ADR.
 
 Zneplatnění cache oprávnění a politik ve všech podech (ADR-136): změna zavolá v téže transakci `settingsChanged` (`apps/api/src/platform/settings-version.ts`), která zvýší `platform.settings_version` a pošle `pg_notify` na kanál `crm_settings`. Zápis oprávnění rolí to dělá uvnitř `writeRolePermissions`, modul `settings` při změně politik. Každý pod drží `SettingsListener` (`apps/api/src/platform/settings-listener.ts`) s vlastním spojením mimo pool, který na notifikaci, po každém připojení a při rozdílu verze z kontrolního dotazu zahodí cache oprávnění, politik a feature flagů.
 
@@ -90,7 +93,7 @@ Tabulky schématu `platform` (`role_permissions`, `settings_version`, `feature_f
 
 Služba `FeatureFlags` (`apps/api/src/platform/features.ts`) čte `platform.feature_flags` s cache, kterou zahazuje posluchač změn nastavení. Chybějící řádek znamená výchozí hodnotu: modul zapnutý, funkční flag podle `x-feature-catalog` v kontraktu. Zápis jde jen přes `writeFeatureFlag`, která ve stejné transakci volá `settingsChanged`. Operace `listFeatureFlags` a `setFeatureFlag` patří modulu `settings`, který publikuje `settings.feature_flag_changed` a zapisuje audit s důvodem. Nevypnutelné moduly jsou konstanta `LOCKED_MODULES` v kódu platformy, od ADR-155 včetně `inbound` a doménového jádra `core`, `deals`, `leads`, `processes` a `dedupe` (bod 4). Problém v jádru se řeší vrácením nasazení.
 
-Závislosti (ADR-155): modul potřebuje moduly z `dependsOn` a moduly, které implementují porty, jež sám vlastní a používá. Modul nejde vypnout, dokud je zapnutý modul, který ho potřebuje, a nejde zapnout, dokud je vypnutý modul, který potřebuje (409 `module-dependency`). Funkční flag s `x-requires-capability` nejde zapnout, dokud schopnost nedodává zapnutý modul (`provides` v registru, 409 `capability-missing`), a modul, který ji jako jediný dodává zapnutému flagu, nejde vypnout (409 `capability-in-use`). Změny flagů řadí transakční zámek `pg_advisory_xact_lock`, takže dvě souběžné změny kontrolu neobejdou.
+Závislosti (ADR-155): modul potřebuje moduly z `dependsOn` a moduly, které implementují povinné porty, jež sám vlastní a používá. Modul nejde vypnout, dokud je zapnutý modul, který ho potřebuje, a nejde zapnout, dokud je vypnutý modul, který potřebuje (409 `module-dependency`). Funkční flag s `x-requires-capability` nejde zapnout, dokud schopnost nedodává zapnutý modul (`provides` v registru, 409 `capability-missing`), a modul, který ji jako jediný dodává zapnutému flagu, nejde vypnout (409 `capability-in-use`). Změny flagů řadí transakční zámek `pg_advisory_xact_lock`, takže dvě souběžné změny kontrolu neobejdou.
 
 Doménové jádro je nevypnutelné výslovně (ADR-155 bod 4), protože na něm závisí nevypnutelné `access` a `privacy` a jeho moduly jsou navzájem propojené porty. Kontrola závislostí platí pro ostatní moduly. Vypnout dnes jde `tasks`, `notifications`, `views`, `search`, `attachments` a po něm `activities`.
 

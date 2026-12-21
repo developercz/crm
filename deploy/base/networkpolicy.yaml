@@ -49,6 +49,12 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: keycloak }
       ports:
         - { port: 8443, protocol: TCP }
+    # Sběrač OpenTelemetry v namespace monitoring, OTLP přes HTTP (docs/provoz/observabilita-slo.md).
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+      ports:
+        - { port: 4318, protocol: TCP }
     # Úložiště příloh S3 a bucket deníku výmazů (ADR-106, ADR-148). Cíl upřesní overlay podle zvoleného úložiště.
     - to:
         - namespaceSelector:

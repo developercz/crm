@@ -1,0 +1,33 @@
+# Zapnutí konektoru DocuSign v prostředí (ADR-51, ADR-144). Připraveno pro konektor C3, do jeho dokončení ho žádné overlay
+# nepoužívá. Overlay ho přidá do components, až bude ve správci klíčů pod crm/docusign soukromý klíč a klíč HMAC pro Connect.
+# Účet a integrační klíč nejsou tajemství a patří do overlay, prostředí musí odpovídat hostitelům, jinak API nenaběhne:
+#   configMapGenerator:
+#     - name: crm-api
+#       behavior: merge
+#       literals:
+#         - DOCUSIGN_ENVIRONMENT=demo
+#         - DOCUSIGN_BASE_URI=https://demo.docusign.net
+#         - DOCUSIGN_ACCOUNT_ID=<id účtu>
+#         - DOCUSIGN_INTEGRATION_KEY=<integrační klíč>
+#         - DOCUSIGN_USER_ID=<id uživatele služby>
+# Zdroj docusign na hostu inbound se zapíná v INBOUND_SOURCES až s ověřovačem z C3. V pilotu se komponenta použije
+# nejvýš v dev a staging, prod během pilotu konektor nemá (ADR-144, docs/provoz/docusign-pilot.md).
+# Pod potřebuje odchozí HTTPS na hostitele OAuth a REST API prostředí. NetworkPolicy povolit cíl podle jména neumí,
+# egress allowlist podle FQDN je otevřený bod provozu (ADR-29, zadání 0.6) a komponenta ho proto neřeší.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+configMapGenerator:
+  - name: crm-api
+    behavior: merge
+    literals:
+      - DOCUSIGN_ENABLED=true
+patches:
+  - target: { kind: Deployment, name: crm-api }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: crm-api-docusign

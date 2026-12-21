@@ -59,9 +59,10 @@ export type FeatureReader = {
   featureEnabled(key: string): Promise<boolean>
 }
 
-// Moduly, které modul potřebuje: dependsOn a implementace portů, které modul vlastní (ADR-139, ADR-155).
+// Moduly, které modul potřebuje: dependsOn a implementace povinných portů, které modul vlastní (ADR-139, ADR-155).
+// Implementace volitelného portu mezi nimi není, vlastník ji použije jen se zapnutým modulem implementace.
 function requiredModules(m: ModuleDefinition, modules: ModuleDefinition[]): string[] {
-  const owned = new Set((m.ports ?? []).map((p) => p.id))
+  const owned = new Set((m.ports ?? []).filter((p) => !p.optional).map((p) => p.id))
   const implementers = modules.filter((x) => x.id !== m.id && (x.implements ?? []).some((b) => owned.has(b.port.id))).map((x) => x.id)
   return [...new Set([...m.dependsOn, ...implementers])].sort()
 }

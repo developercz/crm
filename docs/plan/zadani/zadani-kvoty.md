@@ -6,7 +6,7 @@
 | Zdroj kódu | commit ac3058d, cesty jsou relativní ke kořeni repozitáře a čísla řádků platí pro tento commit |
 | Rozhodnutí | `CLAUDE.md` (Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk), ADR-24, ADR-25, ADR-27, ADR-29, ADR-30, ADR-57, ADR-62, ADR-74, ADR-94, ADR-136, ADR-137, ADR-141, ADR-142, ADR-143, ADR-149, ADR-155, ADR-160 |
 | Podklady | `docs/bezpecnost/threat-model.md` (T33, T35, T42, O10), `docs/architektura/registr-modulu.md`, `docs/provoz/import-dat.md` |
-| Kontrakt | výchozí stav `docs/api/crm-openapi-v1.28.yaml`, změny míří do nové verze v1.29 |
+| Kontrakt | výchozí stav `docs/api/crm-openapi-v1.29.yaml`, změny míří do nové verze v1.30 |
 | Datum | 2026-12-21 |
 | Stav | návrh k rozhodnutí vlastníka, kvóty zatím nemají vlastní ADR |
 
@@ -230,7 +230,7 @@ Nový platformní prvek `apps/api/src/platform/outbound.ts` s portem podle ADR-1
 - `outboundFetch` spojí `acquire`, semafor, `fetch` s časovým limitem, `observe`, metriky a zvýšení denního čítače po dávkách. Je to jediné místo, kde moduly konektorů volají síť. Architektonický test zakáže globální `fetch` v `apps/api/src/modules/**` mimo testy (ADR-37).
 - Adaptéry HubSpot a Salesforce přejdou na `outboundFetch`. Jejich vlastní `notBefore` a čtení hlaviček se přesunou do `observe`. Chování opakování a kódy `SourceError` zůstanou. `IMPORT_RATE_RESERVE` zanikne podle D-K11.
 - Konektory M365, ERP a DocuSign (B1 až B4) použijí bránu od začátku. Rozsah pro Graph je schránka (id uživatele CRM), pro DocuSign účet, pro ERP instance, pro import zdroj.
-- Kód `throttled` u schránky (`crm-openapi-v1.28.yaml:1684`) znamená, že bulk synchronizace schránky čeká na sdílené `Retry-After` déle než 15 minut. Popis doplní kontrakt v1.29.
+- Kód `throttled` u schránky (`crm-openapi-v1.28.yaml:1684`) znamená, že bulk synchronizace schránky čeká na sdílené `Retry-After` déle než 15 minut. Popis doplní kontrakt v1.30.
 
 ### 3.9 Metriky a alerty
 
@@ -334,9 +334,9 @@ Doporučení A, protože licence nevyžaduje posouzení a stejný server nabíz�
 
 ---
 
-## 6. Změny kontraktu v1.29
+## 6. Změny kontraktu v1.30
 
-Nový soubor `docs/api/crm-openapi-v1.29.yaml`, v1.28 zůstává jako historický. Validace přes `openapi-spec-validator`, nulovatelnost jako `type: [..., 'null']`. Pokud mezitím vznikne v1.29 v jiné větvi, verze se posune.
+Nový soubor `docs/api/crm-openapi-v1.30.yaml`, v1.28 zůstává jako historický. Validace přes `openapi-spec-validator`, nulovatelnost jako `type: [..., 'null']`. Pokud mezitím vznikne v1.30 v jiné větvi, verze se posune.
 
 1. `info.description`: řádek „Verze 1.29“ s odkazem na nový ADR kvót a odstavec Kvóty: klíč uživatele a pool podle klienta, 429 před rezervací klíče idempotence, `Retry-After` v sekundách, webhooky na hostu inbound bez kvóty.
 2. `RateLimited`: popis s typem `rate-limited`, informací, že operace nic nezměnila a klíč idempotence se nerezervoval. `RetryAfter` dostane `minimum: 1` a popis jednotky.
@@ -387,7 +387,7 @@ Web (Dev C): komponentový test hlášky 429 a zakázané akce, test v prohlíž
 
 ## 9. Kritéria přijetí
 
-1. Kontrakt v1.29 projde validátorem a všechny operace mimo inbound deklarují 429.
+1. Kontrakt v1.30 projde validátorem a všechny operace mimo inbound deklarují 429.
 2. `pnpm -r typecheck` a `pnpm -r test` projdou v CI se servisním kontejnerem Valkey.
 3. Uživatel, který pošle víc požadavků, než dovoluje politika, dostane 429 s `Retry-After` a ostatní uživatelé v tu chvíli pracují bez odmítnutí.
 4. Změna limitu přes `/v1/settings/policies` platí do 60 s bez nasazení a je v auditu.
@@ -444,9 +444,9 @@ Web (Dev C): komponentový test hlášky 429 a zakázané akce, test v prohlíž
 
 ## 13. Návrh textu ADR
 
-Číslo přidělí vlastník při zápisu do registru, v době přípravy je poslední ADR-160. Text předpokládá přijetí všech doporučení z kapitoly 12.
+Vlastník přijal všechna doporučení z kapitoly 12 dne 21. 12. 2026, text je v registru jako ADR-163.
 
-> **ADR-1xx | Architektura | Kvóty.** Upřesňuje CLAUDE.md (Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk). (1) Příchozí kvóta je token bucket na uživatele podle `sub` tokenu ve dvou poolech. Pool realtime patří veřejnému klientovi webu, pool bulk každému jinému klientovi a tokenu bez `azp`. Kontrola běží hned po ověření tokenu, před autorizací a auditem 403, a 429 vzniká před rezervací klíče idempotence. Operace mají cenu podle rozšíření kontraktu `x-quota-cost`, výchozí 1. Webhooky na hostu inbound se v aplikaci nekvótují, protože odmítnutí by vedlo ke ztrátě dat (ADR-155). (2) Odchozí volání do externích systémů jdou jen přes platformní bránu, která drží token bucket na systém a rozsah limitu, semafor souběhu a sdílené Retry-After zdroje pro všechny pody. Bulk smí vyčerpat jen část limitu podle politiky `outbound_realtime_reserve_percent`, realtime čerpá celý limit. Limity externích API jsou katalog v kódu s odkazem na dokumentaci výrobce, limity závislé na tarifu zákazníka se čtou z odpovědí zdroje. (3) Rozhodnutí v Redisu dělá skript Lua atomicky s časem serveru Redis. Server je Valkey bez persistence s TLS a uživatelem ACL, tajemství je ve správci klíčů. (4) Při výpadku Redisu příchozí kvóta pokračuje lokálním bucketem v podu a odchozí bulk čeká, protože kvóta chrání dostupnost, ne data, a Redis nesmí snižovat SLO 99,5 %. Sonda připravenosti na Redisu nezávisí. (5) Denní stropy a denní spotřeba jsou čítače v Postgresu v transakci operace, den podle `company_timezone`, protože nesmí zaniknout s restartem Redisu. Denní strop zobrazení plného těla e-mailu je politika `mail_body_daily_limit_per_user` a první překročení za den se audituje. (6) Limity poolů, podíly a stropy jsou politiky s `x-policy-evaluation` current. Proměnná `IMPORT_RATE_RESERVE` se nahrazuje politikou `outbound_partner_reserve_percent`. (7) Odpověď 429 nese jen `Retry-After`, hlavičky limitů podle draftu IETF se přidají až po vydání RFC. Zamítnuto: fail-closed při výpadku Redisu (výpadek Redisu by byl výpadkem CRM), kvóta podle role nebo IP (role neurčují nárok na výkon, za NAT sdílí IP všichni), limity v proměnných prostředí (změna by vyžadovala nasazení), Redis 8 pod trojí licencí (Valkey pod BSD nevyžaduje právní posouzení), funkce Redis místo skriptu (sdílený stav serveru mezi verzemi při rolling deploy).
+> **ADR-163 | Architektura | Kvóty.** Upřesňuje CLAUDE.md (Kvóty: token bucket v Redisu, denní čítače v Postgresu, oddělené pooly realtime a bulk). (1) Příchozí kvóta je token bucket na uživatele podle `sub` tokenu ve dvou poolech. Pool realtime patří veřejnému klientovi webu, pool bulk každému jinému klientovi a tokenu bez `azp`. Kontrola běží hned po ověření tokenu, před autorizací a auditem 403, a 429 vzniká před rezervací klíče idempotence. Operace mají cenu podle rozšíření kontraktu `x-quota-cost`, výchozí 1. Webhooky na hostu inbound se v aplikaci nekvótují, protože odmítnutí by vedlo ke ztrátě dat (ADR-155). (2) Odchozí volání do externích systémů jdou jen přes platformní bránu, která drží token bucket na systém a rozsah limitu, semafor souběhu a sdílené Retry-After zdroje pro všechny pody. Bulk smí vyčerpat jen část limitu podle politiky `outbound_realtime_reserve_percent`, realtime čerpá celý limit. Limity externích API jsou katalog v kódu s odkazem na dokumentaci výrobce, limity závislé na tarifu zákazníka se čtou z odpovědí zdroje. (3) Rozhodnutí v Redisu dělá skript Lua atomicky s časem serveru Redis. Server je Valkey bez persistence s TLS a uživatelem ACL, tajemství je ve správci klíčů. (4) Při výpadku Redisu příchozí kvóta pokračuje lokálním bucketem v podu a odchozí bulk čeká, protože kvóta chrání dostupnost, ne data, a Redis nesmí snižovat SLO 99,5 %. Sonda připravenosti na Redisu nezávisí. (5) Denní stropy a denní spotřeba jsou čítače v Postgresu v transakci operace, den podle `company_timezone`, protože nesmí zaniknout s restartem Redisu. Denní strop zobrazení plného těla e-mailu je politika `mail_body_daily_limit_per_user` a první překročení za den se audituje. (6) Limity poolů, podíly a stropy jsou politiky s `x-policy-evaluation` current. Proměnná `IMPORT_RATE_RESERVE` se nahrazuje politikou `outbound_partner_reserve_percent`. (7) Odpověď 429 nese jen `Retry-After`, hlavičky limitů podle draftu IETF se přidají až po vydání RFC. Zamítnuto: fail-closed při výpadku Redisu (výpadek Redisu by byl výpadkem CRM), kvóta podle role nebo IP (role neurčují nárok na výkon, za NAT sdílí IP všichni), limity v proměnných prostředí (změna by vyžadovala nasazení), Redis 8 pod trojí licencí (Valkey pod BSD nevyžaduje právní posouzení), funkce Redis místo skriptu (sdílený stav serveru mezi verzemi při rolling deploy).
 
 ---
 
@@ -455,7 +455,7 @@ Web (Dev C): komponentový test hlášky 429 a zakázané akce, test v prohlíž
 | Část | Práce | Kdo | Odhad MD |
 |---|---|---|---|
 | K1 | klient Redisu, skript bucketu, jistič a lokální bucket | Dev A | 1,5 až 2 |
-| K1 | kontrola v `app.ts`, pooly, politiky a jejich validace, kontrakt v1.29, texty | Dev A | 1 až 1,5 |
+| K1 | kontrola v `app.ts`, pooly, politiky a jejich validace, kontrakt v1.30, texty | Dev A | 1 až 1,5 |
 | K1 | denní čítač, migrace, strop `getEmailBody`, úklid | Dev A | 0,5 až 1 |
 | K1 | metriky, alerty, runbook, compose, CI, ExternalSecret, NetworkPolicy | Dev A | 0,5 až 1 |
 | K1 | testy | Dev A | 1 až 1,5 |

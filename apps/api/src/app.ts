@@ -18,6 +18,8 @@ import { bodyHash, checkInbound, inboundStorePort, type InboundReason, type Inbo
 import type { Config } from './platform/config.js'
 import { checkFeatures, type FeatureFlags } from './platform/features.js'
 import { logError } from './platform/errors.js'
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context, type Span } from '@opentelemetry/api'
+import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.js'
 
 export type AppDeps = {
   contract: Contract
@@ -36,12 +38,25 @@ export type AppDeps = {
   localization: Localization
   // Host inbound a zapnuté zdroje (ADR-141).
   inbound: Config['inbound']
+  // Cíl JSON logu místo standardního výstupu, jen pro testy.
+  logStream?: { write(line: string): void }
 }
 
 // Nejdelší validationToken, který se odrazí zpět (Graph). Návrh 1024 znaků čeká na ověření v dokumentaci Graph.
 const MAX_VALIDATION_TOKEN = 1024
 
 type RouteConfig = { inbound?: boolean; operationId?: string }
+
+// Operace v metrikách pro požadavek mimo trasy kontraktu.
+export const UNMATCHED_OPERATION = 'unmatched'
+
+// Span požadavku API a jeho kontext. Obsluha operace běží v tomto kontextu, takže dotazy do Postgresu a odchozí HTTP
+// jsou jeho potomci (docs/provoz/observabilita-slo.md).
+const requestTraces = new WeakMap<FastifyRequest, { span: Span; ctx: Context }>()
+const inRequestContext = <T>(req: FastifyRequest, fn: () => Promise<T>): Promise<T> => context.with(requestTraces.get(req)?.ctx ?? context.active(), fn)
+
+// Typ problému odpovědi pro metriku požadavků (slug ProblemError). Zapisuje se při sestavení chybové odpovědi.
+const responseProblem = new WeakMap<FastifyRequest, string>()
 
 // Přihlášený uživatel požadavku pro jazyk chybové odpovědi.
 const requestUser = new WeakMap<FastifyRequest, string>()
@@ -71,6 +86,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         res: (res) => ({ statusCode: res.statusCode }),
         err: logError,
       },
+      // Id stopy a spanu v logu z aktivního spanu, například u relay a plánovače. Logger požadavku je má v bindings
+      // od začátku požadavku, proto se nepřidávají podruhé.
+      mixin: (_obj, _level, logger) => ('trace_id' in logger.bindings() ? {} : traceLogFields()),
+      ...(deps.logStream ? { stream: deps.logStream } : {}),
     },
     // Id požadavku je correlation_id v auditu a událostech, proto ho volí server, ne klient.
     // Id z ingressu nebo od klienta zůstane v logu zvlášť, aby šlo požadavek dohledat.
@@ -78,6 +97,45 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     exposeHeadRoutes: false,
     bodyLimit: 1024 * 1024,
   })
+
+  // Span požadavku s rodičem z hlavičky traceparent (W3C). Název a atributy jen ze šablony trasy kontraktu, ne z URL,
+  // dotazu, těla ani hlaviček. Id korelace je id požadavku, které volí server (ADR-130).
+  app.addHook('onRequest', async (req, reply) => {
+    const parent = propagation.extract(ROOT_CONTEXT, req.headers)
+    const route = req.routeOptions.url
+    const operationId = (req.routeOptions.config as RouteConfig | undefined)?.operationId
+    const attributes: SpanAttributes = {
+      'http.request.method': req.method,
+      'url.scheme': req.protocol,
+      'network.protocol.version': req.raw.httpVersion,
+      'crm.correlation_id': String(req.id),
+    }
+    if (route) attributes['http.route'] = route
+    if (operationId) attributes['crm.operation_id'] = operationId
+    const span = tracer().startSpan(route ? `${req.method} ${route}` : req.method, { kind: SpanKind.SERVER, attributes }, parent)
+    requestTraces.set(req, { span, ctx: trace.setSpan(parent, span) })
+    req.log = req.log.child(traceLogFields(span))
+    reply.log = req.log
+  })
+  const endRequestSpan = (req: FastifyRequest, status: number | null) => {
+    const t = requestTraces.get(req)
+    if (!t) return
+    requestTraces.delete(req)
+    const problem = responseProblem.get(req)
+    if (problem) t.span.setAttribute('crm.problem', problem)
+    if (status === null) {
+      t.span.setAttribute('error.type', 'aborted')
+      t.span.setStatus({ code: SpanStatusCode.ERROR })
+    } else {
+      t.span.setAttribute('http.response.status_code', status)
+      if (status >= 500) {
+        t.span.setAttribute('error.type', problem ?? String(status))
+        t.span.setStatus({ code: SpanStatusCode.ERROR })
+      }
+    }
+    t.span.end()
+  }
+  app.addHook('onRequestAbort', async (req) => endRequestSpan(req, null))
 
   app.addHook('onRequest', async (req) => {
     const given = req.headers['x-request-id']
@@ -92,6 +150,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const isInbound = route?.inbound === true
     if (isInbound && !onInbound) deps.metrics?.observeInbound(route.operationId ?? 'unknown', 'rejected', 'wrong_host')
     if (isInbound !== onInbound) throw problems.notFound()
+  })
+
+  // Metrika každé odpovědi včetně chyb vyhozených výjimkou, odmítnutí 401 a 403 a neexistujících tras. Bez toho by
+  // chyby 5xx v metrice chyběly a SLO dostupnosti by je nevidělo. Doba je od přijetí požadavku do odeslání odpovědi.
+  app.addHook('onResponse', async (req, reply) => {
+    const route = req.routeOptions.config as RouteConfig | undefined
+    deps.metrics?.observe(route?.operationId ?? UNMATCHED_OPERATION, reply.statusCode, reply.elapsedTime, responseProblem.get(req))
+    endRequestSpan(req, reply.statusCode)
   })
 
   // Každá trasa musí být operací kontraktu, jinak start skončí (ADR-94).
@@ -139,10 +205,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     app.route({
       method: op.method.toUpperCase() as 'GET',
       url: op.routePath,
+      config: { operationId: op.operationId } satisfies RouteConfig,
       handler: async (req, reply) => {
-        const started = performance.now()
-        const result = await handleAuditingDenied(deps, module, op, fn, req)
-        deps.metrics?.observe(op.operationId, result.status, performance.now() - started)
+        const result = await inRequestContext(req, () => handleAuditingDenied(deps, module, op, fn, req))
         for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
         reply.status(result.status)
         const type = result.headers?.['Content-Type'] ?? 'application/json'
@@ -167,12 +232,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         bodyLimit: deps.inbound.bodyLimitBytes,
         config: { inbound: true, operationId: op.operationId } satisfies RouteConfig,
         handler: async (req, reply) => {
-          const started = performance.now()
-          const out = await handleInbound(deps, op, source, store, req).catch((err) => {
+          const out = await inRequestContext(req, () => handleInbound(deps, op, source, store, req)).catch((err) => {
             deps.metrics?.observeInbound(op.operationId, 'error', 'internal')
             throw err
           })
-          deps.metrics?.observe(op.operationId, out.status, performance.now() - started)
           for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v)
           return reply.status(out.status).type(out.type).send(out.body)
         },
@@ -183,6 +246,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 }
 
 async function renderProblem(deps: AppDeps, req: FastifyRequest, problem: ProblemError) {
+  responseProblem.set(req, problem.slug)
   const locale = await deps.localization.locale(requestUser.get(req) ?? null, header(req, 'accept-language'))
   return { locale, body: problem.toBody(await deps.localization.translator(locale), String(req.id)) }
 }
@@ -476,6 +540,7 @@ const replayed = (r: HandlerResult): HandlerResult => ({ ...r, headers: { ...r.h
 // Odpověď s chybou bez výjimky, například odmítnutá verze přílohy, která se musí zapsat. Přeloží se jako výjimka.
 async function localized(deps: AppDeps, req: FastifyRequest, userId: string, result: HandlerResult): Promise<HandlerResult> {
   if (!(result.body instanceof ProblemError)) return result
+  responseProblem.set(req, result.body.slug)
   const locale = await deps.localization.locale(userId)
   return {
     ...result,

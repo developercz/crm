@@ -1,0 +1,19 @@
+# Sběr metrik API z portu management (9000) každého podu (docs/provoz/observabilita-slo.md). PodMonitor místo
+# ServiceMonitor, protože metriky jsou za pod a Service na port 9000 by jen zdvojila výběr podů a otevřela další cíl.
+# Štítek job je crm-api podle štítku podu app.kubernetes.io/name, pravidla SLO na něj filtrují. Sběr načte jen
+# Prometheus Operator, jehož podMonitorSelector a podMonitorNamespaceSelector tento objekt vybírají. Bez operátoru se
+# sběr dodá podle správy Promethea v clusteru, stejně jako pravidla (otevřený bod v CLAUDE.md).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: crm-api
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: crm-api
+  podMetricsEndpoints:
+    - port: management
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
