@@ -3,6 +3,7 @@ import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFl
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
 import { PERMISSIONS, POLICIES } from '../src/api/catalog'
+import { fakeImport, NOT_HANDLED } from './fakeImport'
 
 // Import JSON místo čtení souboru, aby testovací API běželo i v prohlížeči v ukázkovém režimu.
 export const MESSAGES: Record<string, string> = catalog
@@ -146,6 +147,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     deals: ['core', 'leads', 'org', 'platform', 'processes', 'settings'],
     dedupe: ['core', 'leads', 'platform'],
     i18n: ['platform'],
+    import: ['activities', 'core', 'deals', 'dedupe', 'leads', 'platform', 'settings', 'tasks'],
     inbound: ['platform'],
     leads: ['core', 'deals', 'dedupe', 'org', 'platform', 'processes', 'settings'],
     notifications: ['deals', 'platform', 'processes'],
@@ -196,6 +198,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     { id: '95000000-0000-4000-8000-000000000001', user_id: ME, manager_id: OTHER, team_id: teams[0]!.id, valid_from: '2026-01-01', valid_to: null, reason: null, version: 1 },
     { id: '95000000-0000-4000-8000-000000000002', user_id: ME, manager_id: null, team_id: null, valid_from: '2025-06-01', valid_to: '2025-12-31', reason: 'nástup', version: 1 },
   ]
+  // Import dat (ADR-143): mapuje na otevřené fáze pipeline Prodej, Nabídka má bránu (ADR-147).
+  const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) } })
   const C1 = '20000000-0000-4000-8000-000000000001'
   const C3 = '20000000-0000-4000-8000-000000000003'
   const erasures: ErasureRequest[] = [
@@ -325,6 +329,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (fail) {
         failNext.delete(`GET ${path}`)
         throw fail
+      }
+      if (path.startsWith('/v1/import/')) {
+        const handled = imports.get(path, query)
+        if (handled !== NOT_HANDLED) return handled as T
       }
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') {
@@ -473,6 +481,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (fail) {
         failNext.delete(`POST ${path}`)
         throw fail
+      }
+      if (path.startsWith('/v1/import/')) {
+        const handled = imports.post(path, body, o as { ifMatch?: number })
+        if (handled !== NOT_HANDLED) return handled as T
       }
       const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
       if (rch) {
@@ -801,6 +813,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         failNext.delete(`PUT ${path}`)
         throw fail
       }
+      if (path.startsWith('/v1/import/')) {
+        const handled = imports.put(path, body, o, ME)
+        if (handled !== NOT_HANDLED) return handled as T
+      }
       const ff = features.find((x) => `/v1/settings/features/${x.key}` === path)
       if (ff) {
         if (ff.locked) throw problem(422, 'validation', 'Neplatný požadavek')
@@ -887,5 +903,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, calls, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem, ME, OTHER }
+  return { api, calls, imports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem, ME, OTHER }
 }
