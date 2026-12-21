@@ -9,10 +9,11 @@ services:
     environment:
       POSTGRES_PASSWORD: test
     ports: ["5432:5432"]
+  # Bucket příloh crm a samostatný bucket deníku výmazů (ADR-148). Další buckety zakládají integrační testy samy.
   s3:
     image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
     environment:
-      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm,crm-erasure-journal
     ports: ["9090:9090"]
 
   # Databáze CRM a Keycloaku. Role crm_owner vlastní schémata a spouští migrace, API běží pod crm_app (ADR-131).
@@ -36,12 +37,14 @@ services:
 
   # Úložiště příloh s rozhraním S3 a kontrolními součty SHA-256 u PutObject a CopyObject (ADR-106, ADR-129).
   # S3Mock povoluje CORS pro každý původ, takže prohlížeč nahrává a stahuje přímo předpodepsanou URL.
+  # Druhý bucket crm-erasure-journal je samostatný deník výmazů (ADR-148). S3Mock klíče neověřuje, oddělení klíčů
+  # a práva bez mazání se ověřují až na úložišti ve staging (docs/provoz/obnova-ze-zalohy.md).
   # Data drží svazek připojený na /tmp, protože jeho práva 1777 převezme nový svazek a zápis funguje pod uživatelem image.
   local-s3:
     profiles: [local]
     image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
     environment:
-      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm,crm-erasure-journal
       COM_ADOBE_TESTING_S3MOCK_STORE_REGION: eu-central-1
       COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /tmp/s3mock-data
       COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
@@ -115,6 +118,10 @@ services:
       S3_FORCE_PATH_STYLE: "true"
       S3_ACCESS_KEY_ID: local
       S3_SECRET_ACCESS_KEY: ${LOCAL_S3_SECRET_ACCESS_KEY:-}
+      # Deník výmazů v samostatném bucketu s klíčem zapisovače, endpoint převezme z S3_ENDPOINT (ADR-148).
+      ERASURE_JOURNAL_S3_BUCKET: crm-erasure-journal
+      ERASURE_JOURNAL_S3_ACCESS_KEY_ID: local-erasure-journal-writer
+      ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: ${LOCAL_ERASURE_JOURNAL_WRITER_SECRET:-}
       USER_STATUS_SYNC: enabled
       KEYCLOAK_URL: http://local-keycloak:8080
       KEYCLOAK_REALM: crm
@@ -179,6 +186,32 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # Nástroje deníku výmazů s klíčem čtenáře místo zapisovače, jako Job s tajemstvím crm-erasure-tools v clusteru (ADR-148).
+  # Výchozí příkaz je kontrola deníku, reapply-erasures se spustí jako tools/local/compose.sh run --rm local-erasure-tools
+  # node dist/reapply-erasures-cli.js. Síť sdílí s API, takže dosáhne databáze i úložiště na localhost:8082.
+  local-erasure-tools:
+    profiles: [tools]
+    image: crm-api:local
+    command: ["node", "dist/erasure-journal-cli.js", "verify"]
+    network_mode: service:local-api
+    environment:
+      DATABASE_URL: postgres://crm_app:${LOCAL_CRM_APP_DB_PASSWORD:-}@local-postgres:5432/crm
+      S3_ENDPOINT: http://localhost:8082
+      S3_REGION: eu-central-1
+      S3_BUCKET: crm
+      S3_FORCE_PATH_STYLE: "true"
+      S3_ACCESS_KEY_ID: local
+      S3_SECRET_ACCESS_KEY: ${LOCAL_S3_SECRET_ACCESS_KEY:-}
+      ERASURE_JOURNAL_S3_BUCKET: crm-erasure-journal
+      ERASURE_JOURNAL_S3_ACCESS_KEY_ID: local-erasure-journal-reader
+      ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: ${LOCAL_ERASURE_JOURNAL_READER_SECRET:-}
+      NODE_OPTIONS: --dns-result-order=ipv4first
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      local-api: { condition: service_healthy }
 
   # Testovací data výhradně přes API kontraktu, přihlášení testovacích uživatelů přes Keycloak. Spouští ho up.sh příkazem run.
   local-seed:

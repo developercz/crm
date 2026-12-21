@@ -2,6 +2,9 @@ import { createPrivateKey } from 'node:crypto'
 import { resolve } from 'node:path'
 import { INBOUND_SOURCE_NAMES } from './inbound.js'
 import { MAX_ACCESS_TOKEN_SECONDS } from './auth.js'
+import type { ErasureJournalStorageConfig, S3Config } from './storage.js'
+
+export type ErasureJournalConfig = ErasureJournalStorageConfig & { schemaPath: string }
 
 export type Config = {
   port: number
@@ -24,7 +27,9 @@ export type Config = {
   settingsCheckSeconds: number
   // Host inbound pro příchozí webhooky, zapnuté zdroje a jejich tajemství ze správce klíčů (ADR-30, ADR-141).
   inbound: { host: string; sources: string[]; bodyLimitBytes: number; secrets: Record<string, string[]> }
-  s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
+  s3: S3Config
+  // Samostatný bucket deníku výmazů s vlastními klíči (ADR-133, ADR-148). API má klíč zapisovače, reapply-erasures klíč čtenáře.
+  erasureJournal: ErasureJournalConfig
   // Stav uživatelů z Keycloaku přes Admin API s účtem služby jen s view-users (ADR-138). Vypnout jde jen výslovně.
   userStatusSync: UserStatusSyncConfig
   // Zdroje importu dat z jiných CRM (ADR-143). Token zdroje přichází ze správce klíčů přes ExternalSecret (ADR-30).
@@ -166,6 +171,53 @@ function accessTokenMaxSeconds(env: NodeJS.ProcessEnv): number {
   return value
 }
 
+// Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
+function s3Config(env: NodeJS.ProcessEnv): S3Config {
+  return {
+    ...(env.S3_ENDPOINT ? { endpoint: env.S3_ENDPOINT } : {}),
+    region: env.S3_REGION ?? 'eu-central-1',
+    bucket: required(env, 'S3_BUCKET'),
+    forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
+    ...(env.S3_ACCESS_KEY_ID ? { accessKeyId: env.S3_ACCESS_KEY_ID } : {}),
+    ...(env.S3_SECRET_ACCESS_KEY ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY } : {}),
+  }
+}
+
+// Bucket deníku výmazů (ADR-148). Bucket i oba klíče jsou povinné, bez nich aplikace ani nástroje nenaběhnou.
+// Výchozí přihlašovací řetězec SDK se nepoužije, protože by mohl vrátit stejnou identitu jako pro přílohy.
+// Endpoint, region a styl adres převezme z úložiště příloh, pokud je prostředí nezadá. Stejný bucket nebo stejný klíč
+// jako u příloh zastaví start, protože by deník nebyl oddělený.
+function erasureJournalConfig(env: NodeJS.ProcessEnv, s3: S3Config): ErasureJournalConfig {
+  const endpoint = env.ERASURE_JOURNAL_S3_ENDPOINT || s3.endpoint
+  const cfg: ErasureJournalConfig = {
+    ...(endpoint ? { endpoint } : {}),
+    region: env.ERASURE_JOURNAL_S3_REGION || s3.region,
+    bucket: required(env, 'ERASURE_JOURNAL_S3_BUCKET'),
+    forcePathStyle: env.ERASURE_JOURNAL_S3_FORCE_PATH_STYLE ? env.ERASURE_JOURNAL_S3_FORCE_PATH_STYLE === 'true' : s3.forcePathStyle,
+    accessKeyId: required(env, 'ERASURE_JOURNAL_S3_ACCESS_KEY_ID'),
+    secretAccessKey: required(env, 'ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY'),
+    schemaPath: resolve(env.ERASURE_JOURNAL_SCHEMA_PATH ?? '../../docs/provoz/schemas/erasure-journal-entry.v1.json'),
+  }
+  if (cfg.bucket === s3.bucket && cfg.endpoint === s3.endpoint) throw new Error('ERASURE_JOURNAL_S3_BUCKET musí být jiný bucket než S3_BUCKET (ADR-148)')
+  if (cfg.accessKeyId === s3.accessKeyId) throw new Error('ERASURE_JOURNAL_S3_ACCESS_KEY_ID musí být jiný klíč než S3_ACCESS_KEY_ID (ADR-148)')
+  return cfg
+}
+
+// Konfigurace nástrojů pro deník výmazů (reapply-erasures, erasure-journal). Potřebují jen databázi, texty, úložiště příloh
+// a deník, ne přihlášení ani Keycloak, takže běží s vlastním tajemstvím bez klíčů API (ADR-148).
+export type ErasureToolConfig = Pick<Config, 'databaseUrl' | 'messagesDir' | 'sourceLocale' | 's3' | 'erasureJournal'>
+
+export function loadErasureToolConfig(env: NodeJS.ProcessEnv = process.env): ErasureToolConfig {
+  const s3 = s3Config(env)
+  return {
+    databaseUrl: required(env, 'DATABASE_URL'),
+    messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
+    sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
+    s3,
+    erasureJournal: erasureJournalConfig(env, s3),
+  }
+}
+
 // Konfigurace jen z prostředí. Tajemství přichází přes ExternalSecrets, nikdy z gitu (ADR-30).
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const oidcIssuer = required(env, 'OIDC_ISSUER').replace(/\/$/, '')
@@ -179,6 +231,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!(INBOUND_SOURCE_NAMES as readonly string[]).includes(s)) throw new Error(`INBOUND_SOURCES obsahuje neznámý zdroj ${s}`)
     if (!secrets[s]) throw new Error(`Zapnutý zdroj ${s} nemá tajemství INBOUND_SECRET_${s.toUpperCase()}`)
   }
+  const s3 = s3Config(env)
   return {
     port: int(env, 'PORT', 8080),
     managementPort: int(env, 'MANAGEMENT_PORT', 9000),
@@ -195,21 +248,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     permissionCacheSeconds: int(env, 'PERMISSION_CACHE_SECONDS', 60),
     accessTokenMaxSeconds: accessTokenMaxSeconds(env),
     settingsCheckSeconds: int(env, 'SETTINGS_CHECK_SECONDS', 30),
-    // Úložiště příloh S3 (ADR-106). Přístupové klíče přichází jen ze správce tajemství.
     inbound: {
       host: required(env, 'INBOUND_HOST').toLowerCase(),
       sources,
       bodyLimitBytes: int(env, 'INBOUND_BODY_LIMIT_BYTES', 256 * 1024),
       secrets,
     },
-    s3: {
-      ...(env.S3_ENDPOINT ? { endpoint: env.S3_ENDPOINT } : {}),
-      region: env.S3_REGION ?? 'eu-central-1',
-      bucket: required(env, 'S3_BUCKET'),
-      forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
-      ...(env.S3_ACCESS_KEY_ID ? { accessKeyId: env.S3_ACCESS_KEY_ID } : {}),
-      ...(env.S3_SECRET_ACCESS_KEY ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY } : {}),
-    },
+    s3,
+    erasureJournal: erasureJournalConfig(env, s3),
     userStatusSync: userStatusSync(env, oidcIssuer),
     import: importConfig(env),
   }

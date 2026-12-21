@@ -49,8 +49,9 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
       s3:
         image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        # Bucket příloh a samostatný bucket deníku výmazů (ADR-148). Další buckety zakládají testy samy.
         env:
-          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm
+          COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm,crm-erasure-journal
         ports: ["9090:9090"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,6 +118,12 @@ jobs:
         run: openapi-spec-validator "$(ls docs/api/crm-openapi-v*.yaml | sort -V | tail -1)"
       - name: Schémata událostí
         run: check-jsonschema --check-metaschema docs/events/schemas/*.json
+      # Schéma položky deníku výmazů a jeho příklad (ADR-148).
+      - name: Schéma deníku výmazů
+        run: |
+          check-jsonschema --check-metaschema docs/provoz/schemas/*.json
+          python -c "import json; s = json.load(open('docs/provoz/schemas/erasure-journal-entry.v1.json')); json.dump(s['examples'][0], open('/tmp/erasure-journal-example.json', 'w'))"
+          check-jsonschema --schemafile docs/provoz/schemas/erasure-journal-entry.v1.json /tmp/erasure-journal-example.json
 
   deploy:
     needs: changes
@@ -147,6 +154,7 @@ jobs:
               - < "render/$env.yaml"
             python deploy/check-pod-security.py < "render/$env.yaml"
             python deploy/check-ingress.py < "render/$env.yaml"
+            python deploy/check-erasure-journal.py < "render/$env.yaml"
           done
       - name: Vyrenderovat a ověřit každou komponentu nad overlay dev
         # Komponenta, kterou zatím žádné overlay nepoužívá, například zdroj importu (ADR-143), se ověří nad dočasným overlay.
@@ -191,10 +199,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -t crm-api:ci .
-      - name: Image běží bez rootu a načte kontrakt
+      - name: Image běží bez rootu a načte kontrakt i schéma deníku výmazů
         run: |
           test "$(docker run --rm crm-api:ci id -u)" = "1000"
           docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/contract.js').then(m => m.loadContract('/app/contract/crm-openapi.yaml'))"
+          docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/erasure.js').then(m => m.journalValidator(process.env.ERASURE_JOURNAL_SCHEMA_PATH))"
       - run: docker build -f Dockerfile.web -t crm-web:ci .
       - name: Web běží bez rootu s kořenem jen pro čtení a obslouží stránky (ADR-116)
         run: |

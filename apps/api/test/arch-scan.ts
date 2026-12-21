@@ -264,3 +264,31 @@ export function checkSettingsWrites(sources: Source[], tables: string[] = SETTIN
     .filter((w) => !w.notified)
     .map((w) => `${w.file}:${w.line}: zápis do ${w.table} bez volání settingsChanged ve stejné funkci (ADR-136)`)
 }
+
+// Přístup k deníku výmazů (ADR-148). Zapisovač bucketu deníku vytváří jen spuštění API a používá ho jen modul soukromí,
+// čtenáře vytváří jen reapply-erasures a kontrola deníku. Ostatní moduly k deníku nedosáhnou ani přes registr.
+export const JOURNAL_ACCESS: Record<string, string[]> = {
+  s3ErasureJournalWriter: ['main.ts'],
+  s3ErasureJournalReader: ['reapply-erasures-cli.ts', 'erasure-journal-cli.ts'],
+  legacyErasureJournal: ['main.ts', 'reapply-erasures-cli.ts', 'erasure-journal-cli.ts'],
+  writeJournalEntry: ['modules/privacy/index.ts'],
+  migrateLegacyJournal: ['modules/privacy/index.ts'],
+  ErasureJournalDeps: ['modules/index.ts', 'modules/privacy/index.ts'],
+  ErasureJournalWriter: ['platform/storage.ts'],
+  ErasureJournalReader: ['platform/storage.ts'],
+  LegacyErasureJournal: ['platform/storage.ts'],
+}
+
+export function checkJournalImports(sources: Source[], access: Record<string, string[]> = JOURNAL_ACCESS): string[] {
+  const errors: string[] = []
+  for (const s of sources) {
+    for (const ref of importsOf(s.file, s.text)) {
+      const names = ref.names.includes('*') && /(erasure|storage)\.js$/.test(ref.spec) ? Object.keys(access) : ref.names
+      for (const name of names) {
+        const allowed = access[name]
+        if (allowed && !allowed.includes(s.file)) errors.push(`${s.file}: importuje ${name} (src/${s.file}:${ref.line}), deník výmazů smí jen ${allowed.join(', ')}`)
+      }
+    }
+  }
+  return errors
+}

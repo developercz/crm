@@ -253,13 +253,16 @@ Migrace: `apps/api/migrations/notifications/0001_notifications.sql`.
 
 ### 2.16 privacy
 
-Migrace: `apps/api/migrations/privacy/0001_erasure.sql`.
+Migrace: `apps/api/migrations/privacy/0001_erasure.sql` a `0002_journal_check.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | erasure_requests | žádosti o výmaz a jejich průběh (ADR-59, ADR-83, ADR-89, ADR-98) | id, subject_type, subject_id, requested_subject_id, status, included_records, reason_code, ticket_ref, due_at, overdue_notified_at, requested_by, requested_at, decided_by, decided_at, decision_comment, completed_at, withdrawn_by, withdrawn_at, withdrawal, current_phase, version | id | žádné | jen PK | erasure_requests_list (requested_at sestupně, id sestupně)<br>erasure_requests_due (due_at), částečný: status requested | ne | jen identifikátory a kódy. `decision_comment` se při dokončení maže (`apps/api/src/modules/privacy/index.ts:163`, ADR-128) |
 | locked_records | zámek zahrnutých kontaktů a leadů, záznam jen v jedné neukončené žádosti (ADR-98) | record_type, record_id, request_id | record_type, record_id | request_id do privacy.erasure_requests | jen PK | locked_records_request (request_id) | ne | ne. Řádky se po ukončení žádosti mažou (`privacy/index.ts:145`) |
 | module_runs | průběh výmazu po modulech a fázích (ADR-67, ADR-107) | request_id, module_id, phase, status, counts, error_code, deadline_at, finished_at, run_id | request_id, module_id | request_id do privacy.erasure_requests | jen PK | module_runs_deadline (deadline_at), částečný: status processing | ne | ne |
+| journal_checks | výsledek poslední kontroly deníku výmazů pro metriky a alerty (ADR-159), zapisuje úloha `privacy.erasure_journal_check` a nástroj `erasure-journal verify` | check_name, checked_at, completed, missing, legacy_only, invalid, conflict, problems | check_name | žádné | jen PK | žádné | ne | ne. `problems` nese jen klíče objektů deníku a důvody |
+
+Deník výmazů není tabulka. Dokončená žádost se zapíše jako objekt `erasure-journal/<id žádosti>.json` do samostatného bucketu S3 (ADR-133, ADR-148), protože obnova databáze ze zálohy ho nesmí vrátit ani smazat. Objekt nese jen `request_id`, `subject_type`, `subject_id`, `records` (typ `contact` nebo `lead` a id) a `completed_at` podle schématu `docs/provoz/schemas/erasure-journal-entry.v1.json`, žádné osobní údaje. Odpovídá řádku `erasure_requests` ve stavu `completed` a jeho `included_records` bez sloupce `inclusion`. Shodu deníku s tabulkou kontroluje denně úloha `privacy.erasure_journal_check` přes SHA-256 a úplně nástroj `erasure-journal verify` (`docs/provoz/obnova-ze-zalohy.md`, ADR-159).
 
 ### 2.17 import
 
