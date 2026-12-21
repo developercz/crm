@@ -383,7 +383,8 @@ describe('poslední změna v nastavení (UX 12, ADR-123)', () => {
 
 describe('moduly a funkce (ADR-137, ADR-151)', () => {
   it('výpis s nevypnutelnými moduly, vypnutí s povinným důvodem a důsledky, první změna bez If-Match', async () => {
-    const fake = fakeApi({ permissions: ADMIN })
+    // Na úkolech závisí import, ten je proto vypnutý, aby šly vypnout úkoly (ADR-155).
+    const fake = fakeApi({ permissions: ADMIN, disabledModules: ['import'] })
     const { container } = renderApp(fake, '/settings/features')
     expect(await screen.findByRole('heading', { name: 'Moduly a funkce', level: 2 })).toBeTruthy()
     const org = (await screen.findByRole('rowheader', { name: 'Organizace a uživatelé' })).closest('tr')!
@@ -433,8 +434,8 @@ describe('moduly a funkce (ADR-137, ADR-151)', () => {
     renderApp(fake, '/settings/features')
     await userEvent.click(await screen.findByRole('button', { name: 'Vypnout: Aktivity' }))
     const dialog = await screen.findByRole('dialog', { name: 'Vypnout: Aktivity' })
-    expect(within(dialog).getByRole('note').textContent).toBe('Modul nejde vypnout, dokud jsou zapnuté moduly, které na něm závisí: Přílohy. Vypněte nejdřív je.')
-    expect(within(dialog).getByText('Na modulu závisí: Přílohy')).toBeTruthy()
+    expect(within(dialog).getByRole('note').textContent).toBe('Modul nejde vypnout, dokud jsou zapnuté moduly, které na něm závisí: Přílohy, Import dat. Vypněte nejdřív je.')
+    expect(within(dialog).getByText('Na modulu závisí: Přílohy, Import dat')).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: 'Vypnout' }).hasAttribute('disabled')).toBe(true)
     expect(await axeViolations(dialog)).toEqual([])
     expect(fake.calls.some((c) => c.method === 'PUT')).toBe(false)
