@@ -624,6 +624,16 @@ export type Database = {
     record_id: string
     request_id: string
   }
+  'privacy.journal_checks': {
+    check_name: string
+    checked_at: Timestamp
+    completed: number
+    missing: number
+    legacy_only: number
+    invalid: number
+    conflict: number
+    problems: Json
+  }
   'privacy.module_runs': {
     request_id: string
     module_id: string

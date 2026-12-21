@@ -137,7 +137,7 @@ export const INBOUND_HOST = 'inbound.test'
 type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig }
+type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -148,8 +148,8 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
-    opts.inbound || opts.extraModules || opts.importConfig
-      ? [...createModules({ storage: testStorage, erasureJournal: testErasureJournal, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
+    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal
+      ? [...createModules({ storage: testStorage, erasureJournal: opts.erasureJournal ?? testErasureJournal, messages: MESSAGES, ...(opts.inbound ? { inbound: opts.inbound } : {}), ...(opts.importConfig ? { import: opts.importConfig } : {}) }), ...(opts.extraModules ?? [])]
       : modules
   const events = new EventWriter('crm', new EventSchemas(EVENTS_DIR))
   const appPorts = appModules === modules ? ports : portsOf(appModules)
@@ -235,6 +235,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   return {
     app,
     db,
+    modules: appModules,
     relayLog,
     relayErrors,
     // Připojení role API a vlastníka schémat k testovací databázi, například pro posluchače nebo pg_terminate_backend.

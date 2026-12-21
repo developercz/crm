@@ -8,7 +8,7 @@ import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { migrateLegacyJournal, writeJournalEntry, type ErasureJournalDeps, type ErasureJournalEntry } from '../../platform/erasure.js'
+import { checkCompleted, journalKey, type CompletedCheck, migrateLegacyJournal, writeJournalEntry, type ErasureJournalDeps, type ErasureJournalEntry } from '../../platform/erasure.js'
 import { contactNode, contactsMergedInto, setContactsErasurePending } from '../core/index.js'
 import { leadNode, leadsConvertedTo, leadsMergedInto, setLeadsErasurePending } from '../leads/index.js'
 import { activeLinkedIds } from '../dedupe/index.js'
@@ -367,10 +367,89 @@ const journalMigrateJob = (journal: ErasureJournalDeps): OwnTransactionJob => ({
   },
 })
 
-// Id dokončených žádostí pro kontrolu deníku výmazů nástrojem erasure-journal (ADR-148).
-export async function completedErasureRequestIds(db: Db): Promise<string[]> {
-  return (await db.selectFrom('privacy.erasure_requests').select('id').where('status', '=', 'completed').execute()).map((r) => r.id)
+// Položka deníku, kterou dokončená žádost má mít. Stejný tvar zapisuje odběratel i ověřuje kontrola deníku.
+const journalEntryOf = (r: Row): ErasureJournalEntry => ({ request_id: r.id, subject_type: r.subject_type as 'contact' | 'lead', subject_id: r.subject_id, records: records(r), completed_at: iso(r.completed_at)! })
+
+// Očekávané položky deníku všech dokončených žádostí pro kontrolu deníku (ADR-148, ADR-159). completedBefore vynechá
+// žádosti dokončené později, které odběratel privacy.erasure_journal ještě nemusel zapsat.
+export async function completedJournalEntries(db: Db | Tx, completedBefore?: Date): Promise<ErasureJournalEntry[]> {
+  let q = db.selectFrom('privacy.erasure_requests').selectAll().where('status', '=', 'completed')
+  if (completedBefore) q = q.where('completed_at', '<', completedBefore)
+  return (await q.orderBy('completed_at').orderBy('id').execute()).map(journalEntryOf)
 }
+
+// Denní kontrola deníku výmazů (ADR-159). Úloha běží v API pod klíčem zapisovače, který umí jen HeadObject a PutObject,
+// proto ověřuje každou dokončenou žádost přes HeadObject podle očekávaného klíče a SHA-256 kanonického zápisu (checkCompleted).
+// Úplný výpis bucketu deníku se starým prefixem zůstává nástroji erasure-journal verify pod klíčem čtenáře.
+// Běží každou hodinu, ale kontrolu provede jen tehdy, když poslední úspěšná je starší než 23 hodin. Selhání se tak opakuje
+// do hodiny a více podů ji neprovádí víckrát za den. Výsledek přepíše řádek privacy.journal_checks, metriky ho čtou ze všech podů.
+const JOURNAL_CHECK = 'erasure_journal'
+const CHECK_EVERY_MS = 23 * 3600_000
+const CHECK_GRACE_MS = 15 * 60_000
+const journalCheckJob = (journal: ErasureJournalDeps): OwnTransactionJob => ({
+  name: 'privacy.erasure_journal_check',
+  intervalSeconds: 3600,
+  transactions: 'own',
+  leaseSeconds: 1800,
+  async run({ db, transaction }) {
+    const last = await db.selectFrom('privacy.journal_checks').select('checked_at').where('check_name', '=', JOURNAL_CHECK).executeTakeFirst()
+    if (last && Date.now() - new Date(last.checked_at).getTime() < CHECK_EVERY_MS) return 0
+    const startedAt = new Date()
+    const expected = await completedJournalEntries(db, journalCheckCutoff(startedAt))
+    const r = await checkCompleted(expected, (key) => journal.writer.head(key), journal.legacy, journal.validate)
+    // Rozpor je platná položka starého prefixu s jiným obsahem, než vyplývá z žádosti. Ostatní problémy jsou neplatné položky,
+    // včetně objektu v bucketu deníku s jiným SHA-256.
+    await transaction(({ tx }) => recordJournalCheck(tx, r, startedAt))
+    return r.completed
+  },
+})
+
+// Uloží výsledek kontroly deníku do privacy.journal_checks, odkud ho čtou metriky (ADR-159). Volá ho denní úloha
+// i nástroj erasure-journal verify, takže úplná kontrola po nápravě alert zhasne hned.
+export async function recordJournalCheck(db: Db | Tx, r: CompletedCheck, checkedAt: Date): Promise<void> {
+  // Rozpor je platná položka starého prefixu s jiným obsahem, než vyplývá z žádosti. Ostatní problémy jsou neplatné položky,
+  // včetně objektu v bucketu deníku s jiným SHA-256.
+  const conflict = r.problems.filter((p) => p.source === 'legacy' && p.reason === 'mismatch').length
+  const row = {
+    check_name: JOURNAL_CHECK,
+    checked_at: checkedAt,
+    completed: r.completed,
+    missing: r.missing.length,
+    legacy_only: r.legacy_only.length,
+    invalid: r.problems.length - conflict,
+    conflict,
+    problems: JSON.stringify([...r.missing.map((id) => ({ source: 'journal', key: journalKey(id), reason: 'missing' })), ...r.problems]),
+  }
+  await db.insertInto('privacy.journal_checks').values(row).onConflict((oc) => oc.column('check_name').doUpdateSet(row)).execute()
+}
+
+// Žádost dokončená v posledních 15 minutách se nekontroluje, odběratel privacy.erasure_journal ji ještě nemusel zapsat.
+export const journalCheckCutoff = (now: Date) => new Date(now.getTime() - CHECK_GRACE_MS)
+
+const journalCheckValue = (column: 'missing' | 'legacy_only' | 'invalid' | 'conflict', help: string): Gauge => ({
+  name: `crm_erasure_journal_${column}`,
+  help,
+  async read(db) {
+    const r = await db.selectFrom('privacy.journal_checks').select(column).where('check_name', '=', JOURNAL_CHECK).executeTakeFirst()
+    return r ? Number(r[column]) : 0
+  },
+})
+
+// Metriky poslední kontroly deníku na portu 9000 (ADR-159). Bez kontroly je čas 0, takže alert na stáří kontroly se spustí.
+const journalCheckGauges: Gauge[] = [
+  journalCheckValue('missing', 'Dokončené žádosti o výmaz bez položky v deníku výmazů při poslední kontrole (ADR-159)'),
+  journalCheckValue('invalid', 'Položky deníku výmazů dokončených žádostí s jiným SHA-256, než vyplývá z žádosti, nebo neplatné ve starém prefixu, při poslední kontrole (ADR-159)'),
+  journalCheckValue('conflict', 'Platné položky starého prefixu deníku výmazů s jiným obsahem, než vyplývá z dokončené žádosti, při poslední kontrole (ADR-148)'),
+  journalCheckValue('legacy_only', 'Dokončené žádosti s položkou jen ve starém prefixu v bucketu příloh při poslední kontrole (ADR-148)'),
+  {
+    name: 'crm_erasure_journal_last_check_timestamp_seconds',
+    help: 'Čas poslední úspěšné kontroly deníku výmazů v sekundách od epochy, 0 bez kontroly (ADR-159)',
+    async read(db) {
+      const r = await db.selectFrom('privacy.journal_checks').select('checked_at').where('check_name', '=', JOURNAL_CHECK).executeTakeFirst()
+      return r ? Math.floor(new Date(r.checked_at).getTime() / 1000) : 0
+    },
+  },
+]
 
 // ---------- operace ----------
 
@@ -397,8 +476,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
     async handle(event, { db }) {
       const r = await db.selectFrom('privacy.erasure_requests').selectAll().where('id', '=', event.aggregate_id).executeTakeFirst()
       if (!r || r.status !== 'completed') return
-      const entry: ErasureJournalEntry = { request_id: r.id, subject_type: r.subject_type as 'contact' | 'lead', subject_id: r.subject_id, records: records(r), completed_at: iso(r.completed_at)! }
-      await writeJournalEntry(journal.writer, entry)
+      await writeJournalEntry(journal.writer, journalEntryOf(r))
     },
   }
 
@@ -411,8 +489,8 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
     personalData: false,
     erasurePhase: null,
     eventHandlers: [moduleFinished(plan), journalHandler],
-    jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan), journalMigrateJob(journal)],
-    gauges: [overdueGauge],
+    jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan), journalMigrateJob(journal), journalCheckJob(journal)],
+    gauges: [overdueGauge, ...journalCheckGauges],
     // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
     replays: {
       createErasureRequest: replayById('getErasureRequest'),

@@ -140,12 +140,13 @@ export async function writeJournalEntry(writer: ErasureJournalWriter, entry: Era
   throw new JournalConflictError(key)
 }
 
-export type JournalInvalidReason = 'invalid_json' | 'schema' | 'key_mismatch' | 'completed_at' | 'conflict'
+// mismatch: objekt pod klíčem dokončené žádosti nemá SHA-256 obsahu, který z žádosti v databázi vyplývá.
+export type JournalInvalidReason = 'invalid_json' | 'schema' | 'key_mismatch' | 'completed_at' | 'conflict' | 'mismatch'
 export type JournalSource = 'journal' | 'legacy'
 export type JournalProblem = { source: JournalSource; key: string; reason: JournalInvalidReason }
 
 // Ověření položky proti schématu z repozitáře (docs/provoz/schemas/erasure-journal-entry.v1.json, ADR-148).
-export type JournalValidator = (key: string, text: string) => { entry: ErasureJournalEntry } | { reason: Exclude<JournalInvalidReason, 'conflict'> }
+export type JournalValidator = (key: string, text: string) => { entry: ErasureJournalEntry } | { reason: Exclude<JournalInvalidReason, 'conflict' | 'mismatch'> }
 
 export function journalValidator(schemaPath: string): JournalValidator {
   const ajv = new Ajv2020({ strict: true, allErrors: true })
@@ -284,6 +285,41 @@ export async function migrateLegacyJournal(legacy: LegacyErasureJournal, writer:
   return { migrated, problems }
 }
 
+// SHA-256 objektu pod klíčem, nebo null, když objekt neexistuje. Zapisovač ho zjistí přes HeadObject, čtenář z obsahu.
+export type JournalProbe = (key: string) => Promise<{ sha256: string | null } | null>
+
+export type CompletedCheck = { completed: number; missing: string[]; legacy_only: string[]; problems: JournalProblem[] }
+
+// Ověří, že každá dokončená žádost má v samostatném bucketu položku přesně s obsahem, který z žádosti vyplývá (ADR-159).
+// Porovnává jen SHA-256 kanonického zápisu, takže stačí HeadObject a úloha v API nepotřebuje číst ani vypisovat bucket deníku.
+// Žádost bez položky hledá ve starém prefixu v bucketu příloh: shodná položka je legacy_only (převod ještě neproběhl),
+// neplatná nebo jiná položka je problém, a když chybí i tam, je missing. Sdílí ji úloha privacy.erasure_journal_check
+// a nástroj erasure-journal verify.
+export async function checkCompleted(expected: ErasureJournalEntry[], journal: JournalProbe, legacy: ErasureJournalReader | null, validate: JournalValidator): Promise<CompletedCheck> {
+  const missing: string[] = []
+  const legacyOnly: string[] = []
+  const problems: JournalProblem[] = []
+  for (const e of expected) {
+    const key = journalKey(e.request_id)
+    const body = serializeJournalEntry(e)
+    const stored = await journal(key)
+    if (stored) {
+      if (stored.sha256 !== sha256Hex(body)) problems.push({ source: 'journal', key, reason: 'mismatch' })
+      continue
+    }
+    const text = legacy ? await legacy.get(key) : null
+    if (text === null) {
+      missing.push(e.request_id)
+      continue
+    }
+    const r = validate(key, text)
+    if ('reason' in r) problems.push({ source: 'legacy', key, reason: r.reason })
+    else if (serializeJournalEntry(r.entry) !== body) problems.push({ source: 'legacy', key, reason: 'mismatch' })
+    else legacyOnly.push(e.request_id)
+  }
+  return { completed: expected.length, missing: missing.sort(), legacy_only: legacyOnly.sort(), problems }
+}
+
 export type JournalVerification = {
   completed: number
   journal_entries: number
@@ -295,25 +331,35 @@ export type JournalVerification = {
   ok: boolean
 }
 
-// Kontrola deníku proti dokončeným žádostem v databázi (ADR-133, ADR-148). Dokončená žádost bez platné položky v samostatném
-// bucketu je missing, nebo legacy_only, když ji zatím drží jen starý prefix v bucketu příloh. Položka bez žádosti v databázi
-// je po obnově ze zálohy běžná, proto se jen počítá. Výstup nese jen id žádostí, klíče a důvody, žádné osobní údaje.
-// Žádost dokončená v posledních minutách může chybět, protože odběratel privacy.erasure_journal ji ještě nezpracoval.
-// Dokončené žádosti dodá modul soukromí (completedErasureRequestIds), platforma jeho tabulky nečte (ADR-139).
-export async function verifyJournal(completed: string[], sources: JournalSources): Promise<JournalVerification> {
+// Úplná kontrola deníku nástrojem erasure-journal verify klíčem čtenáře (ADR-133, ADR-148, ADR-159). K porovnání dokončených
+// žádostí (checkCompleted) přidá výpis obou umístění: neplatné položky bez žádosti a rozpory mezi umístěními.
+// Položka bez žádosti v databázi je po obnově ze zálohy běžná, proto se jen počítá. Výstup nese jen id žádostí, klíče
+// a důvody, žádné osobní údaje. Dokončené žádosti s položkami dodá modul soukromí (completedJournalEntries),
+// platforma jeho tabulky nečte (ADR-139).
+export async function verifyJournal(expected: ErasureJournalEntry[], sources: JournalSources): Promise<{ verification: JournalVerification; check: CompletedCheck }> {
   const { entries, problems, fromLegacy, inJournal } = await readJournal(sources)
-  const legacyOnly = new Set(fromLegacy)
-  const missing = completed.filter((id) => !inJournal.has(id) && !legacyOnly.has(id)).sort()
-  const legacy_only = completed.filter((id) => legacyOnly.has(id)).sort()
-  const inDb = new Set(completed)
-  return {
-    completed: completed.length,
+  const probe: JournalProbe = async (key) => {
+    const text = await sources.journal.get(key)
+    return text === null ? null : { sha256: sha256Hex(text) }
+  }
+  const check = await checkCompleted(expected, probe, sources.legacy, sources.validate)
+  const seen = new Set<string>()
+  const invalid = [...problems, ...check.problems].filter((p) => {
+    const id = `${p.source}:${p.key}:${p.reason}`
+    return seen.has(id) ? false : (seen.add(id), true)
+  })
+  const inDb = new Set(expected.map((e) => e.request_id))
+  const verification: JournalVerification = {
+    completed: check.completed,
     journal_entries: inJournal.size,
     legacy_entries: fromLegacy.length,
-    missing,
-    legacy_only,
+    missing: check.missing,
+    legacy_only: check.legacy_only,
     journal_only: entries.filter((e) => !inDb.has(e.request_id)).length,
-    invalid: problems,
-    ok: missing.length === 0 && legacy_only.length === 0 && problems.length === 0,
+    invalid,
+    ok: check.missing.length === 0 && check.legacy_only.length === 0 && invalid.length === 0,
   }
+  // Výsledek porovnání dokončených žádostí doplní o neplatné položky z výpisu, aby metriky viděly totéž co výstup.
+  const extra = problems.filter((p) => !check.problems.some((c) => c.source === p.source && c.key === p.key))
+  return { verification, check: { ...check, problems: [...check.problems, ...extra] } }
 }

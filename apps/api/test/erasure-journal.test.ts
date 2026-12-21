@@ -9,6 +9,7 @@ import {
   migrateLegacyJournal,
   readJournal,
   reapplyErasures,
+  checkCompleted,
   serializeJournalEntry,
   verifyJournal,
   writeJournalEntry,
@@ -17,7 +18,7 @@ import {
   type LegacyErasureJournal,
 } from '../src/platform/erasure.js'
 import { loadConfig, loadErasureToolConfig } from '../src/platform/config.js'
-import { completedErasureRequestIds } from '../src/modules/privacy/index.js'
+import { completedJournalEntries, recordJournalCheck } from '../src/modules/privacy/index.js'
 import { legacyErasureJournal, s3ErasureJournalReader, s3ErasureJournalWriter } from '../src/platform/storage.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -159,6 +160,35 @@ describe('převod starého deníku do samostatného bucketu (ADR-148)', () => {
   })
 })
 
+describe('porovnání dokončených žádostí s deníkem přes SHA-256 (ADR-159)', () => {
+  it('rozliší platnou položku, chybějící, jen ve starém prefixu, jiný obsah v deníku a neplatnou nebo jinou ve starém prefixu', async () => {
+    const journal = memoryBucket()
+    const legacy = memoryBucket()
+    const [ok, missing, onlyLegacy, tampered, noChecksum, legacyBad, legacyOther] = Array.from({ length: 7 }, () => entry())
+    await writeJournalEntry(journal.writer, ok!)
+    legacy.raw(journalKey(onlyLegacy!.request_id), JSON.stringify(onlyLegacy, null, 2))
+    await writeJournalEntry(journal.writer, { ...tampered!, subject_type: 'lead' })
+    journal.raw(journalKey(noChecksum!.request_id), serializeJournalEntry(noChecksum!))
+    legacy.raw(journalKey(legacyBad!.request_id), '{')
+    legacy.raw(journalKey(legacyOther!.request_id), serializeJournalEntry({ ...legacyOther!, completed_at: '2026-12-01T00:00:00.000Z' }))
+    // Zapisovač vidí jen HeadObject, obsah bucketu deníku kontrola nečte.
+    const heads: string[] = []
+    const probe = async (key: string) => (heads.push(key), journal.writer.head(key))
+
+    const r = await checkCompleted([ok!, missing!, onlyLegacy!, tampered!, noChecksum!, legacyBad!, legacyOther!], probe, legacy.reader, validate)
+    expect(r.completed).toBe(7)
+    expect(r.missing).toEqual([missing!.request_id])
+    expect(r.legacy_only).toEqual([onlyLegacy!.request_id])
+    expect(r.problems).toEqual([
+      { source: 'journal', key: journalKey(tampered!.request_id), reason: 'mismatch' },
+      { source: 'journal', key: journalKey(noChecksum!.request_id), reason: 'mismatch' },
+      { source: 'legacy', key: journalKey(legacyBad!.request_id), reason: 'invalid_json' },
+      { source: 'legacy', key: journalKey(legacyOther!.request_id), reason: 'mismatch' },
+    ])
+    expect(heads).toHaveLength(7)
+  })
+})
+
 describe('konfigurace deníku (ADR-148)', () => {
   const base = { DATABASE_URL: 'x', OIDC_ISSUER: 'https://a', OIDC_AUDIENCE: 'a', INBOUND_HOST: 'i.example', USER_STATUS_SYNC: 'disabled', S3_BUCKET: 'crm', S3_ACCESS_KEY_ID: 'att', S3_ENDPOINT: 'https://s3.example', S3_FORCE_PATH_STYLE: 'true' }
   const journal = { ERASURE_JOURNAL_S3_BUCKET: 'crm-journal', ERASURE_JOURNAL_S3_ACCESS_KEY_ID: 'jw', ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: 'js' }
@@ -246,12 +276,20 @@ describe.skipIf(!DATABASE_URL)('reapply-erasures s ověřením položek (ADR-133
     legacy.raw(journalKey(inLegacy.request_id), JSON.stringify(inLegacy))
     const sources = { journal: journal.reader, legacy: legacy.reader, validate }
 
-    expect(await verifyJournal(await completedErasureRequestIds(t.db), sources)).toEqual({ completed: 3, journal_entries: 2, legacy_entries: 1, missing: [missing.request_id], legacy_only: [inLegacy.request_id], journal_only: 1, invalid: [], ok: false })
+    expect((await verifyJournal(await completedJournalEntries(t.db), sources)).verification).toEqual({ completed: 3, journal_entries: 2, legacy_entries: 1, missing: [missing.request_id], legacy_only: [inLegacy.request_id], journal_only: 1, invalid: [], ok: false })
     await writeJournalEntry(journal.writer, missing)
     expect(await migrateLegacyJournal(legacy.legacy, journal.writer, validate)).toEqual({ migrated: 1, problems: [] })
-    expect(await verifyJournal(await completedErasureRequestIds(t.db), sources)).toMatchObject({ completed: 3, journal_entries: 4, legacy_entries: 0, missing: [], legacy_only: [], ok: true })
+    expect((await verifyJournal(await completedJournalEntries(t.db), sources)).verification).toMatchObject({ completed: 3, journal_entries: 4, legacy_entries: 0, missing: [], legacy_only: [], ok: true })
     journal.raw('erasure-journal/cizi.json', serializeJournalEntry(entry()))
-    expect(await verifyJournal(await completedErasureRequestIds(t.db), sources)).toMatchObject({ invalid: [{ source: 'journal', key: 'erasure-journal/cizi.json', reason: 'key_mismatch' }], ok: false })
+    expect((await verifyJournal(await completedJournalEntries(t.db), sources)).verification).toMatchObject({ invalid: [{ source: 'journal', key: 'erasure-journal/cizi.json', reason: 'key_mismatch' }], ok: false })
+    // Položka se správným tvarem, ale jiným obsahem, než vyplývá z žádosti.
+    journal.objects.delete('erasure-journal/cizi.json')
+    journal.raw(journalKey(inJournal.request_id), serializeJournalEntry({ ...inJournal, subject_type: 'lead' }))
+    const last = await verifyJournal(await completedJournalEntries(t.db), sources)
+    expect(last.verification).toMatchObject({ invalid: [{ source: 'journal', key: journalKey(inJournal.request_id), reason: 'mismatch' }], ok: false })
+    // Úplná kontrola uloží výsledek jako denní kontrola, metriky pak odpovídají výstupu nástroje.
+    await recordJournalCheck(t.db, last.check, new Date())
+    expect(await t.db.selectFrom('privacy.journal_checks').select(['completed', 'missing', 'invalid', 'conflict', 'legacy_only']).executeTakeFirstOrThrow()).toEqual({ completed: 3, missing: 0, invalid: 1, conflict: 0, legacy_only: 0 })
   })
 
   it.skipIf(!S3)('úloha privacy.erasure_journal_migrate převede starý deník a neplatnou položku nahlásí chybou bez obsahu', async () => {
@@ -317,5 +355,73 @@ describe.skipIf(!S3)('deník v samostatném bucketu S3 (ADR-129, ADR-148)', () =
     expect(after.problems).toEqual([])
     for (const e of entries) expect(after.inJournal.has(e.request_id)).toBe(true)
     expect(await migrateLegacyJournal(legacy, writer, validate)).toEqual({ migrated: 0, problems: [] })
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('denní kontrola deníku úlohou privacy.erasure_journal_check (ADR-159)', () => {
+  let t: TestApp
+  const journal = memoryBucket()
+  const legacy = memoryBucket()
+  beforeAll(async () => {
+    t = await createTestApp(DATABASE_URL!, { erasureJournal: { writer: journal.writer, legacy: legacy.legacy, validate } })
+  })
+  afterAll(async () => {
+    await t?.close()
+  })
+
+  const completed = async (completedAt: Date) => {
+    const e = entry({ completed_at: completedAt.toISOString() })
+    await sql`INSERT INTO privacy.erasure_requests (id, subject_type, subject_id, requested_subject_id, status, included_records, reason_code, requested_by, completed_at)
+      VALUES (${e.request_id}, 'contact', ${e.subject_id}, ${e.subject_id}, 'completed', ${JSON.stringify([{ ...e.records[0], inclusion: 'subject' }])}::jsonb, 'subject_request', ${randomUUID()}, ${e.completed_at})`.execute(t.db)
+    return e
+  }
+  const gauges = async () => {
+    const privacy = t.modules.find((m) => m.id === 'privacy')!
+    return Object.fromEntries(await Promise.all((privacy.gauges ?? []).filter((g) => g.name.startsWith('crm_erasure_journal_')).map(async (g) => [g.name, await g.read(t.db)] as const)))
+  }
+
+  it('vystaví počty chybějících, neplatných a nepřevedených položek a čas kontroly, běží nejvýš jednou za 23 hodin', async () => {
+    expect(await gauges()).toEqual({
+      crm_erasure_journal_missing: 0,
+      crm_erasure_journal_invalid: 0,
+      crm_erasure_journal_conflict: 0,
+      crm_erasure_journal_legacy_only: 0,
+      crm_erasure_journal_last_check_timestamp_seconds: 0,
+    })
+    const hourAgo = new Date(Date.now() - 3600_000)
+    const [ok, missing, tampered, inLegacy, conflict] = [await completed(hourAgo), await completed(hourAgo), await completed(hourAgo), await completed(hourAgo), await completed(hourAgo)]
+    // Žádost dokončená právě teď odběratel ještě nemusel zapsat, kontrola ji vynechá.
+    await completed(new Date())
+    await writeJournalEntry(journal.writer, ok)
+    await writeJournalEntry(journal.writer, { ...tampered, subject_type: 'lead' })
+    legacy.raw(journalKey(inLegacy.request_id), JSON.stringify(inLegacy))
+    legacy.raw(journalKey(conflict.request_id), serializeJournalEntry({ ...conflict, completed_at: '2026-01-01T00:00:00.000Z' }))
+
+    expect(await t.scheduler.run('privacy.erasure_journal_check')).toBe(5)
+    const g = await gauges()
+    expect(g).toMatchObject({ crm_erasure_journal_missing: 1, crm_erasure_journal_invalid: 1, crm_erasure_journal_conflict: 1, crm_erasure_journal_legacy_only: 1 })
+    expect(Math.abs(g.crm_erasure_journal_last_check_timestamp_seconds! - Date.now() / 1000)).toBeLessThan(60)
+    const row = await t.db.selectFrom('privacy.journal_checks').select('problems').executeTakeFirstOrThrow()
+    expect(row.problems).toEqual(
+      expect.arrayContaining([
+        { source: 'journal', key: journalKey(missing.request_id), reason: 'missing' },
+        { source: 'journal', key: journalKey(tampered.request_id), reason: 'mismatch' },
+        { source: 'legacy', key: journalKey(conflict.request_id), reason: 'mismatch' },
+      ]),
+    )
+
+    // Další běh do 23 hodin nic nekontroluje.
+    expect(await t.scheduler.run('privacy.erasure_journal_check')).toBe(0)
+
+    // Po nápravě a uplynutí lhůty kontrola vynuluje počty.
+    await writeJournalEntry(journal.writer, missing)
+    journal.objects.delete(journalKey(tampered.request_id))
+    await writeJournalEntry(journal.writer, tampered)
+    legacy.objects.delete(journalKey(conflict.request_id))
+    await writeJournalEntry(journal.writer, conflict)
+    expect(await migrateLegacyJournal(legacy.legacy, journal.writer, validate)).toMatchObject({ migrated: 1 })
+    await t.db.updateTable('privacy.journal_checks').set({ checked_at: new Date(Date.now() - 24 * 3600_000) }).execute()
+    expect(await t.scheduler.run('privacy.erasure_journal_check')).toBe(5)
+    expect(await gauges()).toMatchObject({ crm_erasure_journal_missing: 0, crm_erasure_journal_invalid: 0, crm_erasure_journal_conflict: 0, crm_erasure_journal_legacy_only: 0 })
   })
 })
