@@ -1,6 +1,6 @@
 # Import dat z HubSpotu
 
-Provozní postup převodu dat z HubSpotu do CRM modulem import. Řídí se ADR-143, ADR-146, ADR-147, ADR-30, ADR-137 a ADR-138. Obrazovky importu jsou samostatný úkol C10, do té doby admin pracuje přes API `/v1/import` s oprávněním `crm:settings:admin`.
+Provozní postup převodu dat z HubSpotu do CRM modulem import. Řídí se ADR-143, ADR-146, ADR-147, ADR-30, ADR-137 a ADR-138. Admin pracuje v Nastavení, sekce Import dat (C10, `docs/ux/obrazovky.md` 2.16), nebo přes API `/v1/import`, obojí s oprávněním `crm:settings:admin`.
 
 ## Jak to funguje
 
