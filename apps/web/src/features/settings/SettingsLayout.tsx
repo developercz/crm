@@ -4,8 +4,8 @@ import { useSession } from '../../app/Session'
 import styles from './Settings.module.css'
 
 // Nastavení je samostatná oblast s vlastní navigací (UX 12). Sekce se zobrazí jen s oprávněním
-// a sekce modulu vypnutého kill switchem se skryje (ADR-137). Dnešní sekce patří nevypnutelným modulům (ADR-151, ADR-155),
-// modul se uvede u sekce modulu, který vypnout jde.
+// a sekce modulu vypnutého kill switchem se skryje (ADR-137). Modul se uvede u sekce modulu, který vypnout jde,
+// dnes u Importu dat. Ostatní sekce patří nevypnutelným modulům (ADR-151, ADR-155).
 type Section = { path: string; key: string; permission: string | string[]; module?: string }
 const SECTIONS: Section[] = [
   { path: 'policies', key: 'settings.policies', permission: 'crm:settings:admin' },
@@ -17,6 +17,7 @@ const SECTIONS: Section[] = [
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
   { path: 'features', key: 'settings.features', permission: 'crm:settings:admin' },
   { path: 'org', key: 'settings.org', permission: 'crm:settings:admin' },
+  { path: 'import', key: 'settings.import', permission: 'crm:settings:admin', module: 'import' },
   { path: 'mail', key: 'settings.mail', permission: 'crm:settings:admin' },
   { path: 'audit', key: 'settings.audit', permission: 'crm:audit:read' },
   { path: 'languages', key: 'settings.languages', permission: ['crm:settings:admin', 'crm:i18n:translate'] },
