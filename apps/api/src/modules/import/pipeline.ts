@@ -1,0 +1,565 @@
+import { sql } from 'kysely'
+import type { Tx } from '../../platform/db.js'
+import type { ImportConfig } from '../../platform/config.js'
+import type { JobContext, OwnTransactionContext, OwnTransactionJob } from '../../platform/scheduler.js'
+import type { ImportWriter, RecordOrigin } from '../../platform/origin.js'
+import { ProblemError } from '../../platform/problem.js'
+import { accountNames, accountsByOrigin, contactsByOrigin, contactSnapshot, importAccount, importContact, type ImportedContactState } from '../core/index.js'
+import { importLead, leadsByOrigin } from '../leads/index.js'
+import { dealsByOrigin, importDeal, stageTargets } from '../deals/index.js'
+import { activitiesByOrigin, ensureActivityPartitions, recordSourceActivity } from '../activities/index.js'
+import { importTask, tasksByOrigin } from '../tasks/index.js'
+import { detectImported } from '../dedupe/index.js'
+import { SourceError, type ImportAdapter, type ImportObject, type SourceCatalog, type SourceLinks, type SourceRecord } from './adapters/types.js'
+import type { MappingDocument } from './mapping.js'
+import { publishRunCompleted, type ObjectCounts, type RunCounts, type RunRow, type RunScope } from './runs.js'
+import { normalizeEmail, normalizeIco, snippet, toAmount, toE164 } from './normalize.js'
+
+// Po sobě jdoucí průchody s přechodnou chybou zdroje, po kterých běh selže.
+const MAX_FAILURES = 5
+
+type Issue = { severity: 'error' | 'warning'; object: string; sourceObject: string | null; sourceId: string | null; field: string | null; code: string }
+type Stop = { reason: 'unmapped_stage' | 'unmapped_owner'; issue: Issue }
+// Výsledek záznamu. created u zkušebního běhu znamená, že by záznam vznikl.
+type Outcome = 'created' | 'existing' | 'failed' | 'locked' | 'out_of_scope'
+
+class StopRun extends Error {
+  constructor(readonly stop: Stop) {
+    super(stop.reason)
+  }
+}
+
+// Stav stránky: odkazy na existující záznamy podle původu a seznam záznamů, které by zkušební běh založil.
+type Resolved = {
+  accounts: Map<string, { id: string; active: boolean }>
+  contacts: Map<string, ImportedContactState>
+  leads: Map<string, { id: string; active: boolean; locked: boolean; anonymized: boolean }>
+  deals: Map<string, string>
+  planned: Set<string>
+  // Záznamy stránky, které už import dřív založil, podle objektu a id ve zdroji.
+  existing: Set<string>
+}
+
+type PageContext = {
+  tx: Tx
+  w: ImportWriter
+  run: RunRow
+  scope: RunScope
+  mapping: MappingDocument
+  catalog: { closedStages: Set<string>; currency: string | null; stagePipelines: Map<string, string> }
+  system: string
+  names: ImportAdapter['objectNames']
+  resolved: Resolved
+  counts: ObjectCounts
+  issues: Issue[]
+  dry: boolean
+}
+
+const key = (pipelineId: string | null, stageId: string | null) => `${pipelineId ?? ''}\u0000${stageId ?? ''}`
+const plannedKey = (object: string, id: string) => `${object}\u0000${id}`
+
+function issue(ctx: PageContext, r: SourceRecord, severity: Issue['severity'], field: string | null, code: string) {
+  ctx.issues.push({ severity, object: r.kind, sourceObject: r.object, sourceId: r.id, field, code })
+}
+
+// Vlastník zdroje na uživatele CRM podle mapování, jinak výchozí vlastník běhu. Nemapovaný vlastník ostrý běh zastaví,
+// ve zkušebním běhu je to problém záznamu (zadání C6). nullable připouští záznam bez vlastníka, například lead.
+function owner(ctx: PageContext, r: SourceRecord, nullable = false): string | null | undefined {
+  if (r.ownerId === null && nullable) return null
+  const mapped = r.ownerId !== null ? ctx.mapping.owners.find((o) => o.source_owner_id === r.ownerId)?.user_id : undefined
+  if (mapped) return mapped
+  if (ctx.run.default_owner_id) return ctx.run.default_owner_id
+  const problem: Issue = { severity: 'error', object: 'owner', sourceObject: null, sourceId: r.ownerId, field: null, code: 'api.import.vlastnik_nemapovany' }
+  if (!ctx.dry) throw new StopRun({ reason: 'unmapped_owner', issue: problem })
+  issue(ctx, r, 'error', 'owner', 'api.import.vlastnik_nemapovany')
+  return undefined
+}
+
+function unmappedStage(ctx: PageContext, r: SourceRecord, object: 'deal_stage' | 'lead_stage', stageId: string | null) {
+  const problem: Issue = { severity: 'error', object, sourceObject: null, sourceId: stageId, field: null, code: 'api.import.faze_nemapovana' }
+  if (!ctx.dry) throw new StopRun({ reason: 'unmapped_stage', issue: problem })
+  issue(ctx, r, 'error', 'stage', 'api.import.faze_nemapovana')
+}
+
+const isPlanned = (ctx: PageContext, kind: keyof SourceLinks, id: string) => ctx.resolved.planned.has(plannedKey(ctx.names[kind], id))
+
+// První aktivní firma z vazeb. planned znamená, že ji založí dřívější stránka zkušebního běhu.
+function firstAccount(ctx: PageContext, ids: string[]): { id: string | null; planned: boolean; missing: boolean } {
+  for (const i of ids) {
+    const a = ctx.resolved.accounts.get(i)
+    if (a?.active) return { id: a.id, planned: false, missing: false }
+  }
+  const planned = ctx.dry && ids.some((i) => isPlanned(ctx, 'accounts', i))
+  return { id: null, planned, missing: ids.length > 0 && !planned }
+}
+
+async function processAccount(ctx: PageContext, r: Extract<SourceRecord, { kind: 'accounts' }>): Promise<Outcome> {
+  if (!r.name) return issue(ctx, r, 'error', 'name', 'api.import.chybi_nazev'), 'failed'
+  if (r.name.length > 200) return issue(ctx, r, 'error', 'name', 'api.import.prilis_dlouhe'), 'failed'
+  const ico = normalizeIco(r.ico)
+  if (r.ico && !ico) issue(ctx, r, 'warning', 'ico', 'api.import.neplatne_ico')
+  const ownerId = owner(ctx, r)
+  if (!ownerId) return 'failed'
+  const out = await importAccount(ctx.w, { name: r.name, ico, owner_id: ownerId }, origin(ctx, r))
+  if (out.result === 'existing') return 'existing'
+  if (out.icoHolderId) issue(ctx, r, 'warning', 'ico', 'api.import.ico_ma_jina_firma')
+  const d = await detectImported(ctx.tx, 'account', out.id, out.icoHolderId ? [{ id: out.icoHolderId, score: 1 }] : [])
+  ctx.counts.dedupe_candidates += d.candidates
+  return 'created'
+}
+
+async function processContact(ctx: PageContext, r: Extract<SourceRecord, { kind: 'contacts' }>): Promise<Outcome> {
+  if (!r.lastName) return issue(ctx, r, 'error', 'last_name', 'api.import.chybi_prijmeni'), 'failed'
+  if (r.lastName.length > 100) return issue(ctx, r, 'error', 'last_name', 'api.import.prilis_dlouhe'), 'failed'
+  if (r.firstName && r.firstName.length > 100) return issue(ctx, r, 'error', 'first_name', 'api.import.prilis_dlouhe'), 'failed'
+  const email = normalizeEmail(r.email)
+  if (r.email && !email) issue(ctx, r, 'warning', 'email', 'api.import.neplatny_email')
+  const phone = toE164(r.phone, ctx.run.default_phone_prefix)
+  if (r.phone && !phone) issue(ctx, r, 'warning', 'phone', 'api.import.neplatny_telefon')
+  const account = firstAccount(ctx, r.links.accounts)
+  if (account.missing) issue(ctx, r, 'warning', 'account_id', 'api.import.firma_nenalezena')
+  const ownerId = owner(ctx, r)
+  if (!ownerId) return 'failed'
+  const out = await importContact(ctx.w, { account_id: account.id, first_name: r.firstName, last_name: r.lastName, email, phone, owner_id: ownerId }, origin(ctx, r))
+  if (out.result === 'existing') return 'existing'
+  ctx.counts.dedupe_candidates += (await detectImported(ctx.tx, 'contact', out.id)).candidates
+  return 'created'
+}
+
+// Lead HubSpotu je navázaný na kontakt, jméno, e-mail a telefon se berou z převedeného kontaktu, název firmy z převedené firmy.
+async function processLead(ctx: PageContext, r: Extract<SourceRecord, { kind: 'leads' }>): Promise<Outcome> {
+  const target = ctx.mapping.lead_stages.find((m) => key(m.source_pipeline_id, m.source_stage_id) === key(r.pipelineId, r.stageId))
+  if (!target) return unmappedStage(ctx, r, 'lead_stage', r.stageId), 'failed'
+  const contact = r.links.contacts.map((i) => ctx.resolved.contacts.get(i)).find(Boolean)
+  if (contact && (contact.locked || contact.anonymized)) return issue(ctx, r, 'warning', 'contact', 'api.import.osoba_zamcena_nebo_vymazana'), 'locked'
+  const ownerId = owner(ctx, r, true)
+  if (ownerId === undefined) return 'failed'
+  if (!contact) {
+    if (ctx.dry && r.links.contacts.some((i) => isPlanned(ctx, 'contacts', i))) return 'created'
+    return issue(ctx, r, 'error', 'contact', 'api.import.lead_bez_kontaktu'), 'failed'
+  }
+  const person = (await contactSnapshot(ctx.tx, contact.id))!
+  const account = firstAccount(ctx, r.links.accounts)
+  const companyName = account.id ? ((await accountNames(ctx.tx, [account.id])).get(account.id) ?? null) : null
+  const out = await importLead(
+    ctx.w,
+    { first_name: person.first_name, last_name: person.last_name, company_name: companyName, email: person.email, phone: person.phone, owner_id: ownerId, status: target.status, disqualification_reason_code: target.disqualification_reason_code },
+    origin(ctx, r),
+  )
+  if (out.result === 'existing') return 'existing'
+  ctx.counts.dedupe_candidates += (await detectImported(ctx.tx, 'lead', out.id)).candidates
+  return 'created'
+}
+
+async function processDeal(ctx: PageContext, r: Extract<SourceRecord, { kind: 'deals' }>): Promise<Outcome> {
+  // Výchozí rozsah jsou otevřené obchody (ADR-146). Uzavřenost fáze uvádí zdroj.
+  if (ctx.catalog.closedStages.has(key(r.pipelineId, r.stageId))) return 'out_of_scope'
+  const target = ctx.mapping.deal_stages.find((m) => key(m.source_pipeline_id, m.source_stage_id) === key(r.pipelineId, r.stageId))
+  if (!target) return unmappedStage(ctx, r, 'deal_stage', r.stageId), 'failed'
+  const pipelineId = ctx.catalog.stagePipelines.get(target.stage_id)
+  if (!pipelineId) return issue(ctx, r, 'error', 'stage', 'api.import.cilova_faze_neexistuje'), 'failed'
+  if (!r.name) return issue(ctx, r, 'error', 'name', 'api.import.chybi_nazev'), 'failed'
+  if (r.name.length > 200) return issue(ctx, r, 'error', 'name', 'api.import.prilis_dlouhe'), 'failed'
+  const amount = toAmount(r.amount)
+  if (amount === null) return issue(ctx, r, 'error', 'amount', 'api.import.neplatna_castka'), 'failed'
+  const currency = r.currency ?? ctx.catalog.currency
+  if (currency !== 'CZK' && currency !== 'EUR') return issue(ctx, r, 'error', 'currency', 'api.import.nepodporovana_mena'), 'failed'
+  const account = firstAccount(ctx, r.links.accounts)
+  const ownerId = owner(ctx, r)
+  if (!ownerId) return 'failed'
+  if (!account.id) {
+    if (account.planned) return 'created'
+    return issue(ctx, r, 'error', 'account_id', 'api.import.obchod_bez_firmy'), 'failed'
+  }
+  const contact = r.links.contacts.map((i) => ctx.resolved.contacts.get(i)).find(Boolean)
+  let contactId: string | null = null
+  if (contact?.active && !contact.locked) contactId = contact.id
+  else if (contact) issue(ctx, r, 'warning', 'primary_contact_id', 'api.import.osoba_zamcena_nebo_vymazana')
+  const out = await importDeal(
+    ctx.w,
+    { name: r.name, account_id: account.id, primary_contact_id: contactId, pipeline_id: pipelineId, stage_id: target.stage_id, amount: { amount, currency }, expected_close_date: r.closeDate, owner_id: ownerId },
+    origin(ctx, r),
+  )
+  return out.result
+}
+
+// Aktivita patří aspoň k jednomu převedenému záznamu. Na zamčený nebo anonymizovaný kontakt či lead se nepřevede (ADR-98).
+async function processActivity(ctx: PageContext, r: Extract<SourceRecord, { kind: 'activities' }>): Promise<Outcome> {
+  if (!r.occurredAt) return issue(ctx, r, 'error', 'occurred_at', 'api.import.chybi_cas'), 'failed'
+  if (r.occurredAt.toISOString().slice(0, 10) < ctx.scope.activities_since) return 'out_of_scope'
+  const links = resolveLinks(ctx, r.links)
+  if (links.erased) return issue(ctx, r, 'warning', 'contact', 'api.import.osoba_zamcena_nebo_vymazana'), 'locked'
+  const ownerId = owner(ctx, r)
+  if (!ownerId) return 'failed'
+  if (!links.accountId && !links.contactId && !links.dealId && !links.leadId) {
+    if (links.planned) return 'created'
+    return issue(ctx, r, 'error', 'links', 'api.import.aktivita_bez_zaznamu'), 'failed'
+  }
+  const out = await recordSourceActivity(
+    ctx.tx,
+    {
+      kind: r.activityKind,
+      occurredAt: r.occurredAt,
+      subject: snippet(r.subject, 300),
+      bodySnippet: snippet(r.body, 1000),
+      accountId: links.accountId,
+      contactId: links.contactId,
+      dealId: links.dealId,
+      leadId: links.leadId,
+      actorId: ownerId,
+      durationSeconds: r.durationSeconds,
+      origin: origin(ctx, r),
+    },
+    { events: null, actor: { type: 'user', id: ctx.run.created_by }, correlationId: ctx.w.correlationId, importRunId: ctx.run.id },
+  )
+  return out.result === 'duplicate' ? 'existing' : out.result
+}
+
+async function processTask(ctx: PageContext, r: Extract<SourceRecord, { kind: 'tasks' }>): Promise<Outcome> {
+  // Převádějí se jen otevřené úkoly (ADR-146).
+  if (!r.open) return 'out_of_scope'
+  if (!r.title) return issue(ctx, r, 'error', 'title', 'api.import.chybi_nazev'), 'failed'
+  if (!r.dueAt) return issue(ctx, r, 'error', 'due_at', 'api.import.chybi_cas'), 'failed'
+  const links = resolveLinks(ctx, r.links)
+  if (links.erased) return issue(ctx, r, 'warning', 'contact', 'api.import.osoba_zamcena_nebo_vymazana'), 'locked'
+  const ownerId = owner(ctx, r)
+  if (!ownerId) return 'failed'
+  // Úkol má nejvýš jeden navázaný záznam, přednost má obchod, pak firma a lead.
+  const related = links.dealId ? { deal_id: links.dealId } : links.accountId ? { account_id: links.accountId } : links.leadId ? { lead_id: links.leadId } : {}
+  const out = await importTask(ctx.w, { title: snippet(r.title, 200)!, due_at: r.dueAt, assignee_id: ownerId, related }, origin(ctx, r))
+  return out.result
+}
+
+function resolveLinks(ctx: PageContext, l: SourceLinks) {
+  const contact = l.contacts.map((i) => ctx.resolved.contacts.get(i)).find(Boolean)
+  const lead = l.leads.map((i) => ctx.resolved.leads.get(i)).find(Boolean)
+  const erased = !!(contact && (contact.locked || contact.anonymized)) || !!(lead && (lead.locked || lead.anonymized))
+  const account = firstAccount(ctx, l.accounts)
+  const dealId = l.deals.map((i) => ctx.resolved.deals.get(i)).find(Boolean) ?? null
+  const planned = ctx.dry && ((Object.keys(l) as (keyof SourceLinks)[]).some((k) => l[k].some((i) => isPlanned(ctx, k, i))))
+  return { erased, accountId: account.id, contactId: contact?.active ? contact.id : null, leadId: lead?.active ? lead.id : null, dealId, planned }
+}
+
+const origin = (ctx: PageContext, r: SourceRecord): RecordOrigin => ({ system: ctx.system, object: r.object, id: r.id })
+
+async function processRecord(ctx: PageContext, r: SourceRecord): Promise<Outcome> {
+  // Už převedený záznam se nemění ani znovu neověřuje, jen se započte (zadání C6). Platí i pro sloučený a anonymizovaný.
+  if (ctx.resolved.existing.has(plannedKey(r.object, r.id))) return 'existing'
+  switch (r.kind) {
+    case 'accounts':
+      return processAccount(ctx, r)
+    case 'contacts':
+      return processContact(ctx, r)
+    case 'leads':
+      return processLead(ctx, r)
+    case 'deals':
+      return processDeal(ctx, r)
+    case 'activities':
+      return processActivity(ctx, r)
+    case 'tasks':
+      return processTask(ctx, r)
+  }
+}
+
+// Chyba zápisu jako problém záznamu s klíčem textu domény, bez hodnot (ADR-110, ADR-143).
+function problemIssues(ctx: PageContext, r: SourceRecord, e: unknown): boolean {
+  if (e instanceof ProblemError) {
+    if (e.errors?.length) for (const f of e.errors) issue(ctx, r, 'error', f.field, f.message.key)
+    else issue(ctx, r, 'error', null, e.detail?.key ?? `api.problem.${e.slug.replaceAll('-', '_')}`)
+    return true
+  }
+  // Porušené omezení databáze, které validace importu nezachytila. Zapíše se jen název omezení.
+  const code = (e as { code?: unknown })?.code
+  if (typeof code === 'string' && code.startsWith('23')) {
+    issue(ctx, r, 'error', (e as { constraint?: string }).constraint ?? null, 'api.import.zaznam_neprosel_kontrolou')
+    return true
+  }
+  return false
+}
+
+async function resolve(tx: Tx, run: RunRow, system: string, names: ImportAdapter['objectNames'], records: SourceRecord[]): Promise<Resolved> {
+  const ids = { accounts: new Set<string>(), contacts: new Set<string>(), deals: new Set<string>(), leads: new Set<string>() }
+  for (const r of records) if ('links' in r) for (const k of Object.keys(ids) as (keyof SourceLinks)[]) for (const i of r.links[k]) ids[k].add(i)
+  const planned = new Set<string>()
+  if (run.mode === 'dry_run') {
+    const wanted = (Object.keys(ids) as (keyof SourceLinks)[]).flatMap((k) => [...ids[k]].map((i) => [names[k], i] as const))
+    for (let i = 0; i < wanted.length; i += 500) {
+      const chunk = wanted.slice(i, i + 500)
+      const rows = await tx
+        .selectFrom('import.run_planned')
+        .select(['source_object', 'source_id'])
+        .where('run_id', '=', run.id)
+        .where((eb) => eb.or(chunk.map(([o, s]) => eb.and([eb('source_object', '=', o), eb('source_id', '=', s)]))))
+        .execute()
+      for (const p of rows) planned.add(plannedKey(p.source_object, p.source_id))
+    }
+  }
+  const existing = new Set<string>()
+  const byObject = new Map<string, { kind: ImportObject; ids: string[] }>()
+  for (const r of records) {
+    const entry = byObject.get(r.object) ?? { kind: r.kind, ids: [] }
+    entry.ids.push(r.id)
+    byObject.set(r.object, entry)
+  }
+  for (const [object, { kind, ids: own }] of byObject) {
+    const found =
+      kind === 'accounts' ? await accountsByOrigin(tx, system, object, own)
+      : kind === 'contacts' ? await contactsByOrigin(tx, system, object, own)
+      : kind === 'leads' ? await leadsByOrigin(tx, system, object, own)
+      : kind === 'deals' ? await dealsByOrigin(tx, system, object, own)
+      : kind === 'activities' ? await activitiesByOrigin(tx, system, object, own)
+      : await tasksByOrigin(tx, system, object, own)
+    for (const id of found.keys()) existing.add(plannedKey(object, id))
+  }
+  return {
+    existing,
+    accounts: await accountsByOrigin(tx, system, names.accounts, [...ids.accounts]),
+    contacts: await contactsByOrigin(tx, system, names.contacts, [...ids.contacts]),
+    leads: await leadsByOrigin(tx, system, names.leads, [...ids.leads]),
+    deals: await dealsByOrigin(tx, system, names.deals, [...ids.deals]),
+    planned,
+  }
+}
+
+async function writeIssues(tx: Tx, runId: string, issues: Issue[]) {
+  for (let i = 0; i < issues.length; i += 500) {
+    await tx
+      .insertInto('import.run_issues')
+      .values(issues.slice(i, i + 500).map((x) => ({ run_id: runId, severity: x.severity, object: x.object, source_object: x.sourceObject, source_id: x.sourceId, field: x.field, code: x.code })))
+      .execute()
+  }
+}
+
+// Ukončení běhu: stav, čas, úklid plánovaných záznamů, audit a u ostrého běhu jediná událost o dokončení (ADR-143).
+async function finish(jc: JobContext, run: RunRow, status: 'completed' | 'stopped' | 'failed', fields: { stop_reason?: string; error_code?: string; counts?: RunCounts; issues?: number }) {
+  const updated = await jc.tx
+    .updateTable('import.runs')
+    .set({
+      status,
+      stop_reason: fields.stop_reason ?? null,
+      error_code: fields.error_code ?? null,
+      finished_at: new Date(),
+      ...(fields.counts ? { counts: JSON.stringify(fields.counts) } : {}),
+      issue_count: run.issue_count + (fields.issues ?? 0),
+      version: run.version + 1,
+    })
+    .where('id', '=', run.id)
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await jc.tx.deleteFrom('import.run_planned').where('run_id', '=', run.id).execute()
+  await jc.audit(`import.run_${status}`, 'import_run', run.id, [], fields.stop_reason ?? fields.error_code ?? null)
+  await publishRunCompleted((e) => jc.event(e), updated)
+  return updated
+}
+
+// Úplnost mapování proti katalogu zdroje (ADR-143). Otevřená nebo neznámá fáze zdroje bez mapování na existující otevřenou
+// fázi CRM je problém, v ostrém běhu běh zastaví před prvním zápisem.
+async function preflight(tx: Tx, run: RunRow, scope: RunScope, mapping: MappingDocument, catalog: SourceCatalog): Promise<Issue[]> {
+  const issues: Issue[] = []
+  const targets = await stageTargets(tx, mapping.deal_stages.map((m) => m.stage_id))
+  if (scope.objects.includes('deals')) {
+    for (const p of catalog.dealPipelines.filter((x) => !x.archived)) {
+      for (const s of p.stages.filter((x) => !x.archived && x.closed !== true)) {
+        const m = mapping.deal_stages.find((x) => key(x.source_pipeline_id, x.source_stage_id) === key(p.id, s.id))
+        const t = m && targets.get(m.stage_id)
+        if (!m) issues.push({ severity: 'error', object: 'deal_stage', sourceObject: null, sourceId: s.id, field: p.id, code: 'api.import.faze_nemapovana' })
+        else if (!t || t.archived || !t.open) issues.push({ severity: 'error', object: 'deal_stage', sourceObject: null, sourceId: s.id, field: p.id, code: 'api.import.cilova_faze_neexistuje' })
+      }
+    }
+  }
+  if (scope.objects.includes('leads')) {
+    for (const p of catalog.leadPipelines.filter((x) => !x.archived)) {
+      for (const s of p.stages.filter((x) => !x.archived)) {
+        if (!mapping.lead_stages.some((x) => key(x.source_pipeline_id, x.source_stage_id) === key(p.id, s.id))) {
+          issues.push({ severity: 'error', object: 'lead_stage', sourceObject: null, sourceId: s.id, field: p.id, code: 'api.import.faze_nemapovana' })
+        }
+      }
+    }
+  }
+  return issues
+}
+
+const closedStages = (c: SourceCatalog) => new Set(c.dealPipelines.flatMap((p) => p.stages.filter((s) => s.closed === true).map((s) => key(p.id, s.id))))
+
+// Pracovník běhů importu (zadání C6, N-f). Úloha s vlastními transakcemi pod lease, takže běh zpracovává jeden pod.
+// Každá stránka zdroje je jedna krátká transakce s kurzorem, po pádu podu převezme běh jiný pod od uloženého kurzoru
+// a původ záznamů zaručí, že nic nezdvojí. Zkušební běh dělá stejné zápisy jako ostrý a stránku vrátí zpět.
+// Průchod skončí po timeBudgetSeconds nebo při řízeném ukončení podu, běh pokračuje v dalším průchodu.
+export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: ImportConfig): OwnTransactionJob {
+  return {
+    name: 'import.runner',
+    intervalSeconds: 5,
+    transactions: 'own',
+    // Lease pokryje průchod i nejdelší volání zdroje s opakováními.
+    leaseSeconds: config.timeBudgetSeconds + Math.ceil((config.requestTimeoutMs * 8) / 1000) + 120,
+    async run(ctx) {
+      const run = await ctx.db.selectFrom('import.runs').selectAll().where('status', 'in', ['queued', 'running']).orderBy('created_at').executeTakeFirst()
+      if (!run) return 0
+      const adapter = adapters.get(run.source)
+      if (!adapter) {
+        await ctx.transaction((jc) => finish(jc, run, 'failed', { error_code: 'source_disabled' }))
+        return 0
+      }
+      try {
+        return await process(ctx, adapter, run, config)
+      } catch (e) {
+        if (ctx.signal.aborted) return 0
+        if (e instanceof SourceError) {
+          await ctx.transaction(async (jc) => {
+            const current = await jc.tx.selectFrom('import.runs').selectAll().where('id', '=', run.id).forUpdate().executeTakeFirstOrThrow()
+            if (current.status !== 'queued' && current.status !== 'running') return
+            if (e.code === 'source_daily_limit') return void (await finish(jc, current, 'stopped', { stop_reason: 'source_daily_limit' }))
+            if (!e.transient || current.failures + 1 >= MAX_FAILURES) return void (await finish(jc, current, 'failed', { error_code: e.code }))
+            await jc.tx.updateTable('import.runs').set({ failures: current.failures + 1 }).where('id', '=', run.id).execute()
+          })
+          return 0
+        }
+        // Neočekávaná chyba se započítá jako neúspěšný průchod, po limitu běh selže s kódem internal. Chyba jde do logu plánovače.
+        await ctx.transaction(async (jc) => {
+          const current = await jc.tx.selectFrom('import.runs').selectAll().where('id', '=', run.id).forUpdate().executeTakeFirstOrThrow()
+          if (current.status !== 'queued' && current.status !== 'running') return
+          if (current.failures + 1 >= MAX_FAILURES) await finish(jc, current, 'failed', { error_code: 'internal' })
+          else await jc.tx.updateTable('import.runs').set({ failures: current.failures + 1 }).where('id', '=', run.id).execute()
+        })
+        throw e
+      }
+    },
+  }
+}
+
+async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initial: RunRow, config: ImportConfig): Promise<number> {
+  const deadline = Date.now() + config.timeBudgetSeconds * 1000
+  const scope = initial.scope as RunScope
+  const mapping = initial.mapping as MappingDocument
+  // Katalog se čte při každém průchodu, aby fáze přidaná ve zdroji během běhu nezůstala nepoznaná.
+  const catalog = await adapter.catalog(ctx.signal)
+  let run = initial
+  if (run.status === 'queued') {
+    const issues = await ctx.transaction((jc) => preflight(jc.tx, run, scope, mapping, catalog))
+    run = await ctx.transaction(async (jc) => {
+      const current = await jc.tx.selectFrom('import.runs').selectAll().where('id', '=', run.id).forUpdate().executeTakeFirstOrThrow()
+      if (current.status !== 'queued') return current
+      const dry = current.dry_run_id ? await jc.tx.selectFrom('import.runs').select('source_account_id').where('id', '=', current.dry_run_id).executeTakeFirst() : null
+      if (dry && dry.source_account_id !== catalog.accountId) return finish(jc, current, 'failed', { error_code: 'source_account_changed' })
+      await writeIssues(jc.tx, current.id, issues)
+      if (issues.length && current.mode === 'live') {
+        await jc.tx.updateTable('import.runs').set({ source_account_id: catalog.accountId }).where('id', '=', current.id).execute()
+        return finish(jc, { ...current, source_account_id: catalog.accountId }, 'stopped', { stop_reason: 'unmapped_stage', issues: issues.length })
+      }
+      await jc.audit('import.run_started', 'import_run', current.id, [], current.mode)
+      return jc.tx
+        .updateTable('import.runs')
+        .set({ status: 'running', started_at: new Date(), source_account_id: catalog.accountId, current_object: scope.objects[0]!, cursor: null, issue_count: current.issue_count + issues.length, version: current.version + 1 })
+        .where('id', '=', current.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+    })
+    if (run.status !== 'running') return 0
+  }
+  const system = `${run.source}:${run.source_account_id}`
+  const closed = closedStages(catalog)
+  // Pipeline cílových fází z mapování. Fáze, která mezitím zanikla, nemá pipeline a zápis obchodu ji odmítne s problémem.
+  const stagePipelines = await ctx.transaction(async (jc) => new Map([...(await stageTargets(jc.tx, mapping.deal_stages.map((m) => m.stage_id)))].map(([id, t]) => [id, t.pipelineId])))
+  let processed = 0
+  while (Date.now() < deadline && !ctx.signal.aborted) {
+    const object = run.current_object as ImportObject
+    const page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property })
+    // Partition pro měsíce aktivit stránky v rozsahu běhu musí existovat dřív, než se do nich zapíše (ADR-140).
+    if (object === 'activities') {
+      const times = page.records.flatMap((r) => (r.kind === 'activities' && r.occurredAt && r.occurredAt.toISOString().slice(0, 10) >= scope.activities_since ? [r.occurredAt.getTime()] : []))
+      if (times.length) await ctx.transaction((jc) => ensureActivityPartitions(jc.tx, new Date(Math.min(...times)), new Date(Math.max(...times))))
+    }
+    const result = await ctx.transaction((jc) => applyPage(jc, run, scope, mapping, { closedStages: closed, currency: catalog.currency, stagePipelines }, system, adapter.objectNames, object, page))
+    if (!result) return processed
+    run = result.run
+    processed += result.records
+    if (run.status !== 'running') break
+  }
+  return processed
+}
+
+async function applyPage(
+  jc: JobContext,
+  initial: RunRow,
+  scope: RunScope,
+  mapping: MappingDocument,
+  catalog: PageContext['catalog'],
+  system: string,
+  names: ImportAdapter['objectNames'],
+  object: ImportObject,
+  page: { records: SourceRecord[]; next: string | null },
+): Promise<{ run: RunRow; records: number } | null> {
+  const tx = jc.tx
+  // Zrušení nebo převzetí běhu jiným průchodem se pozná tady, stránka se pak nezapíše.
+  const run = await tx.selectFrom('import.runs').selectAll().where('id', '=', initial.id).forUpdate().executeTakeFirstOrThrow()
+  if (run.status !== 'running' || run.current_object !== object || run.cursor !== initial.cursor) return null
+  const dry = run.mode === 'dry_run'
+  const counts = run.counts as RunCounts
+  const objectCounts: ObjectCounts = { ...counts[object] }
+  const ctx: PageContext = {
+    tx,
+    w: { tx, policies: jc.policies, actorId: run.created_by, correlationId: jc.correlationId, runId: run.id },
+    run,
+    scope,
+    mapping,
+    catalog,
+    system,
+    names,
+    resolved: await resolve(tx, run, system, names, page.records),
+    counts: objectCounts,
+    issues: [],
+    dry,
+  }
+  const created: SourceRecord[] = []
+  await sql`SAVEPOINT import_page`.execute(tx)
+  try {
+    for (const r of page.records) {
+      objectCounts.read++
+      await sql`SAVEPOINT import_record`.execute(tx)
+      let outcome: Outcome
+      try {
+        outcome = await processRecord(ctx, r)
+        await sql`RELEASE SAVEPOINT import_record`.execute(tx)
+      } catch (e) {
+        await sql`ROLLBACK TO SAVEPOINT import_record`.execute(tx)
+        if (e instanceof StopRun || !problemIssues(ctx, r, e)) throw e
+        outcome = 'failed'
+      }
+      objectCounts[outcome]++
+      if (outcome === 'created') created.push(r)
+    }
+  } catch (e) {
+    if (!(e instanceof StopRun)) throw e
+    // Nemapovaná fáze nebo vlastník v ostrém běhu: stránka se vrátí, zapsané stránky zůstanou a běh se zastaví (ADR-143).
+    await sql`ROLLBACK TO SAVEPOINT import_page`.execute(tx)
+    await writeIssues(tx, run.id, [e.stop.issue])
+    return { run: await finish(jc, run, 'stopped', { stop_reason: e.stop.reason, issues: 1 }), records: 0 }
+  }
+  if (dry) {
+    // Zkušební běh stránku vrátí zpět, zůstanou jen počty, problémy a záznamy, které by vznikly, pro vazby dalších stránek.
+    await sql`ROLLBACK TO SAVEPOINT import_page`.execute(tx)
+    for (let i = 0; i < created.length; i += 500) {
+      await tx
+        .insertInto('import.run_planned')
+        .values(created.slice(i, i + 500).map((r) => ({ run_id: run.id, source_object: r.object, source_id: r.id })))
+        .onConflict((oc) => oc.columns(['run_id', 'source_object', 'source_id']).doNothing())
+        .execute()
+    }
+  } else await sql`RELEASE SAVEPOINT import_page`.execute(tx)
+  await writeIssues(tx, run.id, ctx.issues)
+  const nextCounts = { ...counts, [object]: objectCounts }
+  let nextObject: ImportObject | null = object
+  let cursor = page.next
+  if (cursor === null) {
+    const i = scope.objects.indexOf(object)
+    nextObject = scope.objects[i + 1] ?? null
+  }
+  if (nextObject === null) return { run: await finish(jc, run, 'completed', { counts: nextCounts, issues: ctx.issues.length }), records: page.records.length }
+  const updated = await tx
+    .updateTable('import.runs')
+    .set({ counts: JSON.stringify(nextCounts), current_object: nextObject, cursor, issue_count: run.issue_count + ctx.issues.length, failures: 0, version: run.version + 1 })
+    .where('id', '=', run.id)
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  return { run: updated, records: page.records.length }
+}

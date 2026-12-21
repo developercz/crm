@@ -12,7 +12,8 @@ const DATABASE_URL = process.env.TEST_DATABASE_URL
 const PARTITION = DESTRUCTIVE_EXCEPTIONS[0]!
 const isPartition = (f: MigrationFile) => f.module === PARTITION.module && f.name === PARTITION.name
 const all = () => readMigrations(MIGRATIONS_DIR, migrationOrder(modules))
-const before = () => all().filter((f) => !isPartition(f))
+// Stav před přestavbou: bez přestavby a bez pozdějších migrací aktivit, které už počítají s partitionovanou tabulkou.
+const before = () => all().filter((f) => !(f.module === PARTITION.module && f.name >= PARTITION.name))
 
 // Měsíc v UTC posunutý o n měsíců od aktuálního, ve tvaru názvu partition.
 function monthName(offset: number) {
@@ -99,7 +100,11 @@ describe.skipIf(!DATABASE_URL)('přestavba aktivit na partition (ADR-140, ADR-14
     expect(logs.join('\n')).toContain('převedeno 3 aktivit a 2 klíčů konektorů')
     expect(logs.join('\n')).toContain('výjimka podle ADR-140 v prostředí dev')
     await withClient(url, async (c) => {
-      expect(await snapshot(c)).toEqual(old)
+      // Sloupce z doby před přestavbou se nezmění. Sloupce přidané pozdějšími migracemi (původ z importu, ADR-143) jsou prázdné.
+      const now = await snapshot(c)
+      const columns = Object.keys(old[0])
+      expect(now.map((r) => Object.fromEntries(columns.map((k) => [k, r[k]])))).toEqual(old)
+      for (const r of now) expect([r.origin_system, r.origin_object, r.origin_id]).toEqual([null, null, null])
       const parts = await partitionsOf(c)
       expect(parts).toEqual(expect.arrayContaining(['activities_2025_03', 'activities_2025_07', 'activities_2026_02', monthName(0), monthName(3), 'activities_default']))
       // Hranice měsíce je v UTC, poslední mikrosekunda července zůstává v červenci.

@@ -2,7 +2,7 @@
 
 Stav: popis existujícího modelu podle snapshotu větve test/e2e, commit 555eef2. Dokument popisuje výsledný stav po všech migracích v `apps/api/migrations/*/*.sql`. Nic nenavrhuje a nemění. Každé tvrzení vychází z migrací, z kódu v `apps/api/src` nebo z `docs/adr/adr-register.md` a `docs/api/crm-openapi-v1.21.yaml`. Cesty jsou relativní ke kořeni repozitáře.
 
-Souhrn: 16 schémat aplikace, 43 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14 a třemi tabulkami `dedupe` z B9), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
+Souhrn: 17 schémat aplikace, 48 tabulek (s tabulkami `platform.database_environment` a `activities.connector_keys` z B14, třemi tabulkami `dedupe` z B9 a z C6 tabulkou `activities.origin_keys` a čtyřmi tabulkami schématu `import`), jediná partitionovaná tabulka `activities.activities` (ADR-140), rozšíření `btree_gist` a `unaccent`.
 
 ## 1. Úvod
 
@@ -260,6 +260,23 @@ Migrace: `apps/api/migrations/privacy/0001_erasure.sql`.
 | erasure_requests | žádosti o výmaz a jejich průběh (ADR-59, ADR-83, ADR-89, ADR-98) | id, subject_type, subject_id, requested_subject_id, status, included_records, reason_code, ticket_ref, due_at, overdue_notified_at, requested_by, requested_at, decided_by, decided_at, decision_comment, completed_at, withdrawn_by, withdrawn_at, withdrawal, current_phase, version | id | žádné | jen PK | erasure_requests_list (requested_at sestupně, id sestupně)<br>erasure_requests_due (due_at), částečný: status requested | ne | jen identifikátory a kódy. `decision_comment` se při dokončení maže (`apps/api/src/modules/privacy/index.ts:163`, ADR-128) |
 | locked_records | zámek zahrnutých kontaktů a leadů, záznam jen v jedné neukončené žádosti (ADR-98) | record_type, record_id, request_id | record_type, record_id | request_id do privacy.erasure_requests | jen PK | locked_records_request (request_id) | ne | ne. Řádky se po ukončení žádosti mažou (`privacy/index.ts:145`) |
 | module_runs | průběh výmazu po modulech a fázích (ADR-67, ADR-107) | request_id, module_id, phase, status, counts, error_code, deadline_at, finished_at, run_id | request_id, module_id | request_id do privacy.erasure_requests | jen PK | module_runs_deadline (deadline_at), částečný: status processing | ne | ne |
+
+### 2.17 import
+
+Migrace: `apps/api/migrations/import/0001_import.sql` (C6, ADR-143). Hodnoty polí ze zdroje se v modulu neukládají.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| mappings | mapování zdroje (fáze obchodů, stavy leadů, vlastníci, vlastnost IČO) jako dokument s verzí | source, version, document, changed_by, changed_at | source | žádné | jen PK | žádné | ne | ne. Nese id fází a vlastníků zdroje a id uživatelů CRM |
+| runs | běhy importu, zachycený rozsah a mapování, stav, kurzor zdroje a počty | id, source, mode, status, stop_reason, error_code, scope, mapping, mapping_version, dry_run_id, source_account_id, default_owner_id, default_phone_prefix, current_object, cursor, counts, issue_count, failures, created_by, created_at, started_at, finished_at, version | id | dry_run_id do import.runs | runs_one_active, částečný: status queued nebo running, nejvýš jeden aktivní běh | runs_list (created_at sestupně, id sestupně) | ne | ne. Kurzor je token zdroje |
+| run_issues | problémy běhu jen s klíčem textu, polem a id ve zdroji | id, run_id, severity, object, source_object, source_id, field, code, created_at | id | run_id do import.runs | jen PK | run_issues_run (run_id, id)<br>run_issues_source (source_object, source_id), částečný | ne | ano, id osoby ve zdroji. Fáze 2: řádky s původem zahrnutých kontaktů a leadů se smažou (`erase` v `apps/api/src/modules/import/index.ts`) |
+| run_planned | záznamy, které by zkušební běh založil, pro vazby dalších stránek | run_id, source_object, source_id | run_id, source_object, source_id | run_id do import.runs | jen PK | žádné | ne | ano, id ve zdroji. Po skončení běhu se smažou, výmaz je smaže hned |
+
+Původ záznamu převedeného importem (C6, ADR-143) mají sloupce `origin_system`, `origin_object` a `origin_id` v `core.accounts`, `core.contacts`, `leads.leads`, `deals.deals`, `tasks.tasks` a `activities.activities` (migrace `0004_origin.sql`, u aktivit `0003_origin.sql`). Omezení `*_origin` vyžaduje všechny tři hodnoty nebo žádnou a tvar systému `zdroj:id účtu`. Jedinečnost drží částečné indexy `*_origin_key`, u aktivit primární klíč `activities.origin_keys`. Původ zůstává i po sloučení a anonymizaci, aby import vymazanou osobu znovu nezaložil, rozhodnutí o uchování patří do stanoviska právníka k ADR-59 (R3 v zadání C6). Historie obchodu nese u obchodu z importu `cause` import.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| activities.origin_keys | klíč aktivity z importu, drží jedinečnost systému, objektu a id zdroje | origin_system, origin_object, origin_id, activity_id, occurred_at, created_at | origin_system, origin_object, origin_id | žádné (activity_id do aktivit bez FK) | jen PK | žádné | ne | ne. Výmaz ho ponechává stejně jako connector_keys |
 
 ## 3. ER diagramy
 
@@ -527,6 +544,8 @@ Unikátní indexy a omezení:
 - Nejvýš jedna aktivní vazba stejné dvojice záznamů.
 - Jedno upozornění na událost a příjemce (ADR-122).
 - Aktivita ze zdroje jen jednou podle source_system a external_id přes primární klíč `activities.connector_keys` (ADR-140). Ruční aktivity klíč nemají.
+- Záznam z importu jen jednou podle systému, objektu a id zdroje přes `*_origin_key` a u aktivit přes primární klíč `activities.origin_keys` (ADR-143).
+- Nejvýš jeden čekající nebo běžící běh importu (`import.runs_one_active`).
 - Kandidát duplicity jednou na entity_type, record_id a candidate_id. U kandidátů s prázdným record_id unikátnost neplatí ze stejného důvodu.
 - Záznam nejvýš v jedné neukončené žádosti o výmaz přes primární klíč `privacy.locked_records`.
 

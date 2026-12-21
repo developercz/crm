@@ -122,5 +122,5 @@ export async function dealIdsOfContacts(db: Db | Tx, contactIds: string[]): Prom
   return (await db.selectFrom('deals.deals').select('id').where('primary_contact_id', 'in', contactIds).execute()).map((r) => r.id)
 }
 
-export { insertDeal, dealInfo, dealForApproval, heldDealsDue, type DealForApproval } from './deals.js'
+export { insertDeal, importDeal, dealsByOrigin, stageTargets, dealInfo, dealForApproval, heldDealsDue, type DealForApproval } from './deals.js'
 export { teamPipeline, firstOpenStage } from './pipelines.js'

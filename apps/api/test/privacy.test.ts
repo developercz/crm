@@ -279,8 +279,8 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     await req('POST', '/v1/activities', 'sales', { kind: 'call', occurred_at: '2026-12-01T10:00:00Z', subject: 'Hovor s paní Vypnutou', contact_id: subject.id })
     const flag = (key: string, enabled: boolean, ifMatch?: string) =>
       t.app.inject({ method: 'PUT', url: `/v1/settings/features/${key}`, headers: { authorization: auth.approver!, ...(ifMatch ? { 'if-match': ifMatch } : {}) }, payload: { enabled, reason: 'test výmazu' } })
-    // Vypíná se od závislých modulů: přílohy závisí na aktivitách (ADR-155).
-    for (const m of ['attachments', 'activities', 'tasks']) expect((await flag(`module.${m}`, false)).statusCode).toBe(200)
+    // Vypíná se od závislých modulů: přílohy závisí na aktivitách, import na aktivitách a úkolech (ADR-155).
+    for (const m of ['attachments', 'import', 'activities', 'tasks']) expect((await flag(`module.${m}`, false)).statusCode).toBe(200)
     try {
       const r = (await request({ subject_type: 'contact', subject_id: subject.id, reason_code: 'subject_request' })).json()
       expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
@@ -290,11 +290,12 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
       const counts = Object.fromEntries(done.modules.map((m: { module_id: string; counts: object }) => [m.module_id, m.counts]))
       expect(counts.tasks).toEqual({ tasks: 1 })
       expect(counts.activities).toEqual({ activities: 1 })
-      // Modul příloh se fáze účastnil, i když je vypnutý.
+      // Moduly příloh a importu se fáze účastnily, i když jsou vypnuté.
       expect(done.modules.find((m: { module_id: string }) => m.module_id === 'attachments').status).toBe('completed')
+      expect(counts.import).toEqual({ import_issues: 0 })
       expect((await t.db.selectFrom('tasks.tasks').select('title').where('id', '=', task.id).executeTakeFirstOrThrow()).title).toBe('anonymized')
     } finally {
-      for (const m of ['tasks', 'activities', 'attachments']) expect((await flag(`module.${m}`, true, '"1"')).statusCode).toBe(200)
+      for (const m of ['tasks', 'activities', 'import', 'attachments']) expect((await flag(`module.${m}`, true, '"1"')).statusCode).toBe(200)
     }
   })
 

@@ -26,6 +26,49 @@ export type Config = {
   s3: { endpoint?: string; region: string; bucket: string; forcePathStyle: boolean; accessKeyId?: string; secretAccessKey?: string }
   // Stav uživatelů z Keycloaku přes Admin API s účtem služby jen s view-users (ADR-138). Vypnout jde jen výslovně.
   userStatusSync: UserStatusSyncConfig
+  // Zdroje importu dat z jiných CRM (ADR-143). Token zdroje přichází ze správce klíčů přes ExternalSecret (ADR-30).
+  import: ImportConfig
+}
+
+// Známé zdroje importu. Zdroj přibude spolu s adaptérem v modulu import (C6 HubSpot, C7 Salesforce).
+export const IMPORT_SOURCE_NAMES = ['hubspot'] as const
+export type ImportSourceName = (typeof IMPORT_SOURCE_NAMES)[number]
+
+// Zapnutý zdroj má token jen pro čtení a adresu API. rateReserve je počet volání v okně limitu zdroje, který import
+// nechá jiným integracím zákazníka (zadání C6, R4). timeBudgetSeconds omezuje jeden průchod pracovníka, aby lease
+// úlohy pokryl celý průchod. requestTimeoutMs je limit jednoho volání zdroje.
+export type ImportSourceConfig = { token: string; baseUrl: string }
+export type ImportConfig = {
+  enabled: ImportSourceName[]
+  sources: Partial<Record<ImportSourceName, ImportSourceConfig>>
+  rateReserve: number
+  timeBudgetSeconds: number
+  requestTimeoutMs: number
+}
+
+const IMPORT_DEFAULT_BASE_URL: Record<ImportSourceName, string> = { hubspot: 'https://api.hubapi.com' }
+
+// Zapnutý zdroj bez tokenu zastaví start, jinak by běh selhal až za provozu.
+export function importConfig(env: NodeJS.ProcessEnv): ImportConfig {
+  const enabled = (env.IMPORT_SOURCES ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+  const sources: Partial<Record<ImportSourceName, ImportSourceConfig>> = {}
+  for (const name of IMPORT_SOURCE_NAMES) {
+    const token = env[`IMPORT_${name.toUpperCase()}_TOKEN`]
+    if (token) sources[name] = { token, baseUrl: (env[`IMPORT_${name.toUpperCase()}_BASE_URL`] ?? IMPORT_DEFAULT_BASE_URL[name]).replace(/\/$/, '') }
+  }
+  for (const s of enabled) {
+    if (!(IMPORT_SOURCE_NAMES as readonly string[]).includes(s)) throw new Error(`IMPORT_SOURCES obsahuje neznámý zdroj ${s}`)
+    if (!sources[s as ImportSourceName]) throw new Error(`Zapnutý zdroj importu ${s} nemá tajemství IMPORT_${s.toUpperCase()}_TOKEN`)
+  }
+  const timeBudgetSeconds = int(env, 'IMPORT_TIME_BUDGET_SECONDS', 60)
+  if (timeBudgetSeconds < 1) throw new Error('IMPORT_TIME_BUDGET_SECONDS musí být aspoň 1')
+  return {
+    enabled: enabled as ImportSourceName[],
+    sources,
+    rateReserve: int(env, 'IMPORT_RATE_RESERVE', 10),
+    timeBudgetSeconds,
+    requestTimeoutMs: int(env, 'IMPORT_REQUEST_TIMEOUT_MS', 20000),
+  }
 }
 
 export type UserStatusSyncConfig =
@@ -99,7 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.26.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.27.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
     sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
@@ -124,5 +167,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...(env.S3_SECRET_ACCESS_KEY ? { secretAccessKey: env.S3_SECRET_ACCESS_KEY } : {}),
     },
     userStatusSync: userStatusSync(env, oidcIssuer),
+    import: importConfig(env),
   }
 }

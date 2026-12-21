@@ -5,6 +5,9 @@ type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type Json = ColumnType<unknown, string, string>
 // numeric se čte jako řetězec, aby se neztratila přesnost.
 type Num = ColumnType<string, string | number, string | number>
+// Původ záznamu převedeného importem (ADR-143). Při běžném zápisu se nevyplňuje.
+type OriginColumn = ColumnType<string | null, string | null | undefined, string | null>
+type Origin = { origin_system: OriginColumn; origin_object: OriginColumn; origin_id: OriginColumn }
 
 export type Database = {
   'inbound.events': {
@@ -127,7 +130,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'core.contacts': {
     id: string
     account_id: string | null
@@ -145,7 +148,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'settings.reason_codes': {
     list: string
     code: string
@@ -186,7 +189,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'deals.pipelines': {
     id: string
     name: string
@@ -237,7 +240,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'deals.history': {
     id: Generated<string>
     deal_id: string
@@ -374,7 +377,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
-  }
+  } & Origin
   'access.role_permission_changes': {
     id: string
     role: string
@@ -404,6 +407,62 @@ export type Database = {
     source_system: string
     external_id: string | null
     duration_seconds: number | null
+    created_at: Timestamp
+  } & Origin
+  'import.mappings': {
+    source: string
+    version: number
+    document: Json
+    changed_by: string | null
+    changed_at: Timestamp
+  }
+  'import.runs': {
+    id: string
+    source: string
+    mode: string
+    status: string
+    stop_reason: string | null
+    error_code: string | null
+    scope: Json
+    mapping: Json
+    mapping_version: number
+    dry_run_id: string | null
+    source_account_id: string | null
+    default_owner_id: string | null
+    default_phone_prefix: string
+    current_object: string | null
+    cursor: string | null
+    counts: Json
+    issue_count: Generated<number>
+    failures: Generated<number>
+    created_by: string
+    created_at: Timestamp
+    started_at: Timestamp | null
+    finished_at: Timestamp | null
+    version: Generated<number>
+  }
+  'import.run_issues': {
+    id: Generated<string>
+    run_id: string
+    severity: string
+    object: string
+    source_object: string | null
+    source_id: string | null
+    field: string | null
+    code: string
+    created_at: Timestamp
+  }
+  'import.run_planned': {
+    run_id: string
+    source_object: string
+    source_id: string
+  }
+  'activities.origin_keys': {
+    origin_system: string
+    origin_object: string
+    origin_id: string
+    activity_id: string
+    occurred_at: Timestamp
     created_at: Timestamp
   }
   'activities.connector_keys': {

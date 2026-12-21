@@ -8,6 +8,7 @@ import { msg, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { requireActiveUsers } from '../../platform/users.js'
+import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import { accountState } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
 import { erasureDealIds, leadInfo } from '../leads/index.js'
@@ -26,6 +27,7 @@ function toTask(t: Row) {
     assignee_id: t.assignee_id,
     related,
     anonymized_at: t.anonymized_at ? new Date(t.anonymized_at).toISOString() : null,
+    origin: originOf(t),
     version: t.version,
   }
 }
@@ -102,6 +104,52 @@ const holdReminderJob: Job = {
     }
     return created
   },
+}
+
+// Otevřený úkol z běhu importu (ADR-143, ADR-146). Řešitel je známý aktivní uživatel (ADR-138), navázaný záznam existuje
+// a lead není zamčený výmazem (ADR-98). Úkol se stejným původem se nezakládá znovu.
+export async function importTask(
+  w: ImportWriter,
+  b: { title: string; due_at: Date; assignee_id: string; related: { deal_id?: string; account_id?: string; lead_id?: string } },
+  origin: RecordOrigin,
+): Promise<{ result: 'created' | 'existing'; id: string }> {
+  const existing = await w.tx.selectFrom('tasks.tasks').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
+  if (existing) return { result: 'existing', id: existing.id }
+  await requireActiveUsers(w.tx, [{ field: 'assignee_id', id: b.assignee_id }])
+  if (b.related.deal_id && !(await dealInfo(w.tx, b.related.deal_id))) throw problems.validation([{ field: 'related.deal_id', message: msg('api.tasks.obchod_neexistuje') }])
+  if (b.related.account_id && !(await accountState(w.tx, b.related.account_id)).exists) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
+  if (b.related.lead_id) {
+    const lead = await leadInfo(w.tx, b.related.lead_id)
+    if (!lead) throw problems.validation([{ field: 'related.lead_id', message: msg('api.tasks.lead_neexistuje') }])
+    if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
+  }
+  const id = randomUUID()
+  await w.tx
+    .insertInto('tasks.tasks')
+    .values({
+      id,
+      title: b.title,
+      due_at: b.due_at,
+      status: 'open',
+      assignee_id: b.assignee_id,
+      deal_id: b.related.deal_id ?? null,
+      account_id: b.related.account_id ?? null,
+      lead_id: b.related.lead_id ?? null,
+      created_by: null,
+      source_ref: null,
+      version: 1,
+      ...originColumns(origin),
+    })
+    .execute()
+  await auditImported(w, 'task.imported', 'task', id, ['title', 'due_at', 'assignee_id', ...Object.keys(b.related).map((k) => `related.${k}`)])
+  return { result: 'created', id }
+}
+
+// Úkoly podle původu ve zdroji, pro započtení už převedených úkolů v opakovaném běhu importu (ADR-143).
+export async function tasksByOrigin(tx: Tx, system: string, object: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await tx.selectFrom('tasks.tasks').select(['id', 'origin_id']).where('origin_system', '=', system).where('origin_object', '=', object).where('origin_id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.origin_id!, r.id]))
 }
 
 export const tasksModule: ModuleDefinition = {

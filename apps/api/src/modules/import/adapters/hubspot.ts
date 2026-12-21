@@ -1,0 +1,262 @@
+import { SourceError, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourcePipeline, type SourceRecord } from './types.js'
+
+// Adaptér HubSpot (ADR-143). Čte jen pro čtení tokenem aplikace v hlavičce Authorization: Bearer. Token vydá soukromá aplikace
+// účtu, od 26. 10. 2026 aplikace se statickým tokenem na nové vývojářské platformě, starší soukromé aplikace dál fungují.
+// Cesty jsou ve verzi API 2026-09 podle data, starší cesty /crm/v3 HubSpot přestane podporovat v září 2027.
+// Ověřeno v dokumentaci developers.hubspot.com k 20. 12. 2026, neověřené údaje jsou v docs/provoz/import-dat.md.
+export const HUBSPOT_API_VERSION = '2026-09'
+// Velikost stránky seznamu objektů. Dokumentace maximum neuvádí, 100 je nejvyšší hodnota, kterou HubSpot u seznamů běžně přijímá.
+const PAGE_SIZE = 100
+const RATE_LIMIT_RETRIES = 5
+const SERVER_ERROR_RETRIES = 3
+
+export type HubSpotOptions = {
+  token: string
+  baseUrl: string
+  // Počet volání v okně limitu, který adaptér nechá jiným integracím zákazníka (zadání C6, R4).
+  rateReserve: number
+  requestTimeoutMs: number
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+}
+
+type HubSpotObject = { id: string; properties: Record<string, string | null | undefined>; archived?: boolean; associations?: Record<string, { results?: { id: string; type?: string }[] }> }
+type HubSpotList = { results: HubSpotObject[]; paging?: { next?: { after?: string } } }
+
+const ACTIVITY_TYPES = ['calls', 'emails', 'meetings', 'notes'] as const
+type ActivityType = (typeof ACTIVITY_TYPES)[number]
+
+const PROPERTIES: Record<string, string[]> = {
+  companies: ['name', 'hubspot_owner_id'],
+  contacts: ['firstname', 'lastname', 'email', 'phone', 'mobilephone', 'hubspot_owner_id'],
+  leads: ['hs_pipeline', 'hs_pipeline_stage', 'hubspot_owner_id'],
+  deals: ['dealname', 'amount', 'deal_currency_code', 'closedate', 'pipeline', 'dealstage', 'hubspot_owner_id'],
+  calls: ['hs_timestamp', 'hs_call_title', 'hs_call_body', 'hs_call_duration', 'hubspot_owner_id'],
+  emails: ['hs_timestamp', 'hs_email_subject', 'hs_email_text', 'hubspot_owner_id'],
+  meetings: ['hs_timestamp', 'hs_meeting_title', 'hs_meeting_body', 'hs_meeting_start_time', 'hs_meeting_end_time', 'hubspot_owner_id'],
+  notes: ['hs_timestamp', 'hs_note_body', 'hubspot_owner_id'],
+  tasks: ['hs_timestamp', 'hs_task_subject', 'hs_task_status', 'hubspot_owner_id'],
+}
+const ASSOCIATIONS: Record<string, string[]> = {
+  companies: [],
+  contacts: ['companies'],
+  leads: ['contacts', 'companies'],
+  deals: ['companies', 'contacts'],
+  calls: ['companies', 'contacts', 'deals', 'leads'],
+  emails: ['companies', 'contacts', 'deals', 'leads'],
+  meetings: ['companies', 'contacts', 'deals', 'leads'],
+  notes: ['companies', 'contacts', 'deals', 'leads'],
+  tasks: ['companies', 'contacts', 'deals', 'leads'],
+}
+
+const defaultSleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+
+const text = (v: string | null | undefined) => {
+  const t = v?.trim()
+  return t ? t : null
+}
+
+// hs_timestamp a další časy přichází jako milisekundy Unix nebo čas v UTC podle ISO 8601.
+export function hubspotTime(v: string | null | undefined): Date | null {
+  const t = text(v)
+  if (!t) return null
+  const d = /^\d+$/.test(t) ? new Date(Number(t)) : new Date(t)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+// Vazby záznamu. Primární vazba bez štítku má přednost před vazbami s typem končícím na _unlabeled.
+function links(o: HubSpotObject): SourceLinks {
+  const ids = (key: string) => {
+    const results = o.associations?.[key]?.results ?? []
+    const ordered = [...results.filter((r) => !r.type?.endsWith('unlabeled')), ...results.filter((r) => r.type?.endsWith('unlabeled'))]
+    return [...new Set(ordered.map((r) => String(r.id)))]
+  }
+  return { accounts: ids('companies'), contacts: ids('contacts'), deals: ids('deals'), leads: ids('leads') }
+}
+
+function pipeline(p: { id: string; label: string; archived?: boolean; stages?: { id: string; label: string; archived?: boolean; metadata?: Record<string, string> }[] }): SourcePipeline {
+  return {
+    id: String(p.id),
+    label: p.label,
+    archived: !!p.archived,
+    stages: (p.stages ?? []).map((s) => {
+      const probability = s.metadata?.probability !== undefined ? Number(s.metadata.probability) : NaN
+      const closed = s.metadata?.isClosed === 'true' ? true : s.metadata?.isClosed === 'false' ? false : null
+      return { id: String(s.id), label: s.label, archived: !!s.archived, closed, probability: Number.isFinite(probability) ? probability : null }
+    }),
+  }
+}
+
+export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
+  const sleep = opts.sleep ?? defaultSleep
+  // Kdy smí jít další volání, aby zůstala rezerva limitu pro jiné integrace.
+  let notBefore = 0
+
+  async function call<T>(path: string, query: Record<string, string>, signal: AbortSignal): Promise<T> {
+    const url = new URL(path, opts.baseUrl)
+    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v)
+    let rateLimited = 0
+    let serverErrors = 0
+    for (;;) {
+      const wait = notBefore - Date.now()
+      if (wait > 0) await sleep(wait, signal)
+      let res: Response
+      try {
+        res = await fetch(url, { headers: { Authorization: `Bearer ${opts.token}`, Accept: 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(opts.requestTimeoutMs)]) })
+      } catch (e) {
+        if (signal.aborted) throw e
+        if (++serverErrors > SERVER_ERROR_RETRIES) throw new SourceError((e as Error)?.name === 'TimeoutError' ? 'source_timeout' : 'source_unavailable', true)
+        await sleep(1000 * 2 ** (serverErrors - 1), signal)
+        continue
+      }
+      const interval = Number(res.headers.get('x-hubspot-ratelimit-interval-milliseconds')) || 10_000
+      const remaining = res.headers.get('x-hubspot-ratelimit-remaining')
+      if (remaining !== null && Number(remaining) <= opts.rateReserve) notBefore = Date.now() + interval
+      if (res.status === 429) {
+        // Denní limit se obnoví o půlnoci v pásmu účtu, běh se zastaví a admin ho spustí znovu. Krátkodobý limit se počká.
+        const body = (await res.json().catch(() => ({}))) as { policyName?: string }
+        if (body.policyName === 'DAILY') throw new SourceError('source_daily_limit', false)
+        if (++rateLimited > RATE_LIMIT_RETRIES) throw new SourceError('source_unavailable', true)
+        notBefore = Date.now() + interval
+        continue
+      }
+      if (res.status >= 500) {
+        await res.body?.cancel()
+        if (++serverErrors > SERVER_ERROR_RETRIES) throw new SourceError('source_unavailable', true)
+        await sleep(1000 * 2 ** (serverErrors - 1), signal)
+        continue
+      }
+      if (res.status === 401) throw new SourceError('source_unauthorized', false)
+      if (res.status === 403) throw new SourceError('source_forbidden', false)
+      if (!res.ok) throw new SourceError('source_bad_response', false)
+      const body = await res.json().catch(() => null)
+      if (!body || typeof body !== 'object') throw new SourceError('source_bad_response', false)
+      return body as T
+    }
+  }
+
+  async function list(type: string, after: string | null, extraProperties: string[], signal: AbortSignal): Promise<HubSpotList> {
+    const query: Record<string, string> = { limit: String(PAGE_SIZE), archived: 'false', properties: [...PROPERTIES[type]!, ...extraProperties].join(',') }
+    if (ASSOCIATIONS[type]!.length) query.associations = ASSOCIATIONS[type]!.join(',')
+    if (after) query.after = after
+    const body = await call<HubSpotList>(`/crm/objects/${HUBSPOT_API_VERSION}/${type}`, query, signal)
+    if (!Array.isArray(body.results)) throw new SourceError('source_bad_response', false)
+    return body
+  }
+
+  const next = (b: HubSpotList) => b.paging?.next?.after ?? null
+  const owner = (o: HubSpotObject) => text(o.properties.hubspot_owner_id)
+
+  function activity(type: ActivityType, o: HubSpotObject): SourceRecord {
+    const p = o.properties
+    const base = { kind: 'activities' as const, object: type, id: String(o.id), ownerId: owner(o), occurredAt: hubspotTime(p.hs_timestamp), links: links(o) }
+    if (type === 'calls') {
+      const ms = Number(p.hs_call_duration)
+      return { ...base, activityKind: 'call', subject: text(p.hs_call_title), body: text(p.hs_call_body), durationSeconds: Number.isFinite(ms) && p.hs_call_duration ? Math.round(ms / 1000) : null }
+    }
+    if (type === 'emails') return { ...base, activityKind: 'email', subject: text(p.hs_email_subject), body: text(p.hs_email_text), durationSeconds: null }
+    if (type === 'meetings') {
+      const start = hubspotTime(p.hs_meeting_start_time)
+      const end = hubspotTime(p.hs_meeting_end_time)
+      const seconds = start && end && end > start ? Math.round((end.getTime() - start.getTime()) / 1000) : null
+      return { ...base, activityKind: 'meeting', subject: text(p.hs_meeting_title), body: text(p.hs_meeting_body), durationSeconds: seconds }
+    }
+    return { ...base, activityKind: 'note', subject: null, body: text(p.hs_note_body), durationSeconds: null }
+  }
+
+  return {
+    source: 'hubspot',
+    objectNames: { accounts: 'companies', contacts: 'contacts', deals: 'deals', leads: 'leads' },
+
+    async catalog(signal): Promise<SourceCatalog> {
+      const account = await call<{ portalId?: number; companyCurrency?: string }>(`/account-info/${HUBSPOT_API_VERSION}/details`, {}, signal)
+      if (account.portalId === undefined) throw new SourceError('source_bad_response', false)
+      const deals = await call<{ results?: unknown[] }>(`/crm/pipelines/${HUBSPOT_API_VERSION}/deals`, {}, signal)
+      const leads = await call<{ results?: unknown[] }>(`/crm/pipelines/${HUBSPOT_API_VERSION}/leads`, {}, signal)
+      const owners: SourceCatalog['owners'] = []
+      for (const archived of ['false', 'true']) {
+        let after: string | null = null
+        do {
+          const page: { results?: { id: string; firstName?: string; lastName?: string; email?: string; archived?: boolean }[]; paging?: { next?: { after?: string } } } = await call(
+            `/crm/owners/${HUBSPOT_API_VERSION}`,
+            { limit: '100', archived, ...(after ? { after } : {}) },
+            signal,
+          )
+          for (const o of page.results ?? []) owners.push({ id: String(o.id), name: [o.firstName, o.lastName].filter(Boolean).join(' ') || null, email: o.email ?? null, archived: archived === 'true' })
+          after = page.paging?.next?.after ?? null
+        } while (after)
+      }
+      return {
+        accountId: String(account.portalId),
+        currency: account.companyCurrency ?? null,
+        dealPipelines: ((deals.results ?? []) as Parameters<typeof pipeline>[0][]).map(pipeline),
+        leadPipelines: ((leads.results ?? []) as Parameters<typeof pipeline>[0][]).map(pipeline),
+        owners,
+      }
+    },
+
+    async readPage(object: ImportObject, cursor: string | null, options: ReadOptions): Promise<SourcePage> {
+      const { signal } = options
+      if (object === 'accounts') {
+        const b = await list('companies', cursor, options.icoProperty ? [options.icoProperty] : [], signal)
+        return { records: b.results.map((o) => ({ kind: 'accounts', object: 'companies', id: String(o.id), ownerId: owner(o), name: text(o.properties.name), ico: options.icoProperty ? text(o.properties[options.icoProperty]) : null })), next: next(b) }
+      }
+      if (object === 'contacts') {
+        const b = await list('contacts', cursor, [], signal)
+        return {
+          records: b.results.map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: text(o.properties.phone) ?? text(o.properties.mobilephone), links: links(o) })),
+          next: next(b),
+        }
+      }
+      if (object === 'leads') {
+        const b = await list('leads', cursor, [], signal)
+        return { records: b.results.map((o) => ({ kind: 'leads', object: 'leads', id: String(o.id), ownerId: owner(o), pipelineId: text(o.properties.hs_pipeline), stageId: text(o.properties.hs_pipeline_stage), links: links(o) })), next: next(b) }
+      }
+      if (object === 'deals') {
+        const b = await list('deals', cursor, [], signal)
+        return {
+          records: b.results.map((o) => ({
+            kind: 'deals',
+            object: 'deals',
+            id: String(o.id),
+            ownerId: owner(o),
+            name: text(o.properties.dealname),
+            amount: text(o.properties.amount),
+            currency: text(o.properties.deal_currency_code),
+            closeDate: hubspotTime(o.properties.closedate)?.toISOString().slice(0, 10) ?? null,
+            pipelineId: text(o.properties.pipeline),
+            stageId: text(o.properties.dealstage),
+            links: links(o),
+          })),
+          next: next(b),
+        }
+      }
+      if (object === 'tasks') {
+        const b = await list('tasks', cursor, [], signal)
+        return {
+          records: b.results.map((o) => ({ kind: 'tasks', object: 'tasks', id: String(o.id), ownerId: owner(o), title: text(o.properties.hs_task_subject), dueAt: hubspotTime(o.properties.hs_timestamp), open: o.properties.hs_task_status !== 'COMPLETED', links: links(o) })),
+          next: next(b),
+        }
+      }
+      // Aktivity jsou čtyři objekty HubSpotu za sebou. Kurzor nese objekt a token stránky, například emails|abc.
+      const [type, after] = cursor ? (cursor.split('|', 2) as [ActivityType, string]) : [ACTIVITY_TYPES[0], '']
+      if (!ACTIVITY_TYPES.includes(type)) throw new SourceError('source_bad_response', false)
+      const b = await list(type, after || null, [], signal)
+      const following = next(b)
+      const index = ACTIVITY_TYPES.indexOf(type)
+      const nextCursor = following ? `${type}|${following}` : index + 1 < ACTIVITY_TYPES.length ? `${ACTIVITY_TYPES[index + 1]}|` : null
+      return { records: b.results.map((o) => activity(type, o)), next: nextCursor }
+    },
+  }
+}
