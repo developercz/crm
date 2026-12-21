@@ -12,7 +12,8 @@ import { loadMapping } from './mapping.js'
 
 export type RunRow = Selectable<Database['import.runs']>
 export type RunStatus = 'queued' | 'running' | 'completed' | 'stopped' | 'failed' | 'cancelled'
-export type RunScope = { objects: ImportObject[]; deals: 'open'; activities_since: string; attachments: false }
+// min_remaining_api_requests jen u zdroje salesforce, u ostatních null. Starší běhy z C6 ho nemají.
+export type RunScope = { objects: ImportObject[]; deals: 'open'; activities_since: string; attachments: false; min_remaining_api_requests?: number | null }
 export type ObjectCounts = { read: number; out_of_scope: number; created: number; existing: number; failed: number; locked: number; dedupe_candidates: number }
 export type RunCounts = Record<ImportObject, ObjectCounts>
 

@@ -221,7 +221,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
       }
       if (object === 'leads') {
         const b = await list('leads', cursor, [], signal)
-        return { records: b.results.map((o) => ({ kind: 'leads', object: 'leads', id: String(o.id), ownerId: owner(o), pipelineId: text(o.properties.hs_pipeline), stageId: text(o.properties.hs_pipeline_stage), links: links(o) })), next: next(b) }
+        return { records: b.results.map((o) => ({ kind: 'leads', object: 'leads', id: String(o.id), ownerId: owner(o), pipelineId: text(o.properties.hs_pipeline), stageId: text(o.properties.hs_pipeline_stage), links: links(o), person: null, converted: null })), next: next(b) }
       }
       if (object === 'deals') {
         const b = await list('deals', cursor, [], signal)
@@ -237,6 +237,8 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
             closeDate: hubspotTime(o.properties.closedate)?.toISOString().slice(0, 10) ?? null,
             pipelineId: text(o.properties.pipeline),
             stageId: text(o.properties.dealstage),
+            closed: null,
+            won: null,
             links: links(o),
           })),
           next: next(b),

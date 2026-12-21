@@ -463,7 +463,7 @@ async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initi
   let processed = 0
   while (Date.now() < deadline && !ctx.signal.aborted) {
     const object = run.current_object as ImportObject
-    const page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property })
+    const page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null })
     // Partition pro měsíce aktivit stránky v rozsahu běhu musí existovat dřív, než se do nich zapíše (ADR-140).
     if (object === 'activities') {
       const times = page.records.flatMap((r) => (r.kind === 'activities' && r.occurredAt && r.occurredAt.toISOString().slice(0, 10) >= scope.activities_since ? [r.occurredAt.getTime()] : []))

@@ -13,7 +13,7 @@ describe('adaptér HubSpot (ADR-143)', () => {
   const adapter = (reserve = 0) => hubspotAdapter({ token: hs.token, baseUrl: hs.url, rateReserve: reserve, requestTimeoutMs: 2000, sleep })
   const signal = () => new AbortController().signal
   const read = (a: ReturnType<typeof adapter>, object: Parameters<ReturnType<typeof adapter>['readPage']>[0], cursor: string | null = null, icoProperty: string | null = null) =>
-    a.readPage(object, cursor, { signal: signal(), icoProperty })
+    a.readPage(object, cursor, { signal: signal(), icoProperty, activitiesSince: '2000-01-01', minRemainingApiRequests: null })
 
   beforeEach(async () => {
     slept.length = 0
@@ -161,7 +161,7 @@ describe('adaptér HubSpot (ADR-143)', () => {
   it('přerušený signál ukončí čtení bez chyby zdroje', async () => {
     const ctrl = new AbortController()
     ctrl.abort()
-    const err = await adapter().readPage('accounts', null, { signal: ctrl.signal, icoProperty: null }).catch((e) => e)
+    const err = await adapter().readPage('accounts', null, { signal: ctrl.signal, icoProperty: null, activitiesSince: '2000-01-01', minRemainingApiRequests: null }).catch((e) => e)
     expect(err).not.toBeInstanceOf(SourceError)
     expect(ctrl.signal.aborted).toBe(true)
   })
