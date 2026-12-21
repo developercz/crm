@@ -40,15 +40,18 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       { id: 'old', label: 'Stará pipeline', archived: true, stages: [{ id: 'old-open', label: 'Rozpracováno', archived: false, closed: false, won: null, probability: 0.5 }] },
     ],
     lead_pipelines: [
+      // Leady HubSpotu jsou kontakty ve fázi životního cyklu lead, fáze je stav leadu kontaktu a stav bez hodnoty
+      // má prázdný popisek (ADR-160).
       {
-        id: 'lead-pipeline-id',
-        label: 'Leady',
+        id: 'lead',
+        label: 'Stav leadu',
         archived: false,
         stages: [
-          { id: 'new-stage-id', label: 'Nový', archived: false, closed: null, won: null, probability: null },
-          { id: 'attempting-stage-id', label: 'Kontaktujeme', archived: false, closed: null, won: null, probability: null },
-          { id: 'qualified-stage-id', label: 'Kvalifikovaný', archived: false, closed: null, won: null, probability: null },
-          { id: 'unqualified-stage-id', label: 'Bez zájmu', archived: false, closed: null, won: null, probability: null },
+          { id: 'NEW', label: 'Nový', archived: false, closed: null, won: null, probability: null },
+          { id: 'ATTEMPTED_TO_CONTACT', label: 'Kontaktujeme', archived: false, closed: null, won: null, probability: null },
+          { id: 'CONNECTED', label: 'Kvalifikovaný', archived: false, closed: null, won: null, probability: null },
+          { id: 'UNQUALIFIED', label: 'Bez zájmu', archived: false, closed: null, won: null, probability: null },
+          { id: '_none', label: '', archived: false, closed: null, won: null, probability: null },
         ],
       },
     ],
@@ -68,9 +71,10 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       { source_pipeline_id: 'default', source_stage_id: 'presentationscheduled', stage_id: deps.stages.gated },
     ],
     lead_stages: [
-      { source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'new-stage-id', status: 'new' },
-      { source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'attempting-stage-id', status: 'contacted' },
-      { source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'qualified-stage-id', status: 'qualified' },
+      { source_pipeline_id: 'lead', source_stage_id: 'NEW', status: 'new' },
+      { source_pipeline_id: 'lead', source_stage_id: 'ATTEMPTED_TO_CONTACT', status: 'contacted' },
+      { source_pipeline_id: 'lead', source_stage_id: 'CONNECTED', status: 'qualified' },
+      { source_pipeline_id: 'lead', source_stage_id: '_none', status: 'new' },
     ],
     owners: [{ source_owner_id: '101', user_id: deps.me }],
     ico_property: null,

@@ -175,6 +175,9 @@ function MappingEditor(props: {
       else next[k] = v
       return { ...d, owners: next }
     })
+  // Stav pro záznamy bez hodnoty ve zdroji má prázdný popisek, pojmenuje ho UI (kontrakt v1.28).
+  const stageLabel = (label: string) => label || t('import.stage_empty')
+  const leadHint = t('import.lead_stages_hint', { source: catalog.source })
   const pipelineTitle = (p: ImportSourcePipeline) => (
     <h4>
       {p.label}
@@ -235,7 +238,7 @@ function MappingEditor(props: {
                   return (
                     <tr key={s.id}>
                       <th scope="row">
-                        {s.label}
+                        {stageLabel(s.label)}
                         {s.archived ? <span className={ui.badge}> {t('import.archived')}</span> : null}
                       </th>
                       <td>{s.probability === null ? '—' : `${Math.round(s.probability * 100)} %`}</td>
@@ -244,7 +247,7 @@ function MappingEditor(props: {
                           <span className={ui.hint}>{t('import.closed_stage')}</span>
                         ) : (
                           <>
-                            <Choice label={t('import.target_stage_for', { stage: s.label })} value={value} onChange={(v) => setDeal(k, v)} options={targetOptions} invalid={value !== NONE && !target} />
+                            <Choice label={t('import.target_stage_for', { stage: stageLabel(s.label) })} value={value} onChange={(v) => setDeal(k, v)} options={targetOptions} invalid={value !== NONE && !target} />
                             {value !== NONE && !target ? <p className={ui.fieldError}>{t('import.target_invalid')}</p> : null}
                             {target?.stage.gates?.length ? <p className={ui.hint}>{t('import.gate_note')}</p> : null}
                           </>
@@ -260,6 +263,7 @@ function MappingEditor(props: {
       ))}
 
       <h3>{t('import.lead_stages')}</h3>
+      {leadHint ? <p className={ui.hint}>{leadHint}</p> : null}
       {!catalog.lead_pipelines.length ? <p className={ui.hint}>{t('import.no_pipelines')}</p> : null}
       {catalog.lead_pipelines.map((p) => (
         <div key={p.id}>
@@ -280,16 +284,16 @@ function MappingEditor(props: {
                   return (
                     <tr key={s.id}>
                       <th scope="row">
-                        {s.label}
+                        {stageLabel(s.label)}
                         {s.archived ? <span className={ui.badge}> {t('import.archived')}</span> : null}
                       </th>
                       <td>
-                        <Choice label={t('import.lead_status_for', { stage: s.label })} value={entry?.status ?? NONE} onChange={(v) => setLead(k, v, entry?.reason ?? null)} options={statusOptions} />
+                        <Choice label={t('import.lead_status_for', { stage: stageLabel(s.label) })} value={entry?.status ?? NONE} onChange={(v) => setLead(k, v, entry?.reason ?? null)} options={statusOptions} />
                       </td>
                       <td>
                         {entry?.status === 'disqualified' ? (
                           <>
-                            <Choice label={t('import.reason_for', { stage: s.label })} value={entry.reason ?? ''} onChange={(v) => setLead(k, 'disqualified', v)} options={reasonOptions} invalid={!entry.reason} />
+                            <Choice label={t('import.reason_for', { stage: stageLabel(s.label) })} value={entry.reason ?? ''} onChange={(v) => setLead(k, 'disqualified', v)} options={reasonOptions} invalid={!entry.reason} />
                             {!entry.reason ? <p className={ui.fieldError}>{t('import.reason_missing')}</p> : null}
                           </>
                         ) : (

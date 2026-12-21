@@ -82,6 +82,13 @@ describe('import dat (ADR-143)', () => {
     expect(await axeViolations(container)).toEqual([])
   })
 
+  it('zdroj Salesforce se v UI jmenuje jen jako zdroj importu dat (ADR-160)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    fake.imports.sources.push({ source: 'salesforce', enabled: false, configured: false, mapping_version: 0 })
+    renderApp(fake, '/settings/import')
+    expect(await screen.findByRole('link', { name: 'Mapování a spuštění: Salesforce' })).toBeTruthy()
+  })
+
   it('mapování ukáže nemapované položky a fázi s branou a uloží celé mapování s If-Match', async () => {
     const fake = fakeApi({ permissions: ADMIN })
     const { container } = renderApp(fake, SOURCE)
@@ -91,6 +98,10 @@ describe('import dat (ADR-143)', () => {
     const gated = screen.getByRole('rowheader', { name: 'Prezentace' }).closest('tr')!
     expect(within(gated).getByText(/Import v ní obchod založí s auditem/)).toBeTruthy()
     expect(within(screen.getByRole('rowheader', { name: 'Uzavřeno vyhráno' }).closest('tr')!).getByText('Uzavřená, obchody se nepřevádějí')).toBeTruthy()
+    // Leady HubSpotu jsou kontakty ve fázi lead, stav bez hodnoty pojmenuje UI (ADR-160).
+    expect(screen.getByText(/Leady jsou kontakty zdroje ve fázi životního cyklu lead/)).toBeTruthy()
+    expect(screen.getByRole('rowheader', { name: 'Bez stavu' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Stav leadu v CRM pro Bez stavu/ }).textContent).toContain('Nový')
     expect(await axeViolations(container)).toEqual([])
 
     await choose(/Fáze v CRM pro Smlouva odeslána/, 'Prodej · Jednání')
@@ -111,7 +122,7 @@ describe('import dat (ADR-143)', () => {
     expect(put.opts).toEqual({ ifMatch: 1 })
     const body = put.body as ReturnType<typeof toWrite>
     expect(body.deal_stages).toContainEqual({ source_pipeline_id: 'default', source_stage_id: 'contractsent', stage_id: '40000000-0000-4000-8000-000000000003' })
-    expect(body.lead_stages).toContainEqual({ source_pipeline_id: 'lead-pipeline-id', source_stage_id: 'unqualified-stage-id', status: 'disqualified', disqualification_reason_code: 'lost' })
+    expect(body.lead_stages).toContainEqual({ source_pipeline_id: 'lead', source_stage_id: 'UNQUALIFIED', status: 'disqualified', disqualification_reason_code: 'lost' })
     expect(body.owners).toEqual([
       { source_owner_id: '101', user_id: fake.ME },
       { source_owner_id: '102', user_id: fake.OTHER },
