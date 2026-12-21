@@ -14,10 +14,8 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: crm-api
-      annotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9000"
-        prometheus.io/path: /metrics
+      # Metriky sbírá PodMonitor crm-api (podmonitor.yaml). Anotace prometheus.io se nepoužívají, protože při souběhu
+      # obou způsobů sběru by Prometheus četl každý pod dvakrát a součty v pravidlech by se zdvojily.
     spec:
       serviceAccountName: crm-api
       automountServiceAccountToken: false

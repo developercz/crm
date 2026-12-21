@@ -20,6 +20,8 @@ resources:
   - ingress.yaml
   - ingress-inbound.yaml
   - prometheusrule.yaml
+  - prometheusrule-slo.yaml
+  - podmonitor.yaml
 configMapGenerator:
   - name: crm-api
     literals:
@@ -46,5 +48,10 @@ configMapGenerator:
       - IMPORT_RATE_RESERVE=10
       - IMPORT_TIME_BUDGET_SECONDS=20
       - IMPORT_REQUEST_TIMEOUT_MS=20000
+      # Trasování OpenTelemetry (docs/provoz/observabilita-slo.md). Bez OTEL_EXPORTER_OTLP_ENDPOINT se nic neexportuje,
+      # adresu sběrače nastaví overlay, až sběrač v namespace monitoring poběží. Prostředí nese overlay
+      # v OTEL_RESOURCE_ATTRIBUTES (deployment.environment.name).
+      - OTEL_SERVICE_NAME=crm-api
+      - OTEL_TRACES_SAMPLER=parentbased_always_on
 # Image se jmenují jen crm-api a crm-web. Registr a digest nastavuje overlay. Kdyby je přejmenoval base,
 # položka images v overlay by už název nenašla a digest by se tiše nepoužil (ADR-60).
