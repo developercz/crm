@@ -6,7 +6,8 @@ import { countDeadLetters } from './dead-letter.js'
 
 const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500]
 
-// Metriky pro Prometheus bez osobních údajů. Štítky jen operationId a stavový kód.
+// Metriky pro Prometheus bez osobních údajů. Štítky jen operationId, stavový kód a typ problému odpovědi.
+// Operace mimo kontrakt (neexistující trasa) má štítek operation="unmatched", aby surová URL nevznikla jako štítek.
 export class Metrics {
   private readonly requests = new Map<string, number>()
   private readonly inbound = new Map<string, number>()
@@ -20,8 +21,10 @@ export class Metrics {
   // Přístupové tokeny odmítnuté kvůli platnosti delší než limit nebo bez iat či exp (ADR-156).
   private rejectedTokens = 0
 
-  observe(operationId: string, status: number, ms: number) {
-    const key = `operation="${operationId}",status="${status}"`
+  // problem je typ problem+json odpovědi (slug ProblemError), například module-disabled. Podle něj pravidla SLO
+  // rozliší záměrně vypnutý modul od selhání (docs/provoz/observabilita-slo.md). Hodnoty jsou z kódu, ne od klienta.
+  observe(operationId: string, status: number, ms: number, problem?: string) {
+    const key = `operation="${operationId}",status="${status}"${problem ? `,problem="${problem}"` : ''}`
     this.requests.set(key, (this.requests.get(key) ?? 0) + 1)
     const d = this.durations.get(operationId) ?? { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }
     BUCKETS.forEach((b, i) => {

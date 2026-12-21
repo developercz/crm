@@ -43,6 +43,12 @@ const MAX_VALIDATION_TOKEN = 1024
 
 type RouteConfig = { inbound?: boolean; operationId?: string }
 
+// Operace v metrikách pro požadavek mimo trasy kontraktu.
+export const UNMATCHED_OPERATION = 'unmatched'
+
+// Typ problému odpovědi pro metriku požadavků (slug ProblemError). Zapisuje se při sestavení chybové odpovědi.
+const responseProblem = new WeakMap<FastifyRequest, string>()
+
 // Přihlášený uživatel požadavku pro jazyk chybové odpovědi.
 const requestUser = new WeakMap<FastifyRequest, string>()
 
@@ -94,6 +100,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (isInbound !== onInbound) throw problems.notFound()
   })
 
+  // Metrika každé odpovědi včetně chyb vyhozených výjimkou, odmítnutí 401 a 403 a neexistujících tras. Bez toho by
+  // chyby 5xx v metrice chyběly a SLO dostupnosti by je nevidělo. Doba je od přijetí požadavku do odeslání odpovědi.
+  app.addHook('onResponse', async (req, reply) => {
+    const route = req.routeOptions.config as RouteConfig | undefined
+    deps.metrics?.observe(route?.operationId ?? UNMATCHED_OPERATION, reply.statusCode, reply.elapsedTime, responseProblem.get(req))
+  })
+
   // Každá trasa musí být operací kontraktu, jinak start skončí (ADR-94).
   const allowed = new Set([...deps.contract.operations.values()].map((o) => `${o.method.toUpperCase()} ${o.routePath}`))
   app.addHook('onRoute', (route) => {
@@ -139,10 +152,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     app.route({
       method: op.method.toUpperCase() as 'GET',
       url: op.routePath,
+      config: { operationId: op.operationId } satisfies RouteConfig,
       handler: async (req, reply) => {
-        const started = performance.now()
         const result = await handleAuditingDenied(deps, module, op, fn, req)
-        deps.metrics?.observe(op.operationId, result.status, performance.now() - started)
         for (const [k, v] of Object.entries(result.headers ?? {})) reply.header(k, v)
         reply.status(result.status)
         const type = result.headers?.['Content-Type'] ?? 'application/json'
@@ -167,12 +179,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         bodyLimit: deps.inbound.bodyLimitBytes,
         config: { inbound: true, operationId: op.operationId } satisfies RouteConfig,
         handler: async (req, reply) => {
-          const started = performance.now()
           const out = await handleInbound(deps, op, source, store, req).catch((err) => {
             deps.metrics?.observeInbound(op.operationId, 'error', 'internal')
             throw err
           })
-          deps.metrics?.observe(op.operationId, out.status, performance.now() - started)
           for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v)
           return reply.status(out.status).type(out.type).send(out.body)
         },
@@ -183,6 +193,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 }
 
 async function renderProblem(deps: AppDeps, req: FastifyRequest, problem: ProblemError) {
+  responseProblem.set(req, problem.slug)
   const locale = await deps.localization.locale(requestUser.get(req) ?? null, header(req, 'accept-language'))
   return { locale, body: problem.toBody(await deps.localization.translator(locale), String(req.id)) }
 }
@@ -476,6 +487,7 @@ const replayed = (r: HandlerResult): HandlerResult => ({ ...r, headers: { ...r.h
 // Odpověď s chybou bez výjimky, například odmítnutá verze přílohy, která se musí zapsat. Přeloží se jako výjimka.
 async function localized(deps: AppDeps, req: FastifyRequest, userId: string, result: HandlerResult): Promise<HandlerResult> {
   if (!(result.body instanceof ProblemError)) return result
+  responseProblem.set(req, result.body.slug)
   const locale = await deps.localization.locale(userId)
   return {
     ...result,
