@@ -129,8 +129,8 @@ spec:
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
+        runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -153,6 +153,8 @@ spec:
 ```
 
 Pro kontrolu deníku se `command` nahradí `["node", "dist/erasure-journal-cli.js", "verify"]`. Job vytvořit `kubectl -n "$NS" create -f`, výstup přečíst `kubectl -n "$NS" logs job/<název>`. Kontrola `deploy/check-erasure-journal.py` v CI hlídá, že tajemství `crm-api` nese jen klíč zapisovače a `crm-erasure-tools` jen klíč čtenáře.
+
+Image API je distroless bez shellu (ADR-168). `command` je vždy pole začínající `node`, přesměrování a řetězení příkazů přes shell nejde a `kubectl exec` do shellu podu také ne. Job běží pod uživatelem 65532 jako pod API.
 
 Lokálně nástroje spouští služba `local-erasure-tools` (`docs/provoz/lokalni-prostredi.md`).
 
