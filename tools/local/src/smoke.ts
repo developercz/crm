@@ -1,6 +1,7 @@
 // Ověřovací průchod lokálního prostředí ve skutečném prohlížeči: přihlášení přes Keycloak s PKCE, hlavní obrazovky
-// nad daty ze seedu, fronta schvalování, nastavení pro admina a nahrání přílohy z prohlížeče předpodepsanou URL
-// do úložiště (CORS a CSP podle ADR-106 a ADR-116). Spuštění po tools/local/up.sh:
+// nad daty ze seedu, fronta schvalování, právní kontrola na obchodu, upozornění, nastavení pro admina včetně modulů
+// a importu dat, chování UI po odpovědi 429 a nahrání přílohy z prohlížeče předpodepsanou URL do úložiště
+// (CORS a CSP podle ADR-106 a ADR-116). Spuštění po tools/local/up.sh:
 //   pnpm --filter @crm/local exec playwright install chromium
 //   pnpm --filter @crm/local smoke
 import { readFileSync } from 'node:fs'
@@ -23,12 +24,6 @@ function password(): string {
 
 type Result = { name: string; ok: boolean; detail?: string }
 const results: Result[] = []
-const warnings = new Set<string>()
-
-// Známý nález: React Aria vkládá element <style id="react-aria-pressable-style"> s pravidlem touch-action a CSP webu
-// style-src 'self' ho blokuje, stejně jako v produkčním image (docs/provoz/lokalni-prostredi.md, Známá omezení).
-// Hlásí se jako upozornění, každé jiné porušení CSP nebo chyba konzole kontrolu shodí.
-const KNOWN = [/Applying inline style violates the following Content Security Policy directive 'style-src 'self''.*sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=/]
 
 async function check(name: string, fn: () => Promise<void>) {
   try {
@@ -48,9 +43,7 @@ async function login(browser: Browser, username: string, secret: string): Promis
   const page = await context.newPage()
   const problems: string[] = []
   page.on('console', (m) => {
-    if (m.type() !== 'error') return
-    if (KNOWN.some((re) => re.test(m.text()))) warnings.add('CSP blokuje styl react-aria-pressable-style (známý nález, touch-action na dotykových zařízeních)')
-    else problems.push(`konzole: ${m.text()}`)
+    if (m.type() === 'error') problems.push(`konzole: ${m.text()}`)
   })
   page.on('response', (r) => {
     const url = r.url()
@@ -72,6 +65,28 @@ async function heading(page: Page, path: string, name: string | RegExp) {
 
 async function seeText(page: Page, text: string) {
   await page.getByText(text, { exact: false }).first().waitFor({ timeout: 15_000 })
+}
+
+// Otevře panel upozornění v hlavičce a ověří text upozornění. Panel zavře klávesou Escape.
+async function notification(page: Page, text: string) {
+  await page.getByRole('button', { name: /^Upozornění/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Upozornění' })
+  await dialog.getByText(text, { exact: false }).first().waitFor({ timeout: 15_000 })
+  await page.keyboard.press('Escape')
+}
+
+// Stránka obchodu podle názvu přes seznam obchodů, jak by ji otevřel uživatel.
+// Řádek tabulky, který obsahuje všechny texty. Název řádku nese jen hlavička řádku, proto filtr podle obsahu.
+async function row(page: Page, ...texts: string[]) {
+  let rows = page.getByRole('row')
+  for (const text of texts) rows = rows.filter({ hasText: text })
+  await rows.first().waitFor({ timeout: 15_000 })
+}
+
+async function openDeal(page: Page, name: string) {
+  await heading(page, '/deals', 'Obchody')
+  await page.getByText(name, { exact: true }).first().click()
+  await page.getByRole('heading', { level: 1, name }).waitFor({ timeout: 15_000 })
 }
 
 // Nahrání souboru z prohlížeče stejnou cestou jako UI: init v API, PUT na předpodepsanou URL s SHA-256, potvrzení, archivace.
@@ -148,8 +163,29 @@ async function main() {
       if ((await sales.page.getByText('Rezervační portál hotelu').count()) > 0) throw new Error('obchodník vidí obchod kolegyně')
     })
     await check('nahrání přílohy z prohlížeče do úložiště a stažení', () => browserUpload(sales.page, 'Strojírny Bystřice a.s.'))
+    await check('obchod s běžící právní kontrolou: brána fáze Smlouva', async () => {
+      await openDeal(sales.page, 'Zálohování a obnova dat')
+      await seeText(sales.page, 'Chybí: právní kontrola běží')
+      await row(sales.page, 'Právní kontrola', 'Posouzení', 'Běží')
+    })
     await check('bez chyb API a konzole (CSP)', async () => {
       if (sales.problems.length) throw new Error(sales.problems.join(' | '))
+    })
+    // Odpověď 429 z API (ADR-163) nasimulovaná v prohlížeči, skutečný limit by čekal na vyčerpání kvóty. UI nesmí spadnout,
+    // GET se jednou sám zopakuje a potom ukáže hlášku s odpočtem. Kontrola chyb výše tuto odpověď záměrně nevidí.
+    await check('odpověď 429: hláška s odpočtem, aplikace běží dál', async () => {
+      const page = sales.page
+      await page.route('**/v1/deals?*', (r) =>
+        r.fulfill({ status: 429, headers: { 'retry-after': '1', 'content-type': 'application/problem+json' }, body: JSON.stringify({ type: 'https://crm.example.cz/problems/rate-limited', title: 'Too Many Requests', status: 429 }) }),
+      )
+      try {
+        await heading(page, '/deals', 'Obchody')
+        await page.getByRole('alert').filter({ hasText: /Příliš mnoho požadavků|Limit požadavků vypršel/ }).first().waitFor({ timeout: 15_000 })
+      } finally {
+        await page.unroute('**/v1/deals?*')
+      }
+      await heading(page, '/accounts', 'Firmy')
+      await seeText(page, 'Pekárna U Mlýna')
     })
 
     console.log('manažerka marketa.manazerova')
@@ -163,8 +199,19 @@ async function main() {
       await seeText(manager.page, 'Rezervační portál hotelu')
       await seeText(manager.page, 'Licence CAD pro konstrukci')
     })
+    await check('upozornění: schválení slevy čeká na manažerku', () => notification(manager.page, 'Čeká na vás schválení slevy'))
     await check('bez chyb API a konzole (CSP)', async () => {
       if (manager.problems.length) throw new Error(manager.problems.join(' | '))
+    })
+
+    console.log('řešitelka právní kontroly lucie.pravnikova')
+    const legal = await login(browser, 'lucie.pravnikova', secret)
+    await check('Ke zpracování: právní kontrola ve fázi Posouzení', async () => {
+      await legal.page.goto(`${CRM_URL}/work`)
+      await row(legal.page, 'Právní kontrola', 'Zálohování a obnova dat', 'Posouzení')
+    })
+    await check('bez chyb API a konzole (CSP)', async () => {
+      if (legal.problems.length) throw new Error(legal.problems.join(' | '))
     })
 
     console.log('admin alena.adminova')
@@ -173,6 +220,14 @@ async function main() {
       await heading(admin.page, '/settings/features', 'Nastavení')
       await admin.page.getByRole('heading', { level: 2, name: 'Moduly a funkce' }).waitFor({ timeout: 15_000 })
     })
+    await check('Nastavení: import dat, zdroje bez konfigurace jsou neaktivní', async () => {
+      await heading(admin.page, '/settings/import', 'Nastavení')
+      await row(admin.page, 'HubSpot', 'Vypnutý v nasazení')
+      await row(admin.page, 'Salesforce', 'Vypnutý v nasazení')
+      await heading(admin.page, '/settings/import/sources/hubspot', 'Nastavení')
+      await seeText(admin.page, 'Zdroj není zapnutý v konfiguraci nasazení')
+    })
+    await check('upozornění: nový držitel citlivého oprávnění (ADR-165)', () => notification(admin.page, 'získal citlivé oprávnění'))
     await check('Nastavení: pipeline Prodej', async () => {
       await heading(admin.page, '/settings/pipelines', 'Nastavení')
       await seeText(admin.page, 'Prodej')
@@ -188,7 +243,6 @@ async function main() {
     await browser.close()
   }
   const failed = results.filter((r) => !r.ok)
-  for (const w of warnings) console.log(`\nUpozornění: ${w}`)
   console.log(`\nVýsledek: ${results.length - failed.length} z ${results.length} kontrol prošlo`)
   if (failed.length) process.exit(1)
 }

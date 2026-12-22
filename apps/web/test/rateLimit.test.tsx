@@ -94,4 +94,56 @@ describe('hláška 429 a zakázaná akce v UI (ADR-163)', () => {
     render(<App api={fake.api} logout={() => {}} initialPath="/accounts" />)
     expect(await screen.findByText('Externí systém teď nepřijímá další požadavky. Zkuste to za chvíli znovu.')).toBeTruthy()
   })
+
+  it('429 při startu aplikace: hlášení z API a po Retry-After se aplikace sama načte', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const fake = fakeApi()
+      fake.failNext.set('GET /v1/users/me', limited(2))
+      render(<App api={fake.api} logout={() => {}} initialPath="/accounts" />)
+      expect((await screen.findByRole('alert')).textContent).toBe('Překročen limit požadavků')
+      expect(screen.queryByRole('heading', { name: 'Firmy', level: 1 })).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100)
+      })
+      expect(await screen.findByRole('heading', { name: 'Firmy', level: 1 })).toBeTruthy()
+      expect(fake.calls.filter((c) => c.method === 'GET' && c.path === '/v1/users/me')).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('opakování startu po 429 neposílá znovu odpovědi, které už přišly', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const fake = fakeApi()
+      fake.failNext.set('GET /v1/settings/features', limited(1))
+      render(<App api={fake.api} logout={() => {}} initialPath="/accounts" />)
+      expect((await screen.findByRole('alert')).textContent).toBe('Překročen limit požadavků')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1100)
+      })
+      expect(await screen.findByRole('heading', { name: 'Firmy', level: 1 })).toBeTruthy()
+      const gets = (path: string) => fake.calls.filter((c) => c.method === 'GET' && c.path === path).length
+      expect([gets('/v1/users/me'), gets('/v1/settings/policies'), gets('/v1/settings/features')]).toEqual([1, 1, 2])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('jiná chyba při startu se sama neopakuje', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const fake = fakeApi()
+      fake.failNext.set('GET /v1/users/me', new ApiError(500, { type: 'about:blank', title: 'Interní chyba', status: 500 }))
+      render(<App api={fake.api} logout={() => {}} initialPath="/accounts" />)
+      expect((await screen.findByRole('alert')).textContent).toBe('Interní chyba')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000)
+      })
+      expect(fake.calls.filter((c) => c.method === 'GET' && c.path === '/v1/users/me')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

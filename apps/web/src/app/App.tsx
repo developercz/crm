@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from 'react-router'
 import { ApiProvider, useApi } from '../api/ApiContext'
@@ -61,21 +61,43 @@ export const routes: RouteObject[] = [
   },
 ]
 
+// Data pro start aplikace. Po odpovědi 429 se opakuje jen to, co ještě nepřišlo (viz Bootstrap).
+type BootData = {
+  user: User
+  bundle: MessageBundle
+  policies: { values: Record<string, unknown> }
+  features: { items: FeatureFlag[] }
+}
+
 // Načte uživatele, jeho jazyk, texty a časové pásmo firmy. Do té doby ukazuje jen neutrální stav bez textu.
 function Bootstrap({ logout, children }: { logout(): void; children: (s: { session: Session; i18n: I18n }) => ReactNode }) {
   const api = useApi()
   const [state, setState] = useState<{ session: Session; i18n: I18n } | { error: unknown } | null>(null)
   const [generation, setGeneration] = useState(0)
+  // Opakování po 429 nemění generaci. Odpovědi, které už přišly, se drží v partial a neposílají se znovu. Jinak by
+  // každé opakování čerpalo celou dávku požadavků a s malým limitem by se aplikace nenačetla nikdy (ADR-163).
+  const [attempt, setAttempt] = useState(0)
+  const partial = useRef<Partial<BootData>>({})
   useEffect(() => {
     let alive = true
+    const cached = partial.current
+    const load = async <K extends keyof BootData>(key: K, fetch: () => Promise<BootData[K]>): Promise<BootData[K]> => {
+      const hit = cached[key]
+      if (hit !== undefined) return hit
+      const value = await fetch()
+      cached[key] = value
+      return value
+    }
     ;(async () => {
-      const user = await api.get<User>('/v1/users/me')
+      const user = await load('user', () => api.get<User>('/v1/users/me'))
       const locale = user.effective_locale ?? 'cs-CZ'
       const [bundle, policies, features] = await Promise.all([
-        api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`),
-        api.get<{ values: Record<string, unknown> }>('/v1/settings/policies'),
-        api.get<{ items: FeatureFlag[] }>('/v1/settings/features'),
+        load('bundle', () => api.get<MessageBundle>(`/v1/i18n/messages/${encodeURIComponent(locale)}`)),
+        load('policies', () => api.get<{ values: Record<string, unknown> }>('/v1/settings/policies')),
+        load('features', () => api.get<{ items: FeatureFlag[] }>('/v1/settings/features')),
       ])
+      // Další načtení (refresh) musí vzít aktuální data, ne odpovědi z tohoto startu.
+      partial.current = {}
       const permissions = new Set(user.permissions ?? [])
       // Neznámý modul nebo funkce bez flagu se bere jako zapnutý, o skutečném stavu rozhoduje API (ADR-137).
       const flags = new Map(features.items.map((f) => [f.key, f.enabled]))
@@ -89,7 +111,10 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
           clearRecent()
           logout()
         },
-        refresh: () => setGeneration((g) => g + 1),
+        refresh: () => {
+          partial.current = {}
+          setGeneration((g) => g + 1)
+        },
       }
       const i18n = createI18n(locale, String(policies.values.company_timezone ?? 'Europe/Prague'), bundle.messages)
       document.documentElement.lang = locale
@@ -98,13 +123,21 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
     return () => {
       alive = false
     }
-  }, [api, logout, generation])
+  }, [api, logout, generation, attempt])
+  // Odpověď 429 při startu (ADR-163) není konečná chyba. Načtení se zopakuje po Retry-After, jinak by uživatel zůstal
+  // na holém hlášení bez aplikace, dokud stránku sám nenačte znovu. Klient API už jednou krátké čekání zopakoval.
+  const retryAfter = state && 'error' in state && state.error instanceof ApiError && state.error.status === 429 ? state.error.retryAfter : null
+  useEffect(() => {
+    if (retryAfter === null) return
+    const timer = setTimeout(() => setAttempt((a) => a + 1), retryAfter * 1000)
+    return () => clearTimeout(timer)
+  }, [retryAfter, state])
   if (!state) return <div className="boot" aria-busy="true" />
   if ('error' in state) {
     // Bez textů z API nelze zobrazit přeložené hlášení. API ale vrací přeložený titulek chyby.
     const title = state.error instanceof ApiError ? state.error.problem.title : String(state.error)
     return (
-      <div role="alert" className="boot">
+      <div role="alert" className="boot" aria-busy={retryAfter !== null}>
         {title}
       </div>
     )
