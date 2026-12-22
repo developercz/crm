@@ -93,6 +93,29 @@ describe('přílohy aktivit v časové ose (ADR-51, ADR-106)', () => {
     }
   })
 
+  // Stránka otevřená během anonymizace ještě nabízí zápis. API ho odmítne s 409 subject-anonymized (ADR-170)
+  // a uživatel vidí přeložený titulek i detail z API, ne obecnou chybu.
+  it('zápis k záznamu anonymizovanému mezitím: poznámka i příloha ukážou titulek a detail 409 subject-anonymized', async () => {
+    const anonymized = (detail: string) =>
+      new ApiError(409, { type: 'https://crm.example.cz/problems/subject-anonymized', title: 'Záznam je anonymizovaný výmazem osobních údajů', status: 409, detail })
+    const fake = fakeApi({ permissions: WRITER })
+    const dialog = await openNote(fake)
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Předmět' }), 'Po telefonu')
+    fake.failNext.set('POST /v1/activities', anonymized('Navázaný kontakt nebo lead je anonymizovaný výmazem osobních údajů, aktivitu k němu nelze zapsat'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('Záznam je anonymizovaný výmazem osobních údajů')
+    expect(alert.textContent).toContain('aktivitu k němu nelze zapsat')
+    expect(fake.activities.some((a) => a.subject === 'Po telefonu')).toBe(false)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Zrušit' }))
+
+    const attach = await screen.findByRole('button', { name: 'Přiložit soubor k aktivitě Po schůzce' })
+    fake.failNext.set('POST /v1/attachments', anonymized('Kontakt nebo lead je anonymizovaný výmazem osobních údajů, přílohu ani její novou verzi k němu nelze nahrát'))
+    await userEvent.upload(attach.parentElement!.querySelector('input[type=file]') as HTMLInputElement, new File(['a'], 'a.txt', { type: 'text/plain' }))
+    expect(await screen.findByText('Záznam je anonymizovaný výmazem osobních údajů')).toBeTruthy()
+    expect(screen.getByText(/přílohu ani její novou verzi k němu nelze nahrát/)).toBeTruthy()
+  })
+
   it('soubor nad 100 MB se do poznámky nepřidá', async () => {
     const fake = fakeApi({ permissions: WRITER })
     const dialog = await openNote(fake)

@@ -29,21 +29,36 @@ export const coreModule: ModuleDefinition = {
 }
 
 // Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.
-export type RecordState = { exists: boolean; active: boolean; locked: boolean; ownerId: string | null }
+// locked je zámek běžící žádosti o výmaz (ADR-83), anonymized dokončená anonymizace (ADR-59). Firma se neanonymizuje.
+export type RecordState = { exists: boolean; active: boolean; locked: boolean; anonymized: boolean; ownerId: string | null }
 
 export async function accountState(db: Db | Tx, id: string): Promise<RecordState> {
   const r = await db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', id).executeTakeFirst()
-  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, ownerId: r?.owner_id ?? null }
+  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, anonymized: false, ownerId: r?.owner_id ?? null }
 }
 
-export async function contactState(db: Db | Tx, id: string): Promise<RecordState> {
-  const r = await db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at', 'owner_id']).where('id', '=', id).executeTakeFirst()
+async function readContactState(db: Db | Tx, id: string, forShare: boolean): Promise<RecordState> {
+  let q = db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at', 'owner_id']).where('id', '=', id)
+  if (forShare) q = q.forShare()
+  const r = await q.executeTakeFirst()
   return {
     ownerId: r?.owner_id ?? null,
     exists: !!r,
     active: !!r && r.status === 'active' && !r.merged_into_id && !r.anonymized_at,
     locked: !!r?.erasure_pending,
+    anonymized: !!r?.anonymized_at,
   }
+}
+
+export async function contactState(db: Db | Tx, id: string): Promise<RecordState> {
+  return readContactState(db, id, false)
+}
+
+// Stav kontaktu pro zápis navázaných dat (aktivita, příloha, obchod, konverze, vazba, ADR-89, ADR-170). Sdílený zámek řádku
+// platí do konce transakce zápisu. Zámek výmazu i anonymizace kontakt mění, takže počkají, až zápis skončí, a zápis
+// souběžný s nimi uvidí jejich výsledek. Nestačí předběžná kontrola: zápis by jinak mohl projít těsně po anonymizaci.
+export async function contactForWrite(tx: Tx, id: string): Promise<RecordState> {
+  return readContactState(tx, id, true)
 }
 
 export { insertAccount, importAccount, accountsByOrigin } from './accounts.js'

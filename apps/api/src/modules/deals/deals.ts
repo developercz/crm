@@ -11,11 +11,18 @@ import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
-import { accountNames, accountState, contactState } from '../core/index.js'
+import { accountNames, accountState, contactForWrite, type RecordState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { applicableGates, gatesForCreation, type Gate } from './gates.js'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type InvalidationCause } from './ports.js'
 import { loadStages, toStageInfo } from './pipelines.js'
+
+// Hlavní kontakt obchodu nesmí být zamčený výmazem (ADR-98) ani anonymizovaný, protože obchod by k osobě
+// po výmazu znovu připojil údaje (ADR-170).
+function assertContactWritable(c: RecordState) {
+  if (c.anonymized) throw problems.subjectAnonymized(msg('api.deals.kontakt_je_anonymizovany'))
+  if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
+}
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const DEAL_SORT: SortSpec = { columns: {
@@ -211,9 +218,10 @@ export async function insertDeal(
   // Firma a kontakt mimo rozsah dat se chovají jako neexistující (ADR-127).
   if (!account.active || !(await ownerInScope(ctx, account.ownerId))) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
   if (b.primary_contact_id) {
-    const c = await contactState(tx, b.primary_contact_id)
-    if (!c.active || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
-    if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
+    const c = await contactForWrite(tx, b.primary_contact_id)
+    if (!c.exists || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+    assertContactWritable(c)
+    if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
   }
   if (b.list_amount) {
     if ((await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
@@ -289,9 +297,10 @@ export async function importDeal(
   const account = await accountState(tx, b.account_id)
   if (!account.active) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
   if (b.primary_contact_id) {
-    const c = await contactState(tx, b.primary_contact_id)
+    const c = await contactForWrite(tx, b.primary_contact_id)
+    if (!c.exists) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+    assertContactWritable(c)
     if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
-    if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
   }
   const id = randomUUID()
   const deal = await tx
@@ -447,9 +456,10 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       if (b.expected_close_date !== undefined) set('expected_close_date', b.expected_close_date)
       if (b.primary_contact_id !== undefined) {
         if (b.primary_contact_id) {
-          const c = await contactState(tx, b.primary_contact_id)
-          if (!c.active || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
-          if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
+          const c = await contactForWrite(tx, b.primary_contact_id)
+          if (!c.exists || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
+          assertContactWritable(c)
+          if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
         }
         set('primary_contact_id', b.primary_contact_id)
       }

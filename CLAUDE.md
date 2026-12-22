@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.33.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.34.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -52,7 +52,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Microsoft 365 v F1, Google Workspace v F2. Ukládají se jen metadata a úryvek. Plné tělo jen na vyžádání s logováním přístupu (ADR-27). M365 přes aplikační oprávnění Graph omezená na skupinu schránek, odběry s clientState a notifikacemi životního cyklu (ADR-57).
 - Náhled metadat e-mailů podřízených je přepínatelný na úrovni firmy nebo týmu, výchozí stav vypnuto, změna se projeví do 60 sekund (ADR-42).
 - **Pilot blokuje stanovisko interního právníka** k náhledu metadat e-mailů podřízených.
-- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67). Subjekt je během žádosti zamčený, sloučený záznam se přesměruje na přeživší a fáze má lhůtu (ADR-83). Výmaz zahrne i lead nebo kontakt z konverze a vybrané propojené záznamy a žádost lze stáhnout (ADR-89). Odložená příchozí data se po výmazu zahodí a záznam smí být jen v jedné žádosti (ADR-98). Technická úložiště (inbox, idempotence) neobsahují osobní údaje (ADR-142). Deník výmazů je v samostatném bucketu (ADR-148).
+- Výmaz osobních údajů je anonymizace se schválením druhou osobou. Výmazy se po obnově ze zálohy znovu aplikují (ADR-59). Modul vlastnící subjekt anonymizuje jako poslední (ADR-67). Subjekt je během žádosti zamčený, sloučený záznam se přesměruje na přeživší a fáze má lhůtu (ADR-83). Výmaz zahrne i lead nebo kontakt z konverze a vybrané propojené záznamy a žádost lze stáhnout (ADR-89). Odložená příchozí data se po výmazu zahodí a záznam smí být jen v jedné žádosti (ADR-98). Technická úložiště (inbox, idempotence) neobsahují osobní údaje (ADR-142). Deník výmazů je v samostatném bucketu (ADR-148). Po anonymizaci API odmítne s 409 subject-anonymized každý zápis, který by ke kontaktu nebo leadu připojil nové údaje, čtení, audit a výmaz zůstávají (ADR-170).
 - Každé odmítnutí 403 se audituje (ADR-149).
 - Sloučení duplicit řídí ADR-68 a ADR-82, vazby záznamů bez sloučení ADR-79.
 - Hierarchie a týmy jsou v CRM s platností od a do (ADR-58, ADR-70).
@@ -117,8 +117,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-169 a historický ADR-11
-docs/api/crm-openapi-v1.33.yaml platný kontrakt (v0.2 až v1.32 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-170 a historický ADR-11
+docs/api/crm-openapi-v1.34.yaml platný kontrakt (v0.2 až v1.33 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)

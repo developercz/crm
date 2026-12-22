@@ -61,7 +61,7 @@ async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean):
 // Změnu blokuje sloučení, anonymizace, archivace a běžící výmaz (ADR-59, ADR-68, ADR-83).
 function assertWritable(row: Row) {
   if (row.erasure_pending) throw problems.conflict(msg('api.core.na_kontakt_bezi_zadost'))
-  if (row.anonymized_at) throw problems.conflict(msg('api.core.kontakt_je_anonymizovany'))
+  if (row.anonymized_at) throw problems.subjectAnonymized(msg('api.core.kontakt_je_anonymizovany'))
   if (row.merged_into_id) throw problems.conflict(msg('api.core.kontakt_je_slouceny_do'))
   if (row.status === 'archived') throw problems.conflict(msg('api.core.kontakt_je_archivovany'))
 }

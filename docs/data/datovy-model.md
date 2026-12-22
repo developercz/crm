@@ -77,7 +77,7 @@ Podle `apps/api/src/platform/migrate.ts` a `apps/api/src/migrate-cli.ts`:
 - **Archivace místo mazání.** Firmy, kontakty, týmy a pohledy mají `status` active nebo archived. Sloučený záznam nese `merged_into_id` (ADR-68).
 - **Překlady.** Konfigurované názvy mají jsonb `*_translations` (ADR-96).
 - **Kdo změnil.** Nastavení má `changed_by` a `changed_at` bez výchozí hodnoty, starší řádky mají null (ADR-123).
-- **Anonymizace.** Kontakt a lead dostanou místo příjmení značku `anonymized`, ostatní osobní pole null a čas `anonymized_at` (`apps/api/src/modules/core/erasure.ts:13`, `apps/api/src/modules/leads/erasure.ts:12`). Příloha dostane název `anonymized` a soubor se smaže z úložiště, úkol dostane název `anonymized`. Volný text obchodů, podprocesů a auditu se vyprázdní. Příznak `erasure_pending` zamyká kontakt a lead po dobu žádosti (ADR-83).
+- **Anonymizace.** Kontakt a lead dostanou místo příjmení značku `anonymized`, ostatní osobní pole null a čas `anonymized_at` (`apps/api/src/modules/core/erasure.ts:13`, `apps/api/src/modules/leads/erasure.ts:12`). Příloha dostane název `anonymized` a soubor se smaže z úložiště, úkol dostane název `anonymized`. Volný text obchodů, podprocesů a auditu se vyprázdní. Příznak `erasure_pending` zamyká kontakt a lead po dobu žádosti (ADR-83). Vyplněné `anonymized_at` kontaktu nebo leadu po skončení žádosti brání zápisu navázaných dat (aktivity, přílohy, úkoly, vazby, obchody, podprocesy) a `anonymized_at` úkolu změně jeho názvu, obojí 409 `subject-anonymized` (ADR-170). Kontrola čte řádek subjektu se sdíleným zámkem (`FOR SHARE`) v transakci zápisu, migrace ani nový sloupec nejsou potřeba.
 - **Vlastní pole.** Firma a kontakt mají jsonb `custom`.
 
 ## 2. Tabulky po schématech

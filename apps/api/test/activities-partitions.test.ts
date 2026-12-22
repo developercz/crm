@@ -200,7 +200,7 @@ describe.skipIf(!DATABASE_URL)('aktivity v měsíčních partition', () => {
     if (written.result !== 'created') throw new Error('aktivita nevznikla')
     await t.scheduler.run('activities.partitions')
     expect(await partitionOf(written.id)).toBe('activities.activities_2016_03')
-    expect(await activityInfo(t.db, written.id)).toEqual({ actorId: SALES, linkOwnerIds: [SALES], locked: false })
+    expect(await activityInfo(t.db, written.id)).toEqual({ actorId: SALES, linkOwnerIds: [SALES], locked: false, anonymized: false })
     await t.db.insertInto('platform.role_permissions').values({ role: 'sales', permissions: ['crm:activities:read', 'crm:mail:body', 'crm:contacts:read', 'crm:contacts:write'], version: 2, changed_by: null, changed_at: new Date() }).execute()
     try {
       // 503 znamená, že aktivita se našla a chybí jen konektor. Nenalezená by vrátila 404.

@@ -58,6 +58,9 @@ export const problems = {
   upstreamThrottled: (seconds: number) => new ProblemError(503, 'upstream-throttled', msg('api.platform.externi_system_pretizen', { seconds }), undefined, [], { 'Retry-After': String(seconds) }),
   conflict: (detail: Msg) => new ProblemError(409, 'conflict', detail),
   invalidTransition: (detail: Msg) => new ProblemError(409, 'invalid-transition', detail),
+  // Zápis, který by k anonymizovanému kontaktu nebo leadu připojil nové údaje (ADR-170). Jeden typ pro všechny moduly,
+  // aby ho klient poznal bez čtení textu. Stav subjektu zjišťuje jeho vlastník se sdíleným zámkem řádku v transakci zápisu.
+  subjectAnonymized: (detail: Msg) => new ProblemError(409, 'subject-anonymized', detail),
   preconditionFailed: () => new ProblemError(412, 'precondition-failed'),
   preconditionRequired: () => new ProblemError(428, 'precondition-required'),
   validation: (errors: FieldError[]) => new ProblemError(422, 'validation', undefined, errors),
