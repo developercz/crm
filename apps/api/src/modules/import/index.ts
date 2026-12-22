@@ -10,18 +10,21 @@ import { leadOrigins } from '../leads/index.js'
 import { loadMapping, replaceMapping, toMapping } from './mapping.js'
 import { createRunOperations } from './runs.js'
 import { importRunnerJob } from './pipeline.js'
+import type { OutboundGateway } from '../../platform/outbound.js'
 
-export const NO_IMPORT: ImportConfig = { enabled: [], sources: {}, rateReserve: 10, timeBudgetSeconds: 60, requestTimeoutMs: 20000 }
+export const NO_IMPORT: ImportConfig = { enabled: [], sources: {}, timeBudgetSeconds: 60, requestTimeoutMs: 20000 }
 
 // Modul import (ADR-143, ADR-146, ADR-147). Konektor, který převádí data z jiných CRM přes adaptéry zdrojů. Zapisuje jen
 // přes veřejné funkce doménových modulů, nikdy do jejich tabulek (ADR-139). Kill switch modul zastaví bez nasazení (ADR-137).
 // Adaptéry zapnutých zdrojů. Token je jen v paměti procesu, do odpovědí, logů ani databáze se nedostane (ADR-30).
-export function importAdapters(config: ImportConfig): Map<string, ImportAdapter> {
+// Adaptéry volají zdroj jen přes bránu odchozích volání platformy (ADR-163). Zapnutý zdroj bez brány zastaví start.
+export function importAdapters(config: ImportConfig, outbound?: OutboundGateway): Map<string, ImportAdapter> {
   const out = new Map<string, ImportAdapter>()
+  if (config.enabled.length && !outbound) throw new Error('Zapnuté zdroje importu potřebují bránu odchozích volání')
   const hubspot = config.sources.hubspot
-  if (config.enabled.includes('hubspot') && hubspot) out.set('hubspot', hubspotAdapter({ ...hubspot, rateReserve: config.rateReserve, requestTimeoutMs: config.requestTimeoutMs }))
+  if (config.enabled.includes('hubspot') && hubspot) out.set('hubspot', hubspotAdapter({ ...hubspot, requestTimeoutMs: config.requestTimeoutMs, outbound: outbound! }))
   const salesforce = config.sources.salesforce
-  if (config.enabled.includes('salesforce') && salesforce) out.set('salesforce', salesforceAdapter({ ...salesforce, requestTimeoutMs: config.requestTimeoutMs }))
+  if (config.enabled.includes('salesforce') && salesforce) out.set('salesforce', salesforceAdapter({ ...salesforce, requestTimeoutMs: config.requestTimeoutMs, outbound: outbound! }))
   return out
 }
 
@@ -35,9 +38,9 @@ function toCatalog(source: string, c: SourceCatalog) {
   return { source, account_id: c.accountId, currency: c.currency, deal_pipelines: pipelines(c.dealPipelines), lead_pipelines: pipelines(c.leadPipelines), owners: c.owners.map((o) => ({ ...o })) }
 }
 
-export function createImportModule(config: ImportConfig = NO_IMPORT): ModuleDefinition {
+export function createImportModule(config: ImportConfig = NO_IMPORT, outbound?: OutboundGateway): ModuleDefinition {
   const enabled = () => config.enabled as string[]
-  const adapters = importAdapters(config)
+  const adapters = importAdapters(config, outbound)
   return {
     id: 'import',
     category: 'connector',
@@ -73,11 +76,12 @@ export function createImportModule(config: ImportConfig = NO_IMPORT): ModuleDefi
         return { status: 200, body: { items } }
       },
       // Katalog se čte živě a nic se z něj neukládá (ADR-143). Volání zdroje běží mimo transakci, operace je GET.
+      // Na odpověď čeká admin, proto pool realtime: brána čeká na limit zdroje nejvýš 2 s, jinak 503 upstream-throttled.
       async getImportSourceCatalog(ctx) {
         const adapter = adapters.get(ctx.params.source)
         if (!adapter) throw problems.conflict(msg('api.import.zdroj_neni_zapnuty'))
         try {
-          return { status: 200, body: toCatalog(ctx.params.source, await adapter.catalog(AbortSignal.timeout(config.requestTimeoutMs * 4))) }
+          return { status: 200, body: toCatalog(ctx.params.source, await adapter.catalog(AbortSignal.timeout(config.requestTimeoutMs * 4), { pool: 'realtime' })) }
         } catch (e) {
           if (e instanceof SourceError) throw sourceProblem(e)
           throw e

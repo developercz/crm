@@ -28,6 +28,7 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 export type Filters = Record<string, string | boolean | number>
 export type BuiltinView = { id: string; label: string; filters: Filters }
@@ -246,9 +247,9 @@ function SaveViewDialog({ entity, filters, columns, onClose }: { entity: Entity;
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

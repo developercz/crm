@@ -30,6 +30,7 @@
     "jose": "6.2.18",
     "kysely": "0.29.9",
     "pg": "8.23.1",
+    "redis": "6.4.0",
     "yaml": "2.9.1"
   },
   "devDependencies": {

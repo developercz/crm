@@ -14,6 +14,7 @@ import { AccountPicker, OwnerField } from '../../components/fields'
 import { parseAmount } from './money'
 import { openStages } from './stages'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Fáze, ve kterých smí obchod vzniknout: otevřené fáze před první fází s branou, protože brána platí
 // pro svou fázi i všechny pozdější (ADR-72).
@@ -122,9 +123,9 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending || !pipeline}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending || !pipeline}>
                 {t('deals.create_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

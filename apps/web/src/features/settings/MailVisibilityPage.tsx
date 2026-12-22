@@ -9,6 +9,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Scope = { scope_type: 'company' | 'team'; scope_id: string | null; name: string }
 
@@ -120,9 +121,9 @@ function MailDialog({ scope, current, onClose }: { scope: Scope; current?: MailV
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

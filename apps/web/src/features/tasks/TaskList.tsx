@@ -17,6 +17,7 @@ import { OwnerField } from '../../components/fields'
 import { localDateTime, toInstant } from '../../components/time'
 import ui from '../../components/ui.module.css'
 import styles from './Tasks.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 export type TaskParent = { deal_id: string } | { account_id: string } | { lead_id: string }
 
@@ -156,9 +157,9 @@ function CreateTaskDialog({ parent, onClose }: { parent?: TaskParent; onClose():
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
                 {t('tasks.create_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

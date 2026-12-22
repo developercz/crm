@@ -8,6 +8,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const ANYONE = 'anyone'
 
@@ -95,9 +96,9 @@ export function AuditPage() {
             <Input />
           </TextField>
         </div>
-        <Button type="submit" className={`${ui.button} ${ui.primary}`}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`}>
           {t('audit.search')}
-        </Button>
+        </SubmitButton>
       </Form>
       <AuditTable query={filter} />
     </section>

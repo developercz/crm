@@ -8,6 +8,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { lostStage, today, wonStage } from './stages'
 import ui from '../../components/ui.module.css'
 import styles from './Deal.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type DialogProps = {
   deal: Deal
@@ -106,9 +107,9 @@ export function CloseDialog({ deal, pipeline, isOpen, onOpenChange, pending, err
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
                 {outcome === 'won' ? t('deals.close_won_submit') : t('deals.close_lost_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>
@@ -142,9 +143,9 @@ export function ReopenDialog({ deal, pipeline, stageId, isOpen, onOpenChange, pe
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
                 {t('deals.reopen_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

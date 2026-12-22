@@ -20,6 +20,8 @@ export class ProblemError extends Error {
     readonly errors?: FieldError[],
     // Chybějící oprávnění z katalogu u 403 pro audit odmítnutí (ADR-149), jen názvy bez hodnot.
     readonly missing: string[] = [],
+    // Hlavičky odpovědi s chybou, například Retry-After u 429 a 503 upstream-throttled (ADR-163).
+    readonly headers: Record<string, string> = {},
   ) {
     super(slug)
   }
@@ -50,6 +52,10 @@ export const problems = {
   notFound: () => new ProblemError(404, 'not-found'),
   // Modul je vypnutý feature flagem nebo kill switchem (ADR-137).
   moduleDisabled: (moduleId: string) => new ProblemError(503, 'module-disabled', msg('api.platform.modul_je_vypnuty', { module: moduleId })),
+  // Překročená kvóta uživatele nebo denní strop operace (ADR-163). Jen Retry-After, bez názvu kvóty a hodnot limitu.
+  rateLimited: (seconds: number) => new ProblemError(429, 'rate-limited', msg('api.platform.limit_prekrocen', { seconds }), undefined, [], { 'Retry-After': String(seconds) }),
+  // Externí systém nebo jeho limit nedovolil volání v požadavku uživatele do horní meze čekání (ADR-163).
+  upstreamThrottled: (seconds: number) => new ProblemError(503, 'upstream-throttled', msg('api.platform.externi_system_pretizen', { seconds }), undefined, [], { 'Retry-After': String(seconds) }),
   conflict: (detail: Msg) => new ProblemError(409, 'conflict', detail),
   invalidTransition: (detail: Msg) => new ProblemError(409, 'invalid-transition', detail),
   preconditionFailed: () => new ProblemError(412, 'precondition-failed'),

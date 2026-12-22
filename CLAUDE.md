@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.29.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.30.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -97,6 +97,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Účty jen pro čtení v HubSpotu a v Salesforce pro import (ADR-143). Starší soukromou aplikaci HubSpot nejde od 26. 10. 2026 založit, token vydá aplikace se statickým tokenem a distribucí private na nové vývojářské platformě, uložit pod `crm/import-hubspot` a zapnout komponentou `deploy/components/import-hubspot`. V Salesforce nejde od Spring '26 bez žádosti na podporu založit propojenou aplikaci, použije se aplikace pro externí klienty (External Client App) s tokem JWT bearer a certifikátem a integrační uživatel jen pro čtení s oprávněním View Setup and Configuration kvůli limitům API. Id klienta, uživatelské jméno a soukromý klíč uložit pod `crm/import-salesforce`, adresu My Domain do overlay a zapnout komponentou `deploy/components/import-salesforce` (`docs/provoz/import-dat.md`).
 - Důvěrný klient crm-user-status v realmu jen s rolí view-users a jeho tajemství crm/keycloak-sync ve správci klíčů v každém prostředí, přístupový token 5 minut a ukončení relací při zakázání uživatele, vše přes Terraform (ADR-138, ADR-152). KEYCLOAK_URL na interní adresu Keycloaku propuštěnou NetworkPolicy a pevný hostname realmu ověřit ve staging. Postup v `docs/provoz/stav-uzivatelu.md`.
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
+- Valkey 9.2 pro kvóty v každém prostředí od provozu v namespace `crm-redis` nebo jako spravovaná služba: bez persistence, TLS, uživatel ACL `crm-api` s příkazy podle `docs/provoz/kvoty.md`, Pod Security restricted s uid 999, tajemství `crm/redis` (url, ca) ve správci klíčů (ADR-163). Zastavení Redisu ve staging bez 5xx a s alertem `CrmQuotaBackendDown` ověřit před pilotem.
 
 ## Vývoj (ADR-103)
 
@@ -107,7 +108,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Ukázka UI bez backendu a přihlášení nad testovacími daty: `pnpm --filter @crm/web demo`, otevře `http://localhost:5173/demo.html`. Do produkčního buildu se nedostane.
 - Celé CRM lokálně s Keycloakem a testovacími daty pro ruční průchod UI spustí `tools/local/up.sh` (Docker Desktop), postup v `docs/provoz/lokalni-prostredi.md` a scénáře v `docs/plan/testovaci-scenare-ui.md`.
 - Frontend v `apps/web` (ADR-111). Typy dat se generují z kontraktu (`pnpm --filter @crm/web gen:api`), ručně se nepíšou. Konfigurace prostředí je v `/config.json`, API na stejném původu pod `/v1`. Vývoj: `pnpm --filter @crm/web dev` s API na portu 8080.
-- Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16 a pro přílohy `TEST_S3_ENDPOINT` na S3Mock, lokálně `docker compose up -d`. Testy v prohlížeči nad ukázkou: `pnpm --filter @crm/web e2e`, prohlížeč nainstaluje `pnpm --filter @crm/web exec playwright install chromium` (ADR-134).
+- Příkazy: `pnpm install`, `pnpm -r typecheck`, `pnpm -r test`, `pnpm -r build`. Integrační testy potřebují `TEST_DATABASE_URL` na Postgres 16, pro přílohy `TEST_S3_ENDPOINT` na S3Mock a pro kvóty `TEST_REDIS_URL` na Valkey (bez něj testy kvót selžou), lokálně `docker compose up -d`. Testy v prohlížeči nad ukázkou: `pnpm --filter @crm/web e2e`, prohlížeč nainstaluje `pnpm --filter @crm/web exec playwright install chromium` (ADR-134).
 - Kód v TypeScriptu bez středníků na konci řádků.
 - Výchozí rozsah dat rolí je v ADR-104, lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 - Nový text UI se přidá jako klíč do `i18n/messages/cs-CZ.json`. Ostatní jazyky překládá držitel crm:i18n:translate přes API (ADR-108).
@@ -118,7 +119,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ```
 docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-163 a historický ADR-11
-docs/api/crm-openapi-v1.29.yaml platný kontrakt (v0.2 až v1.28 jsou historické)
+docs/api/crm-openapi-v1.30.yaml platný kontrakt (v0.2 až v1.29 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
@@ -128,13 +129,13 @@ docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/provoz/schemas/           schéma položky deníku výmazů, kopíruje ho image (ADR-148)
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144)
+docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144), kvóty a požadavky na Redis (ADR-163)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
 tools/local/                   lokální prostředí: compose profil local, realm, seed a ověřovací průchod v prohlížeči
-deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu, konektor DocuSign), kontrola Pod Security, digestů a prostředí DocuSign
+deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu, konektor DocuSign), kontrola Pod Security, digestů, prostředí DocuSign a strany API pro kvóty
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
 .github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
 .github/workflows/release.yml  release: podepsané image, digest do overlay dev přes PR, povýšení (ADR-117)

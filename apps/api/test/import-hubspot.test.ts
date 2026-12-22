@@ -2,15 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { hubspotAdapter, hubspotTime } from '../src/modules/import/adapters/hubspot.js'
 import { SourceError, type SourceActivity, type SourceContact } from '../src/modules/import/adapters/types.js'
 import { startFakeHubSpot, type FakeHubSpot } from './fake-hubspot.js'
+import { testGateway } from './outbound-helpers.js'
 
 // Adaptér HubSpot proti falešnému serveru podle ověřené dokumentace (ADR-143). Bez databáze a bez skutečného API.
 describe('adaptér HubSpot (ADR-143)', () => {
   let hs: FakeHubSpot
   const slept: number[] = []
-  const sleep = async (ms: number) => {
-    slept.push(ms)
+  // Adaptér volá zdroj přes bránu odchozích volání (ADR-163). Rezervu pro jiné integrace určuje politika.
+  const adapter = (reserve = 0) => {
+    const { gateway, sleep } = testGateway({ slept, policies: { outbound_partner_reserve_percent: reserve } })
+    return hubspotAdapter({ token: hs.token, baseUrl: hs.url, requestTimeoutMs: 2000, sleep, outbound: gateway })
   }
-  const adapter = (reserve = 0) => hubspotAdapter({ token: hs.token, baseUrl: hs.url, rateReserve: reserve, requestTimeoutMs: 2000, sleep })
   const signal = () => new AbortController().signal
   const read = (a: ReturnType<typeof adapter>, object: Parameters<ReturnType<typeof adapter>['readPage']>[0], cursor: string | null = null, icoProperty: string | null = null) =>
     a.readPage(object, cursor, { signal: signal(), icoProperty, activitiesSince: '2000-01-01', minRemainingApiRequests: null })
@@ -176,9 +178,10 @@ describe('adaptér HubSpot (ADR-143)', () => {
     expect([err.code, err.transient]).toEqual(['source_daily_limit', false])
   })
 
-  it('rezerva limitu: při nízkém zbytku počká na další okno, aby zbyla volání jiným integracím', async () => {
+  it('rezerva outbound_partner_reserve_percent: při zbytku okna pod podílem počká na další okno, aby zbyla volání jiným integracím', async () => {
     hs.objects.companies = [1, 2, 3].map((i) => ({ id: String(i), properties: { name: `F${i}` } }))
     hs.rateHeaders['X-HubSpot-RateLimit-Remaining'] = '5'
+    // Zbytek 5 ze 190 je pod 10 %.
     const a = adapter(10)
     const first = await read(a, 'accounts')
     expect(slept).toEqual([])
@@ -188,7 +191,8 @@ describe('adaptér HubSpot (ADR-143)', () => {
   })
 
   it('chyby: 401 a 403 bez opakování, 5xx po opakováních jako přechodná chyba, text odpovědi ani token v chybě nejsou', async () => {
-    const bad = hubspotAdapter({ token: 'spatny-token', baseUrl: hs.url, rateReserve: 0, requestTimeoutMs: 2000, sleep })
+    const { gateway, sleep } = testGateway({ slept })
+    const bad = hubspotAdapter({ token: 'spatny-token', baseUrl: hs.url, requestTimeoutMs: 2000, sleep, outbound: gateway })
     const unauthorized = await read(bad, 'accounts').catch((e) => e)
     expect([unauthorized.code, unauthorized.transient]).toEqual(['source_unauthorized', false])
     expect(String(unauthorized.message)).not.toContain('spatny-token')

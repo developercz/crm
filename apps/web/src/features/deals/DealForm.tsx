@@ -7,6 +7,7 @@ import { AmountField } from './fields'
 import { OwnerField } from '../../components/fields'
 import { amountForInput, parseAmount } from './money'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Úprava obchodu jedním uložením, posílají se jen změněná pole (UX 6). Fáze se mění pruhem fází.
 // Částku lze měnit jen u otevřeného obchodu bez položek, s položkami je jejich součtem (ADR-53).
@@ -59,9 +60,9 @@ export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; 
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
           {t('common.save')}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )

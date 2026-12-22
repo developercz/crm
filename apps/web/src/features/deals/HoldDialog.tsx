@@ -5,6 +5,7 @@ import { useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { today } from './stages'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Pozastavení nebo prodloužení pozastavení s datem obnovení v budoucnosti a důvodem (ADR-48, ADR-84).
 export function HoldDialog({ deal, isOpen, onOpenChange, pending, error, onSubmit }: { deal: Deal; isOpen: boolean; onOpenChange(open: boolean): void; pending: boolean; error: unknown; onSubmit(body: DealHold): void }) {
@@ -49,9 +50,9 @@ export function HoldDialog({ deal, isOpen, onOpenChange, pending, error, onSubmi
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
                 {extending ? t('deals.hold_extend_submit') : t('deals.hold_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

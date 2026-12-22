@@ -6,6 +6,7 @@ import { useReasonCodes } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Diskvalifikace s povinným důvodem z číselníku lead_disqualification (ADR-47, UX 6.3).
 export function DisqualifyDialog({ isOpen, onOpenChange, pending, error, onSubmit }: { isOpen: boolean; onOpenChange(open: boolean): void; pending: boolean; error: unknown; onSubmit(b: LeadStatusChange): void }) {
@@ -52,9 +53,9 @@ export function DisqualifyDialog({ isOpen, onOpenChange, pending, error, onSubmi
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending}>
                 {t('leads.disqualify')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

@@ -9,6 +9,7 @@ import { OwnerField } from './fields'
 import { useBulkSelection } from './BulkSelect'
 import { downloadCsv, toCsv } from './csv'
 import ui from './ui.module.css'
+import { SubmitButton } from './SubmitButton'
 
 export type BulkItem = { id: string; version: number; label: string }
 
@@ -172,9 +173,9 @@ function BulkOwnerDialog({
                 <Button className={ui.button} slot="close" isDisabled={running}>
                   {t('common.cancel')}
                 </Button>
-                <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={running}>
+                <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={running}>
                   {running ? t('bulk.running') : t('bulk.owner_submit')}
-                </Button>
+                </SubmitButton>
               </div>
             </Form>
           )}

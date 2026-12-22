@@ -6,6 +6,7 @@ import { importRunnerJob } from '../src/modules/import/pipeline.js'
 import { importAdapters } from '../src/modules/import/index.js'
 import type { ImportConfig } from '../src/platform/config.js'
 import { startFakeHubSpot, type FakeHubSpot, type FakeObject } from './fake-hubspot.js'
+import { testGateway } from './outbound-helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const ADMIN = randomUUID()
@@ -65,7 +66,7 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
   let dupContactId: string
   let icoHolderId: string
   const stage = (name: string) => pipeline.stages.find((s) => s.name === name)!.id
-  const config = (): ImportConfig => ({ enabled: ['hubspot'], sources: { hubspot: { token: hs.token, baseUrl: hs.url } }, rateReserve: 0, timeBudgetSeconds: 30, requestTimeoutMs: 2000 })
+  const config = (): ImportConfig => ({ enabled: ['hubspot'], sources: { hubspot: { token: hs.token, baseUrl: hs.url } }, timeBudgetSeconds: 30, requestTimeoutMs: 2000 })
 
   const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
     t.app.inject({
@@ -371,7 +372,7 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     hs.onRequest = (path) => {
       if (path.endsWith('/companies') && ++pages === 2) controller.abort()
     }
-    const job = importRunnerJob(importAdapters(config()), config())
+    const job = importRunnerJob(importAdapters(config(), testGateway().gateway), config())
     const holder = randomUUID()
     await sql`INSERT INTO platform.job_leases (name, holder, lease_until) VALUES ('import.runner', ${holder}, now() + interval '1 hour')`.execute(t.db)
     await job

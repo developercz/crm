@@ -1,3 +1,5 @@
+import type { Pool } from '../../../platform/quota.js'
+
 // Rozhraní adaptéru zdroje importu (ADR-143). Adaptér čte zdroj po stránkách a vrací záznamy v neutrální podobě,
 // mapování na CRM a zápis dělá modul import stejně pro všechny zdroje. Rozhraní unese HubSpot (C6), Salesforce (C7)
 // i export CSV (C9): kurzor je neprůhledný token adaptéru, vazby jsou id záznamů zdroje a polymorfní vazby
@@ -54,14 +56,18 @@ export type SourceRecord = SourceAccount | SourceContact | SourceLead | SourceDe
 
 // activitiesSince z rozsahu běhu adaptér smí použít k zúžení dotazu na zdroj, rozsah ale stejně ověřuje modul import.
 // minRemainingApiRequests je rezerva denního limitu API zdroje (Salesforce), pod kterou adaptér vyhodí source_api_reserve.
-export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null }
+// deadline je konec rozpočtu průchodu pracovníka (ms od epochy). Brána odchozích volání do něj čeká na limit zdroje
+// a potom průchod ukončí bez chyby výjimkou OutboundDeferred (ADR-163).
+export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null; deadline?: number }
+// Pool volání katalogu: realtime pro operaci API, na kterou čeká admin, bulk pro pracovníka běhu (ADR-163).
+export type CatalogCall = { pool: Pool; deadline?: number }
 export type SourcePage = { records: SourceRecord[]; next: string | null }
 
 export interface ImportAdapter {
   readonly source: string
   // Názvy objektů zdroje pro vazby podle druhu, například u HubSpotu companies pro firmy. S id vazby tvoří původ.
   readonly objectNames: Record<keyof SourceLinks, string>
-  catalog(signal: AbortSignal): Promise<SourceCatalog>
+  catalog(signal: AbortSignal, call?: CatalogCall): Promise<SourceCatalog>
   // Jedna stránka druhu záznamů od kurzoru. Archivované záznamy zdroje adaptér nevrací. next null znamená konec.
   readPage(object: ImportObject, cursor: string | null, options: ReadOptions): Promise<SourcePage>
 }

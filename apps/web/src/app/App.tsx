@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from 'react-router'
 import { ApiProvider, useApi } from '../api/ApiContext'
 import { ApiError, type Api } from '../api/client'
+import { RateLimitProvider, RateLimitState, noteRateLimit } from '../api/rateLimit'
 import type { FeatureFlag, MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
@@ -114,21 +115,32 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
 export type AppProps = { api: Api; logout(): void; initialPath?: string }
 
 export function App({ api, logout, initialPath }: AppProps) {
-  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: (n, e) => !(e instanceof ApiError) && n < 2, staleTime: 30_000 } } }))
+  // Odpověď 429 kdekoli v aplikaci zakáže akce do konce Retry-After (ADR-163).
+  const [rateLimit] = useState(() => new RateLimitState())
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        queryCache: new QueryCache({ onError: (e) => noteRateLimit(rateLimit, e) }),
+        mutationCache: new MutationCache({ onError: (e) => noteRateLimit(rateLimit, e) }),
+        defaultOptions: { queries: { retry: (n, e) => !(e instanceof ApiError) && n < 2, staleTime: 30_000 } },
+      }),
+  )
   const [router] = useState(() => (initialPath ? createMemoryRouter(routes, { initialEntries: [initialPath] }) : createBrowserRouter(routes)))
   return (
     <ApiProvider api={api}>
-      <QueryClientProvider client={queryClient}>
-        <Bootstrap logout={logout}>
-          {({ session, i18n }) => (
-            <I18nProvider value={i18n}>
-              <SessionProvider value={session}>
-                <RouterProvider router={router} />
-              </SessionProvider>
-            </I18nProvider>
-          )}
-        </Bootstrap>
-      </QueryClientProvider>
+      <RateLimitProvider state={rateLimit}>
+        <QueryClientProvider client={queryClient}>
+          <Bootstrap logout={logout}>
+            {({ session, i18n }) => (
+              <I18nProvider value={i18n}>
+                <SessionProvider value={session}>
+                  <RouterProvider router={router} />
+                </SessionProvider>
+              </I18nProvider>
+            )}
+          </Bootstrap>
+        </QueryClientProvider>
+      </RateLimitProvider>
     </ApiProvider>
   )
 }

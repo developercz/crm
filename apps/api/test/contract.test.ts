@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
-import { checkPermissionRules } from '../src/platform/contract.js'
+import { checkPermissionRules, checkQuotaRules } from '../src/platform/contract.js'
 import { CONTRACT_PATH, contract } from './helpers.js'
 
 const raw = () => parse(readFileSync(CONTRACT_PATH, 'utf8'))
@@ -43,6 +43,34 @@ describe('pravidla oprávnění v kontraktu (ADR-94)', () => {
     const doc2 = raw()
     delete doc2.paths['/v1/activities/{id}/body'].get['x-audit-denied'].action
     expect(checkPermissionRules(doc2)).toContain('getEmailBody: x-audit-denied nemá položku action')
+  })
+})
+
+describe('ceny operací v x-quota-cost (ADR-163)', () => {
+  it('platný kontrakt projde a drahé operace mají cenu ze zadání, ostatní 1', () => {
+    expect(checkQuotaRules(raw())).toEqual([])
+    expect(['getEmailBody', 'searchRecords', 'initAttachmentUpload', 'listAccounts'].map((id) => contract.operations.get(id)!.quotaCost)).toEqual([5, 2, 2, 1])
+    expect(contract.maxQuotaCost).toBe(5)
+  })
+
+  it('neplatná cena, cena u inbound operace a neznámé rozšíření kvóty zastaví start', () => {
+    const doc = raw()
+    doc.paths['/v1/accounts'].get['x-quota-cost'] = 0
+    doc.paths['/v1/contacts'].get['x-quota-cost'] = 1.5
+    doc.paths['/v1/deals'].get['x-quota-weight'] = 2
+    const inbound = Object.values<any>(doc.paths).flatMap((item) => Object.values<any>(item)).find((op) => Array.isArray(op?.security) && op.security.length === 0)
+    inbound['x-quota-cost'] = 1
+    const errors = checkQuotaRules(doc)
+    expect(errors).toContain('listAccounts: x-quota-cost musí být kladné celé číslo')
+    expect(errors).toContain('listContacts: x-quota-cost musí být kladné celé číslo')
+    expect(errors).toContain('listDeals: neznámé rozšíření kvóty x-quota-weight')
+    expect(errors).toContain(`${inbound.operationId}: inbound operace s x-quota-cost`)
+  })
+
+  it('operace dražší než nejmenší povolená kapacita bucketu zastaví start', () => {
+    const doc = raw()
+    doc.paths['/v1/accounts'].get['x-quota-cost'] = 6
+    expect(checkQuotaRules(doc)).toEqual(['listAccounts: x-quota-cost 6 je vyšší než nejmenší povolená kapacita bucketu 5'])
   })
 })
 

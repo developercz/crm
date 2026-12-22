@@ -11,6 +11,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const LISTS = ['lead_disqualification', 'deal_loss'] as const
 type List = (typeof LISTS)[number]
@@ -167,9 +168,9 @@ function CodeDialog({ list, code, onClose }: { list: List; code: ReasonCode | nu
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

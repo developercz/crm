@@ -11,6 +11,7 @@ import { ConflictAlert } from '../../components/ConflictAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Moduly a funkce (UX 12, ADR-34, ADR-137, ADR-151, ADR-155). Kill switch každého modulu a funkční flagy. Moduly, které
 // vypnout nejde, mají štítek a žádnou akci. Funkce bez předpokladu má vypínač zablokovaný s vysvětlením. Změna vyžaduje
@@ -141,9 +142,9 @@ function FeatureDialog({ flag, all, name, onClose }: { flag: FeatureFlag; all: F
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || blocking.length > 0}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || blocking.length > 0}>
                 {enabling ? t('features.enable') : t('features.disable')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

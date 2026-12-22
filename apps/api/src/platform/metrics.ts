@@ -5,6 +5,28 @@ import type { Gauge } from './modules.js'
 import { countDeadLetters } from './dead-letter.js'
 
 const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500]
+// Latence kontroly příchozí kvóty v sekundách, cíl p99 pod 5 ms (zadání kvót 3.9).
+const QUOTA_BUCKETS = [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1]
+// Čekání odchozího volání na token v sekundách (ADR-163).
+const WAIT_BUCKETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60]
+
+type Histogram = { buckets: number[]; sum: number; count: number }
+const histogram = (bounds: number[]): Histogram => ({ buckets: bounds.map(() => 0), sum: 0, count: 0 })
+function record(h: Histogram, bounds: number[], value: number) {
+  bounds.forEach((b, i) => {
+    if (value <= b) h.buckets[i]! += 1
+  })
+  h.sum += value
+  h.count += 1
+}
+function renderHistogram(lines: string[], name: string, labels: string, h: Histogram, bounds: number[]) {
+  const prefix = labels ? `${labels},` : ''
+  bounds.forEach((b, i) => lines.push(`${name}_bucket{${prefix}le="${b}"} ${h.buckets[i]}`))
+  lines.push(`${name}_bucket{${prefix}le="+Inf"} ${h.count}`)
+  lines.push(`${name}_sum${labels ? `{${labels}}` : ''} ${h.sum}`)
+  lines.push(`${name}_count${labels ? `{${labels}}` : ''} ${h.count}`)
+}
+const inc = (m: Map<string, number>, key: string) => m.set(key, (m.get(key) ?? 0) + 1)
 
 // Metriky pro Prometheus bez osobních údajů. Štítky jen operationId, stavový kód a typ problému odpovědi.
 // Operace mimo kontrakt (neexistující trasa) má štítek operation="unmatched", aby surová URL nevznikla jako štítek.
@@ -22,6 +44,15 @@ export class Metrics {
   private rejectedTokens = 0
   // Prostředí DocuSign nasazení a zda je konektor zapnutý, aby monitoring ukázal, proti kterému prostředí pod běží (ADR-144).
   private docusign: { environment: string; enabled: boolean } | null = null
+  // Kvóty (ADR-163), štítky bez uživatele kvůli kardinalitě (ADR-61). Stav Redisu jen tam, kde je Redis nakonfigurovaný.
+  private readonly quotaDecisions = new Map<string, number>()
+  private quotaUp: number | null = null
+  private readonly quotaErrors = new Map<string, number>()
+  private readonly quotaDuration = histogram(QUOTA_BUCKETS)
+  private readonly quotaDaily = new Map<string, number>()
+  private readonly outbound = new Map<string, number>()
+  private readonly outboundThrottledCount = new Map<string, number>()
+  private readonly outboundWaits = new Map<string, Histogram>()
 
   // problem je typ problem+json odpovědi (slug ProblemError), například module-disabled. Podle něj pravidla SLO
   // rozliší záměrně vypnutý modul od selhání (docs/provoz/observabilita-slo.md). Hodnoty jsou z kódu, ne od klienta.
@@ -63,6 +94,41 @@ export class Metrics {
     this.docusign = { environment, enabled }
   }
 
+  quotaDecision(pool: string, result: string) {
+    inc(this.quotaDecisions, `pool="${pool}",result="${result}"`)
+  }
+
+  quotaBackendUp(up: boolean) {
+    this.quotaUp = up ? 1 : 0
+  }
+
+  quotaBackendError(kind: string) {
+    inc(this.quotaErrors, `kind="${kind}"`)
+  }
+
+  quotaCheckDuration(seconds: number) {
+    record(this.quotaDuration, QUOTA_BUCKETS, seconds)
+  }
+
+  quotaDailyLimited(quota: string) {
+    inc(this.quotaDaily, `quota="${quota}"`)
+  }
+
+  outboundRequest(system: string, pool: string, statusClass: string) {
+    inc(this.outbound, `system="${system}",pool="${pool}",status_class="${statusClass}"`)
+  }
+
+  outboundThrottled(system: string, source: 'local' | 'remote') {
+    inc(this.outboundThrottledCount, `system="${system}",source="${source}"`)
+  }
+
+  outboundWait(system: string, pool: string, seconds: number) {
+    const key = `system="${system}",pool="${pool}"`
+    const h = this.outboundWaits.get(key) ?? histogram(WAIT_BUCKETS)
+    record(h, WAIT_BUCKETS, seconds)
+    this.outboundWaits.set(key, h)
+  }
+
   userStatusCheckFailed(code: string) {
     this.userStatusFailures.set(code, (this.userStatusFailures.get(code) ?? 0) + 1)
   }
@@ -83,6 +149,21 @@ export class Metrics {
       lines.push('# HELP crm_docusign_info Prostředí DocuSign nasazení (demo nebo production) a zapnutí konektoru', '# TYPE crm_docusign_info gauge')
       lines.push(`crm_docusign_info{environment="${this.docusign.environment}",enabled="${this.docusign.enabled}"} 1`)
     }
+    lines.push('# HELP crm_quota_decisions_total Rozhodnutí příchozí kvóty podle poolu, local je obchvat Redisu lokálním bucketem', '# TYPE crm_quota_decisions_total counter')
+    for (const [k, v] of this.quotaDecisions) lines.push(`crm_quota_decisions_total{${k}} ${v}`)
+    if (this.quotaUp !== null) lines.push('# HELP crm_quota_backend_up 1 když je jistič Redisu kvót zavřený', '# TYPE crm_quota_backend_up gauge', `crm_quota_backend_up ${this.quotaUp}`)
+    lines.push('# TYPE crm_quota_backend_errors_total counter')
+    for (const [k, v] of this.quotaErrors) lines.push(`crm_quota_backend_errors_total{${k}} ${v}`)
+    lines.push('# TYPE crm_quota_check_duration_seconds histogram')
+    renderHistogram(lines, 'crm_quota_check_duration_seconds', '', this.quotaDuration, QUOTA_BUCKETS)
+    lines.push('# TYPE crm_quota_daily_limited_total counter')
+    for (const [k, v] of this.quotaDaily) lines.push(`crm_quota_daily_limited_total{${k}} ${v}`)
+    lines.push('# TYPE crm_outbound_requests_total counter')
+    for (const [k, v] of this.outbound) lines.push(`crm_outbound_requests_total{${k}} ${v}`)
+    lines.push('# HELP crm_outbound_throttled_total Čekání na vlastní bucket brány (local) a odpovědi 429 nebo 503 zdroje (remote)', '# TYPE crm_outbound_throttled_total counter')
+    for (const [k, v] of this.outboundThrottledCount) lines.push(`crm_outbound_throttled_total{${k}} ${v}`)
+    lines.push('# TYPE crm_outbound_wait_seconds histogram')
+    for (const [k, h] of this.outboundWaits) renderHistogram(lines, 'crm_outbound_wait_seconds', k, h, WAIT_BUCKETS)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))
@@ -97,7 +178,8 @@ export class Metrics {
 // Sondy a metriky na odděleném portu mimo API, aby trasy API zůstaly jen z kontraktu (ADR-94, ADR-103).
 // handlers jsou názvy odběratelů z registru. crm_inbox_dead má řadu pro každého z nich i s nulou a navíc pro odběratele
 // mimo registr, kteří položky dead ještě mají (ADR-135). Názvy odběratelů nejsou osobní údaje.
-export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = [], handlers: string[] = []): Promise<FastifyInstance> {
+// lines jsou další řádky metrik se štítky čtené při každém sběru, například dnešní spotřeba odchozích volání (ADR-163).
+export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] = [], handlers: string[] = [], lines: (() => Promise<string[]>)[] = []): Promise<FastifyInstance> {
   const app = Fastify({ logger: false })
   app.get('/healthz', async () => ({ status: 'ok' }))
   app.get('/readyz', async (_req, reply) => {
@@ -115,6 +197,7 @@ export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] 
     for (const d of await countDeadLetters(db)) dead.set(d.handler, d.count)
     const extra: string[] = []
     for (const g of gauges) extra.push(`# HELP ${g.name} ${g.help}`, `# TYPE ${g.name} gauge`, `${g.name} ${await g.read(db)}`)
+    for (const l of lines) extra.push(...(await l()))
     reply.type('text/plain; version=0.0.4')
     return metrics.render([
       ...extra,

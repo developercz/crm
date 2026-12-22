@@ -27,9 +27,12 @@ import { SettingsListener, type SettingsListenerOptions } from '../src/platform/
 import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
+import { InboundQuota, RedisQuotaStore } from '../src/platform/quota.js'
+import { OutboundGateway } from '../src/platform/outbound.js'
+import { redisUrl } from './redis-helpers.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.29.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.30.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 
@@ -52,6 +55,14 @@ export async function createTestDatabase(adminUrl: string) {
     async dispose() {
       const c = new pg.Client({ connectionString: adminUrl })
       await c.connect()
+      // Pool po destroy odešle ukončení spojení, ale server ho zpracuje až po chvíli. DROP WITH FORCE by takové spojení
+      // ukončil s 57P01 a klient, který už se zavírá, by chybu vyhodil jako neobslouženou. Proto se počká, až se odpojí
+      // všechna spojení testovací databáze. Spojení, které nikdo nezavřel, ukončí až FORCE.
+      for (let i = 0; i < 100; i++) {
+        const open = await c.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()', [name])
+        if (open.rows[0].n === 0) break
+        await new Promise((r) => setTimeout(r, 20))
+      }
       await c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
       await c.end()
     },
@@ -134,11 +145,17 @@ export const INBOUND_HOST = 'inbound.test'
 // inbound nahrazuje výchozí ověřovače testovacími, extraModules přidá modul konektoru, inboundConfig upraví konfiguraci hostu inbound.
 // cacheSeconds nastaví dobu platnosti cache oprávnění a politik (výchozí 0, bez cache). settingsListener zapne posluchače
 // změn nastavení jako v běžícím podu (ADR-136).
-type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions; logStream?: { write(line: string): void } }
+// redis zapne kvóty v Redisu z TEST_REDIS_URL jako v nasazení, bez něj běží kvóty lokálně jako s QUOTA_BACKEND=local (ADR-163).
+type InstanceOptions = { cacheSeconds?: number; settingsListener?: SettingsListenerOptions; logStream?: { write(line: string): void }; redis?: boolean }
+
+// Limity příchozí kvóty v testech. Testy posílají za jednoho uživatele stovky požadavků rychle za sebou, výchozí limity
+// pro lidi u webu by je zastavily. Testy kvót si limity nastaví samy přes policies.
+export const TEST_QUOTA_POLICIES = { api_quota_realtime_per_minute: 6000, api_quota_realtime_burst: 1000, api_quota_bulk_per_minute: 6000, api_quota_bulk_burst: 1000 }
 // userDirectory zapne úlohu platform.user_status_sync s náhradou adresáře Keycloaku (ADR-138).
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
 // docusignEnabled zapne konektor DocuSign, podprocesy pak přijmou fázi podpisu (ADR-144).
-type TestOptions = InstanceOptions & { policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
+// testQuotaLimits false nechá limity kvót z uložených politik, například pro test změny politiky přes API (ADR-163).
+type TestOptions = InstanceOptions & { testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -146,6 +163,8 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   await migrate(database.url, readMigrations(MIGRATIONS_DIR, migrationOrder(modules)), 'test')
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
   const runtime = await createRuntimeRole(database.url)
+  // Brána odchozích volání pro zdroje importu bez Redisu, s politikami testu (ADR-163).
+  const outbound = new OutboundGateway({ store: null, policies: { get: async <T,>(key: string) => (key in (opts.policies ?? {}) ? opts.policies![key] : contract.policyDefault(key)) as T }, maxReplicas: 1 })
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
@@ -156,7 +175,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
             erasureJournal: opts.erasureJournal ?? testErasureJournal,
             messages: MESSAGES,
             ...(opts.inbound ? { inbound: opts.inbound } : {}),
-            ...(opts.importConfig ? { import: opts.importConfig } : {}),
+            ...(opts.importConfig ? { import: opts.importConfig, outbound } : {}),
             ...(opts.docusignEnabled ? { docusign: { enabled: true } } : {}),
           }),
           ...(opts.extraModules ?? []),
@@ -172,7 +191,9 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const cacheSeconds = o.cacheSeconds ?? 0
     const permissions = new PermissionService(db, contract, cacheSeconds)
     const stored = storedPolicies(contract, db, appPorts.get(policyStorePort), cacheSeconds)
-    const policies = withOverrides(stored, opts.policies ?? {})
+    const policies = withOverrides(stored, { ...(opts.testQuotaLimits === false ? {} : TEST_QUOTA_POLICIES), ...opts.policies })
+    const quotaStore = o.redis ? new RedisQuotaStore({ url: redisUrl(), metrics }) : null
+    const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: ['crm-web'], metrics })
     const features = new FeatureFlags(db, featureDefinitions(appModules, contract.featureCatalog), cacheSeconds)
     const app = await buildApp({
       contract,
@@ -190,6 +211,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       logLevel: o.logStream ? 'info' : (process.env.TEST_LOG_LEVEL ?? 'silent'),
       ...(o.logStream ? { logStream: o.logStream } : {}),
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
+      quota,
     })
     const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
     await listener?.start()
@@ -201,9 +223,11 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       policies,
       features,
       listener,
+      quotaStore,
       async close() {
         await app.close()
         await listener?.stop()
+        await quotaStore?.close()
         await db.destroy()
       },
     }

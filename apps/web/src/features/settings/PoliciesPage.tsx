@@ -12,6 +12,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Values = Record<string, unknown>
 
@@ -115,9 +116,9 @@ export function PoliciesPage() {
               >
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || !changed.length}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || !changed.length}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </>
         ) : null}

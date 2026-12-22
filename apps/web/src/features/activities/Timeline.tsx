@@ -13,6 +13,7 @@ import { Skeleton } from '../../components/Skeleton'
 import { localDateTime, toInstant } from '../../components/time'
 import ui from '../../components/ui.module.css'
 import styles from './Timeline.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 export type RecordRef = { account_id?: string; contact_id?: string; deal_id?: string; lead_id?: string }
 type Kind = ActivityCreate['kind']
@@ -130,9 +131,9 @@ function LogDialog({ kind, record, onClose }: { kind: Kind; record: RecordRef; o
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={log.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={log.isPending}>
                 {t('activities.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

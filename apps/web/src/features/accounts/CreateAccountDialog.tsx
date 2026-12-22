@@ -9,6 +9,7 @@ import { useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Založení firmy. IČO se zadává jen teď, později ho spravuje ERP (ADR-55, UX 6.1).
 export function CreateAccountDialog({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange(open: boolean): void }) {
@@ -66,9 +67,9 @@ export function CreateAccountDialog({ isOpen, onOpenChange }: { isOpen: boolean;
               <Button className={ui.button} onPress={() => onOpenChange(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
                 {t('accounts.create_submit')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

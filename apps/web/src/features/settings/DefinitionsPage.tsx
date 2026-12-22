@@ -15,6 +15,7 @@ import { definitionIssues, type DefStage } from './definitionRules'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const ROLES = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const
 const OUTCOMES = ['none', 'completed', 'approved', 'rejected', 'cancelled'] as const
@@ -266,9 +267,9 @@ function DefinitionEditor({ def, saved, onSaved }: { def: ProcessDefinition; sav
           </ul>
         ) : null}
         <div className={ui.actions}>
-          <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || issues.length > 0}>
+          <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || issues.length > 0}>
             {t('definitions.save')}
-          </Button>
+          </SubmitButton>
         </div>
       </Form>
     </section>

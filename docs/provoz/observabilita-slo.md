@@ -60,7 +60,8 @@ Web v prohlížeči OpenTelemetry nemá. Stopa začíná na API, protože prohl�
 
 - **Cíl:** 99,5 % odpovědí API za klouzavých 30 dní není chybou serveru, za každé prostředí (namespace) zvlášť. Rozpočet chyb je 0,5 %.
 - **Chyba:** odpověď 5xx. Výjimky jsou 503 `module-disabled` (modul vypnutý kill switchem, záměrné rozhodnutí admina podle ADR-137) a `connector-unavailable` (konektor není nasazený nebo cizí systém, například zdroj importu, odmítl volání). Ty mají vlastní signály: změna flagu je v auditu, selhání zdroje v běhu importu.
-- **Není chyba:** 4xx včetně 401, 403, 404, 409, 422 a 429. Je to odpověď podle kontraktu. Odmítnuté tokeny hlídá `CrmAccessTokenLifetimeRejected`, kvóty budou mít vlastní metriku.
+- **Není chyba:** 4xx včetně 401, 403, 404, 409, 422 a 429. Je to odpověď podle kontraktu. Odmítnuté tokeny hlídá `CrmAccessTokenLifetimeRejected`, kvóty metrika `crm_quota_decisions_total` a alert `CrmQuotaLimitedHigh` (`docs/provoz/kvoty.md`).
+- **Otevřené:** 503 `upstream-throttled` (externí systém nebo jeho limit nedovolil volání do 2 s, ADR-163) se zatím počítá jako chyba, protože ADR-161 uvádí výjimky výčtem. Má vlastní signál `crm_outbound_throttled_total` a alerty `CrmOutboundRemoteThrottled` a `CrmOutboundRealtimeWait`. Zda ho vyjmout jako `connector-unavailable`, rozhodne vlastník novým ADR.
 - **Nepočítá se:** požadavek mimo kontrakt (`operation="unmatched"`), aby skenery adres neředily podíl chyb.
 - **Mez měření:** metriku tvoří aplikace. Požadavek, který k podu nedojde (ingress bez dostupného podu, pád podu), se v ní neobjeví. Úplný výpadek proto hlídají `CrmApiTargetsDown` a `CrmApiTargetsMissing`. Přesnější SLI z metrik ingressu je navazující krok, až bude jasné, zda ingress-nginx metriky vystavuje.
 

@@ -7,6 +7,7 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { creationStages } from './CreateDealDialog'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 // Změna pipeline otevřeného obchodu (UX 6.4, ADR-87). Nabídne jen otevřené fáze cílové pipeline bez bran, stejně jako
 // při založení obchodu. Podprocesy a schválení zůstávají a brány nové pipeline se kontrolují při dalším přechodu vpřed.
@@ -81,9 +82,9 @@ export function PipelineChangeDialog({ deal, isOpen, onOpenChange, pending, erro
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending || !target || !stage}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={pending || !target || !stage}>
                 {t('deals.pipeline_change')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

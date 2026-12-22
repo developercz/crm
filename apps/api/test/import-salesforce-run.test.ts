@@ -82,7 +82,6 @@ describe.skipIf(!DATABASE_URL)('běh importu ze Salesforce (ADR-143, C7)', () =>
   const config = (): ImportConfig => ({
     enabled: ['salesforce'],
     sources: { salesforce: { loginUrl: sf.url, audience: 'https://login.salesforce.com', apiVersion: '68.0', clientId: sf.clientId, username: sf.username, privateKey: sf.privateKey } },
-    rateReserve: 0,
     timeBudgetSeconds: 30,
     requestTimeoutMs: 2000,
   })

@@ -7,6 +7,7 @@ import { writeAudit } from './audit.js'
 import type { FeatureReader } from './features.js'
 import type { ModuleDefinition } from './modules.js'
 import { withSpan } from './tracing.js'
+import { purgeQuotaDaily } from './quota-daily.js'
 
 // Kontext úlohy. Změny dělá systém, takže actor je system a audit nemá uživatele.
 export type JobContext = {
@@ -184,7 +185,9 @@ export const housekeepingJob: Job & { module: string } = {
         AND NOT EXISTS (SELECT 1 FROM platform.inbox i WHERE i.event_id = o.event_id AND i.status = 'dead')`.execute(tx)
     const inbox = await sql`DELETE FROM platform.inbox WHERE status = 'processed' AND processed_at < now() - interval '30 days'`.execute(tx)
     const keys = await sql`DELETE FROM platform.idempotency_keys WHERE created_at < now() - interval '24 hours'`.execute(tx)
-    return Number(outbox.numAffectedRows ?? 0n) + Number(inbox.numAffectedRows ?? 0n) + Number(keys.numAffectedRows ?? 0n)
+    // Denní čítače kvót starší než 400 dnů (ADR-163).
+    const quota = await purgeQuotaDaily(tx)
+    return Number(outbox.numAffectedRows ?? 0n) + Number(inbox.numAffectedRows ?? 0n) + Number(keys.numAffectedRows ?? 0n) + quota
   },
 }
 

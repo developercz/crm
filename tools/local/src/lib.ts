@@ -77,7 +77,15 @@ export class Api {
     if (call.body !== undefined) headers['content-type'] = 'application/json'
     if (method === 'POST' && !path.endsWith('/download')) headers['idempotency-key'] = call.idempotencyKey ?? randomUUID()
     if (call.ifMatch !== undefined) headers['if-match'] = `"${call.ifMatch}"`
-    const res = await fetch(`${this.base}${path}`, { method, headers, ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}) })
+    let res = await fetch(`${this.base}${path}`, { method, headers, ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}) })
+    // Klient crm-seed čerpá z poolu bulk příchozí kvóty (ADR-163). Odpověď 429 nic nezměnila a klíč idempotence se
+    // nerezervoval, proto se stejný požadavek se stejným klíčem po Retry-After zopakuje.
+    while (res.status === 429) {
+      await res.body?.cancel()
+      const seconds = Math.max(1, Number(res.headers.get('retry-after')) || 1)
+      await new Promise((r) => setTimeout(r, seconds * 1000))
+      res = await fetch(`${this.base}${path}`, { method, headers, ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}) })
+    }
     const text = await res.text()
     let body: unknown = null
     try {

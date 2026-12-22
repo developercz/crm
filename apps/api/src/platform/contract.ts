@@ -18,6 +18,8 @@ export type Operation = {
   anyPermissions: string[] | null
   conditionalPermissions: { permission: string; when: string }[]
   scopeException: boolean
+  // Cena operace v tokenech příchozí kvóty z x-quota-cost, výchozí 1 (ADR-163).
+  quotaCost: number
   // Operace s povinným auditem odmítnutí (x-audit-denied, ADR-149).
   auditDenied: { action: string; entityType: string; entityParam: string } | null
   parameters: Parameter[]
@@ -43,6 +45,8 @@ export type Contract = {
   policyDefault(key: string): unknown
   snapshotPolicies(processType: string): string[]
   policyKeys(): string[]
+  // Nejvyšší cena operace v tokenech kvóty (ADR-163). Kapacita bucketu poolu nesmí být menší.
+  maxQuotaCost: number
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query' | 'header', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -149,6 +153,38 @@ export function checkPermissionRules(doc: Doc): string[] {
   return errors
 }
 
+// Politiky kapacity bucketů poolů příchozí kvóty (ADR-163).
+export const QUOTA_BURST_POLICIES = ['api_quota_realtime_burst', 'api_quota_bulk_burst'] as const
+
+// Ověří ceny operací v x-quota-cost (ADR-163). Cena je kladné celé číslo a inbound operace ji nemá, protože se nekvótuje.
+// Cena nesmí být vyšší než nejmenší povolená kapacita bucketu (minimum politik kapacity), jinak by operace při platné
+// hodnotě politiky nikdy neprošla. Porušení zastaví start aplikace stejně jako neznámé rozšíření oprávnění (ADR-94).
+export function checkQuotaRules(doc: Doc): string[] {
+  const errors: string[] = []
+  const policies = doc.components?.schemas?.PolicySet?.properties ?? {}
+  const minima: number[] = []
+  for (const key of QUOTA_BURST_POLICIES) {
+    const p = policies[key]
+    if (!p || !Number.isInteger(p.minimum)) errors.push(`politika ${key} chybí nebo nemá celočíselné minimum`)
+    else minima.push(p.minimum)
+  }
+  const ceiling = minima.length ? Math.min(...minima) : 0
+  for (const item of Object.values<Doc>(doc.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const id = op.operationId as string
+      for (const key of Object.keys(op)) if (key.startsWith('x-quota') && key !== 'x-quota-cost') errors.push(`${id}: neznámé rozšíření kvóty ${key}`)
+      const cost = op['x-quota-cost']
+      if (cost === undefined) continue
+      if (Array.isArray(op.security) && op.security.length === 0) errors.push(`${id}: inbound operace s x-quota-cost`)
+      if (!Number.isInteger(cost) || cost < 1) errors.push(`${id}: x-quota-cost musí být kladné celé číslo`)
+      else if (cost > ceiling) errors.push(`${id}: x-quota-cost ${cost} je vyšší než nejmenší povolená kapacita bucketu ${ceiling}`)
+    }
+  }
+  return errors
+}
+
 // Kopie schématu, ve které required nevyžaduje vlastnosti s readOnly.
 function forRequest<T>(schema: T): T {
   if (Array.isArray(schema)) return schema.map(forRequest) as T
@@ -189,6 +225,8 @@ export function loadContract(path: string): Contract {
   const doc = parse(readFileSync(path, 'utf8')) as Doc
   const ruleErrors = checkPermissionRules(doc)
   if (ruleErrors.length) throw new Error(`Kontrakt porušuje pravidla oprávnění (ADR-94):\n${ruleErrors.join('\n')}`)
+  const quotaErrors = checkQuotaRules(doc)
+  if (quotaErrors.length) throw new Error(`Kontrakt porušuje pravidla kvót (ADR-163):\n${quotaErrors.join('\n')}`)
 
   // Schémata komponent jako jeden dokument JSON Schema 2020-12, odkazy přesměrované do $defs.
   const defs = JSON.parse(
@@ -236,6 +274,7 @@ export function loadContract(path: string): Contract {
         anyPermissions: op['x-required-permissions-any'] ?? null,
         conditionalPermissions: op['x-conditional-permissions'] ?? [],
         scopeException: op['x-scope-exception'] !== undefined,
+        quotaCost: op['x-quota-cost'] ?? 1,
         auditDenied: op['x-audit-denied']
           ? { action: op['x-audit-denied'].action, entityType: op['x-audit-denied'].entity_type, entityParam: op['x-audit-denied'].entity_param }
           : null,
@@ -274,6 +313,7 @@ export function loadContract(path: string): Contract {
   return {
     version: doc.info.version,
     operations,
+    maxQuotaCost: Math.max(1, ...[...operations.values()].filter((o) => !o.inbound).map((o) => o.quotaCost)),
     permissions,
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
     featureCatalog,

@@ -86,7 +86,7 @@ Partitionovaná je jen `activities.activities` (2.11). U ostatních tabulek je s
 
 ### 2.1 platform
 
-Migrace: `apps/api/migrations/platform/0001_init.sql` až `0008_feature_flags.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
+Migrace: `apps/api/migrations/platform/0001_init.sql` až `0015_quota_daily_usage.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
@@ -101,6 +101,7 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0008_feature_flags.sq
 | feature_flags | feature flagy a kill switch modulů (ADR-34, ADR-137). Klíč `module.<id>` nebo `feature.<klíč>`, chybějící řádek znamená výchozí hodnotu z registru a `x-feature-catalog`. Zapisuje jen `writeFeatureFlag` (`apps/api/src/platform/features.ts`) spolu se `settingsChanged`. Důvod změny je jen v auditu | key, enabled, version, changed_by, changed_at | key | žádné | jen PK, kontrola vzoru klíče | žádné | ne | ne |
 | users | poslední známý stav uživatele z přihlášení (ADR-90). `active` mění jen úloha `platform.user_status_sync` podle Keycloaku, přihlášení ho nepřepíše (ADR-138, migrace 0009) | id, display_name, email, roles, sensitive_permissions, active, version, first_seen_at, last_seen_at, status_checked_at (poslední úspěšná kontrola), deactivated_at, deactivation_cause (disabled, deleted) | id | žádné | jen PK, kontrola deactivation_cause | users_roles GIN (roles)<br>users_status_checked (status_checked_at NULLS FIRST, id) pro dávku úlohy | ne | ano, jméno a e-mail zaměstnance. Mimo rozsah výmazu ADR-59, anonymizace není |
 | job_leases | lease úloh plánovače s vlastními transakcemi, exkluzivita mezi pody bez obalující transakce (migrace 0010, úloha platform.user_status_sync) | name, holder, lease_until, acquired_at | name | žádné | jen PK | žádné | ne | ne |
+| quota_daily_usage | denní čítače kvót (ADR-163, migrace 0015): denní strop citlivé operace `in:<operace>` (plné tělo e-mailu) a denní spotřeba odchozích volání `out:<systém>` po dávkách. Den v pásmu `company_timezone`. Strop zvyšuje `DailyQuota.consume` jedním příkazem INSERT ON CONFLICT s podmínkou na strop v transakci operace (`apps/api/src/platform/quota-daily.ts`) | quota_key, subject (id uživatele, id účtu zdroje nebo `-`), day, count, limited_at (první odmítnutí stropem v daném dni, podle něj audit `quota.daily_exceeded` jen jednou za den), updated_at | quota_key, subject, day | žádné | jen PK, kontroly tvaru klíče, subjektu a nezáporného počtu | quota_daily_usage_day (day) pro úklid | ne | ne, subjekt je id uživatele CRM jako v auditu, nikdy e-mail (ADR-142). Úklid dnů starších 400 dnů v `platform.housekeeping` |
 | user_preferences | nastavení uživatele, zatím jazyk (ADR-96) | user_id, locale, version, updated_at | user_id | user_id do platform.users | jen PK | žádné | ne | ne |
 
 ### 2.2 i18n

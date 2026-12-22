@@ -105,6 +105,7 @@ Deník výmazů (ADR-148) lokálně zkontroluje `tools/local/compose.sh run --rm
 |---|---|
 | `local-postgres` | Postgres 16 se svazkem `crm-local-pg`. Inicializační skript `tools/local/postgres/init-crm.sh` založí role `crm_owner`, `crm_app`, `keycloak` a databáze `crm` a `keycloak` (ADR-131). |
 | `local-s3` | S3Mock se svazkem `crm-local-s3` a buckety `crm` (přílohy) a `crm-erasure-journal` (deník výmazů, ADR-148). Podporuje kontrolní součty SHA-256 u PutObject a CopyObject (ADR-129) a CORS pro každý původ, takže prohlížeč nahrává přímo předpodepsanou URL (ADR-106). |
+| `local-redis` | Valkey 9.2.2 pro kvóty (ADR-163) bez persistence a bez publikovaného portu, výchozí uživatel vypnutý, uživatel ACL `crm-api` jen s prefixem `crm:q:*` a příkazy skriptů kvót jako v clusteru. Heslo `LOCAL_REDIS_PASSWORD` vygeneruje do `.env.local` skript `tools/local/up.sh`, API ho dostane v `REDIS_URL`. TLS lokálně není, síť je jen lokální, v clusteru je `rediss://` (`docs/provoz/kvoty.md`). |
 | `local-keycloak` | Keycloak 26.8.3 v režimu dev nad databází `keycloak`, při prvním startu importuje realm `crm`. Pevný hostname `http://localhost:8081` dává tokenům stejného vydavatele i při volání přes interní adresu. |
 | `local-migrate` | Job migrací z image API pod `crm_owner` s `CRM_DB_ENVIRONMENT=dev` a `APP_DB_ROLE=crm_app`. |
 | `local-api` | API z `Dockerfile`, běží pod `crm_app`, kořen jen pro čtení, bez capabilities. JWKS a Admin API Keycloaku čte přes interní adresu `local-keycloak:8080`. Do deníku výmazů zapisuje klíčem zapisovače `local-erasure-journal-writer` s tajemstvím `LOCAL_ERASURE_JOURNAL_WRITER_SECRET`. |
@@ -123,7 +124,7 @@ Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací sl
 - M365, Google Workspace: konektory nejsou nasazené, časová osa nemá e-maily, plné tělo e-mailu nelze vyzkoušet.
 - ERP: adaptér neexistuje. Produkty a položky obchodu nejsou k dispozici, sleva se zadává přes ceníkovou částku obchodu (ADR-64). Funkce margin_rules nejde zapnout (ADR-155).
 - DocuSign: konektor neexistuje (C3) a `DOCUSIGN_ENABLED` není zapnuté. Právní kontrola běží podle definice bez fáze podpisu jako v pilotu. Definici s fází podpisu API odmítne s 422 a právní kontrolu podle ní s 409 (ADR-144).
-- Redis pro kvóty se v API zatím nepoužívá, lokálně neběží.
+- Kvóty běží proti `local-redis` bez TLS. Testovací uživatelé přihlášení přes web čerpají z poolu realtime (klient `crm-web`), seed přes klienta `crm-seed` z poolu bulk a po odpovědi 429 počká podle Retry-After. Výpadek Redisu jde vyzkoušet zastavením služby `local-redis`, API dál odpovídá a kvóty běží lokálně.
 - S3Mock klíče neověřuje. Oddělení klíčů deníku od klíče příloh a zápis bez mazání se lokálně nevyzkouší, ověřují se na úložišti ve staging (`docs/provoz/obnova-ze-zalohy.md`, část Úložiště).
 - E-mailové notifikace z Keycloaku (zapomenuté heslo) nejsou nastavené, reset hesla jde jen v administraci Keycloaku.
 

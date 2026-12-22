@@ -25,6 +25,7 @@ import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
 import type { DocusignConfig, ImportConfig } from '../platform/config.js'
+import type { OutboundGateway } from '../platform/outbound.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
 export const platformModule: ModuleDefinition = {
@@ -49,6 +50,8 @@ export type ModuleDeps = {
   inbound?: InboundSource[]
   import?: ImportConfig
   docusign?: Pick<DocusignConfig, 'enabled'>
+  // Brána odchozích volání pro konektory (ADR-163). Bez ní nejde zapnout zdroj importu.
+  outbound?: OutboundGateway
 }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
@@ -71,7 +74,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     viewsModule,
     notificationsModule,
     createInboundModule(deps.inbound),
-    createImportModule(deps.import),
+    createImportModule(deps.import, deps.outbound),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
   const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]

@@ -17,6 +17,7 @@ import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import steps from '../../components/steps.module.css'
 import styles from './Process.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Stage = ProcessDefinition['stages'][number]
 type Step = NonNullable<NonNullable<ProcessInstance['approval']>['steps']>[number]
@@ -312,9 +313,9 @@ function CommentDialog(props: { isOpen: boolean; title: string; action: string; 
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
                 {props.action}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>
@@ -367,9 +368,9 @@ function ReassignDialog(props: { isOpen: boolean; pending: boolean; error: unkno
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
                 {t('processes.reassign')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>

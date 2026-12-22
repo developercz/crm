@@ -8,6 +8,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { AccountPicker, OwnerField } from '../../components/fields'
 import { normalizePhone } from './phone'
 import ui from '../../components/ui.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 type Values = { first_name: string; last_name: string; email: string; phone: string; account_id: string | null; owner_id: string }
 
@@ -93,9 +94,9 @@ export function ContactForm(props: {
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}
         </Button>
-        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={props.pending}>
           {props.submitLabel}
-        </Button>
+        </SubmitButton>
       </div>
     </Form>
   )

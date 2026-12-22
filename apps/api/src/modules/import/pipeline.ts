@@ -4,13 +4,14 @@ import type { ImportConfig } from '../../platform/config.js'
 import type { JobContext, OwnTransactionContext, OwnTransactionJob } from '../../platform/scheduler.js'
 import type { ImportWriter, RecordOrigin } from '../../platform/origin.js'
 import { ProblemError } from '../../platform/problem.js'
+import { OutboundDeferred } from '../../platform/outbound.js'
 import { accountNames, accountsByOrigin, contactsByOrigin, importAccount, importContact, type ImportedContactState } from '../core/index.js'
 import { importLead, leadsByOrigin } from '../leads/index.js'
 import { dealsByOrigin, importDeal, stageTargets } from '../deals/index.js'
 import { activitiesByOrigin, ensureActivityPartitions, recordSourceActivity } from '../activities/index.js'
 import { importTask, tasksByOrigin } from '../tasks/index.js'
 import { detectImported } from '../dedupe/index.js'
-import { SourceError, type ImportAdapter, type ImportObject, type SourceCatalog, type SourceLeadConversion, type SourceLinks, type SourceRecord } from './adapters/types.js'
+import { SourceError, type ImportAdapter, type ImportObject, type SourceCatalog, type SourceLeadConversion, type SourceLinks, type SourcePage, type SourceRecord } from './adapters/types.js'
 import type { MappingDocument } from './mapping.js'
 import { publishRunCompleted, type ObjectCounts, type RunCounts, type RunRow, type RunScope } from './runs.js'
 import { normalizeEmail, normalizeIco, snippet, toAmount, toE164 } from './normalize.js'
@@ -471,6 +472,9 @@ export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: Im
         return await process(ctx, adapter, run, config)
       } catch (e) {
         if (ctx.signal.aborted) return 0
+        // Limit zdroje nedovolil další volání v rozpočtu průchodu, nebo je nedostupný Redis kvót. Není to chyba běhu,
+        // další průchod pokračuje od uloženého kurzoru (ADR-163).
+        if (e instanceof OutboundDeferred) return 0
         if (e instanceof SourceError) {
           await ctx.transaction(async (jc) => {
             const current = await jc.tx.selectFrom('import.runs').selectAll().where('id', '=', run.id).forUpdate().executeTakeFirstOrThrow()
@@ -500,7 +504,7 @@ async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initi
   const scope = initial.scope as RunScope
   const mapping = initial.mapping as MappingDocument
   // Katalog se čte při každém průchodu, aby fáze přidaná ve zdroji během běhu nezůstala nepoznaná.
-  const catalog = await adapter.catalog(ctx.signal)
+  const catalog = await adapter.catalog(ctx.signal, { pool: 'bulk', deadline })
   let run = initial
   if (run.status === 'queued') {
     const issues = await ctx.transaction((jc) => preflight(jc.tx, run, scope, mapping, catalog))
@@ -531,7 +535,14 @@ async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initi
   let processed = 0
   while (Date.now() < deadline && !ctx.signal.aborted) {
     const object = run.current_object as ImportObject
-    const page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null })
+    let page: SourcePage
+    try {
+      page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null, deadline })
+    } catch (e) {
+      // Zapsané stránky průchodu zůstávají, odložené volání jen ukončí průchod (ADR-163).
+      if (e instanceof OutboundDeferred) return processed
+      throw e
+    }
     // Partition pro měsíce aktivit stránky v rozsahu běhu musí existovat dřív, než se do nich zapíše (ADR-140).
     if (object === 'activities') {
       const times = page.records.flatMap((r) => (r.kind === 'activities' && r.occurredAt && r.occurredAt.toISOString().slice(0, 10) >= scope.activities_since ? [r.occurredAt.getTime()] : []))

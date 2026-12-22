@@ -13,6 +13,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { LinkedName } from '../privacy/ErasureRequestDialog'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const FILTERS = ['requested', 'processing', 'failed', 'completed', 'all'] as const
 type Filter = (typeof FILTERS)[number]
@@ -183,9 +184,9 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
             <Button className={ui.button} onPress={() => setMode(null)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" className={ui.button} isDisabled={act.isPending}>
+            <SubmitButton type="submit" className={ui.button} isDisabled={act.isPending}>
               {t('processes.deny')}
-            </Button>
+            </SubmitButton>
           </div>
         </Form>
       ) : mode === 'withdraw' ? (
@@ -219,9 +220,9 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
             <Button className={ui.button} onPress={() => setMode(null)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" className={ui.button} isDisabled={act.isPending}>
+            <SubmitButton type="submit" className={ui.button} isDisabled={act.isPending}>
               {t('privacy.withdraw')}
-            </Button>
+            </SubmitButton>
           </div>
         </Form>
       ) : (

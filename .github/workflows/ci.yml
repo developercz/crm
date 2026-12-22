@@ -55,6 +55,13 @@ jobs:
         env:
           COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm,crm-erasure-journal
         ports: ["9090:9090"]
+      # Valkey pro testy kvót (ADR-163), stejný obraz a digest jako compose.yaml. Testy kvót bez TEST_REDIS_URL selžou.
+      # Servisní kontejner nepřijímá argumenty příkazu, proto běží s výchozí konfigurací obrazu. Persistence testům nevadí.
+      redis:
+        image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -68,6 +75,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
           TEST_S3_ENDPOINT: http://localhost:9090
+          TEST_REDIS_URL: redis://localhost:6379
       - run: pnpm -r build
 
   web:
@@ -164,6 +172,7 @@ jobs:
             python deploy/check-ingress.py < "render/$env.yaml"
             python deploy/check-erasure-journal.py < "render/$env.yaml"
             python deploy/check-docusign.py < "render/$env.yaml"
+            python deploy/check-quota.py < "render/$env.yaml"
             python deploy/check-prometheus-rules.py --promtool "$RUNNER_TEMP/promtool" < "render/$env.yaml"
           done
       - name: Vyrenderovat a ověřit každou komponentu nad overlay dev

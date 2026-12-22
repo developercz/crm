@@ -44,16 +44,17 @@ describe('konfigurace importu', () => {
   const sf = { IMPORT_SALESFORCE_CLIENT_ID: '3MVG9test', IMPORT_SALESFORCE_USERNAME: 'import@firma.example', IMPORT_SALESFORCE_PRIVATE_KEY: key, IMPORT_SALESFORCE_LOGIN_URL: 'https://firma.my.salesforce.com/' }
 
   it('bez proměnných není zapnutý žádný zdroj, zapnutý zdroj bez tajemství nebo stará proměnná zastaví start', () => {
-    expect(importConfig({})).toEqual({ enabled: [], sources: {}, rateReserve: 10, timeBudgetSeconds: 60, requestTimeoutMs: 20000 })
+    expect(importConfig({})).toEqual({ enabled: [], sources: {}, timeBudgetSeconds: 60, requestTimeoutMs: 20000 })
     expect(() => importConfig({ IMPORT_HUBSPOT_ENABLED: 'true' })).toThrow(/IMPORT_HUBSPOT_TOKEN/)
     expect(() => importConfig({ IMPORT_SALESFORCE_ENABLED: 'true' })).toThrow(/IMPORT_SALESFORCE_PRIVATE_KEY/)
     expect(() => importConfig({ IMPORT_HUBSPOT_ENABLED: 'ano' })).toThrow(/true nebo false/)
     expect(() => importConfig({ IMPORT_SOURCES: 'hubspot' })).toThrow(/IMPORT_<ZDROJ>_ENABLED/)
     expect(() => importConfig({ IMPORT_TIME_BUDGET_SECONDS: '0' })).toThrow(/IMPORT_TIME_BUDGET_SECONDS/)
-    expect(importConfig({ IMPORT_HUBSPOT_ENABLED: 'true', IMPORT_HUBSPOT_TOKEN: 't', IMPORT_HUBSPOT_BASE_URL: 'https://api-eu1.hubapi.com/', IMPORT_RATE_RESERVE: '20' })).toMatchObject({
+    // Rezervu pro jiné integrace určuje politika outbound_partner_reserve_percent, stará proměnná zastaví start (ADR-163).
+    expect(() => importConfig({ IMPORT_RATE_RESERVE: '20' })).toThrow(/outbound_partner_reserve_percent/)
+    expect(importConfig({ IMPORT_HUBSPOT_ENABLED: 'true', IMPORT_HUBSPOT_TOKEN: 't', IMPORT_HUBSPOT_BASE_URL: 'https://api-eu1.hubapi.com/' })).toMatchObject({
       enabled: ['hubspot'],
       sources: { hubspot: { token: 't', baseUrl: 'https://api-eu1.hubapi.com' } },
-      rateReserve: 20,
     })
     // Token bez zapnutí zdroj nezapne.
     expect(importConfig({ IMPORT_HUBSPOT_TOKEN: 't' }).enabled).toEqual([])

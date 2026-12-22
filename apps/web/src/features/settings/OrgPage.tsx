@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { today } from '../deals/stages'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
+import { SubmitButton } from '../../components/SubmitButton'
 
 const NONE = 'none'
 const useTeams = () => {
@@ -122,9 +123,9 @@ function TeamDialog({ team, onClose }: { team: Team | null; onClose(): void }) {
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>
@@ -281,9 +282,9 @@ function AssignDialog({ user, current, onClose }: { user: User; current?: OrgAss
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
                 {t('common.save')}
-              </Button>
+              </SubmitButton>
             </div>
           </Form>
         </Dialog>
@@ -356,9 +357,9 @@ function HistoryDialog({ user, onClose }: { user: User; onClose(): void }) {
                         <Button className={ui.button} onPress={() => setEnding(null)}>
                           {t('common.cancel')}
                         </Button>
-                        <Button type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={end.isPending}>
+                        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={end.isPending}>
                           {t('org.end')}
-                        </Button>
+                        </SubmitButton>
                       </div>
                     </Form>
                   ) : null}

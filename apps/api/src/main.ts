@@ -20,6 +20,9 @@ import { keycloakDirectory } from './platform/keycloak.js'
 import { userStatusGauge, userStatusJob } from './platform/user-status.js'
 import { FeatureFlags, featureDefinitions } from './platform/features.js'
 import { startTracing } from './platform/tracing.js'
+import { InboundQuota, RedisQuotaStore } from './platform/quota.js'
+import { OutboundGateway } from './platform/outbound.js'
+import { DailyQuota, outboundUsageLines } from './platform/quota-daily.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -31,15 +34,34 @@ const erasureJournal = {
   legacy: legacyErasureJournal(storage),
   validate: journalValidator(config.erasureJournal.schemaPath),
 }
-const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign })
 const { db } = createDb(config.databaseUrl)
 const metrics = new Metrics()
 metrics.docusignEnvironment(config.docusign.environment, config.docusign.enabled)
+// Redis kvót (ADR-163). Start na Redis nečeká, nedostupný Redis kvóty přepne na lokální bucket. Hlášení z doby
+// před vytvořením aplikace počkají v seznamu a zapíšou se do logu aplikace hned po jejím vytvoření.
+const pendingQuotaLog: { message: string; err: unknown }[] = []
+let quotaLog = (message: string, err: unknown): void => void pendingQuotaLog.push({ message, err })
+const quotaStore = config.quota.redisUrl
+  ? new RedisQuotaStore({ url: config.quota.redisUrl, ...(config.quota.redisCa ? { ca: config.quota.redisCa } : {}), metrics, log: (message, err) => quotaLog(message, err) })
+  : null
+// Brána odchozích volání pro konektory (ADR-163). Politiky a denní čítače vznikají až z registru modulů, brána je čte
+// až při volání, které po startu přijde vždy po jejich vytvoření.
+const outbound = new OutboundGateway({
+  store: quotaStore,
+  policies: { get: (key) => policies.get(key) },
+  usage: { add: (entries) => dailyQuota.add(entries) },
+  metrics,
+  maxReplicas: config.quota.maxReplicas,
+  log: (message, err) => quotaLog(message, err),
+})
+const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound })
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)
 const policies = storedPolicies(contract, db, ports.get(policyStorePort))
 const features = new FeatureFlags(db, featureDefinitions(modules, contract.featureCatalog))
+const dailyQuota = new DailyQuota({ db, policies, metrics })
+const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: config.quota.realtimeClients, metrics })
 const app = await buildApp({
   contract,
   db,
@@ -60,7 +82,11 @@ const app = await buildApp({
   localization: createLocalization(db, messages, policies),
   logLevel: config.logLevel,
   inbound: config.inbound,
+  quota,
 })
+quotaLog = (message, err) => app.log.warn({ err }, message)
+for (const p of pendingQuotaLog.splice(0)) quotaLog(p.message, p.err)
+if (!quotaStore) app.log.warn('Redis kvót je vypnutý (QUOTA_BACKEND=local), kvóty běží jen lokálně v podu')
 // Trasování OpenTelemetry podle proměnných OTEL_* (docs/provoz/observabilita-slo.md). Bez adresy sběrače se nic
 // neexportuje, kontext a traceparent běží dál a id stopy jsou v logu. Neplatná konfigurace zastaví start dřív,
 // než pod začne přijímat požadavky. Chyby exportu jdou do logu aplikace.
@@ -88,6 +114,7 @@ const management = await buildManagement(
   metrics,
   [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])],
   handlers.map((h) => h.name),
+  [() => outboundUsageLines(dailyQuota)],
 )
 const relay = new OutboxRelay(db, handlers, events, policies, features, app.log, permissions)
 
@@ -117,6 +144,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     await relay.stop()
     await scheduler.stop()
     await settingsListener.stop()
+    await outbound.close().catch((e) => app.log.warn({ err: e }, 'zápis denní spotřeby odchozích volání selhal'))
+    await quotaStore?.close()
     await management.close()
     await db.destroy()
     // Odeslání zbylých spanů sběrači, export má vlastní časový limit z OTEL_EXPORTER_OTLP_TIMEOUT.

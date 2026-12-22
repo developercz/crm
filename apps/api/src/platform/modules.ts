@@ -9,6 +9,7 @@ import type { AnyJob } from './scheduler.js'
 import type { SearchProvider } from './search.js'
 import type { InboundSource } from './inbound.js'
 import type { FeatureDefinition, FeatureReader } from './features.js'
+import type { DailyQuota } from './quota-daily.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -31,7 +32,8 @@ export type RequestContext = {
   roleHas(role: string, permission: string): Promise<boolean>
   // Politiky zachycené v policy_snapshot podprocesu daného typu podle kontraktu (ADR-74).
   snapshotPolicies(processType: string): string[]
-  policyCatalog: { keys: string[]; defaultOf(key: string): unknown }
+  // maxQuotaCost je nejvyšší x-quota-cost operace, kapacita bucketu poolu nesmí být menší (ADR-163).
+  policyCatalog: { keys: string[]; defaultOf(key: string): unknown; maxQuotaCost: number }
   permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
   // Parametry dotazu operace z kontraktu a jejich validace, například pro filtry uložených pohledů (ADR-121).
   queryParams: { names(operationId: string): string[]; validate(operationId: string, values: Record<string, unknown>): FieldError[] }
@@ -41,6 +43,8 @@ export type RequestContext = {
   visibleOwners(): Promise<string[] | null>
   // Výjimka z rozsahu dat pro přidělené řešitele, jen u operací s x-scope-exception. Použití se audituje (ADR-99).
   scopeAllowed(entityType: string, id: string): Promise<boolean>
+  // Denní stropy citlivých operací v Postgresu (ADR-163).
+  dailyQuota: DailyQuota
 }
 
 // Účastník sloučení (ADR-68, ADR-82). Modul v téže transakci přepojí své odkazy ze sloučeného záznamu na přeživší.
