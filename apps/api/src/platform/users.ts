@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql, type RawBuilder, type Selectable } from 'kysely'
 import type { Database, Db, Tx } from './db.js'
 import type { Contract } from './contract.js'
-import type { PermissionService, Principal } from './permissions.js'
+import { loadRolePermissions, type PermissionCatalog, type PermissionService, type Principal } from './permissions.js'
 import type { EventWriter } from './events.js'
 import type { Role } from './auth.js'
 import { writeAudit } from './audit.js'
@@ -10,8 +10,38 @@ import { msg, problems } from './problem.js'
 
 type Seen = { key: string; at: number }
 
+type Actor = { type: 'user'; id: string } | { type: 'system'; id: null }
+type SensitiveChange = { userId: string; before: string[]; after: string[]; version: number; actor: Actor; correlationId: string }
+
+// Citlivá oprávnění rolí podle katalogu v kontraktu, seřazená (ADR-78).
+function sensitiveOf(roles: string[], byRole: Map<string, Set<string>>, catalog: PermissionCatalog): string[] {
+  const all = new Set<string>()
+  for (const role of roles) for (const p of byRole.get(role) ?? []) if (catalog.get(p)?.sensitive) all.add(p)
+  return [...all].sort()
+}
+
+// Změna citlivých oprávnění uživatele (ADR-90): audit a user.sensitive_access_changed v transakci volajícího.
+// Vrací nově získaná oprávnění, o jejich počet volající zvýší čítač sensitive_grants pro metriku alertu.
+async function recordSensitiveChange(tx: Tx, events: EventWriter, c: SensitiveChange): Promise<string[]> {
+  const gained = c.after.filter((x) => !c.before.includes(x))
+  const lost = c.before.filter((x) => !c.after.includes(x))
+  if (!gained.length && !lost.length) return []
+  await events.write(tx, {
+    type: 'user.sensitive_access_changed',
+    aggregateType: 'user',
+    aggregateId: c.userId,
+    aggregateVersion: c.version,
+    actor: c.actor,
+    correlationId: c.correlationId,
+    data: { user_id: c.userId, gained, lost },
+  })
+  await writeAudit(tx, { actorType: c.actor.type, actorId: c.actor.id, action: 'user.sensitive_access_changed', entityType: 'user', entityId: c.userId, changedFields: [...gained, ...lost], correlationId: c.correlationId })
+  return gained
+}
+
 // Registr uživatelů podle posledního přihlášení (ADR-90). Zapisuje jen při změně nebo jednou za hodinu.
-// Změna citlivých oprávnění publikuje user.sensitive_access_changed a zapíše audit.
+// Role z tokenu se porovnají s posledním známým stavem. Citlivá oprávnění se při zápisu počítají z oprávnění rolí
+// čtených v transakci, ne z cache podu, takže zpožděné zneplatnění cache (ADR-136) nevyvolá falešnou změnu.
 export class UserRegistry {
   private readonly seen = new Map<string, Seen>()
 
@@ -22,39 +52,69 @@ export class UserRegistry {
   ) {}
 
   async touch(p: Principal) {
-    const sensitive = [...p.permissions].filter((x) => this.contract.permissions.get(x)?.sensitive).sort()
-    const key = JSON.stringify([p.roles.slice().sort(), p.displayName, p.email, sensitive])
-    const cached = this.seen.get(p.id)
-    if (cached && cached.key === key && Date.now() - cached.at < 3_600_000) return
+    const cached = [...p.permissions].filter((x) => this.contract.permissions.get(x)?.sensitive).sort()
+    const key = JSON.stringify([p.roles.slice().sort(), p.displayName, p.email, cached])
+    const seen = this.seen.get(p.id)
+    if (seen && seen.key === key && Date.now() - seen.at < 3_600_000) return
     await this.db.transaction().execute(async (tx) => {
       const old = await tx.selectFrom('platform.users').selectAll().where('id', '=', p.id).forUpdate().executeTakeFirst()
-      const gained = sensitive.filter((x) => !(old?.sensitive_permissions ?? []).includes(x))
-      const lost = (old?.sensitive_permissions ?? []).filter((x) => !sensitive.includes(x))
-      const version = (old?.version ?? 0) + (gained.length || lost.length ? 1 : 0) || 1
+      const sensitive = sensitiveOf(p.roles, await loadRolePermissions(tx, this.contract.permissions), this.contract.permissions)
+      const before = old?.sensitive_permissions ?? []
+      const changed = sensitive.length !== before.length || sensitive.some((x) => !before.includes(x))
+      const version = (old?.version ?? 0) + (changed ? 1 : 0) || 1
+      const gained = await recordSensitiveChange(tx, this.events, { userId: p.id, before, after: sensitive, version, actor: { type: 'system', id: null }, correlationId: randomUUID() })
       await tx
         .insertInto('platform.users')
-        .values({ id: p.id, display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, active: true, version, last_seen_at: new Date() })
+        .values({ id: p.id, display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, sensitive_grants: gained.length, active: true, version, last_seen_at: new Date() })
         // Stav active při konfliktu nemění. Spravuje ho jen úloha platform.user_status_sync podle Keycloaku,
         // takže přihlášení s platným tokenem neaktivního uživatele nevrátí do stavu aktivní (ADR-138).
         .onConflict((oc) =>
-          oc.column('id').doUpdateSet({ display_name: p.displayName, email: p.email, roles: p.roles, sensitive_permissions: sensitive, version, last_seen_at: new Date() }),
+          oc.column('id').doUpdateSet({
+            display_name: p.displayName,
+            email: p.email,
+            roles: p.roles,
+            sensitive_permissions: sensitive,
+            sensitive_grants: sql<string>`platform.users.sensitive_grants + ${gained.length}`,
+            version,
+            last_seen_at: new Date(),
+          }),
         )
         .execute()
-      if (gained.length || lost.length) {
-        await this.events.write(tx, {
-          type: 'user.sensitive_access_changed',
-          aggregateType: 'user',
-          aggregateId: p.id,
-          aggregateVersion: version,
-          actor: { type: 'system', id: null },
-          correlationId: randomUUID(),
-          data: { user_id: p.id, gained, lost },
-        })
-        await writeAudit(tx, { actorType: 'system', actorId: null, action: 'user.sensitive_access_changed', entityType: 'user', entityId: p.id, changedFields: [...gained, ...lost] })
-      }
     })
     this.seen.set(p.id, { key, at: Date.now() })
   }
+}
+
+// Po zápisu oprávnění role v téže transakci přepočte citlivá oprávnění všech známých uživatelů s touto rolí (ADR-90).
+// Schválené přidělení citlivého oprávnění roli tak zapíše nového držitele hned, ne až při jeho dalším přihlášení.
+// Řádky se zamykají podle id, stejně jako je zamyká touch, takže souběžné přihlášení počká a změnu nezapíše podruhé.
+export async function syncRoleHolders(tx: Tx, catalog: PermissionCatalog, events: EventWriter, e: { role: string; actor: Actor; correlationId: string }): Promise<void> {
+  const byRole = await loadRolePermissions(tx, catalog)
+  const holders = await tx
+    .selectFrom('platform.users')
+    .select(['id', 'roles', 'sensitive_permissions', 'version'])
+    .where(sql<boolean>`roles @> ${[e.role]}::text[]`)
+    .orderBy('id')
+    .forUpdate()
+    .execute()
+  for (const u of holders) {
+    const after = sensitiveOf(u.roles, byRole, catalog)
+    if (after.length === u.sensitive_permissions.length && after.every((x) => u.sensitive_permissions.includes(x))) continue
+    const version = u.version + 1
+    const gained = await recordSensitiveChange(tx, events, { userId: u.id, before: u.sensitive_permissions, after, version, actor: e.actor, correlationId: e.correlationId })
+    await tx
+      .updateTable('platform.users')
+      .set({ sensitive_permissions: after, version, sensitive_grants: sql<string>`sensitive_grants + ${gained.length}` })
+      .where('id', '=', u.id)
+      .execute()
+  }
+}
+
+// Celkový počet získaných citlivých oprávnění všech uživatelů pro metriku crm_sensitive_access_grants_total (ADR-90).
+// Každý pod hlásí stejnou hodnotu z databáze. Štítky nemá, kdo a co získal je v auditu user.sensitive_access_changed.
+export async function sensitiveGrantsTotal(db: Db | Tx): Promise<number> {
+  const r = await db.selectFrom('platform.users').select(sql<string>`coalesce(sum(sensitive_grants), 0)`.as('n')).executeTakeFirst()
+  return Number(r?.n ?? 0)
 }
 
 export type KnownUser = { id: string; roles: Role[]; active: boolean; permissions: Set<string> }

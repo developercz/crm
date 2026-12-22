@@ -3,6 +3,7 @@ import { sql } from 'kysely'
 import type { Db } from './db.js'
 import type { Gauge } from './modules.js'
 import { countDeadLetters } from './dead-letter.js'
+import { sensitiveGrantsTotal } from './users.js'
 
 const BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500]
 // Latence kontroly příchozí kvóty v sekundách, cíl p99 pod 5 ms (zadání kvót 3.9).
@@ -201,6 +202,11 @@ export async function buildManagement(db: Db, metrics: Metrics, gauges: Gauge[] 
     reply.type('text/plain; version=0.0.4')
     return metrics.render([
       ...extra,
+      // Čítač z databáze, každý pod hlásí stejnou hodnotu. Alert CrmSensitiveAccessGranted počítá nárůst maxima přes pody,
+      // takže změnu zachytí i při restartu podů (ADR-90, docs/provoz/citliva-opravneni.md).
+      '# HELP crm_sensitive_access_grants_total Počet získaných citlivých oprávnění uživatelů, podrobnosti v auditu user.sensitive_access_changed',
+      '# TYPE crm_sensitive_access_grants_total counter',
+      `crm_sensitive_access_grants_total ${await sensitiveGrantsTotal(db)}`,
       '# TYPE crm_outbox_pending gauge',
       `crm_outbox_pending ${row?.pending ?? 0}`,
       '# HELP crm_inbox_dead Položky inboxu ve stavu dead podle odběratele, přehrávají se nástrojem replay-cli',
