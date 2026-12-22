@@ -7,10 +7,10 @@ import type { ObjectStorage } from '../../platform/storage.js'
 import { msg, ProblemError, problems, type Msg } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { ANONYMIZED, accountState, contactState } from '../core/index.js'
+import { ANONYMIZED, accountState, contactForWrite, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
-import { leadInfo } from '../leads/index.js'
-import { activityIdsFor, activityInfo } from '../activities/index.js'
+import { leadForWrite, leadInfo } from '../leads/index.js'
+import { activityForWrite, activityIdsFor, activityInfo } from '../activities/index.js'
 import { attachmentInUse } from '../processes/index.js'
 import { subjectAttachmentsPort, type SubjectAttachments } from '../processes/ports.js'
 import { activityAttachmentCountsPort, type ActivityAttachmentCounts } from '../activities/ports.js'
@@ -40,27 +40,35 @@ function toAttachment(a: Row) {
 
 // ownerIds jsou vlastníci, přes které je rodič vidět. Záznam má jednoho, aktivita autora a vlastníky navázaných záznamů,
 // protože je vidět v průběhu každého z nich (ADR-28). Null znamená záznam bez vlastníka, ten vidí každý.
-type Parent = { exists: boolean; ownerIds: (string | null)[]; locked: boolean }
+type Parent = { exists: boolean; ownerIds: (string | null)[]; locked: boolean; anonymized: boolean }
 
-async function parentOf(db: Db | Tx, type: ParentType, id: string): Promise<Parent> {
+// S write se kontakt a lead (i u aktivity) čtou portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu,
+// takže nahrání nepřeskočí souběžnou anonymizaci (ADR-170).
+async function parentOf(db: Db | Tx, type: ParentType, id: string, write = false): Promise<Parent> {
   if (type === 'account') {
     const a = await accountState(db, id)
-    return { exists: a.exists, ownerIds: [a.ownerId], locked: false }
+    return { exists: a.exists, ownerIds: [a.ownerId], locked: false, anonymized: false }
   }
   if (type === 'contact') {
-    const c = await contactState(db, id)
-    return { exists: c.exists, ownerIds: [c.ownerId], locked: c.locked }
+    const c = write ? await contactForWrite(db as Tx, id) : await contactState(db, id)
+    return { exists: c.exists, ownerIds: [c.ownerId], locked: c.locked, anonymized: c.anonymized }
   }
   if (type === 'deal') {
     const d = await dealInfo(db, id)
-    return { exists: !!d, ownerIds: [d?.ownerId ?? null], locked: false }
+    return { exists: !!d, ownerIds: [d?.ownerId ?? null], locked: false, anonymized: false }
   }
   if (type === 'lead') {
-    const l = await leadInfo(db, id)
-    return { exists: !!l, ownerIds: [l?.ownerId ?? null], locked: !!l?.locked }
+    const l = write ? await leadForWrite(db as Tx, id) : await leadInfo(db, id)
+    return { exists: !!l, ownerIds: [l?.ownerId ?? null], locked: !!l?.locked, anonymized: !!l?.anonymized }
   }
-  const act = await activityInfo(db, id)
-  return { exists: !!act, ownerIds: act ? [act.actorId, ...act.linkOwnerIds] : [], locked: !!act?.locked }
+  const act = write ? await activityForWrite(db as Tx, id) : await activityInfo(db, id)
+  return { exists: !!act, ownerIds: act ? [act.actorId, ...act.linkOwnerIds] : [], locked: !!act?.locked, anonymized: !!act?.anonymized }
+}
+
+// Na anonymizovaný subjekt nevznikají nové údaje (ADR-170) a na zamčený nová data (ADR-89).
+function assertParentWritable(p: Parent) {
+  if (p.anonymized) throw problems.subjectAnonymized(msg('api.attachments.navazany_zaznam_je_anonymizovany'))
+  if (p.locked) throw new ProblemError(409, 'conflict', msg('api.attachments.navazany_zaznam_je_zamceny'))
 }
 
 async function parentVisible(ctx: RequestContext, p: Parent) {
@@ -202,10 +210,10 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
       async initAttachmentUpload(ctx) {
         const tx = ctx.db as Tx
         const b = ctx.body
-        const parent = await parentOf(tx, b.parent_type, b.parent_id)
+        const parent = await parentOf(tx, b.parent_type, b.parent_id, true)
         if (!(await parentVisible(ctx, parent))) throw problems.notFound()
-        // Na zamčený záznam nevznikají nová data (ADR-89).
-        if (parent.locked) throw new ProblemError(409, 'conflict', msg('api.attachments.navazany_zaznam_je_zamceny'))
+        // Platí i pro novou verzi dokumentu (document_id).
+        assertParentWritable(parent)
         let documentId: string = b.document_id ?? randomUUID()
         let version = 1
         if (b.document_id) {
@@ -239,8 +247,8 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
         const a = await load(ctx, ctx.params.id, true)
         requireVersion(ctx.ifMatch, a.revision)
         if (a.status !== 'pending') throw problems.invalidTransition(msg('api.attachments.nahrani_uz_je_potvrzene'))
-        // Na zamčený záznam nevznikají nová data ani dokončením nahrání (ADR-89).
-        if ((await parentOf(tx, a.parent_type as ParentType, a.parent_id)).locked) throw new ProblemError(409, 'conflict', msg('api.attachments.navazany_zaznam_je_zamceny'))
+        // Nová data nevznikají ani dokončením nahrání (ADR-89, ADR-170).
+        assertParentWritable(await parentOf(tx, a.parent_type as ParentType, a.parent_id, true))
         const revision = a.revision + 1
         const uploaded = a.upload_key ? await storage.head(a.upload_key) : null
         if (uploaded && a.upload_key) {

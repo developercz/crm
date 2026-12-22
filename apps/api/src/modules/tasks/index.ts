@@ -11,7 +11,7 @@ import { requireActiveUsers } from '../../platform/users.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import { accountState } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
-import { erasureDealIds, leadInfo } from '../leads/index.js'
+import { erasureDealIds, leadForWrite } from '../leads/index.js'
 import { ANONYMIZED } from '../core/index.js'
 import { clearAuditReasons } from '../../platform/audit.js'
 
@@ -47,7 +47,7 @@ async function load(ctx: RequestContext, id: string, forUpdate: boolean) {
   return t
 }
 
-// Navázaný záznam musí existovat, být v rozsahu dat uživatele a nesmí být zamčený výmazem (ADR-89, ADR-98, ADR-127).
+// Navázaný záznam musí existovat, být v rozsahu dat uživatele a nesmí být zamčený výmazem ani anonymizovaný (ADR-89, ADR-98, ADR-127, ADR-170).
 // Záznam mimo rozsah dat se chová jako neexistující.
 async function checkRelated(ctx: RequestContext, related: { deal_id?: string; account_id?: string; lead_id?: string } | undefined) {
   if (!related) return
@@ -60,8 +60,9 @@ async function checkRelated(ctx: RequestContext, related: { deal_id?: string; ac
     if (!account.exists || !(await ownerInScope(ctx, account.ownerId))) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
   }
   if (related.lead_id) {
-    const lead = await leadInfo(ctx.db, related.lead_id)
+    const lead = await leadForWrite(ctx.db as Tx, related.lead_id)
     if (!lead || !(await ownerInScope(ctx, lead.ownerId))) throw problems.validation([{ field: 'related.lead_id', message: msg('api.tasks.lead_neexistuje') }])
+    if (lead.anonymized) throw problems.subjectAnonymized(msg('api.tasks.lead_je_anonymizovany'))
     if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
   }
 }
@@ -119,8 +120,9 @@ export async function importTask(
   if (b.related.deal_id && !(await dealInfo(w.tx, b.related.deal_id))) throw problems.validation([{ field: 'related.deal_id', message: msg('api.tasks.obchod_neexistuje') }])
   if (b.related.account_id && !(await accountState(w.tx, b.related.account_id)).exists) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
   if (b.related.lead_id) {
-    const lead = await leadInfo(w.tx, b.related.lead_id)
+    const lead = await leadForWrite(w.tx, b.related.lead_id)
     if (!lead) throw problems.validation([{ field: 'related.lead_id', message: msg('api.tasks.lead_neexistuje') }])
+    if (lead.anonymized) throw problems.subjectAnonymized(msg('api.tasks.lead_je_anonymizovany'))
     if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
   }
   const id = randomUUID()
@@ -242,7 +244,11 @@ export const tasksModule: ModuleDefinition = {
       requireVersion(ctx.ifMatch, t.version)
       const b = ctx.body
       const changes: Record<string, unknown> = {}
-      if (b.title !== undefined && b.title !== t.title) changes.title = b.title
+      if (b.title !== undefined && b.title !== t.title) {
+        // Anonymizovaný úkol by novým názvem znovu nesl údaje subjektu výmazu. Termín, řešitel a stav se měnit smí (ADR-128, ADR-170).
+        if (t.anonymized_at) throw problems.subjectAnonymized(msg('api.tasks.ukol_je_anonymizovany'))
+        changes.title = b.title
+      }
       if (b.due_at !== undefined && new Date(b.due_at).getTime() !== new Date(t.due_at).getTime()) changes.due_at = new Date(b.due_at)
       if (b.assignee_id !== undefined && b.assignee_id !== t.assignee_id) changes.assignee_id = b.assignee_id
       // Ověřuje se jen nový řešitel (ADR-138).

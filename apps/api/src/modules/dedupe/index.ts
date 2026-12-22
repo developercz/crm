@@ -7,8 +7,8 @@ import type { Handler } from '../../platform/events.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { accountMatches, accountSnapshot, accountState, contactMatches, contactNode, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
-import { leadInfo, leadMatches, leadNode, leadSnapshot, mergeLeads } from '../leads/index.js'
+import { accountMatches, accountSnapshot, accountState, contactForWrite, contactMatches, contactNode, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
+import { leadForWrite, leadInfo, leadMatches, leadNode, leadSnapshot, mergeLeads } from '../leads/index.js'
 
 type CandidateRow = Selectable<Database['dedupe.candidates']>
 type LinkRow = Selectable<Database['dedupe.record_links']>
@@ -87,8 +87,20 @@ async function linkEvent(ctx: RequestContext, l: LinkRow, type: string, data: Re
   })
 }
 
+// Vazba nevzniká k zamčenému (ADR-89) ani k anonymizovanému záznamu (ADR-170). Kontakt a lead se čtou portem vlastníka
+// se sdíleným zámkem řádku v pořadí identifikátorů, takže vazba nepřeskočí souběžný zámek výmazu ani anonymizaci.
+async function assertLinkable(tx: Tx, entity: MergeEntity, ids: [string, string]) {
+  if (entity === 'account') return
+  for (const id of ids) {
+    const s = entity === 'contact' ? await contactForWrite(tx, id) : await leadForWrite(tx, id)
+    if (s?.anonymized) throw problems.subjectAnonymized(msg('api.dedupe.zaznam_je_anonymizovany'))
+    if (s?.locked) throw problems.conflict(msg('api.dedupe.zaznam_je_zamceny_zadosti'))
+  }
+}
+
 async function createLink(ctx: RequestContext, entity: MergeEntity, a: string, b: string, source: 'dedupe' | 'manual', candidateId: string | null) {
   const [ra, rb] = pair(a, b)
+  await assertLinkable(ctx.db as Tx, entity, [ra, rb])
   const link = await (ctx.db as Tx)
     .insertInto('dedupe.record_links')
     .values({ id: randomUUID(), entity_type: entity, record_a: ra, record_b: rb, source, dedupe_candidate_id: candidateId, status: 'active', removal_cause: null, created_by: ctx.principal.id, removed_at: null, version: 1 })

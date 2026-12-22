@@ -6,7 +6,7 @@ import { msg, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { usersWithRole } from '../../platform/users.js'
-import { leadInfo } from '../leads/index.js'
+import { leadForWrite, leadInfo } from '../leads/index.js'
 import { dealInfo } from '../deals/index.js'
 import { currentDefinition, definitionVersion, hasSignatureStage, type DefinitionVersion, type ProcessType, type SignatureAvailability, type StageDef } from './definitions.js'
 import { subjectAttachmentsPort } from './ports.js'
@@ -21,7 +21,8 @@ export type ProcessCtx = Pick<RequestContext, 'db' | 'events' | 'policies' | 'co
   causationId?: string
 }
 type HistoryRow = Selectable<Database['processes.history']>
-type Parent = { ownerId: string | null; locked: boolean; closed: boolean; name: string | null }
+// anonymized má jen lead, obchod se neanonymizuje (ADR-59, ADR-170).
+type Parent = { ownerId: string | null; locked: boolean; anonymized?: boolean; closed: boolean; name: string | null }
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
@@ -89,6 +90,19 @@ function toHistory(h: HistoryRow) {
 
 export async function parentInfo(db: Db | Tx, type: string, id: string): Promise<Parent | null> {
   return type === 'lead' ? leadInfo(db, id) : dealInfo(db, id)
+}
+
+// Rodič pro zápis. Lead se čte portem leadů se sdíleným zámkem řádku do konce transakce, aby zápis nepřeskočil
+// souběžnou anonymizaci (ADR-170). Obchod se neanonymizuje, výmaz jen vyprázdní jeho volný text.
+async function parentForWrite(tx: Tx, type: string, id: string): Promise<Parent | null> {
+  return type === 'lead' ? leadForWrite(tx, id) : dealInfo(tx, id)
+}
+
+// Podproces anonymizovaného leadu se už neposouvá, nepřeřazuje ani neruší, protože každá z akcí zapisuje komentář nebo důvod,
+// který by po výmazu nesl nové údaje o osobě (ADR-170). Čtení podprocesu a jeho historie zůstává.
+async function assertParentNotAnonymized(ctx: RequestContext, inst: Instance) {
+  if (inst.parent_type !== 'lead') return
+  if ((await parentForWrite(ctx.db as Tx, inst.parent_type, inst.parent_id))?.anonymized) throw problems.subjectAnonymized(msg('api.processes.zaznam_je_anonymizovany'))
 }
 
 // Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
@@ -272,8 +286,9 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const b = ctx.body
       const type = b.type as ProcessType
       if (type === 'discount_approval') return startApproval(ctx, b)
-      const parent = await parentInfo(tx, b.parent_type, b.parent_id)
+      const parent = await parentForWrite(tx, b.parent_type, b.parent_id)
       if (!parent || !(await parentVisible(ctx, parent))) throw problems.validation([{ field: 'parent_id', message: msg('api.processes.zaznam_neexistuje') }])
+      if (parent.anonymized) throw problems.subjectAnonymized(msg('api.processes.zaznam_je_anonymizovany'))
       if (parent.locked) throw problems.conflict(msg('api.processes.zaznam_je_zamceny_zadosti'))
       if (parent.closed) throw problems.conflict(msg('api.processes.zaznam_je_uzavreny_konvertovany'))
       const def = await currentDefinition(tx, type)
@@ -362,6 +377,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const { inst, parent, def } = await loadVisible(ctx, ctx.params.id, true, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
+      await assertParentNotAnonymized(ctx, inst)
       if (inst.type === 'discount_approval') throw problems.invalidTransition(msg('api.processes.schvaleni_slevy_se_rozhoduje'))
       if (!isActor(ctx, inst, parent.ownerId)) throw problems.notAllowed(msg('api.processes.only_assignee'))
       const stages = def.stages
@@ -401,6 +417,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const { inst, parent } = await loadVisible(ctx, ctx.params.id, true, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
+      await assertParentNotAnonymized(ctx, inst)
       // Řešitel nebo vlastník rodiče, jinak crm:processes:manage (ADR-76).
       const own = inst.assignee_id === ctx.principal.id || parent.ownerId === ctx.principal.id
       if (!own && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
@@ -413,6 +430,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const { inst, parent } = await loadVisible(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
+      await assertParentNotAnonymized(ctx, inst)
       const b = ctx.body
       if (inst.type === 'discount_approval') return reassignApprover(ctx, inst, b.assignee_id, b.reason)
       if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {

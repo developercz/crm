@@ -8,9 +8,9 @@ import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { originColumns, originOf, type RecordOrigin } from '../../platform/origin.js'
-import { accountState, contactState } from '../core/index.js'
+import { accountState, contactForWrite, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
-import { leadInfo } from '../leads/index.js'
+import { leadForWrite, leadInfo } from '../leads/index.js'
 import { subordinates } from '../org/index.js'
 import { mailMetadataVisible } from '../settings/index.js'
 import { activityAttachmentCountsPort, allActivityPorts } from './ports.js'
@@ -37,23 +37,24 @@ function toActivity(a: Row) {
   }
 }
 
-type LinkState = { exists: boolean; ownerId: string | null; locked: boolean }
+type LinkState = { exists: boolean; ownerId: string | null; locked: boolean; anonymized: boolean }
 
-async function linkState(db: Db | Tx, key: (typeof LINKS)[number], id: string): Promise<LinkState> {
+// S write se kontakt a lead čtou portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu (ADR-170).
+async function linkState(db: Db | Tx, key: (typeof LINKS)[number], id: string, write = false): Promise<LinkState> {
   if (key === 'account_id') {
     const a = await accountState(db, id)
-    return { exists: a.exists, ownerId: a.ownerId, locked: false }
+    return { exists: a.exists, ownerId: a.ownerId, locked: false, anonymized: false }
   }
   if (key === 'contact_id') {
-    const c = await contactState(db, id)
-    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked }
+    const c = write ? await contactForWrite(db as Tx, id) : await contactState(db, id)
+    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked, anonymized: c.anonymized }
   }
   if (key === 'deal_id') {
     const d = await dealInfo(db, id)
-    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false }
+    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false, anonymized: false }
   }
-  const l = await leadInfo(db, id)
-  return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
+  const l = write ? await leadForWrite(db as Tx, id) : await leadInfo(db, id)
+  return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked, anonymized: !!l?.anonymized }
 }
 
 // Autoři, jejichž e-maily přihlášený nevidí: podřízení z týmů s vypnutým náhledem metadat (ADR-42).
@@ -194,11 +195,12 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
       if (!present.length) throw problems.validation([{ field: 'account_id', message: msg('api.activities.aktivita_musi_patrit_aspon') }])
       const owners = await ownersOf(ctx)
       for (const k of present) {
-        const state = await linkState(ctx.db, k, b[k]!)
+        const state = await linkState(ctx.db, k, b[k]!, true)
         if (!state.exists || (owners !== null && state.ownerId !== null && !owners.includes(state.ownerId))) {
           throw problems.validation([{ field: k, message: msg('api.activities.zaznam_neexistuje') }])
         }
-        // Na zamčený záznam nevznikají nová data (ADR-89, ADR-98).
+        // Na zamčený ani anonymizovaný záznam nevznikají nová data (ADR-89, ADR-98, ADR-170).
+        if (state.anonymized) throw problems.subjectAnonymized(msg('api.activities.navazany_zaznam_je_anonymizovany'))
         if (state.locked) throw new ProblemError(409, 'conflict', msg('api.activities.navazany_zaznam_je_zamceny'))
       }
       const id = randomUUID()
@@ -268,12 +270,24 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
 // Aktivita je zamčená, když je zamčený její kontakt nebo lead. Na zamčený záznam nevznikají navázaná data (ADR-89, ADR-129).
 // Aktivitu vidí uživatel, který vidí jejího autora nebo některý navázaný záznam, stejně jako v průběhu záznamu (ADR-28).
 // linkOwnerIds jsou vlastníci existujících navázaných záznamů, null u záznamu bez vlastníka.
-export type ActivityInfo = { actorId: string; linkOwnerIds: (string | null)[]; locked: boolean }
+// anonymized znamená, že je anonymizovaný kontakt nebo lead aktivity. Na takovou aktivitu se nic nepřipojí (ADR-170).
+export type ActivityInfo = { actorId: string; linkOwnerIds: (string | null)[]; locked: boolean; anonymized: boolean }
 export async function activityInfo(db: Db | Tx, id: string): Promise<ActivityInfo | null> {
+  return readActivityInfo(db, id, false)
+}
+
+// Aktivita pro zápis navázaných dat, například přílohy (ADR-170). Kontakt a lead aktivity drží sdílený zámek řádku
+// do konce transakce zápisu, postupně v pořadí LINKS, stejně jako založení aktivity.
+export async function activityForWrite(tx: Tx, id: string): Promise<ActivityInfo | null> {
+  return readActivityInfo(tx, id, true)
+}
+
+async function readActivityInfo(db: Db | Tx, id: string, write: boolean): Promise<ActivityInfo | null> {
   const a = await db.selectFrom('activities.activities').select(['actor_id', 'account_id', 'contact_id', 'deal_id', 'lead_id']).where('id', '=', id).executeTakeFirst()
   if (!a) return null
-  const states = await Promise.all(LINKS.filter((k) => a[k]).map((k) => linkState(db, k, a[k]!)))
-  return { actorId: a.actor_id, linkOwnerIds: states.filter((s) => s.exists).map((s) => s.ownerId), locked: states.some((s) => s.locked) }
+  const states: LinkState[] = []
+  for (const k of LINKS.filter((k) => a[k])) states.push(await linkState(db, k, a[k]!, write))
+  return { actorId: a.actor_id, linkOwnerIds: states.filter((s) => s.exists).map((s) => s.ownerId), locked: states.some((s) => s.locked), anonymized: states.some((s) => s.anonymized) }
 }
 
 // Aktivity navázané na zahrnuté kontakty a leady. Přílohy podle nich anonymizují přílohy aktivit (ADR-59).
@@ -291,7 +305,7 @@ export async function activityIdsFor(db: Db | Tx, contactIds: string[], leadIds:
 // aby se klíče konektorů a aktivity nerozešly (ADR-140). Běží v transakci volajícího: nejdřív klíč s pravidlem
 // „při konfliktu nic“, a jen když klíč vznikl, aktivita a událost. Souběžné doručení téže zprávy čeká na unikátním
 // klíči, dokud první transakce neskončí, a pak dostane duplicitu s id první aktivity.
-// Na zamčený kontakt nebo lead nic nevznikne (ADR-89, ADR-98), co s daty udělá, rozhodne volající.
+// Na zamčený ani anonymizovaný kontakt nebo lead nic nevznikne (ADR-89, ADR-98, ADR-170), co s daty udělá, rozhodne volající.
 // Import podle ADR-143 událost na záznam nepublikuje, proto events smí být null.
 export type SourceActivityFields = {
   kind: 'call' | 'email' | 'meeting' | 'note' | 'order_status'
@@ -316,8 +330,10 @@ export async function recordSourceActivity(
   input: SourceActivityInput,
   opts: { events: EventWriter | null; actor: Actor; correlationId: string; importRunId?: string },
 ): Promise<SourceActivityResult> {
-  const locked = (input.contactId ? (await contactState(tx, input.contactId)).locked : false) || (input.leadId ? !!(await leadInfo(tx, input.leadId))?.locked : false)
-  if (locked) return { result: 'locked' }
+  // Zamčený i anonymizovaný subjekt vrací locked, import ho počítá jako nepřevedený záznam (ADR-98, ADR-170).
+  const contact = input.contactId ? await contactForWrite(tx, input.contactId) : null
+  const lead = input.leadId ? await leadForWrite(tx, input.leadId) : null
+  if (contact?.locked || contact?.anonymized || lead?.locked || lead?.anonymized) return { result: 'locked' }
   const id = randomUUID()
   const existingId = input.origin ? await claimOriginKey(tx, input.origin, id, input.occurredAt) : await claimConnectorKey(tx, input.sourceSystem, input.externalId, id, input.occurredAt)
   if (existingId) return { result: 'duplicate', id: existingId }
