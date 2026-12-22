@@ -24,7 +24,7 @@ Opravy jádra dohromady 44 až 67 MD, většinou Dev A. Integrace a import 28 a�
 
 ## Rozhodnutí vlastníka, která zadání potřebují
 
-Vlastník 13. 12. 2026 přijal všechna doporučení. Zapsaná jsou v ADR-145 až ADR-152. D4, D5 a D11 zůstávají otevřené, protože doporučení zní ověřit nebo rozhodnout a chybí k nim vstup. D12 čeká na stanovisko právníka.
+Vlastník 13. 12. 2026 přijal všechna doporučení. Zapsaná jsou v ADR-145 až ADR-152. D4, D5 a D11 zůstávají otevřené (D5 rozhodnuto 22. 12. 2026 v ADR-166), protože doporučení zní ověřit nebo rozhodnout a chybí k nim vstup. D12 čeká na stanovisko právníka.
 
 | Id | Rozhodnutí | Zdroj | Doporučení | Stav |
 |---|---|---|---|---|
@@ -32,7 +32,7 @@ Vlastník 13. 12. 2026 přijal všechna doporučení. Zapsaná jsou v ADR-145 a�
 | D2 | Výchozí rozsah importu, období aktivit, úkoly a přílohy zdroje | zadani-integrace C6.2 | kmenová data, otevřené obchody, aktivity za 24 měsíců, přílohy vypnuté | přijato, ADR-146 |
 | D3 | Import otevřených obchodů ve fázích s branou, nový ADR k ADR-72 | zadani-integrace R1 | povolit jen importu, s auditem a bez publikace stage_changed | přijato, ADR-147 |
 | D4 | Egress allowlist podle FQDN, nový ADR k ADR-29 | zadani-integrace | rozhodnout podle síťového řešení clusteru | otevřené, chybí popis sítě clusteru |
-| D5 | Skener zranitelností image a práh blokace, nový ADR | zadani-hranice B11 | rozhodnout | otevřené, potřeba vybrat skener |
+| D5 | Skener zranitelností image a práh blokace, nový ADR | zadani-hranice B11 | rozhodnout | přijato 22. 12. 2026, Grype a práh Critical a High s opravou, ADR-166 |
 | D6 | Deník výmazů v odděleném bucketu s oddělenými klíči, nový ADR nad ADR-133 | zadani-udalosti B12 | ano | přijato, ADR-148 |
 | D7 | Audit každého 403, nový ADR | zadani-opravneni B7 | ano | přijato, ADR-149 |
 | D8 | Kroky přidělené uživateli, který byl deaktivován, nad doslovný text ADR-138 | zadani-opravneni OB-5 | přeřadit eskalací podle ADR-76 | přijato, ADR-150 |
