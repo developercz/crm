@@ -1,5 +1,5 @@
 # Jednotkové testy alertů žádostí o výmaz po lhůtě (ADR-95) a nového držitele citlivého oprávnění (ADR-90) pro promtool
-# test rules. Soubor pravidel vytvoří deploy/check-prometheus-rules.py z PrometheusRule crm-api.
+# test rules (ADR-165). Soubor pravidel vytvoří deploy/check-prometheus-rules.py z PrometheusRule crm-api.
 rule_files:
   - crm-api.rules.yaml
 evaluation_interval: 1m
@@ -54,14 +54,14 @@ tests:
       - eval_time: 12m
         alertname: CrmSensitiveAccessGranted
         exp_alerts:
-          - exp_labels: { namespace: crm-prod, severity: warning }
+          - exp_labels: { namespace: crm-prod, severity: critical }
             exp_annotations:
               summary: Uživatel v crm-prod získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
               runbook: docs/provoz/citliva-opravneni.md
       - eval_time: 24m
         alertname: CrmSensitiveAccessGranted
         exp_alerts:
-          - exp_labels: { namespace: crm-prod, severity: warning }
+          - exp_labels: { namespace: crm-prod, severity: critical }
             exp_annotations:
               summary: Uživatel v crm-prod získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
               runbook: docs/provoz/citliva-opravneni.md
@@ -84,7 +84,7 @@ tests:
       - eval_time: 18m
         alertname: CrmSensitiveAccessGranted
         exp_alerts:
-          - exp_labels: { namespace: crm-prod, severity: warning }
+          - exp_labels: { namespace: crm-prod, severity: critical }
             exp_annotations:
               summary: Uživatel v crm-prod získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
               runbook: docs/provoz/citliva-opravneni.md

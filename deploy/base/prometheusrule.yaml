@@ -1,6 +1,6 @@
 # Alerty měsíčních partition aktivit (ADR-140, ADR-145), synchronizace stavu uživatelů z Keycloaku (ADR-138), dead letter
 # fronty událostí (ADR-135), kontroly deníku výmazů (ADR-159), žádostí o výmaz po lhůtě (ADR-95) a nového držitele
-# citlivého oprávnění (ADR-90). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
+# citlivého oprávnění (ADR-90, ADR-165). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
 # Pravidlo načte jen Prometheus s operátorem, který čte PrometheusRule. Jinak se musí dodat podle správy Promethea
 # v clusteru, otevřený bod je v CLAUDE.md. Postup při alertu je v docs/provoz/partition-aktivit.md.
 apiVersion: monitoring.coreos.com/v1
@@ -129,7 +129,8 @@ spec:
     # stejnou hodnotu. Záznam bere maximum přes pody, takže nárůst zachytí i při restartu nebo výměně všech podů, kdy by
     # žádný pod sám přechod neviděl. Alert se spustí jednou na změnu a po 15 minutách bez další změny skončí. delta místo
     # increase, protože agregát je gauge a pokles po obnově databáze ze zálohy nesmí vypadat jako nové přidělení.
-    # Štítky nenesou uživatele ani oprávnění, kdo a co získal je v auditu user.sensitive_access_changed.
+    # Štítky nenesou uživatele ani oprávnění, kdo a co získal je v auditu user.sensitive_access_changed. Severity critical,
+    # protože nový držitel citlivého oprávnění je bezpečnostní incident, dokud se neověří schválení (ADR-165).
     - name: crm-sensitive-access
       rules:
         - record: namespace:crm_sensitive_access_grants:max
@@ -137,7 +138,7 @@ spec:
         - alert: CrmSensitiveAccessGranted
           expr: delta(namespace:crm_sensitive_access_grants:max[15m]) > 0
           labels:
-            severity: warning
+            severity: critical
           annotations:
             summary: Uživatel v {{ $labels.namespace }} získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
             runbook: docs/provoz/citliva-opravneni.md

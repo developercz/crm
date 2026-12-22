@@ -76,6 +76,8 @@ class SensitiveAndErasureRules(unittest.TestCase):
         self.assertIn('delta(namespace:crm_sensitive_access_grants:max[15m])', alert['expr'])
         self.assertNotIn('for', alert)
         self.assertEqual(set(alert['labels']), {'severity'})
+        # Nový držitel citlivého oprávnění je bezpečnostní incident, dokud se neověří schválení (ADR-165).
+        self.assertEqual(alert['labels']['severity'], 'critical')
         self.assertNotRegex(alert['annotations']['summary'], r'\$labels\.(?!namespace)')
 
 
