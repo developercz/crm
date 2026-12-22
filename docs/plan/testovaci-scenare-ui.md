@@ -4,6 +4,8 @@ Scénáře pro ruční proklikání hlavních úloh pilotu v lokálním prostře
 
 Scénáře mění data. Pro opakovaný průchod od začátku slouží `tools/local/reset.sh`. Pro souběžné přihlášení dvou uživatelů použijte dvě okna prohlížeče v anonymním režimu nebo dva různé prohlížeče, relace je v sessionStorage okna.
 
+Stav 22. 12. 2026: lokální prostředí s aktuální main ověřené od prázdných svazků přes seed po automatický průchod `pnpm --filter @crm/local smoke` (23 z 23). Ten pokrývá přihlášení, hlavní seznamy, rozsah dat, přílohu, frontu schvalování, právní kontrolu (3.7 a 3.9 jen zobrazení), upozornění (18.1 a 18.2), moduly (13.1), import (16.0) a odpověď 429 (17.2 nasimulovanou). Ruční scénáře níže zůstávají k proklikání.
+
 Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokumentu. Odchylku popište krokem, očekávaným a skutečným výsledkem a snímkem obrazovky.
 
 ## 0. Přihlášení a odhlášení
@@ -184,6 +186,10 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 
 ## 16. Import dat nad ukázkou
 
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 16.0 | alena.adminova | Lokální prostředí, Nastavení, Import dat, pak Mapování a spuštění u zdroje HubSpot. | HubSpot i Salesforce ve stavu Vypnutý v nasazení. Detail zdroje říká, že zdroj není zapnutý v konfiguraci nasazení a zapnutí spravuje provoz. Aplikace nespadne a nic neukazuje jako chybu serveru. |
+
 Import potřebuje skutečný zdroj s tokenem, lokální prostředí ho nemá. Obrazovky se proklikají v ukázce `pnpm --filter @crm/web demo`, otevřít `http://localhost:5173/demo.html?path=/settings/import`. Pracovník běhů v ukázce posune běh každou sekundu.
 
 | # | Uživatel | Kroky | Očekávaný výsledek |
@@ -196,6 +202,24 @@ Import potřebuje skutečný zdroj s tokenem, lokální prostředí ho nemá. Ob
 | 16.6 | ukázka | Otevřít starší dokončený zkušební běh z historie. | Ostrý běh nejde spustit, protože se mapování od zkušebního běhu změnilo. |
 | 16.7 | ukázka | Moduly a funkce, vypnout Import dat. | Sekce Import dat zmizí z navigace nastavení (ADR-137). |
 
+## 17. Limit požadavků (429)
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 17.1 | alena.adminova | Nastavení, Politiky, nastavit Náraz požadavků z webu (api_quota_realtime_burst) na 10 a Požadavky z webu za minutu na uživatele (api_quota_realtime_per_minute) na 60, uložit s důvodem. | Uloženo, změna platí do několika sekund (ADR-62, ADR-163). |
+| 17.2 | ondrej.obchodnik | Obchody, několikrát rychle za sebou načíst stránku (F5). | Hlášení o překročení limitu. Po uplynutí čekání se aplikace sama načte bez dalšího zásahu. Při 429 během práce je hláška s odpočtem a tlačítka akcí jsou do konce čekání zakázaná. |
+| 17.3 | ondrej.obchodnik | Nová firma, vyplnit název, během čekání po 429 stisknout Založit firmu. | Tlačítko je zakázané do konce odpočtu, po něm uložení projde jednou (stejný klíč idempotence). |
+| 17.4 | alena.adminova | Vrátit obě politiky na výchozí hodnoty 120 a 600. | Uloženo, běžná práce bez hlášení. |
+
+## 18. Upozornění
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 18.1 | marketa.manazerova | Zvonek Upozornění v hlavičce. | Upozornění „Čeká na vás schválení slevy, úroveň 1“ s odkazem na obchod. |
+| 18.2 | alena.adminova | Zvonek Upozornění. | Upozornění „Uživatel … získal citlivé oprávnění, ověřte schválení“ u testovacích držitelů citlivých oprávnění z realmu (ADR-165). Lokálně očekávané, role přiřadil realm. |
+| 18.3 | alena.adminova | Označit vše jako přečtené. | Počet nepřečtených v názvu zvonku zmizí, upozornění zůstanou bez označení nové. |
+| 18.4 | petr.technik | Po scénáři 3.1 otevřít zvonek Upozornění. | Bez upozornění na přidělení. Upozornění „Byl vám přidělen podproces“ vzniká při změně řešitele (událost process.assignee_changed), ne při založení podprocesu s pevným řešitelem z definice. Seed lokálně žádné takové upozornění nezakládá. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |
@@ -204,4 +228,4 @@ Import potřebuje skutečný zdroj s tokenem, lokální prostředí ho nemá. Ob
 
 ## Mimo rozsah lokálního prostředí
 
-Podpis přes DocuSign, e-maily M365, produkty a položky z ERP, import dat ze skutečného zdroje a příchozí webhooky lokálně nejdou, důvody jsou v `docs/provoz/lokalni-prostredi.md`.
+Podpis přes DocuSign, e-maily M365, produkty a položky z ERP, import dat ze skutečného zdroje a příchozí webhooky lokálně nejdou, důvody jsou v `docs/provoz/lokalni-prostredi.md`. Tamtéž je, jak se lokálně podívat do logů a databáze, protože image API nemá shell (ADR-168).
