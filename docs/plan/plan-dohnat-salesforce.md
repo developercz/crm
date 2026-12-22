@@ -122,15 +122,23 @@ Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **Cíl:** shrnutí záznamu a časové osy, návrh odpovědi na e-mail, návrh dalšího kroku. Predikce pravděpodobnosti výhry až nad vlastními daty.
 
+**Rozhodnutí vlastníka 22. 12. 2026:** lokální model provozovaný ve vlastní infrastruktuře, žádná data k cizímu dodavateli.
+
 **Návrh:**
-- Asistent nad velkým jazykovým modelem přes API dodavatele s DPA, zpracováním v EU a bez trénování na datech. Do modelu jde jen to, co uživatel smí vidět. Žádný přístup modelu k zápisu, návrhy potvrzuje člověk.
-- Každé volání se audituje (kdo, nad čím), bez obsahu v logu. Vypínač pro firmu a pro funkci (ADR-137). Kvóta a náklady pod kontrolou (ADR-163).
-- Přepis hlasových poznámek (ADR-169 ho zatím vylučuje) by šel stejnou cestou po rozhodnutí vlastníka a právníka.
-- Predikce: model nad historií obchodů a aktivit (ADR-32). Smysl má po 6 až 12 měsících provozu. Do té doby pravděpodobnost z fáze (ADR-40).
+- Model s otevřenými váhami a licencí pro komerční použití, provozovaný serverem s rozhraním kompatibilním s OpenAI API (například vLLM na GPU, pro menší zátěž llama.cpp). Volba modelu podle vlastní sady testů v češtině nad daty CRM (shrnutí, návrh odpovědi, extrakce), ne podle obecných žebříčků.
+- Nasazení jako samostatná služba v clusteru na uzlu s GPU, mimo pody API, s NetworkPolicy jen z API a bez přístupu do internetu. Váhy modelu jako artefakt připnutý otiskem stejně jako image (ADR-166).
+- Volání modelu jen přes platformní bránu odchozích volání s kvótou (ADR-163), audit volání bez obsahu, vypínač firmy a funkce (ADR-137). Do modelu jde jen to, co uživatel smí vidět. Model nic nezapisuje, návrhy potvrzuje člověk.
+- Žádné ukládání promptů ani odpovědí mimo výsledek, který uživatel uloží. Výmaz (ADR-59) se tak modelu netýká.
+- Přepis hlasových poznámek (ADR-169) lokálním modelem pro řeč stejnou cestou, po rozhodnutí vlastníka.
+- Predikce pravděpodobnosti výhry není úloha pro jazykový model. Je to klasický model nad historií obchodů (ADR-32, ADR-40), běží bez GPU a smysl má po 6 až 12 měsících dat.
 
-**ADR a právník:** volba dodavatele, rozsah dat, právní základ, informování uživatelů, uchování.
+**Co z toho je opravdu práce:** samotné spuštění modelu je jednoduché. Čas stojí výběr modelu a sada testů kvality v češtině, kapacita GPU pro 100 uživatelů a latence, provoz uzlu s GPU (ovladače, aktualizace, monitoring) a obrazovky v CRM, které z výstupu udělají užitečnou věc.
 
-**Úkoly:** AI1 platforma volání modelu s auditem a kvótou (8 až 12), AI2 shrnutí a návrhy v UI (10 až 18), AI3 predikce (7 až 15, později).
+**ADR:** lokální model, server modelu, uzel s GPU, testy kvality, data a audit.
+
+**Úkoly:** AI0 sada testů v češtině a výběr modelu (4 až 6), AI1 služba modelu v clusteru a brána s auditem a kvótou (6 až 10), AI2 shrnutí a návrhy v UI (10 až 18), AI3 predikce (7 až 15, později).
+
+**Mimo tým:** uzel s GPU v clusteru nebo samostatný server s GPU, odhad velikosti podle zvoleného modelu.
 
 ## 9. Provoz a certifikace (O)
 
@@ -156,7 +164,7 @@ Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a 
 1. Pořadí okruhů podle tabulky v bodě 1.
 2. Dynamická část kontraktu pro vlastní pole (bod 3). Mění zásadu pevného kontraktu.
 3. Varianta mobilní aplikace (M-a nejdřív, nebo rovnou M-b).
-4. Zda vůbec AI a s jakým dodavatelem (právník).
+4. AI: rozhodnuto, lokální model (bod 8). Zbývá uzel s GPU.
 5. Spravované služby a externí pohotovost (bod 9).
 6. Zda ISO 27001.
 
