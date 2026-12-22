@@ -27,7 +27,7 @@ Lockfile se skenuje zvlášť, protože image webu nese závislosti jen jako ses
 
 **SBOM a povýšení.** Release přiloží SBOM ze Syft ve formátu SPDX k podepsanému image jako attestaci (`cosign attest --type spdxjson`). Povýšení do staging a prod ověří podpis i attestaci, takže image bez úspěšného skenu se dál nedostane. Image vydané před ADR-166 attestaci nemají a povýšit je nejde, nejdřív musí proběhnout nový release.
 
-**Základní image.** Runtime stupeň obou image při buildu nainstaluje bezpečnostní aktualizace distribuce (`apt-get upgrade`, `apk upgrade`) a image API neobsahuje npm (ADR-167). Nový release proto opravy distribuce převezme i bez nového základního image.
+**Základní image.** Image webu při buildu nainstaluje bezpečnostní aktualizace Alpine (`apk upgrade`, ADR-167), nový release proto opravy distribuce převezme i bez nového základního image. Image API běží v distroless Node od Google (`gcr.io/distroless/nodejs26-debian13`, varianta nonroot) bez shellu, apt a npm (ADR-168). Opravy distribuce i Node u něj přicházejí jen novým digestem `RUNTIME_IMAGE` v `Dockerfile`. Google distroless image průběžně přestavuje, digest značky `nonroot` se zjistí přes API registru (`https://gcr.io/v2/distroless/nodejs26-debian13/manifests/nonroot`, hlavička `Docker-Content-Digest`) a zapíše do `Dockerfile` v PR. Že image nemá shell ani správce balíčků a má certifikáty CA, časová pásma a ICU s češtinou, ověřuje v CI `deploy/check-api-image.mjs`.
 
 ## Jak číst výsledek
 
@@ -44,7 +44,7 @@ Lockfile se skenuje zvlášť, protože image webu nese závislosti jen jako ses
 
 3. Sloupce tabulky: `INSTALLED` je nalezená verze, `FIXED IN` verze s opravou (prázdné znamená bez opravy), `TYPE` zdroj balíčku (`deb`, `apk`, `npm`, `binary`), `EPSS` a `RISK` pravděpodobnost zneužití. Značka `(kev)` znamená zranitelnost z katalogu aktivně zneužívaných.
 
-Stav k 22. 12. 2026 po aktualizaci podle ADR-167: brána u obou image i lockfilu prošla. Image API hlásí 4 Critical a 30 High bez opravy v balíčcích Debianu bookworm, image webu a lockfile nemají žádný nález.
+Stav k 22. 12. 2026 (databáze Grype z 22. 12. 2026): brána u obou image i lockfilu prošla. Image API na distroless (ADR-168) hlásí 0 Critical a 12 High bez opravy (4 různé CVE v glibc a knihovnách gcc-14, Debian je vede jako wont-fix), 17 Medium, 7 Low a 12 Negligible ve 48 nálezech. Dřívější image API na Debianu bookworm měl 4 Critical a 30 High bez opravy ve 204 nálezech, zkoušený Debian trixie 2 Critical a 62 High ve 199 nálezech. Image webu a lockfile nemají žádný nález.
 
 ## Co dělat při nálezu
 
@@ -53,8 +53,9 @@ Pořadí řešení je vždy aktualizace, výjimka až jako poslední možnost.
 | Zdroj nálezu | Oprava |
 |---|---|
 | `npm` v lockfilu | aktualizovat přímou závislost nebo `overrides` v `pnpm-workspace.yaml` na verzi s opravou, `pnpm install`, PR |
-| `deb` nebo `apk` v image | nový release převezme opravu přes upgrade distribuce. Když oprava v repozitáři distribuce ještě není, počkat, brána ji s `--only-fixed` neblokuje |
-| `binary` node nebo nginx | nový digest základního image v `Dockerfile` nebo `Dockerfile.web` a v `compose.yaml`, u Node i `NODE_VERSION` v `ci.yml` |
+| `apk` v image webu | nový release převezme opravu přes upgrade distribuce. Když oprava v repozitáři distribuce ještě není, počkat, brána ji s `--only-fixed` neblokuje |
+| `deb` nebo `binary` node v image API | nový digest `RUNTIME_IMAGE` (distroless) v `Dockerfile`, u nové verze Node i `NODE_IMAGE` pro build a `NODE_VERSION` v `ci.yml` |
+| `binary` nginx | nový digest základního image v `Dockerfile.web` a v `compose.yaml` |
 | Grype nebo Syft | nová verze v `security/anchore-tools.txt` |
 
 Denní nález: issue dostane komentář s odkazem na běh. Odpovědný vývojář (Dev A) připraví PR s opravou podle tabulky. Po sloučení release sestaví nový image a otevře PR s digesty pro dev. Do staging a prod jde nový digest běžným povýšením. Další úspěšný denní běh issue sám zavře.

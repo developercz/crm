@@ -230,9 +230,14 @@ jobs:
       - name: Výjimky VEX mají zdůvodnění a nevypršely
         run: python3 deploy/check-vex.py
       - run: docker build -t crm-api:ci .
-      - name: Image běží bez rootu a načte kontrakt i schéma deníku výmazů
+      - name: Image běží bez rootu a bez shellu a načte kontrakt i schéma deníku výmazů (ADR-168)
+        # Image API je distroless bez shellu, proto se nic nevolá přes sh ani id. Uživatele čte docker inspect,
+        # zbytek ověřuje node uvnitř image skriptem připojeným jen pro čtení.
         run: |
-          test "$(docker run --rm crm-api:ci id -u)" = "1000"
+          test "$(docker inspect -f '{{.Config.User}}' crm-api:ci)" = "65532:65532"
+          test "$(docker inspect -f '{{json .Config.Entrypoint}}' crm-api:ci)" = "null"
+          docker run --rm --read-only -v "$PWD/deploy:/checks:ro" crm-api:ci node /checks/check-api-image.mjs
+          if docker run --rm --entrypoint /bin/sh crm-api:ci -c true 2>/dev/null; then echo "image API obsahuje /bin/sh" >&2; exit 1; fi
           docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/contract.js').then(m => m.loadContract('/app/contract/crm-openapi.yaml'))"
           docker run --rm --read-only crm-api:ci node -e "import('/app/dist/platform/erasure.js').then(m => m.journalValidator(process.env.ERASURE_JOURNAL_SCHEMA_PATH))"
       - run: docker build -f Dockerfile.web -t crm-web:ci .

@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1.7
 # Image API. Vícestupňový build, běh bez rootu, image připnutý přes digest (CLAUDE.md, ADR-60).
+# Build v Node na Debianu bookworm, běh v distroless Node od Google bez shellu a správce balíčků (ADR-168).
+# Závislosti API jsou čistý JavaScript bez nativních modulů (strictDepBuilds, prázdné allowBuilds), proto se
+# rozdílná verze glibc mezi buildem (bookworm) a během (Debian 13) neprojeví. Node v běhu je z distroless image.
 ARG NODE_IMAGE=node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
@@ -14,13 +18,13 @@ COPY apps/api apps/api
 RUN pnpm --filter @crm/api build \
  && pnpm --filter @crm/api deploy --prod --legacy /out
 
-FROM ${NODE_IMAGE} AS runtime
-# Bezpečnostní aktualizace balíčků distribuce, které základní image zatím nemá, a bez npm, které API za běhu
-# nepotřebuje a nese vlastní závislosti se zranitelnostmi (ADR-166, ADR-167).
-RUN apt-get update \
- && apt-get upgrade -y --no-install-recommends \
- && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
-ENV NODE_ENV=production \
+FROM ${RUNTIME_IMAGE} AS runtime
+# Distroless nemá shell, apt ani npm. Opravy distribuce přicházejí jen novým digestem základního image (ADR-168).
+# Vstupní bod image (/nodejs/bin/node) se ruší a node je na PATH, takže příkazy v Kubernetes, compose i CI
+# zůstávají v podobě pole ["node", "dist/<skript>.js"] bez shellu.
+ENTRYPOINT []
+ENV PATH=/nodejs/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NODE_ENV=production \
     CONTRACT_PATH=/app/contract/crm-openapi.yaml \
     EVENTS_SCHEMA_DIR=/app/contract/events \
     ERASURE_JOURNAL_SCHEMA_PATH=/app/contract/erasure-journal-entry.v1.json \
@@ -35,7 +39,7 @@ COPY docs/api/crm-openapi-v1.31.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
 COPY docs/provoz/schemas/erasure-journal-entry.v1.json ./contract/erasure-journal-entry.v1.json
 COPY i18n/messages ./i18n/messages
-# Uživatel node (1000) bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.
-USER 1000:1000
+# Uživatel nonroot (65532) z distroless bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.
+USER 65532:65532
 EXPOSE 8080 9000
 CMD ["node", "dist/main.js"]
