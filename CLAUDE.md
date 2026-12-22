@@ -100,7 +100,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Vývoj (ADR-103)
 
-- Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje přes `npm install -g pnpm@12.23.0`.
+- Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje skriptem `tools/ci/install-pnpm.sh`, který ověří otisk podle `packageManager` a lockfilu (ADR-166).
 - API v `apps/api`: Fastify, Kysely, Ajv. Trasy, validace a oprávnění se berou z kontraktu, trasa mimo kontrakt zastaví start (ADR-94).
 - Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test. Jediná výjimka je přestavba aktivit na partition podle ADR-140.
 - Sondy a metriky běží na portu 9000 mimo API.
