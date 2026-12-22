@@ -564,7 +564,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (rlm) {
         const l = links.find((x) => x.id === rlm[1])!
         if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
-        Object.assign(l, { status: 'removed', removal_cause: 'manual', version: l.version + 1 })
+        Object.assign(l, { status: 'removed', removal_cause: 'manual', removal_reason_code: (body as { reason_code?: string }).reason_code ?? null, version: l.version + 1 })
         return structuredClone(l) as T
       }
       if (path === '/v1/views') {

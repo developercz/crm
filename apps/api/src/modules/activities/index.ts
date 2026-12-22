@@ -8,7 +8,7 @@ import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { originColumns, originOf, type RecordOrigin } from '../../platform/origin.js'
-import { accountState, contactForWrite, contactState } from '../core/index.js'
+import { accountForWrite, accountState, contactForWrite, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
 import { leadForWrite, leadInfo } from '../leads/index.js'
 import { subordinates } from '../org/index.js'
@@ -37,24 +37,24 @@ function toActivity(a: Row) {
   }
 }
 
-type LinkState = { exists: boolean; ownerId: string | null; locked: boolean; anonymized: boolean }
+type LinkState = { exists: boolean; ownerId: string | null; locked: boolean; anonymized: boolean; mergedIntoId: string | null }
 
-// S write se kontakt a lead čtou portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu (ADR-170).
+// S write se firma, kontakt a lead čtou portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu (ADR-170, ADR-172).
 async function linkState(db: Db | Tx, key: (typeof LINKS)[number], id: string, write = false): Promise<LinkState> {
   if (key === 'account_id') {
-    const a = await accountState(db, id)
-    return { exists: a.exists, ownerId: a.ownerId, locked: false, anonymized: false }
+    const a = write ? await accountForWrite(db as Tx, id) : await accountState(db, id)
+    return { exists: a.exists, ownerId: a.ownerId, locked: false, anonymized: false, mergedIntoId: a.mergedIntoId }
   }
   if (key === 'contact_id') {
     const c = write ? await contactForWrite(db as Tx, id) : await contactState(db, id)
-    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked, anonymized: c.anonymized }
+    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked, anonymized: c.anonymized, mergedIntoId: c.mergedIntoId }
   }
   if (key === 'deal_id') {
     const d = await dealInfo(db, id)
-    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false, anonymized: false }
+    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false, anonymized: false, mergedIntoId: null }
   }
   const l = write ? await leadForWrite(db as Tx, id) : await leadInfo(db, id)
-  return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked, anonymized: !!l?.anonymized }
+  return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked, anonymized: !!l?.anonymized, mergedIntoId: l?.mergedIntoId ?? null }
 }
 
 // Autoři, jejichž e-maily přihlášený nevidí: podřízení z týmů s vypnutým náhledem metadat (ADR-42).
@@ -199,9 +199,10 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
         if (!state.exists || (owners !== null && state.ownerId !== null && !owners.includes(state.ownerId))) {
           throw problems.validation([{ field: k, message: msg('api.activities.zaznam_neexistuje') }])
         }
-        // Na zamčený ani anonymizovaný záznam nevznikají nová data (ADR-89, ADR-98, ADR-170).
+        // Na zamčený, anonymizovaný ani sloučený záznam nevznikají nová data (ADR-89, ADR-98, ADR-170, ADR-172).
         if (state.anonymized) throw problems.subjectAnonymized(msg('api.activities.navazany_zaznam_je_anonymizovany'))
         if (state.locked) throw new ProblemError(409, 'conflict', msg('api.activities.navazany_zaznam_je_zamceny'))
+        if (state.mergedIntoId) throw problems.conflict(msg('api.activities.navazany_zaznam_je_slouceny'))
       }
       const id = randomUUID()
       const row = await (ctx.db as Tx)
@@ -325,15 +326,31 @@ export type SourceActivityInput = SourceActivityFields &
   ({ sourceSystem: 'mail_m365' | 'mail_gmail' | 'telephony' | 'eshop'; externalId: string; origin?: never } | { origin: RecordOrigin; sourceSystem?: never; externalId?: never })
 export type SourceActivityResult = { result: 'created' | 'duplicate'; id: string } | { result: 'locked' }
 
+// Přeživší záznam podle řetězu merged_into_id, každý krok se sdíleným zámkem řádku. Řetěz má nejvýš deset kroků,
+// stejně jako vyhledání podle původu v jádru a leadech.
+type MergeableState = { locked: boolean; anonymized: boolean; mergedIntoId: string | null }
+async function survivor<T extends MergeableState>(id: string, read: (id: string) => Promise<T | null>): Promise<{ id: string; state: Partial<MergeableState> }> {
+  let current = id
+  let state = await read(current)
+  for (let hops = 0; state?.mergedIntoId && hops < 10; hops++) {
+    current = state.mergedIntoId
+    state = await read(current)
+  }
+  return { id: current, state: state ?? {} }
+}
+
 export async function recordSourceActivity(
   tx: Tx,
   input: SourceActivityInput,
   opts: { events: EventWriter | null; actor: Actor; correlationId: string; importRunId?: string },
 ): Promise<SourceActivityResult> {
+  // Data ze zdroje patří k živému záznamu. Firma, kontakt nebo lead sloučený mezi vyhledáním podle původu a zápisem
+  // se dohledá na přeživší, stejně jako vyhledání podle původu v importu (ADR-143, ADR-172).
+  const account = input.accountId ? await survivor(input.accountId, (id) => accountForWrite(tx, id)) : null
+  const contact = input.contactId ? await survivor(input.contactId, (id) => contactForWrite(tx, id)) : null
+  const lead = input.leadId ? await survivor(input.leadId, (id) => leadForWrite(tx, id)) : null
   // Zamčený i anonymizovaný subjekt vrací locked, import ho počítá jako nepřevedený záznam (ADR-98, ADR-170).
-  const contact = input.contactId ? await contactForWrite(tx, input.contactId) : null
-  const lead = input.leadId ? await leadForWrite(tx, input.leadId) : null
-  if (contact?.locked || contact?.anonymized || lead?.locked || lead?.anonymized) return { result: 'locked' }
+  if (contact?.state.locked || contact?.state.anonymized || lead?.state.locked || lead?.state.anonymized) return { result: 'locked' }
   const id = randomUUID()
   const existingId = input.origin ? await claimOriginKey(tx, input.origin, id, input.occurredAt) : await claimConnectorKey(tx, input.sourceSystem, input.externalId, id, input.occurredAt)
   if (existingId) return { result: 'duplicate', id: existingId }
@@ -345,10 +362,10 @@ export async function recordSourceActivity(
       occurred_at: input.occurredAt,
       subject: input.subject ?? null,
       body_snippet: input.bodySnippet ?? null,
-      account_id: input.accountId ?? null,
-      contact_id: input.contactId ?? null,
+      account_id: account?.id ?? null,
+      contact_id: contact?.id ?? null,
       deal_id: input.dealId ?? null,
-      lead_id: input.leadId ?? null,
+      lead_id: lead?.id ?? null,
       actor_id: input.actorId,
       source_system: input.sourceSystem ?? 'crm',
       external_id: input.externalId ?? null,

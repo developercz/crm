@@ -98,11 +98,15 @@ async function parentForWrite(tx: Tx, type: string, id: string): Promise<Parent 
   return type === 'lead' ? leadForWrite(tx, id) : dealInfo(tx, id)
 }
 
-// Podproces anonymizovaného leadu se už neposouvá, nepřeřazuje ani neruší, protože každá z akcí zapisuje komentář nebo důvod,
-// který by po výmazu nesl nové údaje o osobě (ADR-170). Čtení podprocesu a jeho historie zůstává.
-async function assertParentNotAnonymized(ctx: RequestContext, inst: Instance) {
+// Podproces anonymizovaného leadu ani leadu zamčeného žádostí o výmaz se neposouvá, nepřeřazuje ani neruší, protože každá
+// z akcí zapisuje komentář nebo důvod, který by nesl nové údaje o osobě (ADR-170, ADR-171). Zamčený lead vrací 409 conflict
+// jako ostatní zápisy během žádosti (ADR-83), anonymizovaný 409 subject-anonymized. Lead se čte se sdíleným zámkem řádku,
+// takže akce nepřeskočí souběžné zamčení ani anonymizaci. Čtení podprocesu a jeho historie zůstává.
+async function assertParentWritable(ctx: RequestContext, inst: Instance) {
   if (inst.parent_type !== 'lead') return
-  if ((await parentForWrite(ctx.db as Tx, inst.parent_type, inst.parent_id))?.anonymized) throw problems.subjectAnonymized(msg('api.processes.zaznam_je_anonymizovany'))
+  const parent = await parentForWrite(ctx.db as Tx, inst.parent_type, inst.parent_id)
+  if (parent?.anonymized) throw problems.subjectAnonymized(msg('api.processes.zaznam_je_anonymizovany'))
+  if (parent?.locked) throw problems.conflict(msg('api.processes.zaznam_je_zamceny_zadosti'))
 }
 
 // Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
@@ -200,10 +204,15 @@ export const finished = (ctx: RequestContext, i: Instance, outcome: string) =>
 
 // Čtení vyžaduje rodiče v rozsahu dat, nebo výjimku ADR-99. Akce nad podprocesem (posun, zamítnutí, zrušení)
 // smí přidělený řešitel i mimo svůj rozsah dat, protože oprávnění plyne z přidělení (ADR-76).
+// Při změně se lead rodiče zamyká sdíleným zámkem před podprocesem, ve stejném pořadí jako sloučení a výmaz leadu, které
+// zamknou lead a pak mění jeho podprocesy. Opačné pořadí by se s nimi mohlo zablokovat (ADR-171, ADR-172).
 export async function loadVisible(ctx: RequestContext, id: string, forUpdate: boolean, actorMayAct = false): Promise<{ inst: Instance; parent: Parent; def: DefinitionVersion }> {
-  let q = ctx.db.selectFrom('processes.instances').selectAll().where('id', '=', id)
-  if (forUpdate) q = q.forUpdate()
-  const inst = await q.executeTakeFirst()
+  const q = ctx.db.selectFrom('processes.instances').selectAll().where('id', '=', id)
+  if (forUpdate) {
+    const seen = await q.executeTakeFirst()
+    if (seen?.parent_type === 'lead') await leadForWrite(ctx.db as Tx, seen.parent_id)
+  }
+  const inst = await (forUpdate ? q.forUpdate() : q).executeTakeFirst()
   if (!inst) throw problems.notFound()
   const parent = await parentInfo(ctx.db, inst.parent_type, inst.parent_id)
   if (!parent) throw problems.notFound()
@@ -213,6 +222,7 @@ export async function loadVisible(ctx: RequestContext, id: string, forUpdate: bo
 }
 
 // Zrušení aktivního podprocesu s důvodem. Používá ho /cancel, konverze bez obchodu i sloučení (ADR-63, ADR-66, ADR-82).
+// Výmaz ruší podprocesy vlastní cestou cancelErased, protože běží jako systém bez kontextu požadavku (ADR-171).
 export async function cancelInstance(ctx: RequestContext, inst: Instance, reason: string): Promise<Instance> {
   const updated = await save(ctx, inst, { status: 'cancelled', finished_at: new Date(), due_at: null })
   await history(ctx, inst.id, { change_type: 'cancelled', comment: reason })
@@ -377,7 +387,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const { inst, parent, def } = await loadVisible(ctx, ctx.params.id, true, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
-      await assertParentNotAnonymized(ctx, inst)
+      await assertParentWritable(ctx, inst)
       if (inst.type === 'discount_approval') throw problems.invalidTransition(msg('api.processes.schvaleni_slevy_se_rozhoduje'))
       if (!isActor(ctx, inst, parent.ownerId)) throw problems.notAllowed(msg('api.processes.only_assignee'))
       const stages = def.stages
@@ -417,7 +427,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const { inst, parent } = await loadVisible(ctx, ctx.params.id, true, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
-      await assertParentNotAnonymized(ctx, inst)
+      await assertParentWritable(ctx, inst)
       // Řešitel nebo vlastník rodiče, jinak crm:processes:manage (ADR-76).
       const own = inst.assignee_id === ctx.principal.id || parent.ownerId === ctx.principal.id
       if (!own && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
@@ -430,7 +440,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const { inst, parent } = await loadVisible(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
-      await assertParentNotAnonymized(ctx, inst)
+      await assertParentWritable(ctx, inst)
       const b = ctx.body
       if (inst.type === 'discount_approval') return reassignApprover(ctx, inst, b.assignee_id, b.reason)
       if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
@@ -493,4 +503,23 @@ export async function reassignInactiveAssignee(ctx: ProcessCtx, userId: string, 
     changed++
   }
   return changed
+}
+
+// Důvod zrušení podprocesu výmazem v historii (ADR-171). Je to kód, ne volný text, takže nenese osobní údaje.
+export const ERASED_REASON = 'erased'
+
+// Zrušení aktivních podprocesů zahrnutých leadů ve fázi výmazu modulu (ADR-67, ADR-107, ADR-171). Podproces by jinak
+// zůstal ve frontách řešitelů a v hlídání lhůt, ačkoli lead už nejde měnit. Běží jako systém v transakci fáze: stav
+// cancelled, záznam historie cancelled s důvodem erased bez aktéra a audit bez důvodu. Ukončený podproces se přeskočí,
+// takže opakování fáze i opětovné uplatnění výmazu po obnově ze zálohy nic dalšího nezmění. Událost process.finished
+// se nepublikuje, výmaz oznamují jen události soukromí s počty (ADR-67). Vrací id zrušených podprocesů.
+export async function cancelErased(tx: Tx, leadIds: string[], correlationId: string): Promise<string[]> {
+  if (!leadIds.length) return []
+  const active = await tx.selectFrom('processes.instances').selectAll().where('parent_type', '=', 'lead').where('parent_id', 'in', leadIds).where('status', '=', 'active').orderBy('id').forUpdate().execute()
+  for (const i of active) {
+    await tx.updateTable('processes.instances').set({ status: 'cancelled', finished_at: new Date(), due_at: null, sla_breached_at: null, version: i.version + 1 }).where('id', '=', i.id).execute()
+    await tx.insertInto('processes.history').values({ process_id: i.id, actor_id: null, change_type: 'cancelled', comment: ERASED_REASON } as never).execute()
+    await writeAudit(tx, { actorType: 'system', actorId: null, action: 'process.cancelled', entityType: 'process', entityId: i.id, changedFields: [], reason: null, correlationId })
+  }
+  return active.map((i) => i.id)
 }

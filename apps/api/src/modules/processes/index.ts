@@ -10,7 +10,7 @@ import { leadProcessesPort, type LeadProcesses } from '../leads/ports.js'
 import { erasureDealIds } from '../leads/index.js'
 import { definitionOperations, type SignatureAvailability } from './definitions.js'
 import { allProcessPorts } from './ports.js'
-import { cancelInstance, instanceOperations, reassignInactiveAssignee, toInstance, type Instance, type ProcessCtx } from './instances.js'
+import { ERASED_REASON, cancelErased, cancelInstance, instanceOperations, reassignInactiveAssignee, toInstance, type Instance, type ProcessCtx } from './instances.js'
 import { approvalOperations, dealApprovals, discountGate, discountGateStatus, reassignInactiveApprovals, ruleOperations } from './discounts.js'
 
 // Brány obchodu (ADR-49, ADR-72). Předprodej a právní kontrola jsou splněné podprocesem na obchodu
@@ -196,9 +196,12 @@ export function createProcessesModule(ports: PortResolver, { signatureAvailable 
     // Komentáře u procesů zahrnutého leadu, procesů přenesených z něj konverzí a procesů s from_parent zahrnutého leadu (ADR-89, ADR-98).
     // Patří sem i podprocesy obchodů zasažených výmazem: obchodu s hlavním kontaktem z výmazu a obchodu z konverze,
     // včetně podprocesů založených až po konverzi (ADR-98, ADR-128).
+    // Aktivní podprocesy zahrnutých leadů se nejdřív zruší s důvodem erased (ADR-171). Podprocesy obchodů běží dál,
+    // obchod subjektem výmazu není a výmaz u něj jen vyprázdní volný text.
     async erase(tx, scope) {
+      const cancelled = await cancelErased(tx, scope.leadIds, scope.requestId)
       const dealIds = await erasureDealIds(tx, scope)
-      if (!scope.leadIds.length && !dealIds.length) return { process_history: 0, approval_steps: 0 }
+      if (!scope.leadIds.length && !dealIds.length) return { process_history: 0, approval_steps: 0, processes_cancelled: 0 }
       const leadIds = scope.leadIds
       const ids = (
         await tx
@@ -218,11 +221,19 @@ export function createProcessesModule(ports: PortResolver, { signatureAvailable 
           )
           .execute()
       ).map((r) => r.id)
-      if (!ids.length) return { process_history: 0, approval_steps: 0 }
-      const history = await tx.updateTable('processes.history').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
+      if (!ids.length) return { process_history: 0, approval_steps: 0, processes_cancelled: cancelled.length }
+      // Kód erased ze zrušení výmazem osobní údaj není a zůstává, aby opakování fáze dalo stejný výsledek (ADR-107, ADR-171).
+      // Pozná se podle systémového aktéra, uživatel ho zapsat nemůže.
+      const history = await tx
+        .updateTable('processes.history')
+        .set({ comment: null })
+        .where('process_id', 'in', ids)
+        .where('comment', 'is not', null)
+        .where((eb) => eb.not(eb.and([eb('change_type', '=', 'cancelled'), eb('actor_id', 'is', null), eb('comment', '=', ERASED_REASON)])))
+        .executeTakeFirst()
       const steps = await tx.updateTable('processes.approval_steps').set({ comment: null }).where('process_id', 'in', ids).where('comment', 'is not', null).executeTakeFirst()
       await clearAuditReasons(tx, 'process', ids)
-      return { process_history: Number(history.numUpdatedRows), approval_steps: Number(steps.numUpdatedRows) }
+      return { process_history: Number(history.numUpdatedRows), approval_steps: Number(steps.numUpdatedRows), processes_cancelled: cancelled.length }
     },
     // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
     replays: {

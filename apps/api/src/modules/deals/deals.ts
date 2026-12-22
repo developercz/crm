@@ -11,7 +11,7 @@ import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
-import { accountNames, accountState, contactForWrite, type RecordState } from '../core/index.js'
+import { accountForWrite, accountNames, contactForWrite, type RecordState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { applicableGates, gatesForCreation, type Gate } from './gates.js'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type InvalidationCause } from './ports.js'
@@ -22,6 +22,13 @@ import { loadStages, toStageInfo } from './pipelines.js'
 function assertContactWritable(c: RecordState) {
   if (c.anonymized) throw problems.subjectAnonymized(msg('api.deals.kontakt_je_anonymizovany'))
   if (c.locked) throw problems.conflict(msg('api.deals.kontakt_je_zamceny_zadosti'))
+  if (c.mergedIntoId) throw problems.conflict(msg('api.deals.kontakt_je_slouceny'))
+}
+
+// Obchod se sloučenou firmou by zůstal u archivované firmy, protože sloučení přesouvá obchody na přeživší jen jednou.
+// Firma se čte se sdíleným zámkem řádku, takže založení nepřeskočí souběžné sloučení (ADR-172).
+function assertAccountWritable(a: RecordState) {
+  if (a.mergedIntoId) throw problems.conflict(msg('api.deals.firma_je_sloucena'))
 }
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
@@ -214,9 +221,11 @@ export async function insertDeal(
   if (gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length) {
     throw problems.invalidTransition(msg('api.deals.obchod_lze_zalozit_jen'))
   }
-  const account = await accountState(tx, b.account_id)
+  const account = await accountForWrite(tx, b.account_id)
   // Firma a kontakt mimo rozsah dat se chovají jako neexistující (ADR-127).
-  if (!account.active || !(await ownerInScope(ctx, account.ownerId))) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
+  if (!account.exists || !(await ownerInScope(ctx, account.ownerId))) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
+  assertAccountWritable(account)
+  if (!account.active) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
   if (b.primary_contact_id) {
     const c = await contactForWrite(tx, b.primary_contact_id)
     if (!c.exists || !(await ownerInScope(ctx, c.ownerId))) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
@@ -294,7 +303,9 @@ export async function importDeal(
   if (!stage || stage.archived) throw problems.validation([{ field: 'stage_id', message: msg('api.deals.faze_nepatri_do_pipeline') }])
   if (stage.is_won || stage.is_lost) throw problems.invalidTransition(msg('api.deals.import_jen_otevrena_faze'))
   const gated = gatesForCreation(stages.map(toStageInfo), toStageInfo(stage)).length > 0
-  const account = await accountState(tx, b.account_id)
+  const account = await accountForWrite(tx, b.account_id)
+  if (!account.exists) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
+  assertAccountWritable(account)
   if (!account.active) throw problems.validation([{ field: 'account_id', message: msg('api.deals.firma_neexistuje_nebo_neni') }])
   if (b.primary_contact_id) {
     const c = await contactForWrite(tx, b.primary_contact_id)

@@ -7,7 +7,7 @@ import type { ObjectStorage } from '../../platform/storage.js'
 import { msg, ProblemError, problems, type Msg } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { ANONYMIZED, accountState, contactForWrite, contactState } from '../core/index.js'
+import { ANONYMIZED, accountForWrite, accountState, contactForWrite, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
 import { leadForWrite, leadInfo } from '../leads/index.js'
 import { activityForWrite, activityIdsFor, activityInfo } from '../activities/index.js'
@@ -40,35 +40,39 @@ function toAttachment(a: Row) {
 
 // ownerIds jsou vlastníci, přes které je rodič vidět. Záznam má jednoho, aktivita autora a vlastníky navázaných záznamů,
 // protože je vidět v průběhu každého z nich (ADR-28). Null znamená záznam bez vlastníka, ten vidí každý.
-type Parent = { exists: boolean; ownerIds: (string | null)[]; locked: boolean; anonymized: boolean }
+// merged znamená firmu, kontakt nebo lead sloučený do jiného záznamu (ADR-68, ADR-172).
+type Parent = { exists: boolean; ownerIds: (string | null)[]; locked: boolean; anonymized: boolean; merged: boolean }
 
-// S write se kontakt a lead (i u aktivity) čtou portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu,
-// takže nahrání nepřeskočí souběžnou anonymizaci (ADR-170).
+// S write se firma, kontakt a lead (i u aktivity) čtou portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu,
+// takže nahrání nepřeskočí souběžnou anonymizaci (ADR-170) ani sloučení (ADR-172).
 async function parentOf(db: Db | Tx, type: ParentType, id: string, write = false): Promise<Parent> {
   if (type === 'account') {
-    const a = await accountState(db, id)
-    return { exists: a.exists, ownerIds: [a.ownerId], locked: false, anonymized: false }
+    const a = write ? await accountForWrite(db as Tx, id) : await accountState(db, id)
+    return { exists: a.exists, ownerIds: [a.ownerId], locked: false, anonymized: false, merged: !!a.mergedIntoId }
   }
   if (type === 'contact') {
     const c = write ? await contactForWrite(db as Tx, id) : await contactState(db, id)
-    return { exists: c.exists, ownerIds: [c.ownerId], locked: c.locked, anonymized: c.anonymized }
+    return { exists: c.exists, ownerIds: [c.ownerId], locked: c.locked, anonymized: c.anonymized, merged: !!c.mergedIntoId }
   }
   if (type === 'deal') {
     const d = await dealInfo(db, id)
-    return { exists: !!d, ownerIds: [d?.ownerId ?? null], locked: false, anonymized: false }
+    return { exists: !!d, ownerIds: [d?.ownerId ?? null], locked: false, anonymized: false, merged: false }
   }
   if (type === 'lead') {
     const l = write ? await leadForWrite(db as Tx, id) : await leadInfo(db, id)
-    return { exists: !!l, ownerIds: [l?.ownerId ?? null], locked: !!l?.locked, anonymized: !!l?.anonymized }
+    return { exists: !!l, ownerIds: [l?.ownerId ?? null], locked: !!l?.locked, anonymized: !!l?.anonymized, merged: !!l?.mergedIntoId }
   }
+  // Aktivita sloučeného záznamu se při sloučení přesune na přeživší, sama sloučená být nemůže.
   const act = write ? await activityForWrite(db as Tx, id) : await activityInfo(db, id)
-  return { exists: !!act, ownerIds: act ? [act.actorId, ...act.linkOwnerIds] : [], locked: !!act?.locked, anonymized: !!act?.anonymized }
+  return { exists: !!act, ownerIds: act ? [act.actorId, ...act.linkOwnerIds] : [], locked: !!act?.locked, anonymized: !!act?.anonymized, merged: false }
 }
 
-// Na anonymizovaný subjekt nevznikají nové údaje (ADR-170) a na zamčený nová data (ADR-89).
+// Na anonymizovaný subjekt nevznikají nové údaje (ADR-170), na zamčený nová data (ADR-89) a na sloučený záznam nic,
+// protože sloučení přesunulo přílohy na přeživší jen jednou a nová příloha by zůstala u archivovaného záznamu (ADR-172).
 function assertParentWritable(p: Parent) {
   if (p.anonymized) throw problems.subjectAnonymized(msg('api.attachments.navazany_zaznam_je_anonymizovany'))
   if (p.locked) throw new ProblemError(409, 'conflict', msg('api.attachments.navazany_zaznam_je_zamceny'))
+  if (p.merged) throw problems.conflict(msg('api.attachments.navazany_zaznam_je_slouceny'))
 }
 
 async function parentVisible(ctx: RequestContext, p: Parent) {
@@ -244,11 +248,17 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
       // Úložiště bez SHA-256 soubor neověří a nahrání se zamítne (ADR-106, ADR-129). Při neshodě je verze rejected a soubory se smažou.
       async completeAttachmentUpload(ctx) {
         const tx = ctx.db as Tx
+        // Rodič se zamyká před přílohou, ve stejném pořadí jako sloučení, které zamkne záznam a pak přesouvá přílohy.
+        // Opačné pořadí by se se sloučením mohlo zablokovat (ADR-172). Když sloučení mezitím přílohu přesunulo,
+        // ověří se nový rodič.
+        const seen = await load(ctx, ctx.params.id, false)
+        let parent = await parentOf(tx, seen.parent_type as ParentType, seen.parent_id, true)
         const a = await load(ctx, ctx.params.id, true)
+        if (a.parent_type !== seen.parent_type || a.parent_id !== seen.parent_id) parent = await parentOf(tx, a.parent_type as ParentType, a.parent_id, true)
         requireVersion(ctx.ifMatch, a.revision)
         if (a.status !== 'pending') throw problems.invalidTransition(msg('api.attachments.nahrani_uz_je_potvrzene'))
-        // Nová data nevznikají ani dokončením nahrání (ADR-89, ADR-170).
-        assertParentWritable(await parentOf(tx, a.parent_type as ParentType, a.parent_id, true))
+        // Nová data nevznikají ani dokončením nahrání (ADR-89, ADR-170, ADR-172).
+        assertParentWritable(parent)
         const revision = a.revision + 1
         const uploaded = a.upload_key ? await storage.head(a.upload_key) : null
         if (uploaded && a.upload_key) {

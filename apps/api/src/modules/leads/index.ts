@@ -11,7 +11,7 @@ import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { CORE_ERASURE_PHASE, accountNames, accountState, contactForWrite, insertAccount, insertContact } from '../core/index.js'
+import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, insertAccount, insertContact } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -93,8 +93,9 @@ function assertWritable(row: Row) {
 }
 
 // Veřejné API leadů pro modul podprocesů (ADR-35).
-// locked je zámek běžící žádosti o výmaz (ADR-83), anonymized dokončená anonymizace (ADR-59).
-export type ParentInfo = { ownerId: string | null; locked: boolean; anonymized: boolean; closed: boolean; name: string | null }
+// locked je zámek běžící žádosti o výmaz (ADR-83), anonymized dokončená anonymizace (ADR-59). mergedIntoId je lead, do kterého
+// byl tento sloučen (ADR-68). Na sloučený lead nová data nevznikají a volající zápis odmítne s 409 conflict (ADR-172).
+export type ParentInfo = { ownerId: string | null; locked: boolean; anonymized: boolean; mergedIntoId: string | null; closed: boolean; name: string | null }
 
 async function readLeadInfo(db: Db | Tx, id: string, forShare: boolean): Promise<ParentInfo | null> {
   let q = db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status', 'first_name', 'last_name']).where('id', '=', id)
@@ -103,7 +104,7 @@ async function readLeadInfo(db: Db | Tx, id: string, forShare: boolean): Promise
   if (!r) return null
   // Jméno pro zobrazení ve frontě podprocesů. Anonymizovaný lead jméno nemá (ADR-59, ADR-115).
   const name = r.anonymized_at ? null : [r.first_name, r.last_name].filter(Boolean).join(' ')
-  return { ownerId: r.owner_id, locked: r.erasure_pending, anonymized: !!r.anonymized_at, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
+  return { ownerId: r.owner_id, locked: r.erasure_pending, anonymized: !!r.anonymized_at, mergedIntoId: r.merged_into_id, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
 }
 
 export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | null> {
@@ -111,7 +112,8 @@ export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | nu
 }
 
 // Stav leadu pro zápis navázaných dat (aktivita, příloha, úkol, podproces, vazba, ADR-89, ADR-170). Sdílený zámek řádku
-// platí do konce transakce zápisu, takže zámek výmazu i anonymizace počkají na jeho konec a souběžný zápis uvidí jejich výsledek.
+// platí do konce transakce zápisu, takže zámek výmazu, anonymizace i sloučení počkají na jeho konec a souběžný zápis
+// uvidí jejich výsledek (ADR-172).
 export async function leadForWrite(tx: Tx, id: string): Promise<ParentInfo | null> {
   return readLeadInfo(tx, id, true)
 }
@@ -213,7 +215,7 @@ export async function leadMatches(db: Db | Tx, id: string): Promise<{ id: string
   return rows.map((r) => ({ id: r.id, score: l.email && r.email?.toLowerCase() === l.email.toLowerCase() ? 1 : 0.9 }))
 }
 
-// Sloučení leadů (ADR-68, ADR-82). Konvertovaný, anonymizovaný, sloučený nebo zamčený lead sloučit nelze.
+// Sloučení leadů (ADR-68, ADR-82). Konvertovaný, anonymizovaný, sloučený nebo zamčený lead sloučit nelze (ADR-171).
 // Přeživší si ponechá stav a vlastníka, prázdná pole doplní ze sloučeného.
 export async function mergeLeads(ctx: RequestContext, survivorId: string, mergedId: string) {
   const tx = ctx.db as Tx
@@ -225,7 +227,9 @@ export async function mergeLeads(ctx: RequestContext, survivorId: string, merged
   if (!s || !m) throw problems.notFound()
   for (const r of [s, m]) {
     if (r.erasure_pending) throw problems.conflict(msg('api.leads.lead_je_zamceny_zadosti'))
-    if (r.status === 'converted' || r.anonymized_at || r.merged_into_id) throw problems.conflict(msg('api.leads.lead_je_konvertovany_anonymizovany'))
+    // Anonymizovaný lead vrací 409 subject-anonymized jako každý zápis k němu (ADR-170, ADR-171).
+    if (r.anonymized_at) throw problems.subjectAnonymized(msg('api.leads.anonymizovany_lead_nelze_sloucit'))
+    if (r.status === 'converted' || r.merged_into_id) throw problems.conflict(msg('api.leads.lead_je_konvertovany_nebo_slouceny'))
   }
   await tx.updateTable('leads.leads').set({ merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const fills: Record<string, unknown> = {}
@@ -464,9 +468,12 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         const visible = (ownerId: string | null) => owners === null || (ownerId !== null && owners.includes(ownerId))
 
         let accountId: string = b.account_id
+        // Sloučená firma nebo kontakt by po konverzi nesly nová data u archivovaného záznamu (ADR-172).
         if (accountId) {
-          const a = await accountState(tx, accountId)
-          if (!a.active || !visible(a.ownerId)) throw problems.validation([{ field: 'account_id', message: msg('api.leads.firma_neexistuje_nebo_neni') }])
+          const a = await accountForWrite(tx, accountId)
+          if (!a.exists || !visible(a.ownerId)) throw problems.validation([{ field: 'account_id', message: msg('api.leads.firma_neexistuje_nebo_neni') }])
+          if (a.mergedIntoId) throw problems.conflict(msg('api.leads.firma_je_sloucena'))
+          if (!a.active) throw problems.validation([{ field: 'account_id', message: msg('api.leads.firma_neexistuje_nebo_neni') }])
         }
         if (b.contact_id) {
           const c = await contactForWrite(tx, b.contact_id)
@@ -474,6 +481,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           // Konverze by k anonymizovanému kontaktu připojila lead, obchod a podprocesy (ADR-170).
           if (c.anonymized) throw problems.subjectAnonymized(msg('api.leads.kontakt_je_anonymizovany'))
           if (c.locked) throw problems.conflict(msg('api.leads.kontakt_je_zamceny_zadosti'))
+          if (c.mergedIntoId) throw problems.conflict(msg('api.leads.kontakt_je_slouceny'))
           if (!c.active) throw problems.validation([{ field: 'contact_id', message: msg('api.leads.kontakt_neexistuje_nebo_neni') }])
         }
         if (!accountId && !lead.company_name) throw problems.validation([{ field: 'account_id', message: msg('api.leads.lead_nema_nazev_firmy') }])

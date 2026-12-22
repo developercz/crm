@@ -68,10 +68,13 @@ function assertWritable(row: Row) {
 
 async function requireAccount(ctx: RequestContext, accountId: string | null | undefined) {
   if (!accountId) return
-  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', accountId).executeTakeFirst()
+  // Sdílený zámek řádku do konce transakce, takže kontakt nepřeskočí souběžné sloučení firmy (ADR-172).
+  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', accountId).forShare().executeTakeFirst()
   // Firma mimo rozsah dat se chová jako neexistující (ADR-127).
   if (!account || !(await ownerInScope(ctx, account.owner_id))) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
-  if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
+  // Kontakt sloučené firmy by zůstal u archivované firmy, sloučení přesouvá kontakty na přeživší jen jednou (ADR-172).
+  if (account.merged_into_id) throw problems.conflict(msg('api.core.firma_je_sloucena_do'))
+  if (account.status !== 'active') throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
 }
 
 const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
@@ -130,9 +133,10 @@ export async function importContact(
   const existing = await w.tx.selectFrom('core.contacts').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
   if (existing) return { result: 'existing', id: existing.id }
   if (b.account_id) {
-    const account = await w.tx.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', b.account_id).executeTakeFirst()
+    const account = await w.tx.selectFrom('core.accounts').select(['status', 'merged_into_id']).where('id', '=', b.account_id).forShare().executeTakeFirst()
     if (!account) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
-    if (account.status !== 'active' || account.merged_into_id) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
+    if (account.merged_into_id) throw problems.conflict(msg('api.core.firma_je_sloucena_do'))
+    if (account.status !== 'active') throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
   }
   await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
   const id = randomUUID()

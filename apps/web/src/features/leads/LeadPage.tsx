@@ -206,7 +206,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
           </TabList>
           <TabPanel id="details" className={record.panel}>
             <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
-            <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} />
+            <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} restricted={lead.erasure_pending || !!lead.anonymized_at} />
           </TabPanel>
           {can('crm:attachments:read') ? (
             <TabPanel id="attachments" className={record.panel}>

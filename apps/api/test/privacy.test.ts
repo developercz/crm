@@ -188,7 +188,7 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     expect(counts.core).toEqual({ contacts: 1 })
     expect(counts.leads).toEqual({ leads: 1 })
     expect(counts.activities).toEqual({ activities: 1 })
-    expect(counts.dedupe).toEqual({ candidates: 1 })
+    expect(counts.dedupe).toEqual({ candidates: 1, link_reasons: 0 })
     expect(counts.deals).toMatchObject({ deals: 1 })
 
     // Pořadí fází podle registru a výsledky modulů.

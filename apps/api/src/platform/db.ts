@@ -515,6 +515,7 @@ export type Database = {
     dedupe_candidate_id: string | null
     status: string
     removal_cause: string | null
+    removal_reason_code: string | null
     created_by: string | null
     created_at: Timestamp
     removed_at: Timestamp | null
