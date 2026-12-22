@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import { refById, type Gauge, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
+import { refById, type Gauge, type ModuleDefinition, type PortResolver, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventWriter } from '../../platform/events.js'
 import type { Job } from '../../platform/scheduler.js'
@@ -13,6 +13,7 @@ import { dealInfo } from '../deals/index.js'
 import { leadInfo } from '../leads/index.js'
 import { subordinates } from '../org/index.js'
 import { mailMetadataVisible } from '../settings/index.js'
+import { activityAttachmentCountsPort, allActivityPorts } from './ports.js'
 
 type Row = Selectable<Database['activities.activities']>
 type Links = { account_id?: string | null; contact_id?: string | null; deal_id?: string | null; lead_id?: string | null }
@@ -38,20 +39,20 @@ function toActivity(a: Row) {
 
 type LinkState = { exists: boolean; ownerId: string | null; locked: boolean }
 
-async function linkState(ctx: RequestContext, key: (typeof LINKS)[number], id: string): Promise<LinkState> {
+async function linkState(db: Db | Tx, key: (typeof LINKS)[number], id: string): Promise<LinkState> {
   if (key === 'account_id') {
-    const a = await accountState(ctx.db, id)
+    const a = await accountState(db, id)
     return { exists: a.exists, ownerId: a.ownerId, locked: false }
   }
   if (key === 'contact_id') {
-    const c = await contactState(ctx.db, id)
+    const c = await contactState(db, id)
     return { exists: c.exists, ownerId: c.ownerId, locked: c.locked }
   }
   if (key === 'deal_id') {
-    const d = await dealInfo(ctx.db, id)
+    const d = await dealInfo(db, id)
     return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false }
   }
-  const l = await leadInfo(ctx.db, id)
+  const l = await leadInfo(db, id)
   return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
 }
 
@@ -66,12 +67,12 @@ async function hiddenMailActors(ctx: RequestContext): Promise<string[]> {
 // Aktivita pro opakování createActivity (ADR-142). Kontrakt nemá čtení jedné aktivity, proto rozsah hlídá modul:
 // aktivita je vidět, když je její autor v rozsahu dat uživatele a e-mail nepatří autorovi se skrytými metadaty,
 // stejně jako u getEmailBody a seznamu bez filtru.
-async function readActivity(ctx: RequestContext, ref: ReplayRef) {
+async function readActivity(ctx: RequestContext, ref: ReplayRef, ports: PortResolver) {
   const a = await ctx.db.selectFrom('activities.activities').selectAll().where('id', '=', ref.resourceId!).executeTakeFirst()
   const owners = await ownersOf(ctx)
   if (!a || (owners !== null && !owners.includes(a.actor_id))) throw problems.notFound()
   if (a.kind === 'email' && (await hiddenMailActors(ctx)).includes(a.actor_id)) throw problems.notFound()
-  return { status: 200, body: toActivity(a) }
+  return { status: 200, body: (await withAttachmentCounts(ctx, ports, [a]))[0] }
 }
 
 async function ownersOf(ctx: RequestContext) {
@@ -121,11 +122,20 @@ export const partitionGauges: Gauge[] = [
   },
 ]
 
-export const activitiesModule: ModuleDefinition = {
+// Počty příloh aktivit z volitelného portu, jen se zapnutým modulem příloh (ADR-137, ADR-155). Bez něj počet chybí.
+async function withAttachmentCounts(ctx: RequestContext, ports: PortResolver, rows: Row[]) {
+  if (!rows.length || !(await ctx.features.moduleEnabled(ports.implementer(activityAttachmentCountsPort)))) return rows.map(toActivity)
+  const counts = await ports.get(activityAttachmentCountsPort)(ctx.db, rows.map((a) => a.id))
+  return rows.map((a) => ({ ...toActivity(a), attachment_count: counts.get(a.id) ?? 0 }))
+}
+
+export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
+  return {
   id: 'activities',
   category: 'domain',
   dependsOn: ['platform', 'org', 'settings', 'core', 'deals', 'leads'],
   migrations: 'activities',
+  ports: allActivityPorts,
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
   erasurePhase: 2,
@@ -149,7 +159,7 @@ export const activitiesModule: ModuleDefinition = {
     const column = `${entity}_id` as 'account_id' | 'contact_id' | 'lead_id'
     await (ctx.db as Tx).updateTable('activities.activities').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
   },
-  replays: { createActivity: { ref: refById, read: readActivity } },
+  replays: { createActivity: { ref: refById, read: (ctx, ref) => readActivity(ctx, ref, ports) } },
   operations: {
     // S filtrem záznamu vrací jeho průběh, pokud je záznam v rozsahu dat. Bez filtru aktivity autorů v rozsahu (ADR-28).
     async listActivities(ctx) {
@@ -159,7 +169,7 @@ export const activitiesModule: ModuleDefinition = {
       const owners = await ownersOf(ctx)
       const filters = LINKS.filter((k) => ctx.query[k])
       for (const k of filters) {
-        const state = await linkState(ctx, k, ctx.query[k])
+        const state = await linkState(ctx.db, k, ctx.query[k])
         const inScope = state.exists && (owners === null || state.ownerId === null || owners.includes(state.ownerId))
         if (!inScope) return { status: 200, body: { items: [], next_cursor: null } }
         q = q.where(k, '=', ctx.query[k])
@@ -174,7 +184,8 @@ export const activitiesModule: ModuleDefinition = {
       const rows = await q.orderBy('occurred_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
       const page = rows.slice(0, limit)
       const last = page.at(-1)
-      return { status: 200, body: { items: page.map(toActivity), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
+      const items = await withAttachmentCounts(ctx, ports, page)
+      return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
     },
 
     async createActivity(ctx) {
@@ -183,7 +194,7 @@ export const activitiesModule: ModuleDefinition = {
       if (!present.length) throw problems.validation([{ field: 'account_id', message: msg('api.activities.aktivita_musi_patrit_aspon') }])
       const owners = await ownersOf(ctx)
       for (const k of present) {
-        const state = await linkState(ctx, k, b[k]!)
+        const state = await linkState(ctx.db, k, b[k]!)
         if (!state.exists || (owners !== null && state.ownerId !== null && !owners.includes(state.ownerId))) {
           throw problems.validation([{ field: k, message: msg('api.activities.zaznam_neexistuje') }])
         }
@@ -221,7 +232,7 @@ export const activitiesModule: ModuleDefinition = {
         data: { activity_id: id, kind: row.kind, source_system: 'crm', occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
       })
       await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'activity.created', entityType: 'activity', entityId: id, changedFields: Object.keys(b), correlationId: ctx.correlationId })
-      return { status: 201, body: toActivity(row) }
+      return { status: 201, body: (await withAttachmentCounts(ctx, ports, [row]))[0] }
     },
 
     // Plné tělo e-mailu se čte ze zdrojové schránky přes konektor a nikdy se neukládá (ADR-27).
@@ -250,15 +261,19 @@ export const activitiesModule: ModuleDefinition = {
       throw new ProblemError(503, 'connector-unavailable', msg('api.activities.konektor_m365_neni_nasazeny'))
     },
   },
+  }
 }
 
 // Veřejné API aktivit pro přílohy (ADR-35).
 // Aktivita je zamčená, když je zamčený její kontakt nebo lead. Na zamčený záznam nevznikají navázaná data (ADR-89, ADR-129).
-export async function activityInfo(db: Db | Tx, id: string): Promise<{ actorId: string; locked: boolean } | null> {
-  const a = await db.selectFrom('activities.activities').select(['actor_id', 'contact_id', 'lead_id']).where('id', '=', id).executeTakeFirst()
+// Aktivitu vidí uživatel, který vidí jejího autora nebo některý navázaný záznam, stejně jako v průběhu záznamu (ADR-28).
+// linkOwnerIds jsou vlastníci existujících navázaných záznamů, null u záznamu bez vlastníka.
+export type ActivityInfo = { actorId: string; linkOwnerIds: (string | null)[]; locked: boolean }
+export async function activityInfo(db: Db | Tx, id: string): Promise<ActivityInfo | null> {
+  const a = await db.selectFrom('activities.activities').select(['actor_id', 'account_id', 'contact_id', 'deal_id', 'lead_id']).where('id', '=', id).executeTakeFirst()
   if (!a) return null
-  const locked = (a.contact_id ? (await contactState(db, a.contact_id)).locked : false) || (a.lead_id ? !!(await leadInfo(db, a.lead_id))?.locked : false)
-  return { actorId: a.actor_id, locked }
+  const states = await Promise.all(LINKS.filter((k) => a[k]).map((k) => linkState(db, k, a[k]!)))
+  return { actorId: a.actor_id, linkOwnerIds: states.filter((s) => s.exists).map((s) => s.ownerId), locked: states.some((s) => s.locked) }
 }
 
 // Aktivity navázané na zahrnuté kontakty a leady. Přílohy podle nich anonymizují přílohy aktivit (ADR-59).

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, FileTrigger, Row, Table, TableBody, TableHeader } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
-import type { Attachment, AttachmentDownload, AttachmentInit } from '../../api/types'
+import type { Attachment, AttachmentInit } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { ApiError } from '../../api/client'
 import { MAX_BYTES, uploadAttachment } from './upload'
+import { UploadProblem, useAttachmentDownload, useFileSize } from './shared'
 import ui from '../../components/ui.module.css'
 
 type Parent = { parentType: AttachmentInit['parent_type']; parentId: string }
@@ -36,21 +37,8 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
     mutationFn: ({ file, documentId }: { file: File; documentId?: string }) => uploadAttachment(api, file, { parent_type: parentType, parent_id: parentId, ...(documentId ? { document_id: documentId } : {}) }),
     onSuccess: refresh,
   })
-  // Okno pro stažení se otevře hned při kliknutí, jinak by ho prohlížeč po čekání na API zablokoval jako nevyžádané.
-  // Předpodepsaná URL má krátkou platnost, proto se vydá až teď a okno se na ni přesměruje (ADR-106).
-  const download = useMutation({
-    mutationFn: ({ attachment }: { attachment: Attachment; target: Window | null }) => api.versioned<AttachmentDownload>('POST', `/v1/attachments/${attachment.id}/download`),
-    onSuccess: (r, { target }) => {
-      if (target) target.location.href = r.body.download_url
-      else window.location.assign(r.body.download_url)
-    },
-    onError: (_e, { target }) => target?.close(),
-  })
-  const startDownload = (attachment: Attachment) => {
-    const target = window.open('', '_blank')
-    if (target) target.opener = null
-    download.mutate({ attachment, target })
-  }
+  const download = useAttachmentDownload()
+  const size = useFileSize()
   const openArchive = useMutation({
     mutationFn: (a: Attachment) => api.versioned<Attachment>('GET', `/v1/attachments/${a.id}`),
     onSuccess: (r, a) => setArchiving({ attachment: a, etag: r.etag ?? 1 }),
@@ -72,7 +60,6 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
     if (file.size <= MAX_BYTES) upload.mutate({ file, ...(documentId ? { documentId } : {}) })
   }
   const canWrite = writable && can('crm:attachments:write')
-  const size = (bytes: number) => new Intl.NumberFormat(i18n.locale, { style: 'unit', unit: bytes >= 1_048_576 ? 'megabyte' : 'kilobyte', maximumFractionDigits: 1 }).format(bytes >= 1_048_576 ? bytes / 1_048_576 : Math.max(1, bytes / 1024))
 
   return (
     <section aria-labelledby={`attachments-${parentId}`}>
@@ -86,8 +73,11 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
           </FileTrigger>
         ) : null}
       </div>
+      <p role="status" className="visually-hidden">
+        {upload.isPending ? t('attachments.uploading') : upload.isSuccess ? t('attachments.uploaded', { name: upload.data.filename }) : ''}
+      </p>
       {tooLarge ? <p role="alert" className={ui.alert}>{t('attachments.too_large')}</p> : null}
-      <ProblemAlert error={upload.error ?? download.error ?? openArchive.error ?? list.error} />
+      {upload.error ? <UploadProblem error={upload.error} /> : <ProblemAlert error={download.error ?? openArchive.error ?? list.error} />}
       {archiveConflict ? (
         <ConflictAlert
           onReload={() => {
@@ -122,7 +112,7 @@ export function Attachments({ parentType, parentId, writable = true }: Parent & 
                 <Cell>{a.created_at ? `${i18n.date(a.created_at)} · ${nameOf(a.uploaded_by)}` : ''}</Cell>
                 <Cell>
                   <div className={ui.rowActions}>
-                    <Button className={ui.button} onPress={() => startDownload(a)} aria-label={t('attachments.download_named', { name: a.filename })}>
+                    <Button className={ui.button} onPress={() => download.start(a)} aria-label={t('attachments.download_named', { name: a.filename })}>
                       {t('attachments.download')}
                     </Button>
                     {canWrite ? (

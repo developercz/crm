@@ -12,7 +12,7 @@ import { createDealsModule } from './deals/index.js'
 import { createProcessesModule } from './processes/index.js'
 import { tasksModule } from './tasks/index.js'
 import { accessModule } from './access/index.js'
-import { activitiesModule } from './activities/index.js'
+import { createActivitiesModule } from './activities/index.js'
 import { dedupeModule } from './dedupe/index.js'
 import { createPrivacyModule } from './privacy/index.js'
 import { createSearchModule } from './search/index.js'
@@ -68,7 +68,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     createProcessesModule(ports, { signatureAvailable: deps.docusign?.enabled ?? false }),
     tasksModule,
     accessModule,
-    activitiesModule,
+    createActivitiesModule(ports),
     dedupeModule,
     createAttachmentsModule(deps.storage),
     viewsModule,

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, Dialog, FieldError, Form, Heading, Input, Label, Modal, ModalOverlay, TextArea, TextField } from 'react-aria-components'
+import { Button, Dialog, FieldError, FileTrigger, Form, Heading, Input, Label, Modal, ModalOverlay, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { Activity, ActivityCreate } from '../../api/types'
@@ -14,6 +14,9 @@ import { localDateTime, toInstant } from '../../components/time'
 import ui from '../../components/ui.module.css'
 import styles from './Timeline.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { ActivityAttachments } from './ActivityAttachments'
+import { MAX_BYTES, uploadAttachment } from '../attachments/upload'
+import { UploadProblem, useFileSize } from '../attachments/shared'
 
 export type RecordRef = { account_id?: string; contact_id?: string; deal_id?: string; lead_id?: string }
 type Kind = ActivityCreate['kind']
@@ -25,10 +28,13 @@ const ICONS: Record<Activity['kind'], string> = { call: '☎', email: '✉', mee
 export function Timeline({ record, writable = true }: { record: RecordRef; writable?: boolean }) {
   const t = useT()
   const i18n = useI18n()
-  const { can } = useSession()
+  const { can, moduleEnabled } = useSession()
   const { nameOf } = useUsers()
   const [kind, setKind] = useState<Kind | null>(null)
   const list = usePaged<Activity>(['activities', record], '/v1/activities', record)
+  // Přílohy aktivit podle oprávnění a zapnutého modulu (ADR-137). O zámku záznamu rozhoduje writable stránky, API ho hlídá taky (ADR-89, ADR-129).
+  const canReadFiles = can('crm:attachments:read') && moduleEnabled('attachments')
+  const canAttach = writable && canReadFiles && can('crm:attachments:write')
   return (
     <section aria-labelledby="timeline-title">
       <div className={ui.toolbar}>
@@ -66,6 +72,7 @@ export function Timeline({ record, writable = true }: { record: RecordRef; writa
                   {a.source_system !== 'crm' ? ` · ${t('activities.source', { source: a.source_system })}` : ''}
                 </p>
                 {a.body_snippet ? <p className={styles.snippet}>{a.body_snippet}</p> : null}
+                {canReadFiles ? <ActivityAttachments activity={a} canAttach={canAttach && a.source_system === 'crm' && a.kind !== 'email'} /> : null}
               </div>
             </li>
           ))}
@@ -76,26 +83,65 @@ export function Timeline({ record, writable = true }: { record: RecordRef; writa
           {t('common.load_more')}
         </Button>
       ) : null}
-      {kind ? <LogDialog kind={kind} record={record} onClose={() => setKind(null)} /> : null}
+      {kind ? <LogDialog kind={kind} record={record} canAttach={canAttach} onClose={() => setKind(null)} /> : null}
     </section>
   )
 }
 
-function LogDialog({ kind, record, onClose }: { kind: Kind; record: RecordRef; onClose(): void }) {
+// Zápis aktivity s volitelnými soubory. Soubory se nahrají až po založení aktivity jako přílohy s parent_type activity
+// (ADR-51, ADR-106). Když nahrání selže, aktivita zůstane uložená, dialog ukáže chybu a nabídne nahrát zbylé soubory
+// znovu ke stejné aktivitě, aby nevznikla druhá aktivita.
+function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: RecordRef; canAttach: boolean; onClose(): void }) {
   const t = useT()
   const api = useApi()
   const queryClient = useQueryClient()
+  const size = useFileSize()
   // Jeden klíč na jeden pokus o zápis (UX 9).
   const idempotencyKey = useRef(crypto.randomUUID())
+  const [files, setFiles] = useState<File[]>([])
+  const [tooLarge, setTooLarge] = useState<string[]>([])
+  const [saved, setSaved] = useState<Activity | null>(null)
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const refresh = async () => {
+    // Zápis kontaktu může posunout lead do contacted (ADR-44), proto se obnoví i lead.
+    for (const k of [['activities'], ['lead'], ['leads'], ['attachments', 'activity']]) await queryClient.invalidateQueries({ queryKey: k })
+  }
+  const uploadAll = useMutation({
+    mutationFn: async (activity: Activity) => {
+      const queue = [...files]
+      setProgress({ done: 0, total: queue.length })
+      for (const [i, file] of queue.entries()) {
+        await uploadAttachment(api, file, { parent_type: 'activity', parent_id: activity.id })
+        // Nahraný soubor zmizí ze seznamu, opakování po chybě pošle jen zbylé.
+        setFiles((f) => f.filter((x) => x !== file))
+        setProgress({ done: i + 1, total: queue.length })
+      }
+    },
+    onSettled: () => {
+      setProgress(null)
+      void refresh()
+    },
+    onSuccess: onClose,
+  })
   const log = useMutation({
     mutationFn: (body: ActivityCreate) => api.post<Activity>('/v1/activities', body, { idempotencyKey: idempotencyKey.current }),
-    onSuccess: async () => {
+    onSuccess: async (activity) => {
       idempotencyKey.current = crypto.randomUUID()
-      // Zápis kontaktu může posunout lead do contacted (ADR-44), proto se obnoví i lead.
-      for (const k of [['activities'], ['lead'], ['leads']]) await queryClient.invalidateQueries({ queryKey: k })
-      onClose()
+      if (files.length) {
+        setSaved(activity)
+        uploadAll.mutate(activity)
+      } else {
+        await refresh()
+        onClose()
+      }
     },
   })
+  const pick = (list: FileList | null) => {
+    const picked = [...(list ?? [])]
+    setTooLarge(picked.filter((f) => f.size > MAX_BYTES).map((f) => f.name))
+    setFiles((f) => [...f, ...picked.filter((x) => x.size <= MAX_BYTES)])
+  }
+  const busy = log.isPending || uploadAll.isPending
   const fieldErrors = log.error instanceof ApiError ? log.error.fieldErrors() : {}
   return (
     <ModalOverlay className={ui.overlay} isOpen onOpenChange={(o) => !o && onClose()} isDismissable>
@@ -106,6 +152,10 @@ function LogDialog({ kind, record, onClose }: { kind: Kind; record: RecordRef; o
             validationErrors={fieldErrors}
             onSubmit={(e) => {
               e.preventDefault()
+              if (saved) {
+                uploadAll.mutate(saved)
+                return
+              }
               const data = new FormData(e.currentTarget)
               const subject = String(data.get('subject') ?? '').trim()
               const body = String(data.get('body_snippet') ?? '').trim()
@@ -113,26 +163,68 @@ function LogDialog({ kind, record, onClose }: { kind: Kind; record: RecordRef; o
             }}
           >
             {log.error && !Object.keys(fieldErrors).length ? <ProblemAlert error={log.error} /> : null}
-            <TextField name="occurred_at" type="datetime-local" isRequired defaultValue={localDateTime()} className={ui.field}>
+            <TextField isReadOnly={!!saved} name="occurred_at" type="datetime-local" isRequired defaultValue={localDateTime()} className={ui.field}>
               <Label>{t('activities.field_when')}</Label>
               <Input />
               <FieldError className={ui.fieldError} />
             </TextField>
-            <TextField name="subject" maxLength={300} className={ui.field} autoFocus>
+            <TextField isReadOnly={!!saved} name="subject" maxLength={300} className={ui.field} autoFocus>
               <Label>{t('activities.field_subject')}</Label>
               <Input />
             </TextField>
-            <TextField name="body_snippet" maxLength={1000} className={ui.field}>
+            <TextField isReadOnly={!!saved} name="body_snippet" maxLength={1000} className={ui.field}>
               <Label>{t('activities.field_body')}</Label>
               <TextArea rows={4} />
               <span className={ui.hint}>{t('activities.body_hint')}</span>
             </TextField>
+            {canAttach ? (
+              <section aria-labelledby="log-files" className={styles.pending}>
+                <div className={ui.toolbar}>
+                  <h3 id="log-files">{t('attachments.title')}</h3>
+                  <FileTrigger allowsMultiple onSelect={pick}>
+                    <Button className={ui.button} isDisabled={busy}>
+                      {t('activities.add_file')}
+                    </Button>
+                  </FileTrigger>
+                </div>
+                {files.length ? (
+                  <ul className={styles.files} aria-labelledby="log-files">
+                    {files.map((f, i) => (
+                      <li key={`${f.name}-${i}`}>
+                        <span className={styles.fileName}>{f.name}</span> <span className={styles.meta}>{size(f.size)}</span>{' '}
+                        <Button className={styles.attach} isDisabled={busy} onPress={() => setFiles((x) => x.filter((y) => y !== f))} aria-label={t('activities.remove_file_named', { name: f.name })}>
+                          {t('activities.remove_file')}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className={ui.hint}>{t('activities.files_hint')}</p>
+                )}
+                {tooLarge.length ? (
+                  <p role="alert" className={ui.alert}>
+                    {t('activities.files_too_large', { names: tooLarge.join(', ') })}
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
+            <p role="status" className="visually-hidden">
+              {progress ? t('activities.uploading_files', { done: progress.done, total: progress.total }) : ''}
+            </p>
+            {saved && uploadAll.error ? (
+              <>
+                <p role="alert" className={ui.alert}>
+                  <strong>{t('activities.saved_upload_failed')}</strong>
+                </p>
+                <UploadProblem error={uploadAll.error} />
+              </>
+            ) : null}
             <div className={ui.actions}>
-              <Button className={ui.button} slot="close">
-                {t('common.cancel')}
+              <Button className={ui.button} slot="close" isDisabled={uploadAll.isPending}>
+                {saved ? t('common.close') : t('common.cancel')}
               </Button>
-              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={log.isPending}>
-                {t('activities.save')}
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={busy || (!!saved && !files.length)}>
+                {progress ? t('activities.uploading_files', { done: progress.done, total: progress.total }) : saved ? t('activities.retry_upload') : t('activities.save')}
               </SubmitButton>
             </div>
           </Form>

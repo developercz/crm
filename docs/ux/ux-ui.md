@@ -129,6 +129,7 @@ Společná šablona pro firmu, kontakt, lead a obchod.
 - **Souhrn:** jméno, firma, e-mail, telefon, zdroj.
 - **Související:** obchody, kde je kontakt hlavním kontaktem, v rozsahu dat uživatele (ADR-120). Pohled Kontakty ukazuje firmu kontaktu ve sloupci.
 - **Průběh** ukazuje metadata a úryvky e-mailů z M365. Plné tělo e-mailu se otevře jen s `crm:mail:body` a otevření se zapíše do auditu (ADR-27).
+- Aktivita v Průběhu ukazuje své přílohy se stažením. Při zápisu hovoru, schůzky nebo poznámky jde přidat soubory, nahrají se po uložení aktivity jako její přílohy (ADR-51, ADR-106).
 - **Zámek výmazu:** kontakt s běžící žádostí o výmaz má v souhrnu pruh se zámkem a všechny akce jsou neaktivní (ADR-83, ADR-89).
 
 ### 6.3 Lead

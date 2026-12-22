@@ -90,7 +90,8 @@ function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
           </TabPanel>
           {can('crm:attachments:read') ? (
             <TabPanel id="attachments" className={record.panel}>
-              <Attachments parentType="deal" parentId={deal.id} writable={true} />
+              {/* Obchod API pro přílohy nezamyká, nahrát smí každý, kdo obchod vidí a má crm:attachments:write (ADR-51). */}
+              <Attachments parentType="deal" parentId={deal.id} />
             </TabPanel>
           ) : null}
         </Tabs>

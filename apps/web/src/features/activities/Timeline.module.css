@@ -36,3 +36,41 @@
   margin-block-start: var(--space-1);
   white-space: pre-line;
 }
+
+/* Přílohy aktivity. Dlouhý název souboru se zalomí, aby se vešel i do šířky 320 px. */
+.attachments {
+  margin-block-start: var(--space-1);
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+}
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.fileName {
+  overflow-wrap: anywhere;
+}
+.file,
+.attach {
+  font: inherit;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--color-brand-strong);
+  text-decoration: underline;
+  cursor: pointer;
+  text-align: start;
+}
+.attach[data-disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.pending h3 {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
