@@ -151,4 +151,49 @@ describe.skipIf(!DATABASE_URL)('nový držitel citlivého oprávnění (ADR-90)'
     expect(await stored(bi)).toMatchObject({ sensitive_permissions: [] })
     expect(await grantsMetric()).toBe(base)
   })
+
+  // Upozornění adminů v aplikaci (ADR-165, doplňuje ADR-122). Modul upozornění odebírá user.sensitive_access_changed.
+  it('získání citlivého oprávnění upozorní ostatní držitele crm:settings:admin bez osobních údajů, nového držitele ani ztrátu ne', async () => {
+    const about = (recipient: string, userId: string) =>
+      t.db.selectFrom('notifications.notifications').selectAll().where('recipient_id', '=', recipient).where('entity_id', '=', userId).where('kind', '=', 'sensitive_access_granted').execute()
+    await t.deliver()
+    // První přihlášení obou adminů v beforeAll: každý dostal upozornění o tom druhém, o sobě ne.
+    expect(await about(admin1, admin2)).toHaveLength(1)
+    expect(await about(admin2, admin1)).toHaveLength(1)
+    expect(await about(admin1, admin1)).toHaveLength(0)
+
+    const user = randomUUID()
+    const userAuth = await signIn(user, ['sales'])
+    await signIn(user, ['sales', 'admin'])
+    await t.deliver()
+    await t.deliver()
+    expect(await about(admin1, user)).toHaveLength(1)
+    expect(await about(admin2, user)).toHaveLength(1)
+    // Nový držitel je sám adminem, o sobě upozornění nedostane.
+    expect(await about(user, user)).toHaveLength(0)
+    const list = (await t.app.inject({ method: 'GET', url: '/v1/notifications?unread=true', headers: { authorization: auth.admin1! } })).json()
+    const n = list.items.find((i: { entity_id: string; kind: string }) => i.entity_id === user && i.kind === 'sensitive_access_granted')
+    expect(contract.validateSchema('Notification', n)).toEqual([])
+    expect(n).toMatchObject({ kind: 'sensitive_access_granted', entity_type: 'user', entity_id: user, details: {}, read_at: null })
+    expect(Object.keys(n).sort()).toEqual(['created_at', 'details', 'entity_id', 'entity_type', 'id', 'kind', 'read_at'])
+
+    // Ztráta oprávnění upozornění nevyvolá.
+    await t.app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: userAuth } })
+    await signIn(user, ['sales'])
+    await t.deliver()
+    expect(await about(admin1, user)).toHaveLength(1)
+
+    // Schválené přidělení oprávnění roli upozorní i schvalovatele, protože nový držitel je někdo jiný.
+    const reader = randomUUID()
+    await signIn(reader, ['readonly'])
+    const current = await role('readonly')
+    const requested = await req('PUT', '/v1/settings/roles/readonly', 'admin1', { permissions: [...current.permissions, 'crm:products:cost'], reason: 'ceny' }, `"${current.version}"`)
+    expect(requested.statusCode).toBe(202)
+    expect((await req('POST', `/v1/settings/role-changes/${requested.json().id}/decision`, 'admin2', { decision: 'approve' }, '"1"')).statusCode).toBe(200)
+    await t.deliver()
+    await t.deliver()
+    expect(await about(admin1, reader)).toHaveLength(1)
+    expect(await about(admin2, reader)).toHaveLength(1)
+    expect(await about(reader, reader)).toHaveLength(0)
+  })
 })

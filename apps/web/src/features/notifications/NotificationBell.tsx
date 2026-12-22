@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Dialog, DialogTrigger, Heading, Popover } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
+import { useUsers } from '../../api/hooks'
+import { useSession } from '../../app/Session'
 import type { Notification, Page } from '../../api/types'
 import { useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
@@ -20,6 +22,9 @@ export function notificationHref(n: Notification): string {
       return `/deals/${n.entity_id}`
     case 'erasure_request':
       return '/settings/privacy'
+    // Nový držitel citlivého oprávnění (ADR-165). Audit jeho změn ukáže, co a kdo přidělil. Přístup ověří stránka auditu.
+    case 'user':
+      return `/settings/audit?${new URLSearchParams({ entity_type: 'user', entity_id: n.entity_id, action: 'user.sensitive_access_changed' })}`
     default:
       return '/settings/roles'
   }
@@ -31,8 +36,11 @@ export function NotificationBell() {
   const i18n = useI18n()
   const api = useApi()
   const navigate = useNavigate()
+  const { can } = useSession()
   const queryClient = useQueryClient()
   const inbox = useQuery({ queryKey: ['notifications'], queryFn: () => api.get<Inbox>('/v1/notifications', { limit: 20 }), refetchInterval: 60_000 })
+  // Jméno uživatele z upozornění se doplní jen podle oprávnění čtenáře k seznamu uživatelů, upozornění nese jen id (ADR-165).
+  const { nameOf } = useUsers(can('crm:users:read') && (inbox.data?.items ?? []).some((n) => n.entity_type === 'user'))
   const keyRef = useRef(crypto.randomUUID())
   const done = async () => {
     keyRef.current = crypto.randomUUID()
@@ -81,7 +89,7 @@ export function NotificationBell() {
                           void navigate(notificationHref(n))
                         }}
                       >
-                        <span>{t('notifications.text', { kind: n.kind, process_type: n.details.process_type ?? 'other', level: n.details.level ?? 0, role: n.details.role ? t('roles.role', { role: n.details.role }) : '' })}</span>
+                        <span>{t('notifications.text', { kind: n.kind, process_type: n.details.process_type ?? 'other', level: n.details.level ?? 0, role: n.details.role ? t('roles.role', { role: n.details.role }) : '', named: n.entity_type === 'user' && nameOf(n.entity_id) ? 'yes' : 'no', user: n.entity_type === 'user' ? nameOf(n.entity_id) : '' })}</span>
                         <span className={ui.hint}>
                           {i18n.dateTime(n.created_at)}
                           {n.read_at ? '' : ` · ${t('notifications.new')}`}

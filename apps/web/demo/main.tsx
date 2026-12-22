@@ -10,11 +10,15 @@ import '../src/styles/base.css'
 const PERMISSIONS = [
   'crm:accounts:read', 'crm:accounts:write', 'crm:contacts:read', 'crm:contacts:write', 'crm:leads:read', 'crm:leads:write', 'crm:leads:reopen',
   'crm:deals:read', 'crm:deals:write', 'crm:deals:reopen', 'crm:processes:read', 'crm:processes:write', 'crm:processes:manage',
-  'crm:attachments:read', 'crm:attachments:write', 'crm:activities:read', 'crm:activities:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:settings:admin', 'crm:users:read',
+  'crm:attachments:read', 'crm:attachments:write', 'crm:activities:read', 'crm:activities:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:settings:admin', 'crm:users:read', 'crm:audit:read',
 ]
 const params = new URLSearchParams(window.location.search)
 const start = params.get('path') ?? '/accounts'
-const { api, imports, failNext } = fakeApi({ permissions: PERMISSIONS })
+// Upozornění na nového držitele citlivého oprávnění s odkazem do auditu (ADR-165).
+const NOTIFICATIONS = [
+  { id: '99000000-0000-4000-8000-000000000010', kind: 'sensitive_access_granted' as const, entity_type: 'user' as const, entity_id: '00000000-0000-4000-8000-000000000002', details: {}, created_at: '2026-12-04T07:00:00Z', read_at: null },
+]
+const { api, imports, failNext } = fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
 // například POST /v1/tasks, a retry_after počet sekund. Další požadavek na stejnou cestu už projde.
 const limited = params.get('limit429')

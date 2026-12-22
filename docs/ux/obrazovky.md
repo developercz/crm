@@ -633,11 +633,13 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 │ Lhůta podprocesu Právní kontrola vypršela                  │
 │ 9. 12. 17:00                                               │
 │ Žádost o změnu citlivých oprávnění role Manažer čeká ...   │
+│ Uživatel Petr Svoboda získal citlivé oprávnění, ověřte ... │
 └────────────────────────────────────────────────────────────┘
 ```
 
 - Načítá posledních 20 upozornění a počet nepřečtených jednou za minutu (ADR-122). Odznak ukáže nejvýš 99+.
 - Kliknutí označí upozornění jako přečtené, zavře panel a přejde na záznam. Text skládá UI z kódu upozornění.
+- Nový držitel citlivého oprávnění (ADR-165): upozornění nese jen id uživatele. Jméno doplní UI ze seznamu uživatelů, jen když čtenář má `crm:users:read`, jinak text bez jména. Odkaz otevře Audit s filtrem typu `user`, id uživatele a akce `user.sensitive_access_changed`. Audit přebírá tyto filtry z adresy stránky.
 
 **Stavy:** „Žádná upozornění.“, chyba `ProblemAlert` v panelu. Načítání nemá vlastní stav, do načtení panel ukazuje text Žádná upozornění.
 
