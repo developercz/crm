@@ -247,6 +247,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const activities: Activity[] = [
     { id: '90000000-0000-4000-8000-000000000001', kind: 'call', occurred_at: '2026-12-02T09:30:00Z', subject: 'Úvodní hovor', body_snippet: 'Zájem o licenci na 20 uživatelů', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: ME, source_system: 'crm', duration_seconds: null },
     { id: '90000000-0000-4000-8000-000000000002', kind: 'email', occurred_at: '2026-12-01T15:00:00Z', subject: 'Nabídka', body_snippet: 'Posílám nabídku v příloze', deal_id: DEAL1, account_id: null, contact_id: null, lead_id: null, actor_id: OTHER, source_system: 'mail_m365', duration_seconds: null },
+    // Poznámka s fotkou tabule ze schůzky jako příloha aktivity (ADR-51).
+    { id: '90000000-0000-4000-8000-000000000003', kind: 'note', occurred_at: '2026-12-03T14:00:00Z', subject: 'Po schůzce', body_snippet: 'Na tabuli rozpis licencí, fotka v příloze', contact_id: '20000000-0000-4000-8000-000000000001', account_id: null, deal_id: null, lead_id: null, actor_id: ME, source_system: 'crm', duration_seconds: null },
   ]
   const tasks: Task[] = [
     { id: '91000000-0000-4000-8000-000000000001', title: 'Poslat upravenou nabídku', due_at: '2026-01-05T09:00:00Z', status: 'open', assignee_id: ME, related: { deal_id: DEAL1 }, version: 1 },
@@ -257,6 +259,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   type StoredAttachment = Attachment & { revision: number }
   const attachments: StoredAttachment[] = [
     { id: '80000000-0000-4000-8000-000000000001', document_id: '81000000-0000-4000-8000-000000000001', version: 1, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', filename: 'smlouva.pdf', mime: 'application/pdf', size_bytes: 250_000, sha256: 'a'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-01T10:00:00Z', revision: 2 },
+    // Přílohy firmy, kontaktu a poznámky pro ukázku souvisejících seznamů a časové osy.
+    { id: '80000000-0000-4000-8000-000000000002', document_id: '81000000-0000-4000-8000-000000000002', version: 1, parent_type: 'account', parent_id: accounts[0]!.id, filename: 'rámcová smlouva.pdf', mime: 'application/pdf', size_bytes: 480_000, sha256: 'b'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-11-20T10:00:00Z', revision: 2 },
+    { id: '80000000-0000-4000-8000-000000000003', document_id: '81000000-0000-4000-8000-000000000003', version: 1, parent_type: 'contact', parent_id: '20000000-0000-4000-8000-000000000001', filename: 'vizitka Eva Malá.jpg', mime: 'image/jpeg', size_bytes: 92_000, sha256: 'c'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-11-25T10:00:00Z', revision: 2 },
+    { id: '80000000-0000-4000-8000-000000000004', document_id: '81000000-0000-4000-8000-000000000004', version: 1, parent_type: 'activity', parent_id: '90000000-0000-4000-8000-000000000003', filename: 'tabule po schůzce.jpg', mime: 'image/jpeg', size_bytes: 1_400_000, sha256: 'd'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-03T14:05:00Z', revision: 2 },
   ]
   const uploads: { url: string; headers: Record<string, string>; size: number }[] = []
   const opened: string[] = []
@@ -392,7 +398,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/activities') {
         const keys = ['account_id', 'contact_id', 'deal_id', 'lead_id'] as const
-        return { items: activities.filter((a) => keys.every((k) => !query?.[k] || a[k] === query[k])), next_cursor: null } as T
+        // Počet příloh jako v API: dokumenty s dostupnou verzí, se zapnutým modulem příloh (ADR-137).
+        const withFiles = features.find((f) => f.key === 'module.attachments')?.enabled !== false
+        const count = (id: string) => latest().filter((x) => x.parent_type === 'activity' && x.parent_id === id).length
+        return { items: activities.filter((a) => keys.every((k) => !query?.[k] || a[k] === query[k])).map((a) => (withFiles ? { ...a, attachment_count: count(a.id) } : { ...a })), next_cursor: null } as T
       }
       if (path === '/v1/tasks') {
         const rel = (['deal_id', 'account_id', 'lead_id'] as const).find((k) => query?.[k])
@@ -787,6 +796,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     },
     async versioned<T>(method: 'GET' | 'POST', path: string, opts: { body?: unknown; idempotencyKey?: string; ifMatch?: number } = {}) {
       calls.push({ method, path, ...(opts.body !== undefined ? { body: opts.body } : {}), opts })
+      const fail = failNext.get(`${method} ${path}`)
+      if (fail) {
+        failNext.delete(`${method} ${path}`)
+        throw fail
+      }
       const find = (id: string) => attachments.find((a) => a.id === id)!
       if (method === 'POST' && path === '/v1/attachments') {
         const b = opts.body as Attachment & { document_id?: string }
@@ -810,6 +824,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       throw new Error(`fakeApi: ${method} ${path} (versioned)`)
     },
     async upload(url: string, headers: Record<string, string>, file: Blob) {
+      const fail = failNext.get('PUT storage')
+      if (fail) {
+        failNext.delete('PUT storage')
+        throw fail
+      }
       uploads.push({ url, headers, size: file.size })
     },
     async put<T>(path: string, body: unknown, o: { ifMatch?: number }): Promise<T> {

@@ -211,7 +211,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
           </TabPanel>
           {can('crm:attachments:read') ? (
             <TabPanel id="attachments" className={record.panel}>
-              <Attachments parentType="contact" parentId={contact.id} writable={!contact.erasure_pending} />
+              <Attachments parentType="contact" parentId={contact.id} writable={!locked && !contact.anonymized_at && !contact.merged_into_id} />
             </TabPanel>
           ) : null}
         </Tabs>

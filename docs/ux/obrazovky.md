@@ -587,12 +587,15 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 - Nahrání jde ve třech krocích přes předpodepsanou URL (`web/features/attachments/upload.ts`, ADR-106). Limit 100 MB hlídá prohlížeč.
 - Stažení otevře okno hned při kliknutí a přesměruje ho na krátkodobou URL.
 - Je kartou na stránce kontaktu, leadu a obchodu a sekcí v Souvisejících na stránce firmy.
+- Přílohy aktivit (`web/features/activities/ActivityAttachments.tsx`): v panelu Aktivity je u aktivity s `attachment_count` větším než 0 seznam souborů s velikostí, kliknutí soubor stáhne. Seznam se načte jen u aktivit, které přílohy mají. Aktivity z CRM mají Přiložit soubor, když je záznam zapisovatelný a uživatel má `crm:attachments:write`. Dlouhé názvy se zalamují, na 320 px se vše vejde.
+- Zápis hovoru, schůzky a poznámky má Přidat soubor pro jeden nebo více souborů do 100 MB s možností soubor odebrat. Soubory se nahrají až po založení aktivity jako přílohy s `parent_type` activity. Když nahrání selže, aktivita zůstane uložená, pole se zamknou a dialog nabídne Nahrát znovu ke stejné aktivitě.
+- Odmítnutí úložištěm (předpodepsané PUT) má vlastní text podle stavu (`attachments.storage_failed`, síťová chyba, 413, ostatní), chyby API (409 zámek, 412, 422 neshoda obsahu, 429, 503) ukáže `ProblemAlert`. Stav nahrávání oznamuje skrytý `role="status"`.
 
-**Stavy:** kostra, „Zatím žádné přílohy.“, „příliš velký soubor“ jako `role="alert"`, chyba `ProblemAlert`. 412 při archivaci hlásí potvrzovací dialog. Bez `crm:attachments:read` karta chybí, záznam v zámku výmazu nemá nahrání ani archivaci.
+**Stavy:** kostra, „Zatím žádné přílohy.“, „příliš velký soubor“ jako `role="alert"`, chyba `ProblemAlert`. 412 při archivaci hlásí potvrzovací dialog. Bez `crm:attachments:read` karta chybí, záznam v zámku výmazu, anonymizovaný nebo sloučený kontakt nemá nahrání ani archivaci. Obchod a firmu API pro přílohy nezamyká.
 
 **Zkratky:** žádné vlastní.
 
-**Komponenty:** `web/features/attachments/Attachments.tsx`, `web/features/attachments/upload.ts`.
+**Komponenty:** `web/features/attachments/Attachments.tsx`, `web/features/attachments/shared.tsx`, `web/features/attachments/upload.ts`, `web/features/activities/ActivityAttachments.tsx`.
 
 ### 2.14 Deduplikace
 

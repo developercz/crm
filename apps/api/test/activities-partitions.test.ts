@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { activitiesModule, activityIdsFor, activityInfo, partitionGauges, recordSourceActivity, type SourceActivityFields, type SourceActivityInput } from '../src/modules/activities/index.js'
+import { activityIdsFor, activityInfo, partitionGauges, recordSourceActivity, type SourceActivityFields, type SourceActivityInput } from '../src/modules/activities/index.js'
 import { buildManagement } from '../src/platform/metrics.js'
 import { migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder, type RequestContext } from '../src/platform/modules.js'
@@ -10,6 +10,7 @@ import { createTestApp, createTestDatabase, MIGRATIONS_DIR, modules, type TestAp
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const SALES = randomUUID()
+const activitiesModule = modules.find((m) => m.id === 'activities')!
 
 // Začátek měsíce v UTC posunutého o n měsíců od aktuálního.
 function month(offset: number, day = 1, hour = 0) {
@@ -199,7 +200,7 @@ describe.skipIf(!DATABASE_URL)('aktivity v měsíčních partition', () => {
     if (written.result !== 'created') throw new Error('aktivita nevznikla')
     await t.scheduler.run('activities.partitions')
     expect(await partitionOf(written.id)).toBe('activities.activities_2016_03')
-    expect(await activityInfo(t.db, written.id)).toEqual({ actorId: SALES, locked: false })
+    expect(await activityInfo(t.db, written.id)).toEqual({ actorId: SALES, linkOwnerIds: [SALES], locked: false })
     await t.db.insertInto('platform.role_permissions').values({ role: 'sales', permissions: ['crm:activities:read', 'crm:mail:body', 'crm:contacts:read', 'crm:contacts:write'], version: 2, changed_by: null, changed_at: new Date() }).execute()
     try {
       // 503 znamená, že aktivita se našla a chybí jen konektor. Nenalezená by vrátila 404.

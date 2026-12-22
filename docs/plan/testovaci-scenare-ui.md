@@ -106,6 +106,12 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 | 7.4 | ondrej.obchodnik | Archivovat přílohu. | Příloha zmizí ze seznamu, je vidět jen s volbou archivovaných. |
 | 7.5 | radek.ctenar | Firma Strojírny Bystřice a.s., Přílohy. | Seznam a stažení ano, nahrání a archivace ne. |
 | 7.6 | alena.adminova | Nastavení, Audit, filtrovat podle přílohy. | Každé vydání odkazu ke stažení je v auditu (ADR-106). |
+| 7.7 | ondrej.obchodnik | Kontakt první osoby firmy Strojírny Bystřice a.s., karta Přílohy. | Vizitka jako příloha kontaktu, stažení jde. |
+| 7.8 | ondrej.obchodnik | Stejný kontakt, Aktivity, poznámka Zápis z prohlídky linek. | U poznámky soubor Zápis z prohlídky.txt s velikostí, kliknutí ho stáhne z úložiště. |
+| 7.9 | ondrej.obchodnik | Stejný kontakt, Přidat poznámku, vyplnit předmět, Přidat soubor, vybrat dva soubory, jeden odebrat, Uložit. | Poznámka na časové ose a u ní jen ponechaný soubor. Soubor se nahraje až po uložení poznámky. |
+| 7.10 | ondrej.obchodnik | Poznámka bez souboru, Přiložit soubor. | Soubor se přidá k existující poznámce. Stejně se nahraje soubor, který se při zápisu poznámky nenahrál. |
+| 7.11 | radek.ctenar | Stejný kontakt, Aktivity. | Přílohy poznámek vidí a stáhne, Přiložit soubor ani Přidat soubor nemá. |
+| 7.12 | ondrej.obchodnik | Lead libovolný, karta Přílohy, nahrát soubor. Pak firma Strojírny Bystřice a.s. v šířce okna 320 px. | Příloha leadu ve verzi 1. Na úzké obrazovce se tabulky posouvají uvnitř karty, stránka nemá vodorovný posuvník. |
 
 ## 8. Globální hledání
 

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { contract, createTestApp, modules, testErasureJournal, testJournalReader, testStorage, type TestApp } from './helpers.js'
 import { journalKey, reapplyErasures } from '../src/platform/erasure.js'
@@ -34,6 +34,18 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     const res = await req('POST', `/v1/leads/${lead.id}/convert`, 'sales', { deal_amount: czk('1000.00') }, '"2"')
     expect(res.statusCode).toBe(200)
     return { leadId: lead.id as string, ...(res.json() as { contact_id: string; deal_id: string; account_id: string }) }
+  }
+
+  // Dostupná příloha se souborem v úložišti, aby test ověřil i smazání souboru (ADR-59, ADR-107).
+  const attachment = async (id: string, parentType: string, parentId: string, filename: string) => {
+    const body = Buffer.from(`obsah ${filename}`)
+    const sha256 = createHash('sha256').update(body).digest('hex')
+    const upload = await testStorage.presignPut(`test/${id}`, { sha256Hex: sha256, size: body.length, contentType: 'application/octet-stream', expiresSeconds: 60 })
+    expect((await fetch(upload.url, { method: 'PUT', headers: upload.headers, body: new Uint8Array(body) })).ok).toBe(true)
+    await t.db
+      .insertInto('attachments.attachments')
+      .values({ id, document_id: randomUUID(), version: 1, parent_type: parentType, parent_id: parentId, filename, mime: 'application/octet-stream', size_bytes: body.length, sha256, status: 'available', source: 'upload', storage_key: `test/${id}`, uploaded_by: SALES, upload_expires_at: null, revision: 1, created_at: new Date() } as never)
+      .execute()
   }
 
   beforeAll(async () => {
@@ -151,11 +163,11 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     const other = await contact({ email: 'duplicita@x.cz' })
     await t.db.insertInto('dedupe.candidates').values({ entity_type: 'contact', incoming: JSON.stringify({ email: 'jana@x.cz' }), record_id: subject, candidate_id: other.id, score: 1, status: 'open', resolution: null, decided_by: null, decided_at: null, version: 1 }).execute()
     const attachmentId = randomUUID()
+    // Příloha poznámky ke kontaktu nese osobní údaje stejně jako příloha kontaktu (ADR-59).
+    const activityAttachmentId = randomUUID()
     if (process.env.TEST_S3_ENDPOINT) {
-      await t.db
-        .insertInto('attachments.attachments')
-        .values({ id: attachmentId, document_id: randomUUID(), version: 1, parent_type: 'contact', parent_id: subject, filename: 'Jana-OP.pdf', mime: 'application/pdf', size_bytes: 10, sha256: 'a'.repeat(64), status: 'available', source: 'upload', storage_key: `test/${attachmentId}`, uploaded_by: SALES, upload_expires_at: null, revision: 1, created_at: new Date() } as never)
-        .execute()
+      await attachment(attachmentId, 'contact', subject, 'Jana-OP.pdf')
+      await attachment(activityAttachmentId, 'activity', activity.id, 'Hlasová poznámka Jana.webm')
     }
 
     const r = (await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).json()
@@ -201,17 +213,51 @@ describe.skipIf(!DATABASE_URL)('výmaz osobních údajů ve fázích (ADR-59, AD
     const cand = await t.db.selectFrom('dedupe.candidates').select(['incoming', 'status']).where('record_id', '=', subject).executeTakeFirstOrThrow()
     expect(cand).toEqual({ incoming: {}, status: 'rejected' })
     if (process.env.TEST_S3_ENDPOINT) {
-      expect(counts.attachments).toEqual({ attachments: 1 })
-      const a = await t.db.selectFrom('attachments.attachments').selectAll().where('id', '=', attachmentId).executeTakeFirstOrThrow()
-      expect(a).toMatchObject({ filename: 'anonymized', status: 'archived' })
-      expect(a.anonymized_at).not.toBeNull()
-      expect((await req('POST', `/v1/attachments/${attachmentId}/download`, 'sales')).statusCode).toBe(409)
+      expect(counts.attachments).toEqual({ attachments: 2 })
+      for (const id of [attachmentId, activityAttachmentId]) {
+        const a = await t.db.selectFrom('attachments.attachments').selectAll().where('id', '=', id).executeTakeFirstOrThrow()
+        expect(a).toMatchObject({ filename: 'anonymized', status: 'archived' })
+        expect(a.anonymized_at).not.toBeNull()
+        expect(await testStorage.head(a.storage_key)).toBeNull()
+        expect((await req('POST', `/v1/attachments/${id}/download`, 'sales')).statusCode).toBe(409)
+      }
     }
     const audit = await t.db.selectFrom('platform.audit_events').select('action').where('entity_id', 'in', [subject, conv.leadId, r.id]).execute()
     expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(['contact.anonymized', 'lead.anonymized', 'privacy.erasure_requested', 'privacy.erasure_approved', 'privacy.erasure_completed']))
 
     // Anonymizovaný záznam nelze znovu zahrnout do žádosti.
     expect((await request({ subject_type: 'contact', subject_id: subject, reason_code: 'subject_request' })).statusCode).toBe(409)
+  })
+
+  it.skipIf(!process.env.TEST_S3_ENDPOINT)('výmaz leadu smaže soubory příloh leadu i příloh jeho aktivit, cizí aktivita zůstane (ADR-59, ADR-107)', async () => {
+    const lead = (await req('POST', '/v1/leads', 'sales', { first_name: 'Petr', last_name: 'Hlasový', email: `${randomUUID()}@hlas.cz`, source: 'web', owner_id: SALES })).json().lead
+    const note = (await req('POST', '/v1/activities', 'sales', { kind: 'note', occurred_at: '2026-12-03T10:00:00Z', subject: 'Diktát po schůzce', lead_id: lead.id })).json()
+    const foreign = await contact()
+    const kept = (await req('POST', '/v1/activities', 'sales', { kind: 'note', occurred_at: '2026-12-03T11:00:00Z', subject: 'Jiná osoba', contact_id: foreign.id })).json()
+    const [leadFile, noteFile, keptFile] = [randomUUID(), randomUUID(), randomUUID()]
+    await attachment(leadFile, 'lead', lead.id, 'Petr-vizitka.jpg')
+    await attachment(noteFile, 'activity', note.id, 'Hlasová poznámka Petr.webm')
+    await attachment(keptFile, 'activity', kept.id, 'Zápis jiné osoby.txt')
+
+    const r = (await request({ subject_type: 'lead', subject_id: lead.id, reason_code: 'subject_request' })).json()
+    expect((await decide(r, { decision: 'approve' })).statusCode).toBe(200)
+    await t.deliver()
+    const done = await get(r.id)
+    expect(done.status).toBe('completed')
+    expect(done.modules.find((m: { module_id: string }) => m.module_id === 'attachments').counts).toEqual({ attachments: 2 })
+    const rows = await t.db.selectFrom('attachments.attachments').selectAll().where('id', 'in', [leadFile, noteFile, keptFile]).execute()
+    for (const a of rows) {
+      if (a.id === keptFile) {
+        expect(a).toMatchObject({ filename: 'Zápis jiné osoby.txt', status: 'available', anonymized_at: null })
+        expect(await testStorage.head(a.storage_key)).not.toBeNull()
+      } else {
+        expect(a).toMatchObject({ filename: 'anonymized', status: 'archived' })
+        expect(await testStorage.head(a.storage_key)).toBeNull()
+      }
+    }
+    // Anonymizovaná příloha se v počtu příloh poznámky neobjeví.
+    const items = (await req('GET', `/v1/activities?lead_id=${lead.id}`, 'sales')).json().items
+    expect(items.find((a: { id: string }) => a.id === note.id).attachment_count).toBe(0)
   })
 
   it('po výmazu opakování založení vrátí anonymizovaný stav a technická úložiště nenesou údaje subjektu (ADR-142)', async () => {

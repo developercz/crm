@@ -13,6 +13,7 @@ import { leadInfo } from '../leads/index.js'
 import { activityIdsFor, activityInfo } from '../activities/index.js'
 import { attachmentInUse } from '../processes/index.js'
 import { subjectAttachmentsPort, type SubjectAttachments } from '../processes/ports.js'
+import { activityAttachmentCountsPort, type ActivityAttachmentCounts } from '../activities/ports.js'
 
 type Row = Selectable<Database['attachments.attachments']>
 type ParentType = 'account' | 'contact' | 'deal' | 'lead' | 'activity'
@@ -37,33 +38,35 @@ function toAttachment(a: Row) {
   }
 }
 
-type Parent = { exists: boolean; ownerId: string | null; locked: boolean }
+// ownerIds jsou vlastníci, přes které je rodič vidět. Záznam má jednoho, aktivita autora a vlastníky navázaných záznamů,
+// protože je vidět v průběhu každého z nich (ADR-28). Null znamená záznam bez vlastníka, ten vidí každý.
+type Parent = { exists: boolean; ownerIds: (string | null)[]; locked: boolean }
 
 async function parentOf(db: Db | Tx, type: ParentType, id: string): Promise<Parent> {
   if (type === 'account') {
     const a = await accountState(db, id)
-    return { exists: a.exists, ownerId: a.ownerId, locked: false }
+    return { exists: a.exists, ownerIds: [a.ownerId], locked: false }
   }
   if (type === 'contact') {
     const c = await contactState(db, id)
-    return { exists: c.exists, ownerId: c.ownerId, locked: c.locked }
+    return { exists: c.exists, ownerIds: [c.ownerId], locked: c.locked }
   }
   if (type === 'deal') {
     const d = await dealInfo(db, id)
-    return { exists: !!d, ownerId: d?.ownerId ?? null, locked: false }
+    return { exists: !!d, ownerIds: [d?.ownerId ?? null], locked: false }
   }
   if (type === 'lead') {
     const l = await leadInfo(db, id)
-    return { exists: !!l, ownerId: l?.ownerId ?? null, locked: !!l?.locked }
+    return { exists: !!l, ownerIds: [l?.ownerId ?? null], locked: !!l?.locked }
   }
   const act = await activityInfo(db, id)
-  return { exists: !!act, ownerId: act?.actorId ?? null, locked: !!act?.locked }
+  return { exists: !!act, ownerIds: act ? [act.actorId, ...act.linkOwnerIds] : [], locked: !!act?.locked }
 }
 
 async function parentVisible(ctx: RequestContext, p: Parent) {
   if (!p.exists) return false
   const owners = await ctx.visibleOwners()
-  return owners === null || p.ownerId === null || owners.includes(p.ownerId)
+  return owners === null || p.ownerIds.some((o) => o === null || owners.includes(o))
 }
 
 // Příloha je vidět s rodičem, nebo přes výjimku pro posuzovanou smlouvu (ADR-99).
@@ -93,6 +96,19 @@ async function event(ctx: RequestContext, a: Row, type: string, data: Record<str
 const subjectAttachments: SubjectAttachments = async (tx, id) => {
   const a = await tx.selectFrom('attachments.attachments').select(['id', 'parent_type', 'parent_id', 'status']).where('id', '=', id).forShare().executeTakeFirst()
   return a ? { id: a.id, parentType: a.parent_type, parentId: a.parent_id, status: a.status } : null
+}
+
+// Počet dostupných dokumentů aktivit pro časovou osu (ADR-51). Anonymizovaná verze je archivovaná, takže se nepočítá.
+const activityAttachmentCounts: ActivityAttachmentCounts = async (db, ids) => {
+  const rows = await db
+    .selectFrom('attachments.attachments')
+    .select(['parent_id', (eb) => eb.fn.count<string>('document_id').distinct().as('documents')])
+    .where('parent_type', '=', 'activity')
+    .where('parent_id', 'in', ids)
+    .where('status', '=', 'available')
+    .groupBy('parent_id')
+    .execute()
+  return new Map(rows.map((r) => [r.parent_id, Number(r.documents)]))
 }
 
 // Přílohy ve verzích v úložišti S3 (ADR-51, ADR-106).
@@ -146,7 +162,7 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
     category: 'domain',
     dependsOn: ['platform', 'core', 'deals', 'leads', 'activities', 'processes'],
     migrations: 'attachments',
-    implements: [implement(subjectAttachmentsPort, subjectAttachments)],
+    implements: [implement(subjectAttachmentsPort, subjectAttachments), implement(activityAttachmentCountsPort, activityAttachmentCounts)],
     // Přílohy subjektu se anonymizují ve fázi před vlastníkem subjektu (ADR-59, ADR-67).
     personalData: true,
     erasurePhase: 2,

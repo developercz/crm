@@ -237,12 +237,13 @@ async function presales(owner: LocalUser, parentType: 'deal' | 'lead', parentId:
 }
 
 // Smlouva jako příloha obchodu: nahrání přímo do úložiště předpodepsanou URL se SHA-256 a potvrzení (ADR-106, ADR-129).
-async function attachment(owner: LocalUser, parentType: S['AttachmentInit']['parent_type'], parentId: string, filename: string, title: string): Promise<string> {
+// Bez vlastního obsahu je příloha jednostránkové PDF s titulkem.
+async function attachment(owner: LocalUser, parentType: S['AttachmentInit']['parent_type'], parentId: string, filename: string, title: string, file?: { mime: string; body: Uint8Array<ArrayBuffer> }): Promise<string> {
   const existing = await api.all<S['Attachment']>(owner, `/v1/attachments?parent_type=${parentType}&parent_id=${parentId}`)
   const found = existing.find((a) => a.filename === filename && a.status === 'available')
   if (found) return found.id
-  const body = pdf(title)
-  const init = await api.post<S['AttachmentUpload']>(owner, '/v1/attachments', { parent_type: parentType, parent_id: parentId, filename, mime: 'application/pdf', size_bytes: body.length, sha256: sha256(body) })
+  const body = file?.body ?? pdf(title)
+  const init = await api.post<S['AttachmentUpload']>(owner, '/v1/attachments', { parent_type: parentType, parent_id: parentId, filename, mime: file?.mime ?? 'application/pdf', size_bytes: body.length, sha256: sha256(body) })
   const put = await fetch(init.upload_url!, { method: 'PUT', headers: init.upload_headers ?? {}, body })
   if (!put.ok) throw new Error(`Nahrání ${filename} do úložiště selhalo: HTTP ${put.status} ${await put.text()}`)
   await api.post(owner, `/v1/attachments/${init.id}/complete`, undefined, init.version ?? 1)
@@ -497,6 +498,16 @@ async function tasks() {
 async function extras() {
   const account = state.accounts.get('Strojírny Bystřice a.s.')!
   await attachment(USERS.ondrej, 'account', account.id, 'Prezentace řešení pro výrobu.pdf', 'Prezentace reseni pro vyrobu')
+  // Příloha kontaktu a poznámka s přílohou v časové ose kontaktu (ADR-51).
+  const contact = firstContact('Strojírny Bystřice a.s.')!
+  await attachment(USERS.ondrej, 'contact', contact.id, `Vizitka ${contact.first_name} ${contact.last_name}.pdf`, `Vizitka ${contact.first_name} ${contact.last_name}`)
+  const noteSubject = 'Zápis z prohlídky linek'
+  const notes = await api.all<S['Activity']>(USERS.ondrej, `/v1/activities?contact_id=${contact.id}`)
+  const note =
+    notes.find((x) => x.kind === 'note' && x.subject === noteSubject) ??
+    (await api.post<S['Activity']>(USERS.ondrej, '/v1/activities', { kind: 'note', occurred_at: daysFromNow(-8, 16), subject: noteSubject, body_snippet: 'Rozpis linek a požadavků na napojení je v příloze.', account_id: account.id, contact_id: contact.id }))
+  const text = new TextEncoder().encode('Linka 1: lisy, napojení na ERP\nLinka 2: svařovna\nLinka 3: expedice\n')
+  await attachment(USERS.ondrej, 'activity', note.id, 'Zápis z prohlídky.txt', '', { mime: 'text/plain', body: new Uint8Array(text) as Uint8Array<ArrayBuffer> })
   const views: { user: LocalUser; body: S['SavedViewCreate'] }[] = [
     { user: USERS.ondrej, body: { entity_type: 'deal', name: 'Moje otevřené obchody', visibility: 'private', filters: { status: 'open', owner_id: USERS.ondrej.id } } },
     { user: admin, body: { entity_type: 'deal', name: 'Otevřené obchody týmu Prodej', visibility: 'team', team_id: state.teams.get('sales')!, filters: { status: 'open', pipeline_id: state.pipelines.get('sales')!.id } } },
