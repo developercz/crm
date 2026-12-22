@@ -27,6 +27,23 @@ export async function writeRolePermissions(tx: Tx, e: { role: string; permission
   await settingsChanged(tx, 'permissions')
 }
 
+export type PermissionCatalog = Contract['permissions']
+
+// Oprávnění rolí: výchozí přiřazení z katalogu v kontraktu, přepsané řádky z platform.role_permissions (ADR-56, ADR-62).
+// V transakci čte stav včetně jejích vlastních zápisů, proto ho bez cache používá i evidence citlivých oprávnění (ADR-90).
+export async function loadRolePermissions(db: Db | Tx, catalog: PermissionCatalog): Promise<Map<string, Set<string>>> {
+  const byRole = new Map<string, Set<string>>()
+  for (const [perm, def] of catalog) {
+    for (const role of def.roles) {
+      if (!byRole.has(role)) byRole.set(role, new Set())
+      byRole.get(role)!.add(perm)
+    }
+  }
+  const rows = await db.selectFrom('platform.role_permissions').select(['role', 'permissions']).execute()
+  for (const row of rows) byRole.set(row.role, new Set(row.permissions.filter((p) => catalog.has(p))))
+  return byRole
+}
+
 export type DataScope = 'own' | 'team' | 'all'
 
 // Výchozí rozsah dat podle role (ADR-104, návrh). Konfigurace, ne větvení v kódu.
@@ -60,20 +77,12 @@ export class PermissionService {
     private readonly scopes: Record<Role, DataScope> = DEFAULT_DATA_SCOPE,
   ) {}
 
-  // Výchozí přiřazení z katalogu v kontraktu, přepsané řádky z platform.role_permissions (ADR-56, ADR-62).
+  // Oprávnění rolí s cache podu (ADR-136).
   private async byRole(): Promise<Map<string, Set<string>>> {
     const now = Date.now()
     if (this.cache && now - this.cache.at < this.cacheSeconds * 1000) return this.cache.byRole
     const generation = this.generation
-    const byRole = new Map<string, Set<string>>()
-    for (const [perm, def] of this.contract.permissions) {
-      for (const role of def.roles) {
-        if (!byRole.has(role)) byRole.set(role, new Set())
-        byRole.get(role)!.add(perm)
-      }
-    }
-    const rows = await this.db.selectFrom('platform.role_permissions').select(['role', 'permissions']).execute()
-    for (const row of rows) byRole.set(row.role, new Set(row.permissions.filter((p) => this.contract.permissions.has(p))))
+    const byRole = await loadRolePermissions(this.db, this.contract.permissions)
     if (generation === this.generation) this.cache = { at: now, byRole }
     return byRole
   }

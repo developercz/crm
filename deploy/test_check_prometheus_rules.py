@@ -57,6 +57,30 @@ class BaseRules(unittest.TestCase):
         self.assertEqual(slow['labels']['severity'], 'warning')
 
 
+def api_rules(docs):
+    doc = next(d for d in docs if d.get('kind') == 'PrometheusRule' and d['metadata']['name'] == 'crm-api')
+    return {r.get('alert') or r.get('record'): r for g in doc['spec']['groups'] for r in g['rules']}
+
+
+class SensitiveAndErasureRules(unittest.TestCase):
+    def test_zadosti_o_vymaz_po_lhute_jsou_critical(self):
+        alert = api_rules(base_docs())['CrmErasureRequestsOverdue']
+        self.assertEqual(alert['labels']['severity'], 'critical')
+        self.assertIn('max by (namespace) (crm_erasure_requests_overdue)', alert['expr'])
+
+    def test_novy_drzitel_citliveho_opravneni_jednou_na_zmenu_bez_udaju_uzivatele(self):
+        r = api_rules(base_docs())
+        self.assertEqual(r['namespace:crm_sensitive_access_grants:max']['expr'], 'max by (namespace) (crm_sensitive_access_grants_total)')
+        alert = r['CrmSensitiveAccessGranted']
+        # Nárůst agregátu za okno, ne trvalá podmínka, a bez for, aby se změna nehlásila se zpožděním.
+        self.assertIn('delta(namespace:crm_sensitive_access_grants:max[15m])', alert['expr'])
+        self.assertNotIn('for', alert)
+        self.assertEqual(set(alert['labels']), {'severity'})
+        # Nový držitel citlivého oprávnění je bezpečnostní incident, dokud se neověří schválení (ADR-165).
+        self.assertEqual(alert['labels']['severity'], 'critical')
+        self.assertNotRegex(alert['annotations']['summary'], r'\$labels\.(?!namespace)')
+
+
 class Check(unittest.TestCase):
     def test_alert_bez_severity_a_runbooku(self):
         docs = base_docs()

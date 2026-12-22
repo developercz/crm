@@ -18,7 +18,7 @@ export type Call = { method: string; path: string; query?: Query; body?: unknown
 // že nákupní ceny dodává zapnutý modul (ADR-137, ADR-155).
 // accountCount určuje počet firem, výchozích 60 je potřeba pro stránkování. Testy, které stránkování nepotřebují,
 // mohou vzít méně firem, protože každá změna výběru překresluje všechny řádky tabulky.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[] } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -227,6 +227,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const notifications: Notification[] = [
     { id: '99000000-0000-4000-8000-000000000001', kind: 'approval_assigned', entity_type: 'process', entity_id: '70000000-0000-4000-8000-000000000001', details: { process_type: 'discount_approval', level: 2 }, created_at: '2026-12-04T08:00:00Z', read_at: null },
     { id: '99000000-0000-4000-8000-000000000002', kind: 'approval_invalidated', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000001', details: { cause: 'amount_changed' }, created_at: '2026-12-03T08:00:00Z', read_at: '2026-12-03T09:00:00Z' },
+    ...structuredClone(opts.notifications ?? []),
   ]
   const links: RecordLink[] = [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }]
   const views: SavedView[] = [
@@ -336,6 +337,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') {
+        // Seznam uživatelů vyžaduje crm:users:read jako v kontraktu, UI pak jména nezobrazí.
+        if (!user.permissions!.includes('crm:users:read')) throw problem(403, 'forbidden', 'Chybí oprávnění crm:users:read')
         // Uživatelé se mohou načíst až po záznamech. UI musí jména doplnit i potom.
         if (opts.slowUsers) await new Promise((r) => setTimeout(r, 150))
         return { items: users } as T
@@ -352,8 +355,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const events = [
           { id: 2, occurred_at: '2026-12-03T10:00:00Z', actor_type: 'user', actor_id: OTHER, action: 'deal.reopened', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000002', changed_fields: ['stage_id'], reason: 'Zákazník se vrátil' },
           { id: 1, occurred_at: '2026-12-02T09:00:00Z', actor_type: 'system', actor_id: null, action: 'deal.hold_expired', outcome: 'success', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000001', changed_fields: ['on_hold'], reason: null },
+          { id: 3, occurred_at: '2026-12-04T07:00:00Z', actor_type: 'user', actor_id: ME, action: 'user.sensitive_access_changed', outcome: 'success', entity_type: 'user', entity_id: OTHER, changed_fields: ['crm:audit:read'], reason: null },
         ]
-        return { items: events.filter((e) => (!query?.action || e.action === query.action) && (!query?.actor_id || e.actor_id === query.actor_id)), next_cursor: null } as T
+        const match = (e: (typeof events)[number]) =>
+          (!query?.action || e.action === query.action) && (!query?.actor_id || e.actor_id === query.actor_id) && (!query?.entity_type || e.entity_type === query.entity_type) && (!query?.entity_id || e.entity_id === query.entity_id)
+        return { items: events.filter(match), next_cursor: null } as T
       }
       if (path === '/v1/settings/mail-visibility') return { items: mailSettings.map((x) => ({ ...x })) } as T
       if (path === '/v1/users/me/preferences') return { ...preferences } as T

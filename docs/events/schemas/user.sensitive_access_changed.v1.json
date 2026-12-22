@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/user.sensitive_access_changed.v1.json",
   "title": "user.sensitive_access_changed",
-  "description": "Uživatel získal nebo ztratil citlivé oprávnění změnou rolí v Keycloaku (ADR-90). Producent jádro.",
+  "description": "Uživatel získal nebo ztratil citlivé oprávnění změnou rolí v Keycloaku, zjištěnou z tokenu (aktér system), nebo schválenou změnou oprávnění role (aktér schvalovatel) (ADR-90). Producent platforma.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"

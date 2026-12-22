@@ -12,6 +12,8 @@ Metriky jsou na portu 9000 (`/metrics`) každého podu API, mimo trasy kontraktu
 | `crm_http_request_duration_seconds` | histogram | `operation` | Latence od přijetí požadavku po odeslání odpovědi, koše 5 ms až 2,5 s. |
 | `crm_inbound_requests_total` | counter | `operation`, `result`, `reason` | Příchozí webhooky (ADR-141). |
 | `crm_inbox_dead`, `crm_outbox_pending` | gauge | `handler` | Dead letter a neodeslané události (`docs/provoz/dead-letter-replay.md`). |
+| `crm_sensitive_access_grants_total` | counter | žádné | Počet získaných citlivých oprávnění uživatelů z databáze, alert `CrmSensitiveAccessGranted` (`docs/provoz/citliva-opravneni.md`). |
+| `crm_erasure_requests_overdue` | gauge | žádné | Žádosti o výmaz po lhůtě rozhodnutí, alert `CrmErasureRequestsOverdue` (`docs/provoz/zadosti-o-vymaz.md`). |
 | ostatní `crm_*` | | | Partition aktivit, stav uživatelů, deník výmazů, posluchač nastavení a odmítnuté tokeny podle jejich runbooků. |
 
 Štítky nikdy nenesou URL, hodnoty parametrů ani identifikátory záznamů. Test `apps/api/test/http-metrics.test.ts` to ověřuje.
@@ -99,7 +101,7 @@ Druhé SLO na latenci zatím není, protože chybí data o skutečném provozu a
 
 ## Ověření pravidel
 
-`deploy/check-prometheus-rules.py` čte vyrenderované manifesty a kontroluje tvar pravidel (severity, summary, runbook s existující cestou, názvy záznamů, PodMonitor). S `--promtool <cesta>` spustí `promtool check rules` a jednotkové testy `deploy/prometheus/slo-test.yaml` (`promtool test rules`), které ověřují práh rychlého a pomalého spalování, vyloučení `module-disabled`, `connector-unavailable`, `upstream-throttled`, 4xx a `unmatched` a alerty cílů. CI je spouští v úloze deploy nad každým overlay.
+`deploy/check-prometheus-rules.py` čte vyrenderované manifesty a kontroluje tvar pravidel (severity, summary, runbook s existující cestou, názvy záznamů, PodMonitor). S `--promtool <cesta>` spustí `promtool check rules` a jednotkové testy `deploy/prometheus/*-test.yaml` (`promtool test rules`). `slo-test.yaml` ověřuje práh rychlého a pomalého spalování, vyloučení `module-disabled`, `connector-unavailable`, `upstream-throttled`, 4xx a `unmatched` a alerty cílů, `kvoty-test.yaml` alerty kvót a `citliva-opravneni-a-vymaz-test.yaml` alerty žádostí o výmaz po lhůtě a nového držitele citlivého oprávnění. CI je spouští v úloze deploy nad každým overlay.
 
 ## Mimo repozitář
 

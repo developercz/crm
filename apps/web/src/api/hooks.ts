@@ -20,9 +20,10 @@ export function usePaged<T>(key: unknown[], path: string, query: Query = {}, ena
 }
 
 // Uživatelé pro zobrazení vlastníka a výběr nového (ADR-90).
-export function useUsers() {
+// enabled false seznam nenačte, například když čtenář nemá crm:users:read nebo jména nepotřebuje.
+export function useUsers(enabled = true) {
   const api = useApi()
-  const q = useQuery({ queryKey: ['users'], queryFn: () => api.get<{ items: User[] }>('/v1/users'), staleTime: 300_000 })
+  const q = useQuery({ queryKey: ['users'], enabled, queryFn: () => api.get<{ items: User[] }>('/v1/users'), staleTime: 300_000 })
   const byId = new Map((q.data?.items ?? []).map((u) => [u.id, u]))
   return { ...q, users: q.data?.items ?? [], nameOf: (id: string | null | undefined) => (id ? (byId.get(id)?.display_name ?? '') : '') }
 }
