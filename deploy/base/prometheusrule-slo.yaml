@@ -1,6 +1,6 @@
 # SLO dostupnosti API 99,5 % za 30 dní (CLAUDE.md, docs/provoz/observabilita-slo.md, návrh ADR v témže dokumentu).
 # SLI je podíl odpovědí API, které nejsou chybou serveru. Chyba je odpověď 5xx kromě 503 module-disabled (modul vypnutý
-# kill switchem, záměrné rozhodnutí admina, ADR-137) a connector-unavailable (konektor není nasazený nebo selhal cizí
+# kill switchem, záměrné rozhodnutí admina, ADR-137), upstream-throttled (limit cizího systému, ADR-164) a connector-unavailable (konektor není nasazený nebo selhal cizí
 # systém, například zdroj importu). 4xx včetně 401, 403, 409 a 429 chybou nejsou, jde o odpověď podle kontraktu.
 # Požadavky mimo kontrakt (operation="unmatched") se nepočítají vůbec, aby skenery adres neředily podíl chyb.
 # Rozpočet chyb je 0,5 %. Alerty jsou multi-window multi-burn-rate podle Google SRE Workbook (kapitola Alerting on SLOs):
@@ -23,49 +23,49 @@ spec:
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[5m]))
         # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
         - record: crm:api_errors:rate5m
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[5m])) or (crm:api_requests:rate5m * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[5m])) or (crm:api_requests:rate5m * 0)
         - record: crm:api_error_ratio:rate5m
           expr: crm:api_errors:rate5m / crm:api_requests:rate5m
         - record: crm:api_requests:rate30m
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[30m]))
         - record: crm:api_errors:rate30m
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[30m])) or (crm:api_requests:rate30m * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[30m])) or (crm:api_requests:rate30m * 0)
         - record: crm:api_error_ratio:rate30m
           expr: crm:api_errors:rate30m / crm:api_requests:rate30m
         - record: crm:api_requests:rate1h
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[1h]))
         - record: crm:api_errors:rate1h
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[1h])) or (crm:api_requests:rate1h * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[1h])) or (crm:api_requests:rate1h * 0)
         - record: crm:api_error_ratio:rate1h
           expr: crm:api_errors:rate1h / crm:api_requests:rate1h
         - record: crm:api_requests:rate2h
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[2h]))
         - record: crm:api_errors:rate2h
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[2h])) or (crm:api_requests:rate2h * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[2h])) or (crm:api_requests:rate2h * 0)
         - record: crm:api_error_ratio:rate2h
           expr: crm:api_errors:rate2h / crm:api_requests:rate2h
         - record: crm:api_requests:rate6h
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[6h]))
         - record: crm:api_errors:rate6h
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[6h])) or (crm:api_requests:rate6h * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[6h])) or (crm:api_requests:rate6h * 0)
         - record: crm:api_error_ratio:rate6h
           expr: crm:api_errors:rate6h / crm:api_requests:rate6h
         - record: crm:api_requests:rate1d
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[1d]))
         - record: crm:api_errors:rate1d
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[1d])) or (crm:api_requests:rate1d * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[1d])) or (crm:api_requests:rate1d * 0)
         - record: crm:api_error_ratio:rate1d
           expr: crm:api_errors:rate1d / crm:api_requests:rate1d
         - record: crm:api_requests:rate3d
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[3d]))
         - record: crm:api_errors:rate3d
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[3d])) or (crm:api_requests:rate3d * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[3d])) or (crm:api_requests:rate3d * 0)
         - record: crm:api_error_ratio:rate3d
           expr: crm:api_errors:rate3d / crm:api_requests:rate3d
         - record: crm:api_requests:rate30d
           expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched"}[30d]))
         - record: crm:api_errors:rate30d
-          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable"}[30d])) or (crm:api_requests:rate30d * 0)
+          expr: sum by (namespace) (rate(crm_http_requests_total{job="crm-api",operation!="unmatched",status=~"5..",problem!~"module-disabled|connector-unavailable|upstream-throttled"}[30d])) or (crm:api_requests:rate30d * 0)
         - record: crm:api_error_ratio:rate30d
           expr: crm:api_errors:rate30d / crm:api_requests:rate30d
         # Zbývající rozpočet chyb za 30 dní, 1 je celý rozpočet, 0 a méně znamená porušený SLO.

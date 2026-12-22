@@ -41,7 +41,7 @@ class BaseRules(unittest.TestCase):
         doc = slo(base_docs())
         errors = next(r['expr'] for g in doc['spec']['groups'] for r in g['rules'] if r.get('record') == 'crm:api_errors:rate5m')
         self.assertIn('status=~"5.."', errors)
-        self.assertIn('problem!~"module-disabled|connector-unavailable"', errors)
+        self.assertIn('problem!~"module-disabled|connector-unavailable|upstream-throttled"', errors)
         self.assertIn('operation!="unmatched"', errors)
         self.assertIn('job="crm-api"', errors)
 

@@ -31,7 +31,7 @@ tests:
         alertname: CrmApiTargetsDown
         exp_alerts: []
 
-  # 503 vypnutého modulu, 503 nenasazeného konektoru, 4xx a požadavky mimo kontrakt rozpočet nespalují.
+  # 503 vypnutého modulu, 503 nenasazeného konektoru, 503 limitu cizího systému, 4xx a požadavky mimo kontrakt rozpočet nespalují.
   - interval: 1m
     input_series:
       - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="200"}'
@@ -39,6 +39,8 @@ tests:
       - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listTasks",status="503",problem="module-disabled"}'
         values: '0+50x60'
       - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="listActivities",status="503",problem="connector-unavailable"}'
+        values: '0+50x60'
+      - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="getEmailBody",status="503",problem="upstream-throttled"}'
         values: '0+50x60'
       - series: 'crm_http_requests_total{job="crm-api",namespace="crm-prod",pod="a",operation="getAccount",status="404",problem="not-found"}'
         values: '0+50x60'
