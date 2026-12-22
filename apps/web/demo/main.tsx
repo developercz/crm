@@ -18,7 +18,7 @@ const start = params.get('path') ?? '/accounts'
 const NOTIFICATIONS = [
   { id: '99000000-0000-4000-8000-000000000010', kind: 'sensitive_access_granted' as const, entity_type: 'user' as const, entity_id: '00000000-0000-4000-8000-000000000002', details: {}, created_at: '2026-12-04T07:00:00Z', read_at: null },
 ]
-const { api, imports, failNext } = fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS })
+const { api, imports, failNext } = fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
 // například POST /v1/tasks, a retry_after počet sekund. Další požadavek na stejnou cestu už projde.
 const limited = params.get('limit429')

@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
+import { Button } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import type { Attachment, AttachmentDownload } from '../../api/types'
 import { useI18n, useT } from '../../i18n/I18n'
@@ -47,4 +49,53 @@ export function UploadProblem({ error }: { error: unknown }) {
     )
   }
   return <ProblemAlert error={error} />
+}
+
+// Zvuková příloha, například hlasová poznámka (ADR-169). Druh přílohy kontrakt nemá, rozhoduje mime.
+export const isAudio = (a: Pick<Attachment, 'mime'>) => a.mime.startsWith('audio/')
+
+// Přehrávač zvukové přílohy (ADR-169). Adresu si vyžádá až po stisku Přehrát, takže každé přehrání je vydání URL
+// s auditem (ADR-106). URL platí 5 minut, po vypršení přehrávač ohlásí chybu a nabídne Přehrát znovu.
+// Formát, který prohlížeč nepřehraje (například WebM ve starším Safari), jde stáhnout.
+export function AudioPlayer({ attachment }: { attachment: Attachment }) {
+  const t = useT()
+  const api = useApi()
+  const [src, setSrc] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const audio = useRef<HTMLAudioElement>(null)
+  const playable = typeof document === 'undefined' || document.createElement('audio').canPlayType(attachment.mime) !== ''
+  const url = useMutation({
+    mutationFn: () => api.versioned<AttachmentDownload>('POST', `/v1/attachments/${attachment.id}/download`),
+    onSuccess: (r) => {
+      setFailed(false)
+      setSrc(r.body.download_url)
+    },
+  })
+  useEffect(() => {
+    // Přehrání po stisku. Prohlížeč, který ho po čekání na API zablokuje, nechá ovládání přehrávače uživateli.
+    if (src) audio.current?.play()?.catch(() => {})
+  }, [src])
+  if (!playable) return <p className={ui.hint}>{t('voice.not_playable')}</p>
+  return (
+    <div>
+      {src ? (
+        <audio
+          ref={audio}
+          controls
+          src={src}
+          aria-label={t('voice.player', { name: attachment.filename })}
+          onError={() => {
+            setSrc(null)
+            setFailed(true)
+          }}
+        />
+      ) : (
+        <Button className={ui.button} onPress={() => url.mutate()} isDisabled={url.isPending} aria-label={t('voice.play_named', { name: attachment.filename })}>
+          <span aria-hidden="true">▶</span> {failed ? t('voice.play_again') : t('voice.play')}
+        </Button>
+      )}
+      {failed ? <p role="alert" className={ui.alert}>{t('voice.play_failed')}</p> : null}
+      <ProblemAlert error={url.error} />
+    </div>
+  )
 }

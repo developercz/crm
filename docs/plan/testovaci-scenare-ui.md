@@ -112,6 +112,11 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 | 7.10 | ondrej.obchodnik | Poznámka bez souboru, Přiložit soubor. | Soubor se přidá k existující poznámce. Stejně se nahraje soubor, který se při zápisu poznámky nenahrál. |
 | 7.11 | radek.ctenar | Stejný kontakt, Aktivity. | Přílohy poznámek vidí a stáhne, Přiložit soubor ani Přidat soubor nemá. |
 | 7.12 | ondrej.obchodnik | Lead libovolný, karta Přílohy, nahrát soubor. Pak firma Strojírny Bystřice a.s. v šířce okna 320 px. | Příloha leadu ve verzi 1. Na úzké obrazovce se tabulky posouvají uvnitř karty, stránka nemá vodorovný posuvník. |
+| 7.13 | ondrej.obchodnik | Kontakt z 7.7, Aktivity, poznámka Zápis z prohlídky linek, Přehrát u Hlasová poznámka po prohlídce.wav. | Zazní krátký tón. Vydání odkazu je v auditu (7.6). |
+| 7.14 | ondrej.obchodnik | Stejný kontakt, Přidat poznámku, Nahrát hlasovou poznámku, povolit mikrofon, pár vteřin mluvit, Zastavit nahrávání, přehrát náhled, Přidat k poznámce, Uložit. Totéž v Safari. | Běží čas nahrávání, náhled přehraje nahrávku, po uložení je u poznámky soubor .webm (Safari .webm nebo .m4a podle verze) a Přehrát ho přehraje. |
+| 7.15 | ondrej.obchodnik | Přidat poznámku, nahrát, Zahodit nahrávku. Pak nahrát a nechat dialog bez přidání. | Po zahození nic nezůstane a mikrofon zhasne. Uložit je zakázané, dokud nahrávka není přidaná nebo zahozená. |
+| 7.16 | ondrej.obchodnik | V prohlížeči zakázat mikrofon pro adresu CRM, Nahrát hlasovou poznámku. | Hláška, že prohlížeč nemá povolený mikrofon. |
+| 7.17 | alena.adminova | Nastavení, Politiky, Nejdelší hlasová poznámka na 10 s. Pak jako ondrej.obchodnik nahrávat déle. | Nahrávání se po 10 s samo zastaví s hláškou o nejdelší délce. |
 
 ## 8. Globální hledání
 

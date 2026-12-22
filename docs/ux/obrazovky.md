@@ -589,13 +589,15 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 - Je kartou na stránce kontaktu, leadu a obchodu a sekcí v Souvisejících na stránce firmy.
 - Přílohy aktivit (`web/features/activities/ActivityAttachments.tsx`): v panelu Aktivity je u aktivity s `attachment_count` větším než 0 seznam souborů s velikostí, kliknutí soubor stáhne. Seznam se načte jen u aktivit, které přílohy mají. Aktivity z CRM mají Přiložit soubor, když je záznam zapisovatelný a uživatel má `crm:attachments:write`. Dlouhé názvy se zalamují, na 320 px se vše vejde.
 - Zápis hovoru, schůzky a poznámky má Přidat soubor pro jeden nebo více souborů do 100 MB s možností soubor odebrat. Soubory se nahrají až po založení aktivity jako přílohy s `parent_type` activity. Když nahrání selže, aktivita zůstane uložená, pole se zamknou a dialog nabídne Nahrát znovu ke stejné aktivitě.
+- Hlasová poznámka (ADR-169, `web/features/activities/VoiceRecorder.tsx`): jen v dialogu Poznámka. Nahrát hlasovou poznámku zapne mikrofon, během nahrávání je vidět tečka, Nahrávám a čas `0:12 / 5:00` (`role="timer"`) a fokus přejde na Zastavit nahrávání. Po zastavení je náhled v prvku audio a volby Přidat k poznámce a Zahodit nahrávku. Přidaná nahrávka je v seznamu souborů jako `Hlasová poznámka <datum>.webm` (Safari `.m4a`) a nahraje se s poznámkou. Dokud je nahrávka rozpracovaná, Uložit je zakázané s nápovědou. Nejdelší délka je politika `voice_note_max_seconds`, po ní se nahrávání samo zastaví. Zamítnutý mikrofon, chybějící zařízení a selhání hlásí `role="alert"`, prohlížeč bez MediaRecorder dostane jen poznámku, že nahrávat neumí. Změny kroku oznamuje skrytý `role="status"`.
+- Zvuková příloha (mime `audio/`) má u aktivity tlačítko Přehrát. Teprve stisk vydá URL ke stažení s auditem a ukáže přehrávač. Po vypršení URL přehrávač nabídne Přehrát znovu, formát, který prohlížeč nepřehraje, nabídne jen stažení.
 - Odmítnutí úložištěm (předpodepsané PUT) má vlastní text podle stavu (`attachments.storage_failed`, síťová chyba, 413, ostatní), chyby API (409 zámek, 412, 422 neshoda obsahu, 429, 503) ukáže `ProblemAlert`. Stav nahrávání oznamuje skrytý `role="status"`.
 
 **Stavy:** kostra, „Zatím žádné přílohy.“, „příliš velký soubor“ jako `role="alert"`, chyba `ProblemAlert`. 412 při archivaci hlásí potvrzovací dialog. Bez `crm:attachments:read` karta chybí, záznam v zámku výmazu, anonymizovaný nebo sloučený kontakt nemá nahrání ani archivaci. Obchod a firmu API pro přílohy nezamyká.
 
 **Zkratky:** žádné vlastní.
 
-**Komponenty:** `web/features/attachments/Attachments.tsx`, `web/features/attachments/shared.tsx`, `web/features/attachments/upload.ts`, `web/features/activities/ActivityAttachments.tsx`.
+**Komponenty:** `web/features/attachments/Attachments.tsx`, `web/features/attachments/shared.tsx`, `web/features/attachments/upload.ts`, `web/features/activities/ActivityAttachments.tsx`, `web/features/activities/VoiceRecorder.tsx`.
 
 ### 2.14 Deduplikace
 
