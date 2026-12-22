@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { cspDirective, securityHeaders } from './securityHeaders'
 import { open } from './support'
@@ -79,4 +80,17 @@ test.describe('produkční CSP nad buildem (CSP-K1, ADR-116)', () => {
     expect(cspDirective(CSP, 'style-src')).toEqual(expect.arrayContaining(await inlineStyleHashes(page)))
     expect(await violations()).toEqual([])
   })
+})
+
+// Overlay prostředí a lokální prostředí dodávají vlastní security.conf s adresami Keycloaku a úložiště. Otisky stylů
+// React Aria v style-src musí být stejné jako v souboru image, jinak by se v prostředí styly tiše zablokovaly (CSP-K1).
+test.describe('style-src v konfiguraci prostředí (CSP-K1)', () => {
+  const root = join(import.meta.dirname, '../../..')
+  const files = ['deploy/overlays/dev/web/security.conf', 'deploy/overlays/staging/web/security.conf', 'deploy/overlays/prod/web/security.conf', 'tools/local/web/security.conf']
+  for (const file of files) {
+    test(file, () => {
+      const csp = securityHeaders(join(root, file))['Content-Security-Policy']!
+      expect(cspDirective(csp, 'style-src')).toEqual(cspDirective(CSP, 'style-src'))
+    })
+  }
 })

@@ -163,6 +163,18 @@ services:
       # Redis kvót s uživatelem ACL a heslem z .env.local (ADR-163). Klient crm-web čerpá z poolu realtime.
       REDIS_URL: redis://crm-api:${LOCAL_REDIS_PASSWORD:-}@local-redis:6379
       QUOTA_REALTIME_CLIENTS: crm-web
+      # Lokálně jediná replika API, celý limit odchozích volání realtime při výpadku Redisu patří jí (ADR-163).
+      API_MAX_REPLICAS: "1"
+      # Platnost přístupového tokenu jako realm a cluster (ADR-152, ADR-156).
+      ACCESS_TOKEN_MAX_SECONDS: "300"
+      # DocuSign jako v pilotu: demo a konektor vypnutý, právní kontrola podle definice bez fáze podpisu (ADR-144).
+      DOCUSIGN_ENVIRONMENT: demo
+      DOCUSIGN_ENABLED: "false"
+      # Zdroje importu jsou vypnuté, IMPORT_<ZDROJ>_ENABLED ani tokeny lokálně nejsou (ADR-143). Obrazovka importu je ukáže
+      # jako nenastavené.
+      # Trasování bez adresy sběrače nic neexportuje, atributy jen kvůli shodě s clusterem (docs/provoz/observabilita-slo.md).
+      OTEL_SERVICE_NAME: crm-api
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=local
       VALIDATE_EVENTS: "true"
       LOG_LEVEL: info
       # localhost uvnitř kontejneru je jen IPv4, Docker v kontejnerech IPv6 vypíná.
