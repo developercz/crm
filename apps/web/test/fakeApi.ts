@@ -18,7 +18,30 @@ export type Call = { method: string; path: string; query?: Query; body?: unknown
 // že nákupní ceny dodává zapnutý modul (ADR-137, ADR-155).
 // accountCount určuje počet firem, výchozích 60 je potřeba pro stránkování. Testy, které stránkování nepotřebují,
 // mohou vzít méně firem, protože každá změna výběru překresluje všechny řádky tabulky.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[] } = {}) {
+// Krátký tón ve formátu WAV (PCM 8 kHz, 16 bit, mono) jako obsah ukázkové hlasové poznámky.
+function toneWav(seconds = 1, hz = 440): Blob {
+  const rate = 8000
+  const samples = rate * seconds
+  const buf = new DataView(new ArrayBuffer(44 + samples * 2))
+  const text = (at: number, s: string) => [...s].forEach((c, i) => buf.setUint8(at + i, c.charCodeAt(0)))
+  text(0, 'RIFF')
+  buf.setUint32(4, 36 + samples * 2, true)
+  text(8, 'WAVEfmt ')
+  buf.setUint32(16, 16, true)
+  buf.setUint16(20, 1, true)
+  buf.setUint16(22, 1, true)
+  buf.setUint32(24, rate, true)
+  buf.setUint32(28, rate * 2, true)
+  buf.setUint16(32, 2, true)
+  buf.setUint16(34, 16, true)
+  text(36, 'data')
+  buf.setUint32(40, samples * 2, true)
+  for (let i = 0; i < samples; i++) buf.setInt16(44 + i * 2, Math.round(Math.sin((2 * Math.PI * hz * i) / rate) * 8000), true)
+  return new Blob([buf.buffer], { type: 'audio/wav' })
+}
+const VOICE_SAMPLE = toneWav()
+
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean } = {}) {
   const calls: Call[] = []
   const user: User = {
     id: ME,
@@ -263,8 +286,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     { id: '80000000-0000-4000-8000-000000000002', document_id: '81000000-0000-4000-8000-000000000002', version: 1, parent_type: 'account', parent_id: accounts[0]!.id, filename: 'rámcová smlouva.pdf', mime: 'application/pdf', size_bytes: 480_000, sha256: 'b'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-11-20T10:00:00Z', revision: 2 },
     { id: '80000000-0000-4000-8000-000000000003', document_id: '81000000-0000-4000-8000-000000000003', version: 1, parent_type: 'contact', parent_id: '20000000-0000-4000-8000-000000000001', filename: 'vizitka Eva Malá.jpg', mime: 'image/jpeg', size_bytes: 92_000, sha256: 'c'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-11-25T10:00:00Z', revision: 2 },
     { id: '80000000-0000-4000-8000-000000000004', document_id: '81000000-0000-4000-8000-000000000004', version: 1, parent_type: 'activity', parent_id: '90000000-0000-4000-8000-000000000003', filename: 'tabule po schůzce.jpg', mime: 'image/jpeg', size_bytes: 1_400_000, sha256: 'd'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-03T14:05:00Z', revision: 2 },
+    // Hlasová poznámka k téže poznámce (ADR-169). Ukázka v prohlížeči ji přehraje z obsahu v paměti.
+    { id: '80000000-0000-4000-8000-000000000005', document_id: '81000000-0000-4000-8000-000000000005', version: 1, parent_type: 'activity', parent_id: '90000000-0000-4000-8000-000000000003', filename: 'Hlasová poznámka 3. 12. 2026 14-10.wav', mime: 'audio/wav', size_bytes: VOICE_SAMPLE.size, sha256: 'e'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-03T14:10:00Z', revision: 2 },
   ]
   const uploads: { url: string; headers: Record<string, string>; size: number }[] = []
+  // Obsah nahraných souborů podle URL nahrání. S blobDownloads (ukázka v prohlížeči) ho stažení vydá jako adresu blob:,
+  // jinak testy dostanou adresu s3.test.
+  const blobDownloads = opts.blobDownloads ?? false
+  const contents = new Map<string, Blob>([['https://s3.test/put/80000000-0000-4000-8000-000000000005', VOICE_SAMPLE]])
   const opened: string[] = []
   const publicAttachment = ({ revision: _r, ...a }: StoredAttachment): Attachment => ({ ...a })
   const latest = () => {
@@ -815,7 +844,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const a = find(m[1]!)
         if (method === 'GET') return { body: publicAttachment(a) as T, etag: a.revision }
         if (m[2] === 'download') {
-          return { body: { download_url: `https://s3.test/get/${a.id}`, expires_at: '2026-12-03T10:15:00Z' } as T, etag: null }
+          const blob = contents.get(`https://s3.test/put/${a.id}`)
+          const url = blob && blobDownloads ? URL.createObjectURL(blob) : `https://s3.test/get/${a.id}`
+          return { body: { download_url: url, expires_at: '2026-12-03T10:15:00Z' } as T, etag: null }
         }
         if (opts.ifMatch !== a.revision) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
         Object.assign(a, { status: m[2] === 'complete' ? 'available' : 'archived', revision: a.revision + 1 })
@@ -830,6 +861,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         throw fail
       }
       uploads.push({ url, headers, size: file.size })
+      contents.set(url, file)
     },
     async put<T>(path: string, body: unknown, o: { ifMatch?: number }): Promise<T> {
       calls.push({ method: 'PUT', path, body, opts: o })

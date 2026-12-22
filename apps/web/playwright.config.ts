@@ -6,7 +6,9 @@ const external = process.env.E2E_BASE_URL
 const port = 5174
 // Build ukázky s produkčními hlavičkami z nginx/security.conf pro test CSP (vite.csp.config.ts).
 const cspPort = 5175
-const desktop = { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } }
+// Falešný mikrofon Chromia pro hlasovou poznámku (ADR-169): zařízení s testovacím tónem a povolení bez dotazu.
+const fakeMicrophone = { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }
+const desktop = { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, launchOptions: fakeMicrophone, permissions: ['microphone'] }
 
 export default defineConfig({
   testDir: 'e2e',

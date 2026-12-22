@@ -74,3 +74,41 @@
   margin: 0;
   font-size: var(--font-size-md);
 }
+
+/* Hlasová poznámka (ADR-169). Přehrávač se roztáhne na šířku dialogu i na 320 px. */
+.voice {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin-block: var(--space-2);
+}
+.player {
+  inline-size: 100%;
+  max-inline-size: 24rem;
+}
+.recording {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.dot {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  border-radius: var(--radius-full);
+  background: var(--color-danger);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dot {
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.files audio {
+  inline-size: 100%;
+  max-inline-size: 24rem;
+}

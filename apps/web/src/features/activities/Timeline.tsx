@@ -15,6 +15,7 @@ import ui from '../../components/ui.module.css'
 import styles from './Timeline.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 import { ActivityAttachments } from './ActivityAttachments'
+import { VoiceRecorder } from './VoiceRecorder'
 import { MAX_BYTES, uploadAttachment } from '../attachments/upload'
 import { UploadProblem, useFileSize } from '../attachments/shared'
 
@@ -102,6 +103,8 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
   const [tooLarge, setTooLarge] = useState<string[]>([])
   const [saved, setSaved] = useState<Activity | null>(null)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  // Rozpracovaná hlasová poznámka. Dokud ji uživatel nepřidá nebo nezahodí, poznámka se neuloží, aby se neztratila (ADR-169).
+  const [voicePending, setVoicePending] = useState(false)
   const refresh = async () => {
     // Zápis kontaktu může posunout lead do contacted (ADR-44), proto se obnoví i lead.
     for (const k of [['activities'], ['lead'], ['leads'], ['attachments', 'activity']]) await queryClient.invalidateQueries({ queryKey: k })
@@ -187,6 +190,7 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
                     </Button>
                   </FileTrigger>
                 </div>
+                {kind === 'note' ? <VoiceRecorder disabled={busy || !!saved} onPendingChange={setVoicePending} onUse={(file) => setFiles((f) => [...f, file])} /> : null}
                 {files.length ? (
                   <ul className={styles.files} aria-labelledby="log-files">
                     {files.map((f, i) => (
@@ -208,6 +212,7 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
                 ) : null}
               </section>
             ) : null}
+            {voicePending ? <p className={ui.hint}>{t('voice.pending')}</p> : null}
             <p role="status" className="visually-hidden">
               {progress ? t('activities.uploading_files', { done: progress.done, total: progress.total }) : ''}
             </p>
@@ -223,7 +228,7 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
               <Button className={ui.button} slot="close" isDisabled={uploadAll.isPending}>
                 {saved ? t('common.close') : t('common.cancel')}
               </Button>
-              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={busy || (!!saved && !files.length)}>
+              <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={busy || voicePending || (!!saved && !files.length)}>
                 {progress ? t('activities.uploading_files', { done: progress.done, total: progress.total }) : saved ? t('activities.retry_upload') : t('activities.save')}
               </SubmitButton>
             </div>

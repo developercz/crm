@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { cspDirective, securityHeaders } from './securityHeaders'
+import { cspDirective, permission, securityHeaders, storageOrigins } from './securityHeaders'
 import { open } from './support'
 
 // Produkční CSP ze souboru nginx/security.conf nad buildem ukázky (vite.csp.config.ts).
@@ -80,6 +80,21 @@ test.describe('produkční CSP nad buildem (CSP-K1, ADR-116)', () => {
     expect(cspDirective(CSP, 'style-src')).toEqual(expect.arrayContaining(await inlineStyleHashes(page)))
     expect(await violations()).toEqual([])
   })
+  test('hlasová poznámka: mikrofon, náhled z blob: a přehrání bez porušení CSP a Permissions-Policy (ADR-169)', async ({ page }) => {
+    const violations = await recordViolations(page)
+    await open(page, '/contacts/20000000-0000-4000-8000-000000000001', 'Eva Malá')
+    await page.getByRole('button', { name: 'Přehrát Hlasová poznámka 3. 12. 2026 14-10.wav' }).click()
+    const player = page.getByLabel('Přehrávač Hlasová poznámka 3. 12. 2026 14-10.wav')
+    await expect.poll(() => player.evaluate((a: HTMLAudioElement) => a.readyState >= 1)).toBe(true)
+    await page.getByRole('button', { name: 'Přidat poznámku' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Poznámka' })
+    await dialog.getByRole('button', { name: 'Nahrát hlasovou poznámku' }).click()
+    await expect(dialog.getByRole('timer')).toHaveAttribute('aria-label', /^Nahráno 0:0[1-9]/, { timeout: 5000 })
+    await dialog.getByRole('button', { name: 'Zastavit nahrávání' }).click()
+    const preview = dialog.getByLabel(/^Náhled nahrávky/)
+    await expect.poll(() => preview.evaluate((a: HTMLAudioElement) => a.readyState >= 1)).toBe(true)
+    expect(await violations()).toEqual([])
+  })
 })
 
 // Overlay prostředí a lokální prostředí dodávají vlastní security.conf s adresami Keycloaku a úložiště. Otisky stylů
@@ -89,8 +104,12 @@ test.describe('style-src v konfiguraci prostředí (CSP-K1)', () => {
   const files = ['deploy/overlays/dev/web/security.conf', 'deploy/overlays/staging/web/security.conf', 'deploy/overlays/prod/web/security.conf', 'tools/local/web/security.conf']
   for (const file of files) {
     test(file, () => {
-      const csp = securityHeaders(join(root, file))['Content-Security-Policy']!
+      const headers = securityHeaders(join(root, file))
+      const csp = headers['Content-Security-Policy']!
       expect(cspDirective(csp, 'style-src')).toEqual(cspDirective(CSP, 'style-src'))
+      // Přehrávač hlasové poznámky načítá zvuk z úložiště příloh, náhled nahrávky z blob: (ADR-169).
+      expect(cspDirective(csp, 'media-src')).toEqual([...cspDirective(CSP, 'media-src'), ...storageOrigins(csp)])
+      expect(permission(headers['Permissions-Policy']!, 'microphone')).toBe('microphone=(self)')
     })
   }
 })

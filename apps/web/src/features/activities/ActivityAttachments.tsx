@@ -8,7 +8,7 @@ import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
 import { MAX_BYTES, uploadAttachment } from '../attachments/upload'
-import { UploadProblem, useAttachmentDownload, useFileSize } from '../attachments/shared'
+import { AudioPlayer, UploadProblem, isAudio, useAttachmentDownload, useFileSize } from '../attachments/shared'
 import styles from './Timeline.module.css'
 
 // Přílohy aktivity v časové ose (ADR-51). Seznam se načte jen u aktivity, která podle attachment_count přílohy má,
@@ -50,6 +50,7 @@ export function ActivityAttachments({ activity, canAttach }: { activity: Activit
                   <span aria-hidden="true">⎙</span> <span className={styles.fileName}>{a.filename}</span>
                 </Button>
                 <span className={styles.meta}> {size(a.size_bytes)}</span>
+                {isAudio(a) ? <AudioPlayer attachment={a} /> : null}
               </li>
             ))}
           </ul>

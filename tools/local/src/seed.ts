@@ -266,6 +266,28 @@ async function legalReview(owner: LocalUser, deal: Deal, attachmentId: string, t
 }
 
 // Malé platné PDF s jedním řádkem textu bez diakritiky, aby šlo otevřít v prohlížeči.
+// Tón 440 Hz ve formátu WAV (PCM 8 kHz, 16 bit, mono).
+function toneWav(seconds = 2): Uint8Array<ArrayBuffer> {
+  const rate = 8000
+  const samples = rate * seconds
+  const buf = new DataView(new ArrayBuffer(44 + samples * 2))
+  const text = (at: number, s: string) => [...s].forEach((c, i) => buf.setUint8(at + i, c.charCodeAt(0)))
+  text(0, 'RIFF')
+  buf.setUint32(4, 36 + samples * 2, true)
+  text(8, 'WAVEfmt ')
+  buf.setUint32(16, 16, true)
+  buf.setUint16(20, 1, true)
+  buf.setUint16(22, 1, true)
+  buf.setUint32(24, rate, true)
+  buf.setUint32(28, rate * 2, true)
+  buf.setUint16(32, 2, true)
+  buf.setUint16(34, 16, true)
+  text(36, 'data')
+  buf.setUint32(40, samples * 2, true)
+  for (let i = 0; i < samples; i++) buf.setInt16(44 + i * 2, Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 8000), true)
+  return new Uint8Array(buf.buffer)
+}
+
 function pdf(title: string): Uint8Array<ArrayBuffer> {
   const text = ascii(title) === '' ? 'Dokument' : title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[()\\]/g, '')
   const content = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`
@@ -508,6 +530,8 @@ async function extras() {
     (await api.post<S['Activity']>(USERS.ondrej, '/v1/activities', { kind: 'note', occurred_at: daysFromNow(-8, 16), subject: noteSubject, body_snippet: 'Rozpis linek a požadavků na napojení je v příloze.', account_id: account.id, contact_id: contact.id }))
   const text = new TextEncoder().encode('Linka 1: lisy, napojení na ERP\nLinka 2: svařovna\nLinka 3: expedice\n')
   await attachment(USERS.ondrej, 'activity', note.id, 'Zápis z prohlídky.txt', '', { mime: 'text/plain', body: new Uint8Array(text) as Uint8Array<ArrayBuffer> })
+  // Hlasová poznámka k téže poznámce, krátký tón ve WAV, aby šel přehrávač proklikat bez mikrofonu (ADR-169).
+  await attachment(USERS.ondrej, 'activity', note.id, 'Hlasová poznámka po prohlídce.wav', '', { mime: 'audio/wav', body: toneWav() })
   const views: { user: LocalUser; body: S['SavedViewCreate'] }[] = [
     { user: USERS.ondrej, body: { entity_type: 'deal', name: 'Moje otevřené obchody', visibility: 'private', filters: { status: 'open', owner_id: USERS.ondrej.id } } },
     { user: admin, body: { entity_type: 'deal', name: 'Otevřené obchody týmu Prodej', visibility: 'team', team_id: state.teams.get('sales')!, filters: { status: 'open', pipeline_id: state.pipelines.get('sales')!.id } } },
