@@ -1,5 +1,6 @@
 # Alerty měsíčních partition aktivit (ADR-140, ADR-145), synchronizace stavu uživatelů z Keycloaku (ADR-138), dead letter
-# fronty událostí (ADR-135) a kontroly deníku výmazů (ADR-159). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
+# fronty událostí (ADR-135), kontroly deníku výmazů (ADR-159), žádostí o výmaz po lhůtě (ADR-95) a nového držitele
+# citlivého oprávnění (ADR-90). Dvě hodiny pokrývají dva běhy úlohy activities.partitions.
 # Pravidlo načte jen Prometheus s operátorem, který čte PrometheusRule. Jinak se musí dodat podle správy Promethea
 # v clusteru, otevřený bod je v CLAUDE.md. Postup při alertu je v docs/provoz/partition-aktivit.md.
 apiVersion: monitoring.coreos.com/v1
@@ -112,6 +113,34 @@ spec:
           annotations:
             summary: Kontrola deníku výmazů neproběhla déle než 36 hodin
             runbook: docs/provoz/obnova-ze-zalohy.md
+    # Nerozhodnutá žádost o výmaz po lhůtě erasure_decision_due_days (ADR-95). Zdrojem je počet žádostí z databáze, ne doručení
+    # události privacy.erasure_decision_overdue. Každý pod hlásí stejný počet, proto max. Žádost má zákonnou lhůtu (ADR-59),
+    # proto severity critical. Alert trvá, dokud někdo s crm:privacy:approve nerozhodne nebo žadatel žádost nestáhne.
+    - name: crm-erasure-requests
+      rules:
+        - alert: CrmErasureRequestsOverdue
+          expr: max by (namespace) (crm_erasure_requests_overdue) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Žádosti o výmaz osobních údajů v {{ $labels.namespace }} čekají na rozhodnutí po lhůtě ({{ $value }})
+            runbook: docs/provoz/zadosti-o-vymaz.md
+    # Nový držitel citlivého oprávnění (ADR-90). crm_sensitive_access_grants_total je čítač z databáze a každý pod hlásí
+    # stejnou hodnotu. Záznam bere maximum přes pody, takže nárůst zachytí i při restartu nebo výměně všech podů, kdy by
+    # žádný pod sám přechod neviděl. Alert se spustí jednou na změnu a po 15 minutách bez další změny skončí. delta místo
+    # increase, protože agregát je gauge a pokles po obnově databáze ze zálohy nesmí vypadat jako nové přidělení.
+    # Štítky nenesou uživatele ani oprávnění, kdo a co získal je v auditu user.sensitive_access_changed.
+    - name: crm-sensitive-access
+      rules:
+        - record: namespace:crm_sensitive_access_grants:max
+          expr: max by (namespace) (crm_sensitive_access_grants_total)
+        - alert: CrmSensitiveAccessGranted
+          expr: delta(namespace:crm_sensitive_access_grants:max[15m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Uživatel v {{ $labels.namespace }} získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
+            runbook: docs/provoz/citliva-opravneni.md
     # Kvóty (ADR-163). Výpadek Redisu neznamená výpadek CRM, příchozí kvóta běží lokálně v podu a odchozí bulk čeká,
     # proto severity warning. Podíl odmítnutí v poolu realtime nad 1 % znamená nízký limit nebo smyčku v UI.
     # Odchozí alerty hlásí, že externí systém CRM brzdí nebo uživatelé čekají na token brány. Postup je v docs/provoz/kvoty.md.

@@ -1,0 +1,103 @@
+# Jednotkové testy alertů žádostí o výmaz po lhůtě (ADR-95) a nového držitele citlivého oprávnění (ADR-90) pro promtool
+# test rules. Soubor pravidel vytvoří deploy/check-prometheus-rules.py z PrometheusRule crm-api.
+rule_files:
+  - crm-api.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Dva pody hlásí stejný počet žádostí po lhůtě z databáze, alert je jeden za namespace a hned critical.
+  # Prostředí bez žádostí po lhůtě alert nemá. Po rozhodnutí žádostí alert skončí.
+  - interval: 1m
+    input_series:
+      - series: 'crm_erasure_requests_overdue{namespace="crm-prod",pod="a"}'
+        values: '0x4 2x10 0x5'
+      - series: 'crm_erasure_requests_overdue{namespace="crm-prod",pod="b"}'
+        values: '0x4 2x10 0x5'
+      - series: 'crm_erasure_requests_overdue{namespace="crm-staging",pod="c"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CrmErasureRequestsOverdue
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CrmErasureRequestsOverdue
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: critical }
+            exp_annotations:
+              summary: Žádosti o výmaz osobních údajů v crm-prod čekají na rozhodnutí po lhůtě (2)
+              runbook: docs/provoz/zadosti-o-vymaz.md
+      - eval_time: 18m
+        alertname: CrmErasureRequestsOverdue
+        exp_alerts: []
+
+  # Nové přidělení v 11. minutě. Oba pody hlásí stejný čítač z databáze, alert je jeden, bez štítků uživatele
+  # a oprávnění, a po 15 minutách bez další změny skončí. Trvale nenulový čítač alert nespouští.
+  - interval: 1m
+    input_series:
+      - series: 'crm_sensitive_access_grants_total{namespace="crm-prod",pod="a"}'
+        values: '5x10 6x40'
+      - series: 'crm_sensitive_access_grants_total{namespace="crm-prod",pod="b"}'
+        values: '5x10 6x40'
+      - series: 'crm_sensitive_access_grants_total{namespace="crm-staging",pod="c"}'
+        values: '9x50'
+    promql_expr_test:
+      - expr: namespace:crm_sensitive_access_grants:max
+        eval_time: 12m
+        exp_samples:
+          - labels: 'namespace:crm_sensitive_access_grants:max{namespace="crm-prod"}'
+            value: 6
+          - labels: 'namespace:crm_sensitive_access_grants:max{namespace="crm-staging"}'
+            value: 9
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: Uživatel v crm-prod získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
+              runbook: docs/provoz/citliva-opravneni.md
+      - eval_time: 24m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: Uživatel v crm-prod získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
+              runbook: docs/provoz/citliva-opravneni.md
+      - eval_time: 30m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts: []
+
+  # Výměna všech podů při rolling deploy. Starý pod končí s hodnotou 5, nový začíná s 6 z databáze. Žádný pod sám přechod
+  # neviděl, záznam maxima přes pody ho zachytí a alert se spustí.
+  - interval: 1m
+    input_series:
+      - series: 'crm_sensitive_access_grants_total{namespace="crm-prod",pod="old"}'
+        values: '5x10 _x30'
+      - series: 'crm_sensitive_access_grants_total{namespace="crm-prod",pod="new"}'
+        values: '_x10 6x30'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: Uživatel v crm-prod získal citlivé oprávnění, ověřit v auditu user.sensitive_access_changed
+              runbook: docs/provoz/citliva-opravneni.md
+
+  # Pokles čítače po obnově databáze ze zálohy není nové přidělení a alert nespouští.
+  - interval: 1m
+    input_series:
+      - series: 'crm_sensitive_access_grants_total{namespace="crm-prod",pod="a"}'
+        values: '6x10 3x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CrmSensitiveAccessGranted
+        exp_alerts: []
