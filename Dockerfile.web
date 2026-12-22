@@ -5,8 +5,10 @@ ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb01
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
-RUN npm install -g pnpm@12.23.0
+# pnpm s ověřeným otiskem z package.json a pnpm-lock.yaml (B11-K1). Nastavení integrity instalace je v pnpm-workspace.yaml.
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY tools/ci/install-pnpm.sh tools/ci/
+RUN sh tools/ci/install-pnpm.sh .
 COPY apps/web/package.json apps/web/
 COPY tools/api-types/package.json tools/api-types/
 RUN pnpm install --frozen-lockfile --filter @crm/web...

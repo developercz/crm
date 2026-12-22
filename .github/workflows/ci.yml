@@ -11,7 +11,7 @@ permissions:
 
 env:
   NODE_VERSION: 26.13.1
-  PNPM_VERSION: 12.23.0
+  # Verze a otisk pnpm jsou jen v package.json, instaluje je tools/ci/install-pnpm.sh (B11-K1).
   KUSTOMIZE_IMAGE: registry.k8s.io/kustomize/kustomize:v5.7.1@sha256:937e7832dc0b09288b1398399dadb97382a27bbc35bee8fdcac47c7de4fff14d
   KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c
   # promtool pro kontrolu a jednotkové testy pravidel Promethea (docs/provoz/observabilita-slo.md).
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       # Testy webu běží ve vlastní úloze web. Souběh s testy API na jednom runneru jim bral procesor a padaly na časových limitech (ADR-154).
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/web test
 
@@ -104,7 +104,7 @@ jobs:
       options: --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/web e2e
       - if: failure()

@@ -4,8 +4,10 @@ ARG NODE_IMAGE=node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900f
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
-RUN npm install -g pnpm@12.23.0
+# pnpm s ověřeným otiskem z package.json a pnpm-lock.yaml (B11-K1). Nastavení integrity instalace je v pnpm-workspace.yaml.
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY tools/ci/install-pnpm.sh tools/ci/
+RUN sh tools/ci/install-pnpm.sh .
 COPY apps/api/package.json apps/api/
 RUN pnpm install --frozen-lockfile --filter @crm/api
 COPY apps/api apps/api
