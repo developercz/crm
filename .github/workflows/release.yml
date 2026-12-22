@@ -1,4 +1,5 @@
-# Release: image do registru s SBOM a provenancí, podpis cosignem bez klíče, digest do overlay přes PR (ADR-60, ADR-117).
+# Release: image do registru s provenancí, sken zranitelností, podpis cosignem bez klíče a SBOM ze Syft jako attestace,
+# digest do overlay přes PR (ADR-60, ADR-117, ADR-166).
 # Push do main sestaví oba image a otevře PR s digesty pro dev. Ruční spuštění povýší ověřené digesty z dev do staging nebo prod.
 # Nasazení dělá ArgoCD po sloučení PR, workflow do clusteru nesahá.
 name: release
@@ -22,6 +23,8 @@ on:
       - 'Dockerfile'
       - 'Dockerfile.web'
       - '.github/workflows/release.yml'
+      # Verze skenerů, skripty skenu a výjimky VEX rozhodují, zda se image podepíše (ADR-166).
+      - 'security/**'
   workflow_dispatch:
     inputs:
       promote:
@@ -78,7 +81,6 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/crm-api:${{ github.sha }}
           provenance: mode=max
-          sbom: true
       - name: Image webu
         id: web
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -88,12 +90,43 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/crm-web:${{ github.sha }}
           provenance: mode=max
-          sbom: true
+      - name: Grype a Syft ověřené podpisem a součtem SHA-256 (ADR-166)
+        run: |
+          sh security/install-anchore-tool.sh grype "$RUNNER_TEMP/bin"
+          sh security/install-anchore-tool.sh syft "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Výjimky VEX mají zdůvodnění a nevypršely
+        run: python3 deploy/check-vex.py
+      - name: Sken zranitelností podle digestu před podpisem
+        # Image, který neprojde, zůstane v registru nepodepsaný. Povýšení ověřuje podpis i attestaci SBOM,
+        # takže se nepodepsaný image do staging ani prod nedostane a PR s digesty pro dev nevznikne.
+        env:
+          API: ${{ env.REGISTRY }}/crm-api@${{ steps.api.outputs.digest }}
+          WEB: ${{ env.REGISTRY }}/crm-web@${{ steps.web.outputs.digest }}
+        run: |
+          rc=0
+          sh security/scan.sh "registry:$API" crm-api "$RUNNER_TEMP/scan" || rc=1
+          sh security/scan.sh "registry:$WEB" crm-web "$RUNNER_TEMP/scan" || rc=1
+          exit "$rc"
       - name: Podpis podle digestu
         env:
           API: ${{ env.REGISTRY }}/crm-api@${{ steps.api.outputs.digest }}
           WEB: ${{ env.REGISTRY }}/crm-web@${{ steps.web.outputs.digest }}
         run: cosign sign --yes "$API" "$WEB"
+      - name: SBOM ze Syft jako podepsaná attestace image
+        # Stejný SBOM, ze kterého vyšel sken. Formát SPDX JSON, typ predikátu spdxjson.
+        env:
+          API: ${{ env.REGISTRY }}/crm-api@${{ steps.api.outputs.digest }}
+          WEB: ${{ env.REGISTRY }}/crm-web@${{ steps.web.outputs.digest }}
+        run: |
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/scan/crm-api.spdx.json" "$API"
+          cosign attest --yes --type spdxjson --predicate "$RUNNER_TEMP/scan/crm-web.spdx.json" "$WEB"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vulnerability-scan
+          path: ${{ runner.temp }}/scan/
+          if-no-files-found: ignore
 
   dev:
     needs: images
@@ -157,13 +190,16 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
-      - name: Ověřit podpis digestů z dev a zapsat je do cílového prostředí
+      - name: Ověřit podpis a attestaci SBOM digestů z dev a zapsat je do cílového prostředí
         env:
           TARGET: ${{ inputs.promote }}
         run: |
           for image in crm-api crm-web; do
             digest=$(python3 deploy/set-image-digest.py deploy/overlays/dev "$image")
             cosign verify --certificate-identity "$SIGNER" --certificate-oidc-issuer "$OIDC_ISSUER" "$REGISTRY/$image@$digest" > /dev/null
+            # Attestaci SBOM vytváří release jen po úspěšném skenu (ADR-166).
+            cosign verify-attestation --type spdxjson --certificate-identity "$SIGNER" --certificate-oidc-issuer "$OIDC_ISSUER" \
+              "$REGISTRY/$image@$digest" > /dev/null
             python3 deploy/set-image-digest.py "deploy/overlays/$TARGET" "$image" "$digest"
           done
       - name: Overlay se vyrenderuje a projde kontrolou

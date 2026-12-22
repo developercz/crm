@@ -1,0 +1,5 @@
+# Nástroje Anchore pro sken zranitelností a SBOM (ADR-166). Jediný zdroj verzí pro CI, release a denní sken.
+# Binárka se stahuje z GitHub releases anchore/<nástroj> a ověřuje skriptem security/install-anchore-tool.sh.
+# Grype musí být aspoň 0.88 kvůli schématu databáze v6. Změna verze jde přes PR s revizí.
+grype 0.124.0
+syft 1.58.0

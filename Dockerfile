@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Image API. Vícestupňový build, běh bez rootu, image připnutý přes digest (CLAUDE.md, ADR-60).
-ARG NODE_IMAGE=node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+ARG NODE_IMAGE=node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /src
@@ -15,6 +15,11 @@ RUN pnpm --filter @crm/api build \
  && pnpm --filter @crm/api deploy --prod --legacy /out
 
 FROM ${NODE_IMAGE} AS runtime
+# Bezpečnostní aktualizace balíčků distribuce, které základní image zatím nemá, a bez npm, které API za běhu
+# nepotřebuje a nese vlastní závislosti se zranitelnostmi (ADR-166, ADR-167).
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 ENV NODE_ENV=production \
     CONTRACT_PATH=/app/contract/crm-openapi.yaml \
     EVENTS_SCHEMA_DIR=/app/contract/events \
