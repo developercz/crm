@@ -404,21 +404,42 @@ async function leadScenario(spec: LeadSpec) {
   }
   if (lead.status === spec.target || lead.status === 'converted') return
   const owner = creator
-  // Zaznamenaný kontakt přepne lead do contacted (ADR-44).
+  // Zaznamenaný kontakt přepne lead do contacted asynchronně handlerem události activity.created (ADR-44).
+  // Seed stav ručně nemění, počká na handler. Ruční změna by soupeřila s handlerem o verzi a skončila 412.
   if (spec.target !== 'new' && lead.status === 'new') {
     await api.post(owner, '/v1/activities', { kind: 'call', occurred_at: daysFromNow(-2, 9), subject: 'Úvodní hovor', body_snippet: `Představení služeb pro ${spec.company}.`, lead_id: lead.id })
-    lead = await api.get<Lead>(owner, `/v1/leads/${lead.id}`)
-    if (lead.status === 'new') lead = await api.post<Lead>(owner, `/v1/leads/${lead.id}/status`, { status: 'contacted' }, lead.version)
+    lead = await waitForLead(owner, lead.id, (l) => l.status !== 'new', 'přechod do contacted po zaznamenaném hovoru (handler leads.first_contact)')
   }
   if (spec.presales) await presales(owner, 'lead', lead.id, spec.presales)
   if (spec.target === 'contacted') return
+  // If-Match vždy z aktuální verze. Předprodej a handlery událostí mezi kroky verzi leadu mění.
+  lead = await freshLead(owner, lead.id)
   if (spec.target === 'disqualified') {
-    await api.post(owner, `/v1/leads/${lead.id}/status`, { status: 'disqualified', reason_code: spec.reason, reason: 'Testovací data' }, lead.version)
+    if (lead.status !== 'disqualified') await api.post(owner, `/v1/leads/${lead.id}/status`, { status: 'disqualified', reason_code: spec.reason, reason: 'Testovací data' }, lead.version)
     return
   }
-  if (lead.status !== 'qualified') lead = await api.post<Lead>(owner, `/v1/leads/${lead.id}/status`, { status: 'qualified' }, lead.version)
+  if (lead.status !== 'qualified') await api.post<Lead>(owner, `/v1/leads/${lead.id}/status`, { status: 'qualified' }, lead.version)
   if (spec.target === 'converted') {
+    lead = await freshLead(owner, lead.id)
     await api.post(owner, `/v1/leads/${lead.id}/convert`, { deal_name: `${spec.company}: první zakázka`, deal_amount: czk(spec.dealAmount ?? 100000), pipeline_id: state.pipelines.get('sales')!.id }, lead.version)
+  }
+}
+
+async function freshLead(owner: LocalUser, id: string): Promise<Lead> {
+  return api.get<Lead>(owner, `/v1/leads/${id}`)
+}
+
+// Čeká na asynchronní změnu leadu z handleru události (relay outboxu běží v API). Dotazuje se s rostoucím odstupem
+// a po limitu skončí chybou s posledním stavem, aby nefunkční relay nebo handler nezůstaly skryté.
+async function waitForLead(owner: LocalUser, id: string, done: (lead: Lead) => boolean, what: string, timeoutMs = 30000): Promise<Lead> {
+  const deadline = Date.now() + timeoutMs
+  let delay = 100
+  for (;;) {
+    const lead = await freshLead(owner, id)
+    if (done(lead)) return lead
+    if (Date.now() >= deadline) throw new Error(`Lead ${id} nedokončil ${what} do ${timeoutMs / 1000} s, stav ${lead.status}, verze ${lead.version}`)
+    await new Promise((r) => setTimeout(r, delay))
+    delay = Math.min(delay * 2, 1000)
   }
 }
 

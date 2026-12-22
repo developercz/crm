@@ -133,7 +133,9 @@ services:
   # 300 s (ADR-156) a synchronizace stavu uživatelů (ADR-138). Konektory bez zdroje jsou vypnuté prázdným INBOUND_SOURCES.
   local-api:
     profiles: [local]
+    # Image sestaví služba local-migrate. Compose ho jinak zkouší stáhnout z Docker Hubu a hlásí pull access denied.
     image: crm-api:local
+    pull_policy: never
     environment:
       DATABASE_URL: postgres://crm_app:${LOCAL_CRM_APP_DB_PASSWORD:-}@local-postgres:5432/crm
       OIDC_ISSUER: http://localhost:8081/realms/crm
@@ -242,6 +244,7 @@ services:
   local-erasure-tools:
     profiles: [tools]
     image: crm-api:local
+    pull_policy: never
     command: ["node", "dist/erasure-journal-cli.js", "verify"]
     network_mode: service:local-api
     environment:
