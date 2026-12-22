@@ -1,6 +1,6 @@
 # Katalog událostí – CRM
 
-Verze katalogu 0.13. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143 a ADR-158.
+Verze katalogu 0.14. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143 a ADR-158.
 
 Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v1 ještě měnit bez nové verze (ADR-75). Schémata jsou v `schemas/` ve formátu JSON Schema 2020-12.
 
@@ -40,6 +40,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.14:** `user.sensitive_access_changed` publikuje platforma i při schválené změně oprávnění role, a to za každého známého uživatele s touto rolí, kterému se změnila citlivá oprávnění, s aktérem schvalovatelem a id korelace schválení (A6, ADR-90). Dosud jen při změně rolí v tokenu s aktérem system. Struktura schématu se nemění. Plánovaným příjemcem zůstává alerting, který místo odběru čte metriku `crm_sensitive_access_grants_total` (`docs/provoz/citliva-opravneni.md`).
 - **0.13:** nová událost `import.run_completed` od modulu `import`, jediná za ostrý běh importu s výsledkem a počty po druzích záznamů (C6, ADR-143). Import nepublikuje události jednotlivých záznamů (`account.created`, `contact.created`, `lead.created`, `deal.created`, `deal.stage_changed`, `activity.created`), deduplikaci volá přímo v transakci zápisu. Výčet `cause` historie obchodu má hodnotu `import`, události obchodu ji nenesou, protože je import nepublikuje (ADR-147). Modul `import` je účastníkem výmazu `erasure:import` ve fázi 2. Ostatní schémata se nemění.
 - **0.12:** pravidlo uchování podle ADR-135. Událost s položkou dead letter se neuklízí ani po 30 dnech, replay funguje kdykoli a přehraná událost jde jen zvoleným odběratelům. Nepřehratelnou položku lze uzavřít (ADR-158). Schémata událostí se nemění (B1).
 - **0.11:** modul `audit` je účastníkem výmazu ve vlastní fázi před vlastníky subjektu a odebírá `privacy.erasure_phase_started` jako `erasure:audit` (B9, ADR-89, ADR-107). Deduplikace odebírá `privacy.erasure_lock_acquired` a `privacy.erasure_lock_released` a během zámku odkládá shody se zahrnutými záznamy (B9, ADR-95, ADR-98). Schémata se nemění.
@@ -106,7 +107,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `settings.role_permissions_changed` | 1 | `access` | role_permissions | Změna oprávnění role použita, u citlivých oprávnění po schválení druhou osobou (ADR-56, ADR-62, ADR-78) Cache oprávnění se zneplatňuje přes pg_notify na kanálu crm_settings, ne odběrem události (ADR-136). | — | — |
 | `settings.role_change_requested` | 1 | `access` | role_permission_change | Žádost o změnu citlivých oprávnění čeká na schválení (ADR-78). Agregátem je žádost. | `notifications.notify` | — |
 | `settings.role_change_decided` | 1 | `access` | role_permission_change | Žádost o změnu citlivých oprávnění ukončena (ADR-78, ADR-90). Agregátem je žádost. Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | — |
-| `user.sensitive_access_changed` | 1 | `platform` | user | Uživatel získal nebo ztratil citlivé oprávnění změnou rolí v Keycloaku (ADR-90) Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | alerting |
+| `user.sensitive_access_changed` | 1 | `platform` | user | Uživatel získal nebo ztratil citlivé oprávnění změnou rolí v Keycloaku nebo schválenou změnou oprávnění role (ADR-90) Notifikace se neposílá, ADR-122 ji mezi upozornění nezahrnuje. | — | alerting |
 | `user.status_changed` | 1 | `platform` | user | Uživatel zakázaný nebo smazaný v Keycloaku se stal neaktivním, nebo znovu povolený aktivním (ADR-138). Publikuje úloha platform.user_status_sync. Nese jen id, příznak active a příčinu. | `processes.inactive_user` | alerting |
 | `dedupe.records_linked` | 1 | `dedupe` | record_link | Dva záznamy propojeny vazbou (ADR-79) | — | — |
 | `dedupe.link_updated` | 1 | `dedupe` | record_link | Vazba přesunuta na přeživší záznam při sloučení (ADR-89) | — | — |
