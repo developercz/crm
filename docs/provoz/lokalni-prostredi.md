@@ -29,7 +29,7 @@ Skript při prvním běhu:
 
 První běh trvá zhruba 5 až 10 minut (stažení image, build API a webu, inicializace Keycloaku). Další běhy jsou rychlé. Volby: `--no-seed` přeskočí seed, `--no-build` nesestavuje image znovu.
 
-Ověřovací průchod v prohlížeči (přihlášení, hlavní obrazovky, fronta schvalování, nastavení a nahrání přílohy z prohlížeče do úložiště):
+Ověřovací průchod v prohlížeči (přihlášení, hlavní obrazovky, fronta schvalování, právní kontrola na obchodu a ve frontě řešitelky, upozornění, nastavení včetně modulů a importu dat, chování po odpovědi 429 a nahrání přílohy z prohlížeče do úložiště):
 
 ```bash
 pnpm install
@@ -37,7 +37,7 @@ pnpm --filter @crm/local exec playwright install chromium
 pnpm --filter @crm/local smoke
 ```
 
-Výsledek končí řádkem „Výsledek: N z N kontrol prošlo“. Heslo čte z `.env.local`.
+Výsledek končí řádkem „Výsledek: 23 z 23 kontrol prošlo“. Heslo čte z `.env.local`. Každá chyba API nebo konzole prohlížeče včetně porušení CSP kontrolu shodí.
 
 ## Adresy
 
@@ -47,7 +47,7 @@ Výsledek končí řádkem „Výsledek: N z N kontrol prošlo“. Heslo čte z 
 | Keycloak | http://localhost:8081 | realm `crm`, administrace http://localhost:8081/admin, uživatel `admin`, heslo `LOCAL_KEYCLOAK_ADMIN_PASSWORD` z `.env.local` |
 | Úložiště příloh (S3Mock) | http://localhost:8082 | bucket `crm`, prohlížeč sem nahrává a stahuje předpodepsanou URL. Druhý bucket `crm-erasure-journal` je deník výmazů (ADR-148), prohlížeč do něj nepřistupuje |
 | Postgres | 127.0.0.1:5433 | databáze `crm` (role `crm_owner` a `crm_app`) a `keycloak`, hesla v `.env.local` |
-| Metriky API | jen uvnitř kontejneru, port 9000 | `tools/local/compose.sh exec local-api node -e "fetch('http://127.0.0.1:9000/metrics').then(r=>r.text()).then(console.log)"` |
+| Metriky API | jen uvnitř kontejneru, port 9000 | `tools/local/compose.sh exec local-api node -e "fetch('http://127.0.0.1:9000/metrics').then(r=>r.text()).then(console.log)"` (image API nemá shell ani curl, ADR-168) |
 
 ## Uživatelé a role
 
@@ -83,6 +83,8 @@ Seed zakládá data výhradně přes API kontraktu, každý záznam jménem jeho
 - 15 úkolů s termíny v minulosti i budoucnosti (jeden splněný), 12 aktivit k firmám a obchodům a úvodní hovory u kontaktovaných leadů.
 - 4 přílohy (smlouvy u obchodů a prezentace u firmy Strojírny Bystřice a.s.).
 - Uložené pohledy: soukromý pohled Ondřeje, sdílený pohled týmu Prodej Praha a soukromý pohled Simony.
+- Upozornění: schvalovatelé mají upozornění na čekající schválení slevy. Admini mají po první synchronizaci upozornění „Uživatel … získal citlivé oprávnění, ověřte schválení“ u každého testovacího držitele citlivého oprávnění z realmu (ADR-90, ADR-165). Je to očekávané, realm role přiřadil bez schválení v CRM.
+- Leady přechází do stavu Kontaktovaný až handlerem události po zapsaném hovoru (ADR-44). Seed na přechod čeká a stav ručně nemění.
 
 ## Zastavení a reset
 
@@ -107,8 +109,8 @@ Deník výmazů (ADR-148) lokálně zkontroluje `tools/local/compose.sh run --rm
 | `local-s3` | S3Mock se svazkem `crm-local-s3` a buckety `crm` (přílohy) a `crm-erasure-journal` (deník výmazů, ADR-148). Podporuje kontrolní součty SHA-256 u PutObject a CopyObject (ADR-129) a CORS pro každý původ, takže prohlížeč nahrává přímo předpodepsanou URL (ADR-106). |
 | `local-redis` | Valkey 9.2.2 pro kvóty (ADR-163) bez persistence a bez publikovaného portu, výchozí uživatel vypnutý, uživatel ACL `crm-api` jen s prefixem `crm:q:*` a příkazy skriptů kvót jako v clusteru. Heslo `LOCAL_REDIS_PASSWORD` vygeneruje do `.env.local` skript `tools/local/up.sh`, API ho dostane v `REDIS_URL`. TLS lokálně není, síť je jen lokální, v clusteru je `rediss://` (`docs/provoz/kvoty.md`). |
 | `local-keycloak` | Keycloak 26.8.3 v režimu dev nad databází `keycloak`, při prvním startu importuje realm `crm`. Pevný hostname `http://localhost:8081` dává tokenům stejného vydavatele i při volání přes interní adresu. |
-| `local-migrate` | Job migrací z image API pod `crm_owner` s `CRM_DB_ENVIRONMENT=dev` a `APP_DB_ROLE=crm_app`. |
-| `local-api` | API z `Dockerfile`, běží pod `crm_app`, kořen jen pro čtení, bez capabilities. JWKS a Admin API Keycloaku čte přes interní adresu `local-keycloak:8080`. Do deníku výmazů zapisuje klíčem zapisovače `local-erasure-journal-writer` s tajemstvím `LOCAL_ERASURE_JOURNAL_WRITER_SECRET`. |
+| `local-migrate` | Job migrací z image API pod `crm_owner` s `CRM_DB_ENVIRONMENT=dev` a `APP_DB_ROLE=crm_app`. Sestavuje image `crm-api:local`, ostatní služby s tímto image ho jen používají (`pull_policy: never`). |
+| `local-api` | API z `Dockerfile` v distroless image bez shellu pod uživatelem 65532 (ADR-168), databázová role `crm_app`, kořen jen pro čtení, zápis jen do tmpfs `/tmp`, bez capabilities. Healthcheck volá `node -e` na `/readyz` portu 9000, příkazy jsou pole `["node", "dist/<skript>.js"]` bez shellu. Konfigurace odpovídá `deploy/base`: jedna replika (`API_MAX_REPLICAS=1`), token nejvýš 300 s, DocuSign demo a vypnutý, zdroje importu vypnuté, trasování bez adresy sběrače. JWKS a Admin API Keycloaku čte přes interní adresu `local-keycloak:8080`. Do deníku výmazů zapisuje klíčem zapisovače `local-erasure-journal-writer` s tajemstvím `LOCAL_ERASURE_JOURNAL_WRITER_SECRET`. |
 | `local-erasure-tools` | Profil `tools`, spouští se jen příkazem `run`. Image API s klíčem čtenáře deníku `local-erasure-journal-reader` (`LOCAL_ERASURE_JOURNAL_READER_SECRET`) a klíčem příloh, bez klíče zapisovače, jako Job s tajemstvím `crm-erasure-tools` v clusteru. Výchozí příkaz je `erasure-journal verify`. |
 | `local-api-egress` | nginx ve stejném síťovém jmenném prostoru jako API, přeposílá `localhost:8082` na S3Mock. API tak podepisuje předpodepsané URL na adresu, kterou zná prohlížeč. V clusteru tuto roli plní veřejné DNS jméno úložiště. |
 | `local-web` | Web z `Dockerfile.web` beze změny image. Prostředí dodá `tools/local/web/nginx.conf` s proxy `/v1` na API (v clusteru ingress), `security.conf` s CSP pro Keycloak a úložiště a `config.json`. |
@@ -123,18 +125,19 @@ Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací sl
 - Příchozí webhooky: `INBOUND_SOURCES` je prázdné, žádný zdroj není zapnutý (ADR-141). Cesty `/v1/inbound` na adrese CRM vrací 404 jako ingress v clusteru.
 - M365, Google Workspace: konektory nejsou nasazené, časová osa nemá e-maily, plné tělo e-mailu nelze vyzkoušet.
 - ERP: adaptér neexistuje. Produkty a položky obchodu nejsou k dispozici, sleva se zadává přes ceníkovou částku obchodu (ADR-64). Funkce margin_rules nejde zapnout (ADR-155).
-- DocuSign: konektor neexistuje (C3) a `DOCUSIGN_ENABLED` není zapnuté. Právní kontrola běží podle definice bez fáze podpisu jako v pilotu. Definici s fází podpisu API odmítne s 422 a právní kontrolu podle ní s 409 (ADR-144).
-- Kvóty běží proti `local-redis` bez TLS. Testovací uživatelé přihlášení přes web čerpají z poolu realtime (klient `crm-web`), seed přes klienta `crm-seed` z poolu bulk a po odpovědi 429 počká podle Retry-After. Výpadek Redisu jde vyzkoušet zastavením služby `local-redis`, API dál odpovídá a kvóty běží lokálně.
+- Import dat: `IMPORT_<ZDROJ>_ENABLED` ani tokeny lokálně nejsou. Nastavení › Import dat ukáže HubSpot i Salesforce jako „Vypnutý v nasazení“ a detail zdroje vysvětlí, že zapnutí spravuje provoz. Průchod importem jde v ukázce (`docs/plan/testovaci-scenare-ui.md`, scénář 16).
+- DocuSign: konektor neexistuje (C3), `DOCUSIGN_ENVIRONMENT=demo` a `DOCUSIGN_ENABLED=false`. Právní kontrola běží podle definice bez fáze podpisu jako v pilotu. Definici s fází podpisu API odmítne s 422 a právní kontrolu podle ní s 409 (ADR-144).
+- Kvóty běží proti `local-redis` bez TLS. Testovací uživatelé přihlášení přes web čerpají z poolu realtime (klient `crm-web`), seed přes klienta `crm-seed` z poolu bulk a po odpovědi 429 počká podle Retry-After. Výpadek Redisu jde vyzkoušet zastavením služby `local-redis` (`tools/local/compose.sh stop local-redis`), API dál odpovídá a kvóty běží lokálně. Skutečnou odpověď 429 v UI vyvolá snížení politik `api_quota_realtime_burst` na 10 a `api_quota_realtime_per_minute` na 60 a rychlé opakované načítání stránky (scénář 17).
 - S3Mock klíče neověřuje. Oddělení klíčů deníku od klíče příloh a zápis bez mazání se lokálně nevyzkouší, ověřují se na úložišti ve staging (`docs/provoz/obnova-ze-zalohy.md`, část Úložiště).
 - E-mailové notifikace z Keycloaku (zapomenuté heslo) nejsou nastavené, reset hesla jde jen v administraci Keycloaku.
 
 ## Známá omezení a nálezy
 
-- CSP webu `style-src 'self'` blokuje element `<style id="react-aria-pressable-style">`, který React Aria vkládá s pravidlem `touch-action` pro stisknutelné prvky. V konzoli prohlížeče je chyba CSP, na desktopu bez dopadu, na dotykových zařízeních může chybět potlačení dvojitého klepnutí. Totéž platí v produkčním image. Ověřovací průchod ji hlásí jako upozornění. Řešení patří do webu (například pravidlo ve vlastním CSS a potlačení vkládání, nebo hash v CSP), ne do lokálního prostředí.
+- Image API je distroless bez shellu, `compose.sh exec local-api sh` nefunguje (ADR-168). Logy: `tools/local/compose.sh logs -f local-api`. Databáze: `tools/local/compose.sh exec local-postgres psql -U postgres -d crm`, nebo z Macu na 127.0.0.1:5433 s heslem z `.env.local`. Příkaz v image API jen jako `node -e "…"` nebo `node dist/<skript>.js`.
 - Keycloak 26.8 vyžaduje u Admin API audienci z client scope `kc-admin-api`. Klient `crm-user-status` ji musí mít jako výchozí scope, jinak Admin API vrací 401 a synchronizace stavu hlásí `user_http_401`. Lokální realm to má, pro Terraform ostatních prostředí je postup v `docs/provoz/stav-uzivatelu.md`.
 - Porty jsou pevné (8080, 8081, 8082, 5433), protože adresy jsou v realmu, CSP a konfiguraci webu.
 - Data úložiště drží svazek připojený na `/tmp` kontejneru S3Mock, protože nový svazek převezme práva 1777 a S3Mock do něj zapíše pod uživatelem image.
-- Ověření v cloudovém prostředí bez Dockeru proběhlo nad stejnými konfiguracemi spuštěnými přímo (Keycloak z distribuce, API z buildu, nginx s lokální konfigurací). Samotné kontejnery, healthchecky v nich a build image na arm64 se ověří až prvním spuštěním na Macu.
+- Ověření 22. 12. 2026 proběhlo v Dockeru na Linuxu x86_64 s aktuální main: `up.sh` od prázdných svazků, seed na čisté databázi i opakovaně, ověřovací průchod 23 z 23, kontrola deníku výmazů `local-erasure-tools` a zastavení Redisu. Image se tam sestavily z `Dockerfile` a `Dockerfile.web` jen s certifikátem proxy cloudového prostředí navíc. Build na arm64 se ověřuje spuštěním na Macu.
 
 ## Řešení potíží
 
@@ -145,4 +148,6 @@ Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací sl
 | `local-api` není zdravý | `tools/local/compose.sh logs local-api`. Chybějící proměnná znamená spuštění bez `.env.local`, chyba Keycloaku znamená, že realm nebyl importován (`reset.sh`). |
 | Přihlášení skončí chybou „Invalid parameter: redirect_uri“ | CRM není otevřené na `http://localhost:8080`. Adresa `127.0.0.1:8080` v realmu není. |
 | Seed selže | Výpis uvádí volání API a odpověď. Po opravě stačí `up.sh` znovu, hotové kroky se přeskočí. |
+| Seed skončí `HTTP 412 Verze neodpovídá If-Match` u `/v1/leads/…/status` | Starší seed soupeřil s handlerem prvního kontaktu (ADR-44). Po `git pull` stačí `tools/local/up.sh`, data se nezdvojí. |
+| Po odpovědi 429 je místo aplikace jen hlášení „Překročen limit požadavků“ | Aplikace se sama načte po uplynutí Retry-After. Pokud ne, jde o starší build webu, pomůže `tools/local/up.sh` (sestaví web znovu). |
 | Po změně šablony realmu se nic nezměnilo | Keycloak importuje realm jen při prvním startu. Pomůže `reset.sh`. |
