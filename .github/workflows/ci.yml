@@ -10,8 +10,10 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: 26.13.1
-  PNPM_VERSION: 12.23.0
+  NODE_VERSION: 26.15.1
+  # Verze a otisk pnpm jsou jen v package.json, instaluje je tools/ci/install-pnpm.sh (B11-K1).
+  # cosign ověřuje podpis vydání Grype a Syft (ADR-166), stejná verze jako v release.yml.
+  COSIGN_VERSION: v3.1.6
   KUSTOMIZE_IMAGE: registry.k8s.io/kustomize/kustomize:v5.7.1@sha256:937e7832dc0b09288b1398399dadb97382a27bbc35bee8fdcac47c7de4fff14d
   KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c
   # promtool pro kontrolu a jednotkové testy pravidel Promethea (docs/provoz/observabilita-slo.md).
@@ -67,7 +69,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       # Testy webu běží ve vlastní úloze web. Souběh s testy API na jednom runneru jim bral procesor a padaly na časových limitech (ADR-154).
@@ -89,7 +91,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/web test
 
@@ -104,7 +106,7 @@ jobs:
       options: --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: npm install -g pnpm@${{ env.PNPM_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @crm/web e2e
       - if: failure()
@@ -217,6 +219,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Grype a Syft ověřené podpisem a součtem SHA-256 (ADR-166)
+        run: |
+          sh security/install-anchore-tool.sh grype "$RUNNER_TEMP/bin"
+          sh security/install-anchore-tool.sh syft "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Výjimky VEX mají zdůvodnění a nevypršely
+        run: python3 deploy/check-vex.py
       - run: docker build -t crm-api:ci .
       - name: Image běží bez rootu a načte kontrakt i schéma deníku výmazů
         run: |
@@ -234,3 +246,19 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/config.json)" = "404"
           curl -fsI http://localhost:8080/ | grep -qi '^content-security-policy:'
           docker rm -f crm-web
+      - name: Sken zranitelností image a lockfilu (ADR-166)
+        # Zablokuje Critical a High s dostupnou opravou mimo platné výjimky VEX. Ostatní nálezy jsou v souhrnu a artefaktu.
+        # Lockfile pokrývá i vývojové závislosti a balíčky, které se do image webu dostanou jen jako sestavený bundle.
+        run: |
+          # Lockfile jako samostatný soubor, ne celý adresář, aby výsledek nezávisel na tom, co v pracovní kopii leží navíc.
+          rc=0
+          sh security/scan.sh file:pnpm-lock.yaml lockfile "$RUNNER_TEMP/scan" || rc=1
+          sh security/scan.sh docker:crm-api:ci crm-api "$RUNNER_TEMP/scan" || rc=1
+          sh security/scan.sh docker:crm-web:ci crm-web "$RUNNER_TEMP/scan" || rc=1
+          exit "$rc"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vulnerability-scan
+          path: ${{ runner.temp }}/scan/
+          if-no-files-found: ignore

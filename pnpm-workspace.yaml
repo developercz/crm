@@ -1,3 +1,17 @@
 packages:
   - apps/*
   - tools/*
+
+# Integrita instalace (B11-K1, ADR-166). Hodnoty odpovídají výchozím hodnotám pnpm 12 kromě trustPolicy
+# a jsou zapsané výslovně, aby je změna výchozích hodnot v budoucí verzi pnpm tiše neoslabila.
+# Žádná závislost dnes nepotřebuje skript při instalaci. Povolení se přidá do allowBuilds jménem balíčku s revizí v PR.
+strictDepBuilds: true
+dangerouslyAllowAllBuilds: false
+allowBuilds: {}
+# Verze mladší než 24 hodin se nenainstaluje, i kdyby ji lockfile obsahoval.
+minimumReleaseAge: 1440
+blockExoticSubdeps: true
+# Instalace selže, pokud nová verze balíčku ztratila důvěryhodnost vydání proti předchozím (například bez provenance).
+trustPolicy: no-downgrade
+trustLockfile: false
+verifyStoreIntegrity: true

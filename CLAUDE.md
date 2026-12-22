@@ -91,7 +91,6 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Volba úložiště příloh s rozhraním S3 (spravované S3, Ceph RGW, SeaweedFS) a jeho adresa dostupná z prohlížečů kvůli předpodepsaným URL (ADR-106). Úložiště musí podporovat kontrolní součty SHA-256 u PutObject a CopyObject, jinak nahrání neprojde (ADR-129). Samostatný bucket deníku výmazů bez pravidla mazání a bez CORS, v produkci s Object Lock nebo verzováním, klíč zapisovače bez mazání v crm/erasure-journal-writer a klíč čtenáře v crm/erasure-journal-reader, práva ověřit ve staging. Postup převodu starého prefixu erasure-journal/ z bucketu příloh je v `docs/provoz/obnova-ze-zalohy.md` (ADR-133, ADR-148).
 - Databázové role v Postgresu: vlastník schémat pro migrace a crm_app pro API, tajemství crm/migrate a crm/api ve správci klíčů (ADR-131).
 - Egress allowlist podle FQDN pro integrace, volba podle síťového řešení clusteru (zadání C1).
-- Volba skeneru zranitelností image a prahu blokace (zadání B11).
 - Ověřit, zda Prometheus v clusteru načítá pravidla PrometheusRule, jinak alerty neplatí.
 - Stanovisko právníka k uchování původního id po výmazu a k anonymizaci názvu obchodu (ADR-142, ADR-143).
 - Účty jen pro čtení v HubSpotu a v Salesforce pro import (ADR-143). Starší soukromou aplikaci HubSpot nejde od 26. 10. 2026 založit, token vydá aplikace se statickým tokenem a distribucí private na nové vývojářské platformě, uložit pod `crm/import-hubspot` a zapnout komponentou `deploy/components/import-hubspot`. V Salesforce nejde od Spring '26 bez žádosti na podporu založit propojenou aplikaci, použije se aplikace pro externí klienty (External Client App) s tokem JWT bearer a certifikátem a integrační uživatel jen pro čtení s oprávněním View Setup and Configuration kvůli limitům API. Id klienta, uživatelské jméno a soukromý klíč uložit pod `crm/import-salesforce`, adresu My Domain do overlay a zapnout komponentou `deploy/components/import-salesforce` (`docs/provoz/import-dat.md`).
@@ -101,7 +100,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ## Vývoj (ADR-103)
 
-- Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje přes `npm install -g pnpm@12.23.0`.
+- Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje skriptem `tools/ci/install-pnpm.sh`, který ověří otisk podle `packageManager` a lockfilu (ADR-166).
 - API v `apps/api`: Fastify, Kysely, Ajv. Trasy, validace a oprávnění se berou z kontraktu, trasa mimo kontrakt zastaví start (ADR-94).
 - Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test. Jediná výjimka je přestavba aktivit na partition podle ADR-140.
 - Sondy a metriky běží na portu 9000 mimo API.
@@ -118,7 +117,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-165 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-167 a historický ADR-11
 docs/api/crm-openapi-v1.31.yaml platný kontrakt (v0.2 až v1.30 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
@@ -129,16 +128,19 @@ docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/provoz/schemas/           schéma položky deníku výmazů, kopíruje ho image (ADR-148)
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144), kvóty a požadavky na Redis (ADR-163)
+docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144), kvóty a požadavky na Redis (ADR-163), sken zranitelností a výjimky VEX (ADR-166)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
 tools/api-types/               generátor typů z kontraktu pro frontend
+tools/ci/                      ověřená instalace pnpm pro CI a image (B11)
+security/                      verze Grype a Syft, jejich ověřená instalace, sken s prahem a výjimky VEX (ADR-166)
 tools/local/                   lokální prostředí: compose profil local, realm, seed a ověřovací průchod v prohlížeči
 deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu, konektor DocuSign), kontrola Pod Security, digestů, prostředí DocuSign a strany API pro kvóty
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
-.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
-.github/workflows/release.yml  release: podepsané image, digest do overlay dev přes PR, povýšení (ADR-117)
+.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image a sken zranitelností, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
+.github/workflows/release.yml  release: sken, podepsané image s attestací SBOM, digest do overlay dev přes PR, povýšení (ADR-117, ADR-166)
+.github/workflows/security.yml denní sken zranitelností vydaných image a lockfilu, nález jako issue (ADR-166)
 ```
 
 Repozitář: `git@github.com:developercz/crm.git`
