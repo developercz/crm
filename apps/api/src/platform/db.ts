@@ -87,6 +87,7 @@ export type Database = {
     email: string | null
     roles: string[]
     sensitive_permissions: string[]
+    sensitive_grants: ColumnType<string, number | string | undefined, number | string>
     active: boolean
     version: number
     first_seen_at: Timestamp

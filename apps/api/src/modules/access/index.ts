@@ -9,6 +9,7 @@ import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText 
 import { writeAudit } from '../../platform/audit.js'
 import { readRolePermissions, writeRolePermissions } from '../../platform/permissions.js'
 import { roleInUse } from '../processes/index.js'
+import { syncRoleHolders } from '../../platform/users.js'
 
 type ChangeRow = Selectable<Database['access.role_permission_changes']>
 type Catalog = RequestContext['permissionCatalog']
@@ -80,6 +81,8 @@ async function applyRole(ctx: RequestContext, role: string, next: Set<string>, p
     data: { role, added, removed, change_id: changeId },
   })
   await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.role_permissions_changed', entityType: 'role', entityId: role, changedFields: [...added, ...removed], reason, correlationId: ctx.correlationId })
+  // Každý zápis oprávnění role přepočte držitele citlivých oprávnění, schválené přidělení tak hned zapíše nového držitele (ADR-90).
+  await syncRoleHolders(tx, ctx.permissionCatalog, ctx.events, { role, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId })
   return newVersion
 }
 

@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.30.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.31.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -18,7 +18,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Node.js 26 v Docker image. Vícestupňový build, běh pod uživatelem bez rootu, souborový systém jen pro čtení, image připnutý přes digest. Před implementací ověřit dostupnost tagu a stav LTS.
 - Kubernetes bez Helmu. Kustomize s base a overlay pro každé prostředí, digest v overlay, CI renderuje a validuje každé overlay (ADR-60). Pod Security restricted, NetworkPolicy default deny, HPA, PDB, ExternalSecrets, migrace jako pre-sync hook (ArgoCD). Měsíční partition aktivit zakládá úloha plánovače aplikace pro aktuální měsíc a tři následující, ne CronJob (ADR-140, ADR-145).
 - Postgres 16+ (CloudNativePG nebo spravovaný). Redis pro kvóty.
-- Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56). Role uživatelům jen přes Terraform s revizí druhou osobou a nový držitel citlivého oprávnění vyvolá alert (ADR-90). Přístupový token platí 5 minut (ADR-152), delší token nebo token bez iat CRM odmítne s 401 (ADR-156). Stav uživatele (aktivní, zakázaný) se přebírá z Keycloaku a kroky neaktivního uživatele se přeřadí eskalací (ADR-138, ADR-150).
+- Keycloak jako OIDC IdP (ADR-23). Realm se spravuje přes Terraform nebo Admin API, Realm Import CR jen pro první vytvoření. Token nese jen role, oprávnění odvozuje CRM podle katalogu v kontraktu (ADR-56). Role uživatelům jen přes Terraform s revizí druhou osobou a nový držitel citlivého oprávnění vyvolá alert critical a upozornění adminů v aplikaci (ADR-90, ADR-165). Přístupový token platí 5 minut (ADR-152), delší token nebo token bez iat CRM odmítne s 401 (ADR-156). Stav uživatele (aktivní, zakázaný) se přebírá z Keycloaku a kroky neaktivního uživatele se přeřadí eskalací (ADR-138, ADR-150).
 - Observabilita: metriky pro Prometheus, JSON logy bez osobních údajů, OpenTelemetry. SLO 99,5 % dostupnosti API za 30 dní, chyba je 5xx kromě vypnutého modulu, nedostupného cizího systému a limitu cizího systému (ADR-164), ruční instrumentace s povoleným seznamem atributů (ADR-161).
 - Zálohy: WAL archiv, PITR 30 dní, test obnovy čtvrtletně.
 
@@ -118,7 +118,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 ```
 docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-167 a historický ADR-11
-docs/api/crm-openapi-v1.30.yaml platný kontrakt (v0.2 až v1.29 jsou historické)
+docs/api/crm-openapi-v1.31.yaml platný kontrakt (v0.2 až v1.30 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)

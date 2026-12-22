@@ -31,3 +31,34 @@ describe('upozornění (UX 10, ADR-122)', () => {
     expect(fake.calls.some((c) => c.path === '/v1/notifications/read-all')).toBe(true)
   })
 })
+
+describe('nový držitel citlivého oprávnění (ADR-165)', () => {
+  const OTHER = '00000000-0000-4000-8000-000000000002'
+  const granted = { id: '99000000-0000-4000-8000-000000000010', kind: 'sensitive_access_granted' as const, entity_type: 'user' as const, entity_id: OTHER, details: {}, created_at: '2026-12-04T07:00:00Z', read_at: null }
+
+  it('upozornění ukáže jméno podle seznamu uživatelů a vede do auditu změn citlivých oprávnění uživatele', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read', 'crm:audit:read', 'crm:settings:admin'], notifications: [granted] })
+    renderApp(fake, '/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upozornění, 2 nepřečtená' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Upozornění' })
+    const item = await within(dialog).findByRole('button', { name: /Uživatel Petr Svoboda získal citlivé oprávnění, ověřte schválení/ })
+    expect(await axeViolations(dialog)).toEqual([])
+    await userEvent.click(item)
+    expect(await screen.findByRole('heading', { name: 'Audit', level: 2 })).toBeTruthy()
+    expect((screen.getByRole('textbox', { name: 'Akce' }) as HTMLInputElement).value).toBe('user.sensitive_access_changed')
+    await waitFor(() => expect(fake.calls.filter((c) => c.path === '/v1/audit').at(-1)!.query).toMatchObject({ entity_type: 'user', entity_id: OTHER, action: 'user.sensitive_access_changed' }))
+    const row = (await screen.findByText('user.sensitive_access_changed', { selector: 'code' })).closest('tr')!
+    expect(within(row).getByText('crm:audit:read')).toBeTruthy()
+    expect(screen.queryByText('deal.reopened')).toBeNull()
+    await waitFor(() => expect(fake.calls.some((c) => c.path === `/v1/notifications/${granted.id}/read`)).toBe(true))
+  })
+
+  it('bez oprávnění číst uživatele upozornění jméno neukáže', async () => {
+    const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:settings:admin'], notifications: [granted] })
+    renderApp(fake, '/accounts')
+    await userEvent.click(await screen.findByRole('button', { name: 'Upozornění, 2 nepřečtená' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Upozornění' })
+    expect(await within(dialog).findByRole('button', { name: /^Uživatel získal citlivé oprávnění, ověřte schválení/ })).toBeTruthy()
+    expect(within(dialog).queryByText(/Petr Svoboda/)).toBeNull()
+  })
+})

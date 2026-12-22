@@ -30,6 +30,10 @@ describe.skipIf(!DATABASE_URL)('upozornění (ADR-122)', () => {
     auth.manager = `Bearer ${await t.token(MANAGER, ['manager'])}`
     auth.sales = `Bearer ${await t.token(SALES, ['sales'])}`
     for (const who of ['admin1', 'admin2', 'manager', 'sales']) await req('GET', '/v1/users/me', who)
+    // První přihlášení adminů a manažera zapíše získání citlivých oprávnění a admini o sobě navzájem dostanou upozornění
+    // sensitive_access_granted (ADR-165). To ověřuje sensitive-access.test.ts, zde se doručí a smažou, aby testy začínaly prázdné.
+    await t.deliver()
+    await t.db.deleteFrom('notifications.notifications').where('kind', '=', 'sensitive_access_granted').execute()
   })
   afterAll(async () => {
     await t?.close()

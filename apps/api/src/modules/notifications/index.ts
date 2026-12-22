@@ -10,8 +10,8 @@ import { dealInfo } from '../deals/index.js'
 import { slaRecipients } from '../processes/index.js'
 
 type Row = Selectable<Database['notifications.notifications']>
-type Kind = 'process_assigned' | 'approval_assigned' | 'sla_breached' | 'approval_invalidated' | 'erasure_decision_overdue' | 'role_change_requested'
-type Draft = { kind: Kind; entityType: 'process' | 'deal' | 'erasure_request' | 'role_change'; entityId: string; details: Record<string, unknown>; recipients: string[] }
+type Kind = 'process_assigned' | 'approval_assigned' | 'sla_breached' | 'approval_invalidated' | 'erasure_decision_overdue' | 'role_change_requested' | 'sensitive_access_granted'
+type Draft = { kind: Kind; entityType: 'process' | 'deal' | 'erasure_request' | 'role_change' | 'user'; entityId: string; details: Record<string, unknown>; recipients: string[] }
 
 function toNotification(r: Row) {
   return {
@@ -61,6 +61,21 @@ async function draft(e: EventEnvelope, tools: HandlerTools): Promise<Draft | nul
         // Žadatel o vlastní žádosti ví a schválit ji nesmí (ADR-78).
         recipients: (await tools.holders.usersWith('crm:settings:admin')).filter((id) => id !== e.actor.id),
       }
+    case 'user.sensitive_access_changed': {
+      // Jen získání. Ztráta oprávnění není riziko a alert ani upozornění nevyvolá (ADR-165).
+      if (!Array.isArray(d.gained) || !d.gained.length) return null
+      const userId = String(d.user_id)
+      return {
+        kind: 'sensitive_access_granted',
+        entityType: 'user',
+        entityId: userId,
+        // Jen id uživatele a druh změny. Která oprávnění získal, ukáže audit podle oprávnění čtenáře (ADR-165).
+        details: {},
+        // Admin se v katalogu pozná podle crm:settings:admin, stejně jako schvalovatelé citlivých oprávnění (ADR-78).
+        // Nový držitel upozornění nedostane, ani když je sám adminem.
+        recipients: (await tools.holders.usersWith('crm:settings:admin')).filter((id) => id !== userId),
+      }
+    }
     default:
       return null
   }
@@ -68,7 +83,7 @@ async function draft(e: EventEnvelope, tools: HandlerTools): Promise<Draft | nul
 
 const notify: Handler = {
   name: 'notifications.notify',
-  types: ['process.assignee_changed', 'discount_approval.step_assigned', 'process.sla_breached', 'discount_approval.invalidated', 'privacy.erasure_decision_overdue', 'settings.role_change_requested'],
+  types: ['process.assignee_changed', 'discount_approval.step_assigned', 'process.sla_breached', 'discount_approval.invalidated', 'privacy.erasure_decision_overdue', 'settings.role_change_requested', 'user.sensitive_access_changed'],
   async handle(e, tools) {
     const n = await draft(e, tools)
     if (!n) return

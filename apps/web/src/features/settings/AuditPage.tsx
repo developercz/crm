@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { Button, Cell, Column, Form, Input, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader, TextField } from 'react-aria-components'
 import type { Query } from '../../api/client'
 import type { AuditEvent } from '../../api/types'
@@ -12,12 +13,22 @@ import { SubmitButton } from '../../components/SubmitButton'
 
 const ANYONE = 'anyone'
 
+// Filtry, které může předvyplnit odkaz, například upozornění na nového držitele citlivého oprávnění (ADR-165).
+const URL_FILTERS = ['entity_type', 'entity_id', 'action'] as const
+
 // Audit (crm:audit:read, citlivé oprávnění). Záznamy nesou jen názvy změněných polí, ne hodnoty. Každé čtení auditu
 // se samo zapíše do auditu. Filtry jdou na API, nefiltruje se v prohlížeči.
 export function AuditPage() {
+  const [params] = useSearchParams()
+  const initial = Object.fromEntries(URL_FILTERS.map((k) => [k, params.get(k) || undefined])) as Query
+  // Jiný odkaz na téže stránce založí formulář znovu s jeho filtry.
+  return <AuditView key={params.toString()} initial={initial} />
+}
+
+function AuditView({ initial }: { initial: Query }) {
   const t = useT()
   const { users } = useUsers()
-  const [filter, setFilter] = useState<Query>({})
+  const [filter, setFilter] = useState<Query>(initial)
   const [actor, setActor] = useState(ANYONE)
   const [outcome, setOutcome] = useState(ANYONE)
   return (
@@ -42,15 +53,15 @@ export function AuditPage() {
         }}
       >
         <div className={ui.toolbar}>
-          <TextField name="entity_type" className={ui.field}>
+          <TextField name="entity_type" className={ui.field} defaultValue={String(initial.entity_type ?? '')}>
             <Label>{t('audit.entity_type')}</Label>
             <Input />
           </TextField>
-          <TextField name="entity_id" className={ui.field}>
+          <TextField name="entity_id" className={ui.field} defaultValue={String(initial.entity_id ?? '')}>
             <Label>{t('audit.entity_id')}</Label>
             <Input />
           </TextField>
-          <TextField name="action" className={ui.field}>
+          <TextField name="action" className={ui.field} defaultValue={String(initial.action ?? '')}>
             <Label>{t('audit.action')}</Label>
             <Input />
           </TextField>
