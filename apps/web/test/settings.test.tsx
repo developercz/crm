@@ -285,7 +285,7 @@ describe('organizace (UX 12, ADR-58, ADR-70)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Upravit tým' })
     await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Archivovaný' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
-    expect(await within(dialog).findByText('Tým má platné členy')).toBeTruthy()
+    expect(await within(dialog).findByText('Tým má platná nebo budoucí přiřazení')).toBeTruthy()
   })
 })
 
@@ -453,7 +453,7 @@ describe('moduly a funkce (ADR-137, ADR-151)', () => {
     renderApp(fake, '/settings/features')
     await userEvent.click(await screen.findByRole('button', { name: 'Zapnout: Upozornění' }))
     const again = await screen.findByRole('dialog', { name: 'Zapnout: Upozornění' })
-    fake.failNext.set('PUT /v1/settings/features/module.notifications', fake.problem(412, 'precondition-failed', 'Verze neodpovídá If-Match'))
+    fake.failNext.set('PUT /v1/settings/features/module.notifications', fake.problem(412, 'precondition-failed'))
     await userEvent.type(within(again).getByRole('textbox', { name: /Důvod změny/ }), 'Konec údržby')
     await userEvent.click(within(again).getByRole('button', { name: 'Zapnout' }))
     expect(await within(again).findByText(/Záznam mezitím změnil někdo jiný/)).toBeTruthy()

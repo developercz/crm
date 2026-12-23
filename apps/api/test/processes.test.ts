@@ -107,6 +107,26 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect((await req('GET', `/v1/processes/${inst.id}`, 'owner')).json().status).toBe('rejected')
   })
 
+  // parent_owner_id nese vlastníka rodiče, aby klient v přeřazení vlastníka nenabízel (ADR-97). Řešitel mimo rozsah dat
+  // tím nezíská nic navíc: stejné id vidí v detailu obchodu přes výjimku řešitele a po skončení přidělení nevidí ani jedno (ADR-99).
+  it('detail podprocesu nese vlastníka rodiče, kterého řešitel vidí i u obchodu (ADR-97, ADR-99)', async () => {
+    const deal = await newDeal()
+    const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    expectSchema('ProcessInstance', inst)
+    expect(inst.parent_owner_id).toBe(OWNER)
+    const detail = (await req('GET', `/v1/processes/${inst.id}`, 'engineer')).json()
+    expect(detail.parent_owner_id).toBe(OWNER)
+    expect((await req('GET', `/v1/deals/${deal.id}`, 'engineer')).json().owner_id).toBe(detail.parent_owner_id)
+    const mine = (await req('GET', '/v1/processes?queue=mine&limit=200', 'engineer')).json().items.find((p: { id: string }) => p.id === inst.id)
+    expect(mine.parent_owner_id).toBe(OWNER)
+    // Vlastník řešitelem být nesmí ani přeřazením (422).
+    const own = await req('POST', `/v1/processes/${inst.id}/assignee`, 'admin', { assignee_id: detail.parent_owner_id, reason: 'zkouška' }, '"1"')
+    expect([own.statusCode, own.json().errors[0].field]).toEqual([422, 'assignee_id'])
+    await req('POST', `/v1/processes/${inst.id}/transition`, 'engineer', { outcome: 'rejected', comment: 'nevhodné řešení' }, '"1"')
+    expect((await req('GET', `/v1/processes/${inst.id}`, 'engineer')).statusCode).toBe(404)
+    expect((await req('GET', `/v1/deals/${deal.id}`, 'engineer')).statusCode).toBe(404)
+  })
+
   it('fronta Ke zpracování: řešitel vidí úkol i u cizího obchodu, s názvem rodiče a fáze (ADR-115)', async () => {
     const deal = await newDeal()
     const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()

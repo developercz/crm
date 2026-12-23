@@ -137,16 +137,12 @@ test.describe('detail podprocesu (UX 7)', () => {
     const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
     await expectAccessible(page, '[role="dialog"]')
     const assignee = reassign.getByRole('button', { name: /Nový řešitel/ })
-    // Vlastnice obchodu řešitelkou předprodeje být nesmí, odmítnutí se ukáže u pole (ADR-97).
+    // Vlastnice obchodu Marie Horáková řešitelkou předprodeje být nesmí, dialog ji podle parent_owner_id nenabízí (ADR-97).
     await assignee.click()
-    await page.getByRole('option', { name: 'Marie Horáková' }).click()
-    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
-    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
-    await expect(reassign.getByText(/je vlastníkem záznamu/)).toBeVisible()
-    await expect(page.getByText('řeší Jana Nováková')).toBeVisible()
-    await expectAccessible(page, '[role="dialog"]')
-    await assignee.click()
+    await expect(page.getByRole('option')).toHaveText(['Jana Nováková', 'Petr Svoboda'])
     await page.getByRole('option', { name: 'Petr Svoboda' }).click()
+    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
+    await expectAccessible(page, '[role="dialog"]')
     await reassign.getByRole('button', { name: 'Přeřadit' }).click()
     await expect(reassign).toBeHidden()
     await expect(page.getByText('řeší Petr Svoboda')).toBeVisible()
@@ -174,17 +170,10 @@ test.describe('detail podprocesu (UX 7)', () => {
     await expect(page.getByText('Fáze čeká na podpis smlouvy')).toHaveCount(0)
     await page.getByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }).click()
     await expect(steps.locator('[aria-current="step"]')).toContainText('Podpis mimo CRM')
-    // Fáze Podpis mimo CRM nemá pravidlo řešitele a frontu role nepřebírá. Zůstane bez řešitele a přidělí ji držitel
-    // crm:processes:manage (docs/provoz/docusign-pilot.md). Do té doby ji nikdo neposune.
-    await expect(page.getByText('Bez řešitele', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: /Posunout/ })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Přeřadit' }).click()
-    const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
-    await reassign.getByRole('button', { name: /Nový řešitel/ }).click()
-    await page.getByRole('option', { name: 'Jana Nováková' }).click()
-    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Podpis zajistím')
-    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
-    await expect(reassign).toBeHidden()
+    // Fáze Podpis mimo CRM má v pilotní definici frontu role sales, podproces po posouzení nezůstane bez řešitele
+    // (docs/provoz/docusign-pilot.md). Jana má roli sales a obchod nevlastní, fázi proto posune sama.
+    await expect(page.getByText('fronta role sales', { exact: true })).toBeVisible()
+    await expect(page.getByText('Bez řešitele', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()
     await expect(status(page, 'Dokončený')).toBeVisible()
     await expectAccessible(page)

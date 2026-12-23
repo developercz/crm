@@ -46,12 +46,14 @@ Pilotní definice je v `docs/provoz/definice/pravni-kontrola-pilot.json` a ově�
 | Fáze | Dokončení | Zamítnutí | Výsledek | Řešitel |
 |---|---|---|---|---|
 | Posouzení | ruční | ano | žádný | firemní právník přes `assignee_user_id`, nebo fronta role [POTVRDIT řešitele] |
-| Podpis mimo CRM | ruční | ne | žádný | určí pravidlo fáze, bez pravidla zůstane fáze bez řešitele a přidělí ji držitel `crm:processes:manage` |
+| Podpis mimo CRM | ruční | ne | žádný | fronta role `sales` (`assignee_role`), stejně jako u Posouzení v ukázce. Posune ji kdokoli s rolí sales kromě vlastníka obchodu |
 | Dokončeno | ruční | ne | `completed` | |
 
 Fáze Podpis mimo CRM drží bránu `legal_review` zavřenou, dokud není smlouva podepsaná. Bez ní by brána prošla hned po posouzení a obchod by šel vyhrát bez podepsané smlouvy.
 
-Postup v UI: Nastavení, Definice podprocesů, Právní kontrola. Fázi Podpis odebrat, přidat Podpis mimo CRM s ručním dokončením, u Posouzení nastavit řešitele a uložit. Totéž přes API:
+Fáze Podpis mimo CRM má v definici frontu role `sales`, aby po posouzení podproces nezůstal bez řešitele. Fronta role má přednost před dosavadním řešitelem, takže fázi nepřebírá právník z Posouzení, ale fronta. Vlastník obchodu ji neposune (ADR-97). Kdo má jinou frontu, upraví `assignee_role` fáze před uložením definice. Role musí mít `crm:processes:write`, jinak API definici odmítne s 422.
+
+Postup v UI: Nastavení, Definice podprocesů, Právní kontrola. Fázi Podpis odebrat, přidat Podpis mimo CRM s ručním dokončením a řešitelem fronta role sales, u Posouzení nastavit řešitele a uložit. Totéž přes API:
 
 ```bash
 # id a verze aktuální definice
@@ -71,7 +73,7 @@ Ověření: pipeline pilotu má bránu Právní kontrola u fáze se smlouvou. Na
 1. Obchodník nahraje smlouvu jako přílohu obchodu a spustí právní kontrolu s touto přílohou. Příloha musí být dostupná verze téhož obchodu, jinak 422. Dokud kontrola běží, posuzovanou verzi nejde archivovat.
 2. Právník smlouvu posoudí. Může ji zamítnout s komentářem, nebo posunout do Podpis mimo CRM. Smlouvu vidí i mimo svůj rozsah dat přes výjimku řešitele s auditem (ADR-99).
 3. Smlouva se podepíše mimo CRM. Podepsaná verze se nahraje jako nová verze téže přílohy.
-4. Řešitel posune Podpis mimo CRM do Dokončeno. Brána `legal_review` je splněná.
+4. Člen fronty role sales, který není vlastníkem obchodu, posune Podpis mimo CRM do Dokončeno. Brána `legal_review` je splněná.
 
 Nahrání podepsané verze systém nekontroluje, je to organizační pravidlo (riziko C8.11). Novou verzi smlouvy během posouzení zatím nejde vyměnit v běžící kontrole, protože `changeProcessSubject` dodá C3. Do té doby se kontrola zruší s důvodem a spustí nová s novou verzí.
 

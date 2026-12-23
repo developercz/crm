@@ -89,6 +89,8 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
       ['Podpis mimo CRM', 'manual', 'none'],
       ['Dokončeno', 'manual', 'completed'],
     ])
+    // Fáze Podpis mimo CRM má frontu role sales, aby po posouzení podproces nezůstal bez řešitele.
+    expect(put.json().stages.map((x: Stage & { assignee_role: string | null }) => x.assignee_role)).toEqual([null, 'sales', null])
   })
 
   it('posuzovaná verze musí být dostupná příloha téhož obchodu', async () => {
@@ -133,7 +135,10 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     const [, offline, done] = def.stages
     const step1 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: offline!.id }, `"${p.version}"`)
     expect(step1.statusCode).toBe(200)
-    expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active' })
+    // Po posouzení dostane podproces frontu role sales podle pilotní definice a nezůstane bez řešitele. Právník má roli
+    // sales a obchod nevlastní, fázi proto posune z fronty.
+    expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active', assignee_id: null, assignee_role: 'sales', unassigned: false, parent_owner_id: OWNER })
+    expect(contract.validateSchema('ProcessInstance', step1.json())).toEqual([])
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Smlouva') }, `"${deal.version}"`)).statusCode).toBe(409)
     const step2 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: done!.id }, `"${step1.json().version}"`)
     expect(step2.json().status).toBe('completed')

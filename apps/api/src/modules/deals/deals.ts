@@ -490,7 +490,7 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         if (b.list_amount && b.list_amount.currency !== currency) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.mena_musi_odpovidat_castce') }])
         if (b.list_amount && (await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
           const unchanged = deal.list_amount !== null && sameMoney(b.list_amount, toCents(deal.list_amount), deal.currency)
-          if (!unchanged) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.politika_deal_level_discount_nepovoluje') }])
+          if (!unchanged) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.politika_deal_level_discount') }])
         }
         if (b.amount?.currency && b.amount.currency !== deal.currency) {
           if (deal.list_amount !== null && b.list_amount === undefined) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.zmena_meny_vyzaduje_i') }])

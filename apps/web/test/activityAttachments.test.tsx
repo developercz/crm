@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { ApiError } from '../src/api/client'
+import { apiProblem, moduleDisabled, rateLimited } from './problem'
 import { fakeApi } from './fakeApi'
 import { axeViolations } from './axe'
 
@@ -82,9 +83,9 @@ describe('přílohy aktivit v časové ose (ADR-51, ADR-106)', () => {
     const attach = await screen.findByRole('button', { name: 'Přiložit soubor k aktivitě Po schůzce' })
     const input = attach.parentElement!.querySelector('input[type=file]') as HTMLInputElement
     const cases: [ApiError, RegExp][] = [
-      [fake.problem(409, 'conflict', 'Záznam je zamčený žádostí o výmaz'), /Záznam je zamčený žádostí o výmaz/],
-      [new ApiError(429, { type: 'https://crm.example.cz/problems/rate-limited', title: 'Překročen limit', status: 429 }, false, 2), /Akci můžete zopakovat/],
-      [new ApiError(503, { type: 'https://crm.example.cz/problems/module-disabled', title: 'Modul je vypnutý', status: 503 }), /dočasně vypnutá/],
+      [fake.problem(409, 'conflict', { key: 'api.attachments.navazany_zaznam_je_zamceny' }), /Navázaný záznam je zamčený žádostí o výmaz/],
+      [rateLimited(2), /Akci můžete zopakovat/],
+      [moduleDisabled('attachments'), /dočasně vypnutá/],
     ]
     for (const [error, text] of cases) {
       fake.failNext.set('POST /v1/attachments', error)
@@ -96,12 +97,11 @@ describe('přílohy aktivit v časové ose (ADR-51, ADR-106)', () => {
   // Stránka otevřená během anonymizace ještě nabízí zápis. API ho odmítne s 409 subject-anonymized (ADR-170)
   // a uživatel vidí přeložený titulek i detail z API, ne obecnou chybu.
   it('zápis k záznamu anonymizovanému mezitím: poznámka i příloha ukážou titulek a detail 409 subject-anonymized', async () => {
-    const anonymized = (detail: string) =>
-      new ApiError(409, { type: 'https://crm.example.cz/problems/subject-anonymized', title: 'Záznam je anonymizovaný výmazem osobních údajů', status: 409, detail })
+    const anonymized = (key: string) => apiProblem(409, 'subject-anonymized', { key })
     const fake = fakeApi({ permissions: WRITER })
     const dialog = await openNote(fake)
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Předmět' }), 'Po telefonu')
-    fake.failNext.set('POST /v1/activities', anonymized('Navázaný kontakt nebo lead je anonymizovaný výmazem osobních údajů, aktivitu k němu nelze zapsat'))
+    fake.failNext.set('POST /v1/activities', anonymized('api.activities.navazany_zaznam_je_anonymizovany'))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toContain('Záznam je anonymizovaný výmazem osobních údajů')
@@ -110,7 +110,7 @@ describe('přílohy aktivit v časové ose (ADR-51, ADR-106)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Zrušit' }))
 
     const attach = await screen.findByRole('button', { name: 'Přiložit soubor k aktivitě Po schůzce' })
-    fake.failNext.set('POST /v1/attachments', anonymized('Kontakt nebo lead je anonymizovaný výmazem osobních údajů, přílohu ani její novou verzi k němu nelze nahrát'))
+    fake.failNext.set('POST /v1/attachments', anonymized('api.attachments.navazany_zaznam_je_anonymizovany'))
     await userEvent.upload(attach.parentElement!.querySelector('input[type=file]') as HTMLInputElement, new File(['a'], 'a.txt', { type: 'text/plain' }))
     expect(await screen.findByText('Záznam je anonymizovaný výmazem osobních údajů')).toBeTruthy()
     expect(screen.getByText(/přílohu ani její novou verzi k němu nelze nahrát/)).toBeTruthy()

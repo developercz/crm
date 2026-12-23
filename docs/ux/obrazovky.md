@@ -529,7 +529,7 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 
 - Schválit a Zamítnout jsou zvětšená tlačítka a vidí je jen schvalovatel aktuální úrovně (`approver_id` je přihlášený uživatel). Vlastník obchodu ani žadatel je tedy nevidí, pokud nejsou schvalovatelem.
 - Schválení má dialog s nepovinným komentářem, zamítnutí s povinným. Text pod polem připomíná, že komentář nemá nést osobní údaje.
-- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`.
+- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`. Dialog přeřazení nenabízí vlastníka rodiče podle `parent_owner_id` (ADR-97) a u schválení slevy ani žadatele a schvalovatele jiných úrovní (ADR-86). Hierarchii kontroluje API a odmítnutí ukáže u pole.
 - Úrovně neukazují, kterou podmínkou úroveň vznikla, a to pro nikoho.
 - Upozornění na audit je vidět vždy, ne jen u záznamu mimo rozsah dat.
 

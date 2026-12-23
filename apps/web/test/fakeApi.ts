@@ -1,16 +1,14 @@
 import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
-import { IntlMessageFormat } from 'intl-messageformat'
 import { ApiError, type Api, type Query } from '../src/api/client'
-import catalog from '../../../i18n/messages/cs-CZ.json'
+import { MESSAGES, apiProblem, forbidden } from './problem'
 // Definice právní kontroly prostředí pilotu bez fáze podpisu (ADR-144, docs/provoz/docusign-pilot.md). Ukázka nemá konektor
 // DocuSign, a API by proto právní kontrolu podle definice s fází signature nespustilo (startProcess, 409).
 import legalPilot from '../../../docs/provoz/definice/pravni-kontrola-pilot.json'
 import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 import { fakeImport, NOT_HANDLED } from './fakeImport'
 
-// Import JSON místo čtení souboru, aby testovací API běželo i v prohlížeči v ukázkovém režimu.
-export const MESSAGES: Record<string, string> = catalog
+export { MESSAGES }
 
 const ME = '00000000-0000-4000-8000-000000000001'
 const OTHER = '00000000-0000-4000-8000-000000000002'
@@ -136,8 +134,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       { id: D(2) + 'a', name: 'Schvalování', order: 10, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
       { id: D(2) + 'b', name: 'Schváleno', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'approved' },
     ] },
-    // Řešitele fáze Posouzení nastaví admin před pilotem (docs/provoz/docusign-pilot.md). Ukázka má frontu role sales,
-    // fáze Podpis mimo CRM pravidlo nemá, a zůstane proto bez řešitele, dokud ji nepřidělí držitel crm:processes:manage.
+    // Řešitele fáze Posouzení nastaví admin před pilotem (docs/provoz/docusign-pilot.md), ukázka tam má frontu role sales.
+    // Fáze Podpis mimo CRM má frontu role sales přímo v pilotní definici, takže po posouzení podproces nezůstane bez řešitele.
     { id: D(3), type: 'legal_review', ...(legalPilot as ProcessDefinitionWrite), version: 1, stages: (legalPilot as ProcessDefinitionWrite).stages.map((st, i) => ({ ...st, id: D(3) + 'abc'[i], completion: st.completion ?? 'manual', can_reject: st.can_reject ?? false, terminal_outcome: st.terminal_outcome ?? 'none', ...(i === 0 ? { assignee_role: 'sales' as const } : {}) })) },
   ]
   const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
@@ -314,8 +312,6 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const LEAD_TRANSITIONS: Record<string, string[]> = { new: ['contacted', 'qualified', 'disqualified'], contacted: ['qualified', 'disqualified'], qualified: ['disqualified'], disqualified: ['new'] }
   // Jednorázové chyby pro další volání dané operace.
   const failNext = new Map<string, ApiError>()
-  const problem = (status: number, slug: string, title: string, errors?: { field: string; message: string }[]) =>
-    new ApiError(status, { type: `https://crm.example.cz/problems/${slug}`, title, status, ...(errors ? { errors } : {}) })
   // Řazení jako v API (ADR-125): minus sestupně, prázdné hodnoty na konci, text podle češtiny.
   const sorted = <T extends { id: string }>(items: T[], sort: unknown) => {
     if (typeof sort !== 'string') return items
@@ -380,6 +376,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const canWrite = (id: string) => !!users.find((u) => u.id === id)?.roles?.some(roleCanWrite)
   const ownerOf = (x: Pick<ProcessInstance, 'parent_type' | 'parent_id'>) =>
     (x.parent_type === 'deal' ? deals.find((d) => d.id === x.parent_id)?.owner_id : leads.find((l) => l.id === x.parent_id)?.owner_id) ?? null
+  // Podproces jako z API: vlastník rodiče podle aktuálního obchodu nebo leadu (presentInstance, ADR-97).
+  const presentProcess = (x: ProcessInstance): ProcessInstance => ({ ...structuredClone(x), parent_owner_id: ownerOf(x) })
   // Řešitel nesmí být vlastník rodiče a musí mít crm:processes:write (eligible, ADR-97).
   const eligible = (id: string, ownerId: string | null) => id !== ownerId && canWrite(id)
   // Fronta role má držitele mimo vlastníka rodiče a role má crm:processes:write (roleQueueAvailable, ADR-76, ADR-97).
@@ -450,16 +448,6 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     if (step.approver_id) return step.approver_id === ME
     return !!step.approver_role && !!user.roles?.includes(step.approver_role) && user.permissions!.includes('crm:processes:write')
   }
-  // Chyba jako z API: titulek z api.problem.<slug>, detail a texty polí z katalogu textů (ADR-110).
-  const fmt = (key: string, params: Record<string, unknown> = {}) => String(new IntlMessageFormat(MESSAGES[key]!, 'cs-CZ').format(params as never))
-  const apiProblem = (status: number, slug: string, detail?: { key: string; params?: Record<string, unknown> }, errors?: { field: string; key: string; params?: Record<string, unknown> }[]) =>
-    new ApiError(status, {
-      type: `https://crm.example.cz/problems/${slug}`,
-      title: fmt(`api.problem.${slug.replaceAll('-', '_')}`),
-      status,
-      ...(detail ? { detail: fmt(detail.key, detail.params) } : {}),
-      ...(errors ? { errors: errors.map((e) => ({ field: e.field, message: fmt(e.key, e.params) })) } : {}),
-    })
   const sameMoney = (a?: { amount: string; currency: string } | null, b?: { amount: string; currency: string } | null) => (a?.currency ?? null) === (b?.currency ?? null) && Number(a?.amount ?? NaN) === Number(b?.amount ?? NaN)
   // Stav brány podle GateStatus (ADR-119). Schválení slevy splní bránu jen se snapshotem shodným s aktuálním obchodem (ADR-65).
   const gateStatus = (d: Deal, g: Gate) => {
@@ -478,13 +466,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   // Pravidla přechodu podle DealStageChange a StageGate. Brány vyhodnocuje stejně jako getDealGates.
   const changeStage = (id: string, b: { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, ifMatch: number) => {
     const d = deals.find((x) => x.id === id)!
-    if (ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+    if (ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
     const stages = pipelineOf(d).stages
     const to = stages.find((s) => s.id === b.stage_id)!
     const from = stages.find((s) => s.id === d.stage_id)!
     const toStatus = to.is_won ? 'won' : to.is_lost ? 'lost' : 'open'
-    if (d.status !== 'open' && !b.reason) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason', message: 'Důvod je povinný' }])
-    if (to.is_lost && !b.loss_reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'loss_reason_code', message: 'Důvod prohry je povinný' }])
+    if (d.status !== 'open' && !b.reason) throw apiProblem(422, 'validation', undefined, [{ field: 'reason', key: 'api.deals.znovuotevreni_vyzaduje_duvod' }])
+    if (to.is_lost && !b.loss_reason_code) throw apiProblem(422, 'validation', undefined, [{ field: 'loss_reason_code', key: 'api.deals.povinne_pri_prohre' }])
     const unmet = applicableGates(d, to).map((g) => gateStatus(d, g)).filter((g) => !g.satisfied)
     if (unmet.length) {
       // Skutečný přechod neshodné schválení zneplatní (ADR-65).
@@ -522,7 +510,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') {
         // Seznam uživatelů vyžaduje crm:users:read jako v kontraktu, UI pak jména nezobrazí.
-        if (!user.permissions!.includes('crm:users:read')) throw problem(403, 'forbidden', 'Chybí oprávnění crm:users:read')
+        if (!user.permissions!.includes('crm:users:read')) throw forbidden('crm:users:read')
         // Uživatelé se mohou načíst až po záznamech. UI musí jména doplnit i potom.
         if (opts.slowUsers) await new Promise((r) => setTimeout(r, 150))
         return { items: users } as T
@@ -571,7 +559,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
       if (lm) {
         const l = leads.find((x) => x.id === lm[1])
-        if (!l) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        if (!l) throw apiProblem(404, 'not-found')
         return { ...l } as T
       }
       if (path === '/v1/activities') {
@@ -600,7 +588,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
           : q === 'role' ? x.status === 'active' && !x.assignee_id && !x.unassigned && !!x.assignee_role && !!user.roles?.includes(x.assignee_role) && ownerOf(x) !== ME
           : q === 'unassigned' ? x.status === 'active' && x.unassigned
           : (!query?.parent_id || x.parent_id === query.parent_id))
-        return { items, next_cursor: null } as T
+        return { items: items.map(presentProcess), next_cursor: null } as T
       }
       const pd = path.match(/^\/v1\/process-definitions\/(.+)$/)
       if (pd) return definitions.find((x) => x.id === pd[1]) as T
@@ -609,8 +597,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const pm = path.match(/^\/v1\/processes\/([^/]+)$/)
       if (pm) {
         const x = processes.find((y) => y.id === pm[1])
-        if (!x) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
-        return structuredClone(x) as T
+        if (!x) throw apiProblem(404, 'not-found')
+        return presentProcess(x) as T
       }
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
       if (path === '/v1/search') {
@@ -632,7 +620,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const cm = path.match(/^\/v1\/contacts\/([^/]+)$/)
       if (cm) {
         const c = contacts.find((x) => x.id === cm[1])
-        if (!c) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        if (!c) throw apiProblem(404, 'not-found')
         return { ...c } as T
       }
       if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.contact_id || d.primary_contact_id === query.contact_id) && (!query?.status || d.status === query.status)), query) as T
@@ -652,13 +640,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const dm = path.match(/^\/v1\/deals\/([^/]+)$/)
       if (dm) {
         const d = deals.find((x) => x.id === dm[1])
-        if (!d) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        if (!d) throw apiProblem(404, 'not-found')
         return { ...d } as T
       }
       const m = path.match(/^\/v1\/accounts\/(.+)$/)
       if (m) {
         const a = accounts.find((x) => x.id === m[1])
-        if (!a) throw problem(404, 'not-found', 'Záznam neexistuje nebo k němu nemáte přístup')
+        if (!a) throw apiProblem(404, 'not-found')
         return { ...a } as T
       }
       throw new Error(`fakeApi: GET ${path}`)
@@ -677,8 +665,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
       if (rch) {
         const c = roleChanges.find((x) => x.id === rch[1])!
-        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
-        if (rch[2] === 'decision' && c.requested_by === ME) throw problem(403, 'forbidden', 'Žadatel nesmí rozhodnout')
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
+        if (rch[2] === 'decision' && c.requested_by === ME) throw apiProblem(403, 'forbidden', { key: 'api.access.approver_must_differ' })
         const decision = (body as { decision?: string }).decision
         Object.assign(c, { status: rch[2] === 'withdraw' ? 'withdrawn' : decision === 'approve' ? 'approved' : 'rejected', version: c.version + 1 })
         if (c.status === 'approved') {
@@ -707,7 +695,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const rlm = path.match(/^\/v1\/record-links\/(.+)\/remove$/)
       if (rlm) {
         const l = links.find((x) => x.id === rlm[1])!
-        if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== l.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(l, { status: 'removed', removal_cause: 'manual', removal_reason_code: (body as { reason_code?: string }).reason_code ?? null, version: l.version + 1 })
         return structuredClone(l) as T
       }
@@ -719,15 +707,15 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const vam = path.match(/^\/v1\/views\/(.+)\/archive$/)
       if (vam) {
         const v = views.find((x) => x.id === vam[1])!
-        if ((o as { ifMatch: number }).ifMatch !== v.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== v.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(v, { status: 'archived', version: v.version + 1 })
         return structuredClone(v) as T
       }
       if (path === '/v1/settings/mail-visibility') {
         const b = body as MailVisibilitySetting
         const existing = mailSettings.find((x) => x.scope_type === b.scope_type && x.scope_id === b.scope_id)
-        if (existing && (o as { ifMatch?: number }).ifMatch === undefined) throw problem(428, 'precondition-required', 'Chybí If-Match')
-        if (existing && (o as { ifMatch: number }).ifMatch !== existing.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (existing && (o as { ifMatch?: number }).ifMatch === undefined) throw apiProblem(428, 'precondition-required')
+        if (existing && (o as { ifMatch: number }).ifMatch !== existing.version) throw apiProblem(412, 'precondition-failed')
         const next = { ...b, changed_by: ME, changed_at: '2026-12-04T09:00:00Z', version: (existing?.version ?? 0) + 1 }
         if (existing) Object.assign(existing, next)
         else mailSettings.push(next)
@@ -748,8 +736,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const er = path.match(/^\/v1\/privacy\/erasure-requests\/(.+)\/(decision|withdraw|retry)$/)
       if (er) {
         const r = erasures.find((x) => x.id === er[1])!
-        if ((o as { ifMatch: number }).ifMatch !== r.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
-        if (er[2] === 'decision' && r.requested_by === ME) throw problem(403, 'forbidden', 'Žadatel nesmí rozhodnout')
+        if ((o as { ifMatch: number }).ifMatch !== r.version) throw apiProblem(412, 'precondition-failed')
+        if (er[2] === 'decision' && r.requested_by === ME) throw apiProblem(403, 'forbidden', { key: 'api.privacy.o_vlastni_zadosti_o' })
         const status = er[2] === 'withdraw' ? 'withdrawn' : er[2] === 'retry' ? 'processing' : (body as { decision: string }).decision === 'approve' ? 'approved' : 'rejected'
         Object.assign(r, { status, version: (r.version ?? 1) + 1 })
         return structuredClone(r) as T
@@ -757,7 +745,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const dd = path.match(/^\/v1\/dedupe\/candidates\/(\d+)\/decision$/)
       if (dd) {
         const c = dedupe.find((x) => x.id === Number(dd[1]))!
-        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(c, { status: (body as { decision: string }).decision === 'accept' ? 'accepted' : 'rejected', version: (c.version ?? 1) + 1 })
         return structuredClone(c) as T
       }
@@ -787,7 +775,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/settings/reason-codes') {
         const b = body as Code
-        if (reasonCodes.some((c) => c.list === b.list && c.code === b.code)) throw problem(409, 'conflict', 'Kód už v číselníku existuje')
+        if (reasonCodes.some((c) => c.list === b.list && c.code === b.code)) throw apiProblem(409, 'conflict', { key: 'api.settings.kod_v_ciselniku_uz' })
         const c: Code = { ...b, active: b.active ?? true, order: b.order ?? 0, version: 1 }
         reasonCodes.push(c)
         return { ...c } as T
@@ -814,7 +802,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (b.type === 'discount_approval') {
           // Úrovně a snapshot z pravidel slev. Obchod, který schválení nevyžaduje, vrací approval-not-required (ADR-50, ADR-72).
           const rules = approvalRules(parent!)
-          if (!rules.length) throw problem(422, 'approval-not-required', 'Schválení není potřeba')
+          if (!rules.length) throw apiProblem(422, 'approval-not-required', { key: 'api.processes.brana_discount_approval_je' })
           const escalate = policies.values.approver_unavailable_action === 'escalate'
           // reject_start odmítne spuštění, pokud některou úroveň nelze obsadit už teď (ADR-76).
           if (!escalate) {
@@ -838,7 +826,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
           Object.assign(created, { assignee_id: first.approver_id ?? null, assignee_role: first.approver_role ?? null, unassigned: !!first.unassigned })
           processes.unshift(created)
           processHistory.set(id, [{ id: 1, occurred_at: '2026-12-04T09:00:00Z', actor_id: ME, change_type: 'started', to_stage_id: created.stage_id }])
-          return structuredClone(created) as T
+          return presentProcess(created) as T
         }
         // Zvolený řešitel nesmí být vlastník rodiče, jinak řešitele určí první fáze definice (startProcess, ADR-97).
         if (b.assignee_id && !eligible(b.assignee_id, ownerId)) throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.resitel_neni_znam_nema' }])
@@ -847,36 +835,40 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const created = proc(id, def, { parent_type: b.parent_type, parent_id: b.parent_id, parent_name: parent?.name ?? 'Lead', requested_by: ME, started_at: '2026-12-04T09:00:00Z', ...assignment, due_at: null })
         processes.unshift(created)
         processHistory.set(id, [{ id: 1, occurred_at: '2026-12-04T09:00:00Z', actor_id: ME, change_type: 'started', to_stage_id: created.stage_id }])
-        return structuredClone(created) as T
+        return presentProcess(created) as T
       }
       const pa = path.match(/^\/v1\/processes\/(.+)\/(transition|decision|cancel|assignee)$/)
       if (pa) {
         const x = processes.find((y) => y.id === pa[1])!
-        if ((o as { ifMatch: number }).ifMatch !== x.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== x.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { stage_id?: string; outcome?: string; comment?: string; decision?: string; reason?: string; assignee_id?: string }
         const def = definitions.find((d) => d.id === x.definition_id)!
         const ownerId = ownerOf(x)
-        // Ukončený podproces další krok nepřijme (409 invalid-transition).
-        if (x.status !== 'active') throw problem(409, 'invalid-transition', 'Přechod není povolen')
+        // Ukončený podproces další krok nepřijme (409 invalid-transition). Rozhodnutí kontroluje nejdřív typ (decideApproval).
+        if (x.status !== 'active') {
+          const key = pa[2] !== 'decision' ? 'api.processes.podproces_je_ukonceny' : x.type === 'discount_approval' ? 'api.processes.schvaleni_je_ukoncene' : 'api.processes.rozhodnuti_je_jen_pro'
+          throw apiProblem(409, 'invalid-transition', { key })
+        }
         const entries = processHistory.get(x.id) ?? []
         const log = (e: Omit<ProcessHistoryEntry, 'id' | 'occurred_at' | 'actor_id'>) => entries.push({ id: entries.length + 1, occurred_at: `2026-12-04T10:${String(entries.length).padStart(2, '0')}:00Z`, actor_id: ME, ...e })
         const finish = (status: ProcessInstance['status']) => Object.assign(x, { status, finished_at: '2026-12-04T10:00:00Z' })
         if (pa[2] === 'transition') {
           // Schválení slevy rozhoduje /decision, fázi podpisu posouvá jen konektor DocuSign (ProcessTransition).
-          if (x.type === 'discount_approval') throw problem(409, 'invalid-transition', 'Přechod není povolen')
+          if (x.type === 'discount_approval') throw apiProblem(409, 'invalid-transition', { key: 'api.processes.schvaleni_slevy_se_rozhoduje' })
           // Posouvá jen přidělený řešitel nebo člen fronty role, vlastník rodiče nikdy (ADR-76, ADR-97).
           if (!isActor(x)) throw apiProblem(403, 'forbidden', { key: 'api.processes.only_assignee' })
           const stages = [...def.stages].sort((a, c) => a.order - c.order)
           const current = stages.find((st) => st.id === x.stage_id)!
           if (b.outcome === 'rejected') {
-            if (!b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
-            if (!current.can_reject) throw problem(409, 'invalid-transition', 'Přechod není povolen')
+            if (!b.comment) throw apiProblem(422, 'validation', undefined, [{ field: 'comment', key: 'api.schema.required' }])
+            if (!current.can_reject) throw apiProblem(409, 'invalid-transition', { key: 'api.processes.v_teto_fazi_nelze' })
             log({ change_type: 'rejected', from_stage_id: current.id, comment: b.comment })
             finish('rejected')
           } else {
             // Jen do následující fáze (transitionProcess).
             const to = stages[stages.indexOf(current) + 1]
-            if (current.completion === 'signature' || !to || to.id !== b.stage_id) throw problem(409, 'invalid-transition', 'Přechod není povolen')
+            if (current.completion === 'signature') throw apiProblem(409, 'invalid-transition', { key: 'api.processes.fazi_podpisu_posune_jen' })
+            if (!to || to.id !== b.stage_id) throw apiProblem(409, 'invalid-transition', { key: 'api.processes.podproces_se_posouva_jen' })
             const terminal = to.terminal_outcome !== 'none'
             const assignment = terminal ? {} : assignmentFor(to, ownerId, x.assignee_id ?? null)
             log({ change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: to.id })
@@ -889,11 +881,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         }
         if (pa[2] === 'decision') {
           // Schválení posune na další úroveň, nebo proces dokončí. Zamítnutí proces ukončí (decideApproval).
-          if (x.type !== 'discount_approval') throw problem(409, 'invalid-transition', 'Přechod není povolen')
+          if (x.type !== 'discount_approval') throw apiProblem(409, 'invalid-transition', { key: 'api.processes.rozhodnuti_je_jen_pro' })
           const steps = x.approval!.steps!
           // Vlastník obchodu, žadatel ani schvalovatel jiné úrovně nerozhoduje (canDecide, ADR-76, ADR-86).
           if (!canDecide(x)) throw apiProblem(403, 'forbidden', { key: 'api.processes.only_current_approver' })
-          if (b.decision === 'reject' && !b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
+          if (b.decision === 'reject' && !b.comment) throw apiProblem(422, 'validation', undefined, [{ field: 'comment', key: 'api.processes.povinne_pro_reject' }])
           const step = steps.find((st) => st.decision === 'pending')!
           const approved = b.decision === 'approve'
           Object.assign(step, { decision: approved ? 'approved' : 'rejected', decided_by: ME, decided_at: '2026-12-04T10:00:00Z', comment: b.comment ?? null, approver_id: step.approver_id ?? ME })
@@ -917,7 +909,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (pa[2] === 'cancel') {
           // Ruší řešitel nebo vlastník rodiče, jinak jen s crm:processes:manage (cancelProcess).
           const own = x.assignee_id === ME || ownerId === ME
-          if (!own && !user.permissions!.includes('crm:processes:manage')) throw problem(403, 'forbidden', 'Chybí oprávnění crm:processes:manage')
+          if (!own && !user.permissions!.includes('crm:processes:manage')) throw forbidden('crm:processes:manage')
           log({ change_type: 'cancelled', comment: b.reason ?? null })
           finish('cancelled')
         }
@@ -938,14 +930,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
             Object.assign(step, { approver_id: b.assignee_id, approver_role: null, unassigned: false, assignment_cause: 'reassigned' })
           } else if (!b.assignee_id || !eligible(b.assignee_id, ownerId)) {
             // Řešitel předprodeje ani právní kontroly nesmí být vlastník rodiče (reassignProcess, ADR-97).
-            throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.resitel_neni_znam_nema_crm' }])
+            throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.resitel_neni_znam_nema' }])
           }
           log({ change_type: 'assigned', assignee_id: b.assignee_id ?? null, assignment_cause: 'reassigned', comment: b.reason ?? null })
           Object.assign(x, { assignee_id: b.assignee_id, assignee_role: null, unassigned: false })
         }
         processHistory.set(x.id, entries)
         Object.assign(x, { version: x.version + 1 })
-        return structuredClone(x) as T
+        return presentProcess(x) as T
       }
       if (path === '/v1/leads') {
         const b = body as Partial<Lead>
@@ -958,15 +950,15 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const ls = path.match(/^\/v1\/leads\/(.+)\/(status|convert)$/)
       if (ls) {
         const l = leads.find((x) => x.id === ls[1])!
-        if ((o as { ifMatch: number }).ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== l.version) throw apiProblem(412, 'precondition-failed')
         if (ls[2] === 'convert') {
           const b = body as { account_id?: string; contact_id?: string; create_deal?: boolean }
           Object.assign(l, { status: 'converted', converted_account_id: b.account_id ?? accounts[0]!.id, converted_contact_id: b.contact_id ?? contacts[0]!.id, converted_deal_id: b.create_deal ? deals[0]!.id : null, version: l.version + 1 })
           return { lead: { ...l }, account_id: l.converted_account_id, contact_id: l.converted_contact_id, deal_id: l.converted_deal_id } as T
         }
         const b = body as { status: string; reason_code?: string }
-        if (!(LEAD_TRANSITIONS[l.status] ?? []).includes(b.status)) throw problem(409, 'invalid-transition', 'Přechod není povolen')
-        if (b.status === 'disqualified' && !b.reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason_code', message: 'Důvod je povinný' }])
+        if (!(LEAD_TRANSITIONS[l.status] ?? []).includes(b.status)) throw apiProblem(409, 'invalid-transition', { key: 'api.leads.prechod_neni_povolen', params: { from: l.status, to: b.status } })
+        if (b.status === 'disqualified' && !b.reason_code) throw apiProblem(422, 'validation', undefined, [{ field: 'reason_code', key: 'api.leads.povinne_pro_disqualified' }])
         Object.assign(l, { status: b.status, disqualification_reason_code: b.status === 'disqualified' ? b.reason_code : null, version: l.version + 1 })
         return { ...l } as T
       }
@@ -978,7 +970,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const am = path.match(/^\/v1\/contacts\/(.+)\/archive$/)
       if (am) {
         const c = contacts.find((x) => x.id === am[1])!
-        if ((o as { ifMatch: number }).ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(c, { status: 'archived', version: c.version + 1 })
         return { ...c } as T
       }
@@ -991,7 +983,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const hm = path.match(/^\/v1\/deals\/(.+)\/hold$/)
       if (hm) {
         const d = deals.find((x) => x.id === hm[1])!
-        if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { on_hold: boolean; on_hold_until?: string }
         Object.assign(d, { on_hold: b.on_hold, on_hold_until: b.on_hold ? b.on_hold_until : null, version: d.version + 1 })
         return { ...d } as T
@@ -999,7 +991,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const pcm = path.match(/^\/v1\/deals\/(.+)\/pipeline$/)
       if (pcm) {
         const d = deals.find((x) => x.id === pcm[1])!
-        if ((o as { ifMatch: number }).ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if ((o as { ifMatch: number }).ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { pipeline_id: string; stage_id: string }
         const to = pipelines.find((p) => p.id === b.pipeline_id)!.stages.find((s) => s.id === b.stage_id)!
         Object.assign(d, { pipeline_id: b.pipeline_id, stage_id: to.id, probability: to.probability, forecast_category: to.forecast_category, version: d.version + 1 })
@@ -1025,12 +1017,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const vum = path.match(/^\/v1\/views\/([^/]+)$/)
       if (vum) {
         const v = views.find((x) => x.id === vum[1])!
-        if (o.ifMatch !== v.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== v.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(v, body as Partial<SavedView>, { version: v.version + 1 })
         return structuredClone(v) as T
       }
       if (path === '/v1/settings/policies') {
-        if (o.ifMatch !== policies.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== policies.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { values: Record<string, unknown>; reason: string }
         Object.assign(policies.values, b.values)
         Object.assign(policies, { changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: policies.version + 1 })
@@ -1039,36 +1031,36 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const rc = path.match(/^\/v1\/settings\/reason-codes\/([^/]+)\/([^/]+)$/)
       if (rc) {
         const c = reasonCodes.find((x) => x.list === rc[1] && x.code === rc[2])!
-        if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(c, body, { version: c.version + 1 })
         return { ...c } as T
       }
       const tk = tasks.find((x) => `/v1/tasks/${x.id}` === path)
       if (tk) {
-        if (o.ifMatch !== tk.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== tk.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(tk, body, { version: tk.version + 1 })
         return { ...tk } as T
       }
       const l = leads.find((x) => `/v1/leads/${x.id}` === path)
       if (l) {
-        if (o.ifMatch !== l.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== l.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(l, body, { version: l.version + 1 })
         return { ...l } as T
       }
       const c = contacts.find((x) => `/v1/contacts/${x.id}` === path)
       if (c) {
-        if (o.ifMatch !== c.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(c, body, { version: c.version + 1 })
         return { ...c } as T
       }
       const d = deals.find((x) => `/v1/deals/${x.id}` === path)
       if (d) {
-        if (o.ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(d, body, { version: d.version + 1 })
         return { ...d } as T
       }
       const a = accounts.find((x) => `/v1/accounts/${x.id}` === path)!
-      if (o.ifMatch !== a.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+      if (o.ifMatch !== a.version) throw apiProblem(412, 'precondition-failed')
       Object.assign(a, body, { version: a.version + 1 })
       return { ...a } as T
     },
@@ -1097,7 +1089,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
           const url = blob && blobDownloads ? URL.createObjectURL(blob) : `https://s3.test/get/${a.id}`
           return { body: { download_url: url, expires_at: '2026-12-03T10:15:00Z' } as T, etag: null }
         }
-        if (opts.ifMatch !== a.revision) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (opts.ifMatch !== a.revision) throw apiProblem(412, 'precondition-failed')
         Object.assign(a, { status: m[2] === 'complete' ? 'available' : 'archived', revision: a.revision + 1 })
         return { body: publicAttachment(a) as T, etag: a.revision }
       }
@@ -1125,61 +1117,67 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       const ff = features.find((x) => `/v1/settings/features/${x.key}` === path)
       if (ff) {
-        if (ff.locked) throw problem(422, 'validation', 'Neplatný požadavek')
-        if (ff.version > 0 && o.ifMatch === undefined) throw problem(428, 'precondition-required', 'Změna existujícího záznamu vyžaduje If-Match')
-        if (ff.version > 0 && o.ifMatch !== ff.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (ff.locked) throw apiProblem(422, 'validation', undefined, [{ field: 'key', key: 'api.settings.modul_nelze_vypnout', params: { module: ff.module_id } }])
+        if (ff.version > 0 && o.ifMatch === undefined) throw apiProblem(428, 'precondition-required')
+        if (ff.version > 0 && o.ifMatch !== ff.version) throw apiProblem(412, 'precondition-failed')
         // Závislosti a předpoklady jako v API (ADR-155).
         const want = (body as { enabled: boolean }).enabled
         const on = (id: string) => features.find((x) => x.key === `module.${id}`)!.enabled
         if (ff.kind === 'module') {
           const blocking = want ? ff.depends_on.filter((id) => !on(id)) : ff.dependents.filter(on)
-          if (blocking.length) throw problem(409, 'module-dependency', 'Změna porušuje závislosti modulů', blocking.map((id) => ({ field: `module.${id}`, message: id })))
-        } else if (want && !ff.capability_available) throw problem(409, 'capability-missing', 'Funkci chybí předpoklad')
+          if (blocking.length) {
+            const [detail, field] = want ? ['api.settings.modul_ma_vypnute_zavislosti', 'api.settings.zavislost_vypnuta'] : ['api.settings.modul_ma_zapnute_zavisle', 'api.settings.zavisly_modul_zapnuty']
+            throw apiProblem(409, 'module-dependency', { key: detail, params: { module: ff.module_id, modules: blocking.join(', ') } }, blocking.map((id) => ({ field: `module.${id}`, key: field, params: { module: id } })))
+          }
+        } else if (want && !ff.capability_available) {
+          const params = { feature: ff.key, capability: ff.requires_capability }
+          throw apiProblem(409, 'capability-missing', { key: 'api.settings.chybi_schopnost', params }, [{ field: 'capability', key: 'api.settings.funkce_vyzaduje_schopnost', params }])
+        }
         Object.assign(ff, { enabled: (body as { enabled: boolean }).enabled, changed_by: ME, changed_at: '2026-12-03T12:00:00Z', version: ff.version + 1 })
         return { ...ff } as T
       }
       const lc = locales.find((x) => `/v1/settings/locales/${x.code}` === path)
       if (lc) {
-        if (o.ifMatch !== lc.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== lc.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(lc, body, { version: lc.version + 1 })
         return { ...lc } as T
       }
       const oa = assignments.find((x) => `/v1/org/assignments/${x.id}` === path)
       if (oa) {
-        if (o.ifMatch !== (oa.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== (oa.version ?? 1)) throw apiProblem(412, 'precondition-failed')
         Object.assign(oa, body, { version: (oa.version ?? 1) + 1 })
         return { ...oa } as T
       }
       const dr = discountRules.find((x) => `/v1/settings/discount-rules/${x.id}` === path)
       if (dr) {
-        if (o.ifMatch !== dr.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== dr.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(dr, body, { version: (dr.version ?? 1) + 1 })
         return structuredClone(dr) as T
       }
       const pdf = definitions.find((x) => `/v1/process-definitions/${x.id}` === path)
       if (pdf) {
-        if (o.ifMatch !== pdf.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== pdf.version) throw apiProblem(412, 'precondition-failed')
         const b = body as ProcessDefinition
         Object.assign(pdf, b, { version: pdf.version + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `${pdf.id}n${i}` })) })
         return structuredClone(pdf) as T
       }
       const tm = teams.find((x) => `/v1/org/teams/${x.id}` === path)
       if (tm) {
-        if (o.ifMatch !== tm.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== tm.version) throw apiProblem(412, 'precondition-failed')
         const b = body as TeamWrite
-        if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw problem(409, 'conflict', 'Tým má platné členy')
+        if (b.status === 'archived' && assignments.some((a) => a.team_id === tm.id && !a.valid_to)) throw apiProblem(409, 'conflict', { key: 'api.org.tym_ma_platna_nebo' })
         Object.assign(tm, b, { version: tm.version + 1 })
         return { ...tm } as T
       }
       if (path === '/v1/users/me/preferences') {
-        if (o.ifMatch !== preferences.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== preferences.version) throw apiProblem(412, 'precondition-failed')
         Object.assign(preferences, { locale: (body as { locale: string | null }).locale, version: preferences.version + 1 })
         return { ...preferences } as T
       }
       const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)
       if (bm) {
         const b = bundles.get(bm[1]!) ?? { messages: {}, version: 1 }
-        if (o.ifMatch !== b.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== b.version) throw apiProblem(412, 'precondition-failed')
         const next = { messages: { ...(body as { messages: Record<string, string> }).messages }, version: b.version + 1 }
         bundles.set(bm[1]!, next)
         return { locale: bm[1], messages: next.messages, missing_keys: [], version: next.version } as T
@@ -1187,7 +1185,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const rm = path.match(/^\/v1\/settings\/roles\/(.+)$/)
       if (rm) {
         const r = roles.find((x) => x.role === rm[1])!
-        if (o.ifMatch !== r.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+        if (o.ifMatch !== r.version) throw apiProblem(412, 'precondition-failed')
         const wanted = new Set((body as { permissions: string[] }).permissions)
         const sensitive = new Set(PERMISSIONS.filter((p) => p.sensitive).map((p) => p.name))
         const added = [...wanted].filter((p) => !r.permissions.includes(p) && sensitive.has(p))
@@ -1203,11 +1201,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       const p = pipelines.find((x) => `/v1/pipelines/${x.id}` === path)
       if (!p) throw new Error(`fakeApi: PUT ${path}`)
-      if (o.ifMatch !== (p.version ?? 1)) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
+      if (o.ifMatch !== (p.version ?? 1)) throw apiProblem(412, 'precondition-failed')
       const b = body as Pipeline
       Object.assign(p, b, { version: (p.version ?? 1) + 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `53000000-0000-4000-8000-00000000000${i}` })) })
       return structuredClone(p) as T
     },
   }
-  return { api, calls, imports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem, ME, OTHER, LEAD_MANAGER }
+  return { api, calls, imports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER }
 }

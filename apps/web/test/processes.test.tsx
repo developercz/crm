@@ -105,6 +105,26 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     expect(posts(fake, '/assignee')[0]!.body).toEqual({ assignee_id: fake.OTHER, reason: 'Má kapacitu' })
     expect(await screen.findByText('řeší Petr Svoboda')).toBeTruthy()
   })
+
+  // Detail nese parent_owner_id, dialog proto vlastníka rodiče nenabízí (ADR-97). U schválení slevy nenabízí ani žadatele
+  // (ADR-76, ADR-86). Licenci vlastní Marie Horáková a žádost podal Petr Svoboda.
+  it('přeřazení nenabízí vlastníka rodiče a u schválení slevy ani žadatele', async () => {
+    const fake = fakeApi({ permissions: [...RESOLVER, 'crm:processes:manage'] })
+    const options = async (n: number, name: string) => {
+      const { unmount } = renderApp(fake, proc(n))
+      await screen.findByRole('heading', { name, level: 1 })
+      await userEvent.click(await screen.findByRole('button', { name: 'Přeřadit' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Přeřadit řešitele' })
+      await userEvent.click(within(dialog).getByRole('button', { name: /Nový řešitel/ }))
+      const names = (await screen.findAllByRole('option')).map((o) => o.textContent)
+      unmount()
+      return names
+    }
+    const detail = await fake.api.get<{ parent_owner_id?: string | null }>('/v1/processes/70000000-0000-4000-8000-000000000011')
+    expect(detail.parent_owner_id).toBe(fake.LEAD_MANAGER)
+    expect(await options(1, 'Předprodej')).toEqual(['Jana Nováková', 'Petr Svoboda'])
+    expect(await options(2, 'Schválení slevy')).toEqual(['Jana Nováková'])
+  })
 })
 
 describe('spuštění podprocesu z obchodu a leadu', () => {

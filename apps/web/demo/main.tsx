@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from '../src/app/App'
 import { fakeApi } from '../test/fakeApi'
-import { ApiError } from '../src/api/client'
+import { rateLimited } from '../test/problem'
 import '../src/styles/base.css'
 
 // Ukázkový režim jen pro vývojový server (pnpm --filter @crm/web demo). UI běží nad testovacím API v paměti,
@@ -25,7 +25,7 @@ const { api, imports, failNext } = fakeApi({ permissions: PERMISSIONS, notificat
 const limited = params.get('limit429')
 if (limited) {
   const seconds = Number(params.get('retry_after') ?? '3')
-  failNext.set(limited, new ApiError(429, { type: 'https://crm.example.cz/problems/rate-limited', title: 'Překročen limit požadavků', status: 429 }, false, seconds))
+  failNext.set(limited, rateLimited(seconds))
 }
 // Pracovník běhů importu jako na serveru: každou sekundu posune čekající a běžící běhy (ADR-143).
 setInterval(imports.advance, 1000)

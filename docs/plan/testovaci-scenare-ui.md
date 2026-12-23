@@ -59,7 +59,7 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 | 3.6 | petr.technik | Předprodej obchodu Integrace výroby s ERP, Zamítnout s komentářem. | Stav Zamítnutý, brána Nabídka zůstává nesplněná. |
 | 3.7 | ondrej.obchodnik | Obchod Zálohování a obnova dat (Vyjednávání, běžící právní kontrola), fáze Smlouva. | Odmítnuto, brána Právní kontrola je rozpracovaná (ADR-72). |
 | 3.8 | ondrej.obchodnik | Stejný obchod, Přílohy, archivovat Smlouva Zálohování a obnova dat.pdf. | Odmítnuto, verzi posuzuje běžící právní kontrola (ADR-63). |
-| 3.9 | lucie.pravnikova | Ke zpracování, právní kontrola obchodu Zálohování a obnova dat, stáhnout posuzovanou smlouvu, posunout do Podpis mimo CRM a pak do Dokončeno. | Smlouva se stáhne přes výjimku řešitele (ADR-99). Definice nemá fázi podpisu přes DocuSign, obě fáze posune řešitelka ručně (ADR-144). Stav Dokončeno. |
+| 3.9 | lucie.pravnikova | Ke zpracování, právní kontrola obchodu Zálohování a obnova dat, stáhnout posuzovanou smlouvu, posunout do Podpis mimo CRM a pak do Dokončeno. | Smlouva se stáhne přes výjimku řešitele (ADR-99). Definice nemá fázi podpisu přes DocuSign, obě fáze posune řešitelka ručně, Posouzení jako přidělená řešitelka a Podpis mimo CRM z fronty role sales (ADR-144). Stav Dokončeno. |
 | 3.10 | ondrej.obchodnik | Obchod Zálohování a obnova dat, fáze Smlouva. | Přechod projde, brána Právní kontrola splněná. |
 | 3.11 | alena.adminova | Nastavení, Definice podprocesů, Právní kontrola, přidat fázi s dokončením podpisem smlouvy a uložit. | Odmítnuto, fázi podpisu lze použít jen se zapnutým konektorem DocuSign (ADR-144). |
 

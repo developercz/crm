@@ -26,7 +26,9 @@ type Parent = { ownerId: string | null; locked: boolean; anonymized?: boolean; c
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
-type Labels = { parent_name: string | null; stage_name: string; stage_name_translations: Record<string, string> }
+// parent_owner_id volajícímu nic nového neodhalí: kdo podproces vidí, vidí rodiče v rozsahu dat nebo výjimkou řešitele
+// za stejných podmínek (scopeExceptions, ADR-92, ADR-99). Klient podle něj vlastníka nenabízí v přeřazení (ADR-97).
+type Labels = { parent_name: string | null; parent_owner_id: string | null; stage_name: string; stage_name_translations: Record<string, string> }
 
 export type DefinitionCache = Map<string, Promise<DefinitionVersion>>
 
@@ -42,7 +44,7 @@ export async function presentInstance(db: Db | Tx, i: Instance, parent?: Parent 
   }
   const def = await loading
   const stage = def.stages.find((s) => s.id === i.stage_id)
-  return toInstance(i, { parent_name: p?.name ?? null, stage_name: stage?.name ?? '', stage_name_translations: stage?.name_translations ?? {} })
+  return toInstance(i, { parent_name: p?.name ?? null, parent_owner_id: p?.ownerId ?? null, stage_name: stage?.name ?? '', stage_name_translations: stage?.name_translations ?? {} })
 }
 
 export function toInstance(i: Instance, labels: Labels) {
@@ -444,7 +446,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const b = ctx.body
       if (inst.type === 'discount_approval') return reassignApprover(ctx, inst, b.assignee_id, b.reason)
       if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
-        throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.resitel_neni_znam_nema_crm') }])
+        throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.resitel_neni_znam_nema') }])
       }
       const from = inst.assignee_id
       const updated = await save(ctx, inst, { assignee_id: b.assignee_id, assignee_role: null, unassigned: false })

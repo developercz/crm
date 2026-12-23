@@ -136,7 +136,7 @@ describe('import dat (ADR-143)', () => {
     renderApp(fake, SOURCE)
     await screen.findByText(/Nemapováno:/)
     await choose(/Uživatel CRM pro Petr Svoboda/, 'Petr Svoboda')
-    fake.failNext.set('PUT /v1/import/sources/hubspot/mapping', fake.problem(412, 'precondition-failed', 'Verze neodpovídá If-Match'))
+    fake.failNext.set('PUT /v1/import/sources/hubspot/mapping', fake.problem(412, 'precondition-failed'))
     await userEvent.click(screen.getByRole('button', { name: 'Uložit mapování' }))
     expect(await screen.findByText(/Záznam mezitím změnil někdo jiný/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Načíst znovu' }))
@@ -155,7 +155,7 @@ describe('import dat (ADR-143)', () => {
 
   it('zdroj nedostupný při čtení katalogu ukáže chybu 502 a jde načíst znovu', async () => {
     const fake = fakeApi({ permissions: ADMIN })
-    const err = fake.problem(502, 'connector-unavailable', 'Konektor není dostupný')
+    const err = fake.problem(502, 'connector-unavailable')
     fake.failNext.set('GET /v1/import/sources/hubspot/catalog', err)
     renderApp(fake, SOURCE)
     expect((await screen.findByRole('alert')).textContent).toContain('Konektor není dostupný')
@@ -165,7 +165,7 @@ describe('import dat (ADR-143)', () => {
 
   it('vypnutý modul import vrací 503 a obrazovka řekne, že je část aplikace vypnutá', async () => {
     const fake = fakeApi({ permissions: ADMIN })
-    fake.failNext.set('GET /v1/import/sources', fake.problem(503, 'module-disabled', 'Modul je vypnutý'))
+    fake.failNext.set('GET /v1/import/sources', fake.problem(503, 'module-disabled', { key: 'api.platform.modul_je_vypnuty', params: { module: 'import' } }))
     renderApp(fake, '/settings/import')
     expect((await screen.findByRole('alert')).textContent).toContain('Tato část aplikace je dočasně vypnutá.')
     expect(screen.queryByRole('button', { name: 'Zkusit znovu' })).toBeNull()
@@ -289,7 +289,7 @@ describe('import dat (ADR-143)', () => {
     await screen.findByRole('heading', { name: 'Zkušební běh ze zdroje HubSpot', level: 2 })
     const runId = fake.imports.runs.at(-1)!.id
 
-    fake.failNext.set(`POST /v1/import/runs/${runId}/cancel`, fake.problem(412, 'precondition-failed', 'Verze neodpovídá If-Match'))
+    fake.failNext.set(`POST /v1/import/runs/${runId}/cancel`, fake.problem(412, 'precondition-failed'))
     await userEvent.click(screen.getByRole('button', { name: 'Zrušit běh' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Zrušit běh importu?' })
     expect(within(dialog).getByText(/Záznamy, které ostrý běh už zapsal, zůstanou/)).toBeTruthy()

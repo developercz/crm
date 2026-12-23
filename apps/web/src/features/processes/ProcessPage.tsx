@@ -198,6 +198,7 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
       />
       <ReassignDialog
         isOpen={dialog === 'reassign'}
+        excluded={reassignExcluded(process)}
         pending={pending}
         error={reassign.mutation.error}
         onClose={() => {
@@ -327,8 +328,26 @@ function CommentDialog(props: { isOpen: boolean; title: string; action: string; 
   )
 }
 
-// Přeřazení řešitele s důvodem. Pravidla, kdo smí být řešitelem, kontroluje API a odmítnutí ukáže u pole (ADR-86, ADR-97).
-function ReassignDialog(props: { isOpen: boolean; pending: boolean; error: unknown; onClose(): void; onSubmit(b: ProcessReassign): void }) {
+// Koho přeřazení nenabízí: vlastníka rodiče, který nesmí být řešitelem ani schvalovatelem (ADR-76, ADR-97), a u schválení
+// slevy žadatele a schvalovatele jiných úrovní téhož schválení (ADR-86). Hierarchii vlastníka a role zná jen API.
+function reassignExcluded(p: ProcessInstance): ReadonlySet<string> {
+  const out = new Set<string>()
+  if (p.parent_owner_id) out.add(p.parent_owner_id)
+  if (p.type === 'discount_approval') {
+    if (p.requested_by) out.add(p.requested_by)
+    const steps = p.approval?.steps ?? []
+    const current = steps.find((s) => s.decision === 'pending')?.level
+    for (const s of steps) {
+      if (s.level === current) continue
+      if (s.approver_id) out.add(s.approver_id)
+      if (s.decided_by) out.add(s.decided_by)
+    }
+  }
+  return out
+}
+
+// Přeřazení řešitele s důvodem. Zbylá pravidla, kdo smí být řešitelem, kontroluje API a odmítnutí ukáže u pole (ADR-86, ADR-97).
+function ReassignDialog(props: { isOpen: boolean; excluded: ReadonlySet<string>; pending: boolean; error: unknown; onClose(): void; onSubmit(b: ProcessReassign): void }) {
   const t = useT()
   const { users } = useUsers()
   const [assignee, setAssignee] = useState<string | null>(null)
@@ -353,7 +372,7 @@ function ReassignDialog(props: { isOpen: boolean; pending: boolean; error: unkno
               </Button>
               <FieldError className={ui.fieldError} />
               <Popover className={ui.popover}>
-                <ListBox className={ui.listBox} items={users}>
+                <ListBox className={ui.listBox} items={users.filter((u) => !props.excluded.has(u.id))}>
                   {(u) => (
                     <ListBoxItem id={u.id} className={ui.option}>
                       {u.display_name}
