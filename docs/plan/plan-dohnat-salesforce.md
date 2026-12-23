@@ -164,7 +164,7 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **ADR:** více právních subjektů, zdroj a uložení kurzů, pracovní kalendáře a lhůty, kontaktní údaje podle země, soukromí podle jurisdikce.
 
-**Úkoly:** G0 ADR k více subjektům (2 až 3, hned), G1 více právních subjektů (25 až 40), G2 kurzy a přepočet (5 až 8), G3 pracovní kalendáře a časová pásma (5 až 8), G4 kontaktní údaje podle země a VIES (5 až 8), G5 soukromí podle jurisdikce (5 až 10), G6 formátování a test (3 až 5).
+**Úkoly:** G0 ADR k více subjektům a dimenze subjektu (2 až 3, hotovo), G1 více právních subjektů (25 až 40), G2 kurzy a přepočet (5 až 8), G3 pracovní kalendáře a časová pásma (5 až 8), G4 kontaktní údaje podle země a VIES (5 až 8), G5 soukromí podle jurisdikce (5 až 10), G6 formátování a test (3 až 5).
 
 **První země (rozhodnutí vlastníka 23. 12. 2026):** Česko, Německo, Polsko, Španělsko, Itálie, Spojené království a USA. Z toho plyne:
 - Jazyky UI: čeština, němčina, polština, španělština, italština a angličtina. Mechanismus je hotový (ADR-96), chybí překlady.
@@ -177,6 +177,8 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 - Pokud budou v USA nebo ve Spojeném království vlastní obchodníci, je více právních subjektů (G1) skutečná potřeba, ne výhled.
 
 **Riziko:** G1 až po prvním ostrém provozu znamená migraci všech dat do výchozího subjektu. Proto rozhodnout v G0, zda se dimenze subjektu založí aditivně už teď s jediným výchozím subjektem.
+
+**G0 hotovo (23. 12. 2026, ADR-176, kontrakt v1.39):** tabulka právních subjektů v jádře s jediným výchozím subjektem (Česko, CZK, cs-CZ, Europe/Prague), `legal_entity_id` u firem, kontaktů, leadů a obchodů založené online migrací bez přepisu dat, dědění subjektu při založení (kontakt a obchod od firmy, konverze od leadu), čtení subjektů přes `/v1/legal-entities`, subjekt v událostech o založení a výchozí subjekt u importu. Rozsah dat se zatím nemění, test hlídá, že každá tabulka s vlastníkem subjekt nese, takže G1 přidá jen filtr a ne migraci dat. Zbývá pro G1: správa subjektů, subjekty uživatelů a filtr rozsahu dat, převod záznamu mezi subjekty, volba subjektu u importu, mapování na ERP s ceníkem a číselnými řadami, reporty po subjektu, zobrazení subjektu ve webu a odebrání výchozí hodnoty sloupců.
 
 ## 10. Provoz a certifikace (O)
 

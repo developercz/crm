@@ -82,6 +82,7 @@
   "api.core.kontakt_je_archivovany": "Kontakt je archivovaný",
   "api.core.kontakt_je_slouceny_do": "Kontakt je sloučený do jiného kontaktu",
   "api.core.kontakt_je_zamceny_zadosti": "Kontakt je zamčený žádostí o výmaz",
+  "api.core.pravni_subjekt_neexistuje": "právní subjekt neexistuje nebo není aktivní",
   "api.core.kontakt_uz_je_archivovany": "Kontakt už je archivovaný",
   "api.core.na_kontakt_bezi_zadost": "Na kontakt běží žádost o výmaz",
   "api.core.prezit_musi_firma_sparovana": "přežít musí firma spárovaná s ERP",

@@ -11,7 +11,7 @@ import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, insertAccount, insertContact } from '../core/index.js'
+import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, insertAccount, insertContact, resolveLegalEntity } from '../core/index.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -54,6 +54,7 @@ function toLead(r: Row) {
     phone: r.phone,
     source: r.source,
     status: r.status,
+    legal_entity_id: r.legal_entity_id,
     owner_id: r.owner_id,
     disqualification_reason_code: r.disqualification_reason_code,
     disqualification_note: r.disqualification_note,
@@ -149,6 +150,7 @@ export async function importLead(
       phone: b.phone,
       source: 'import',
       status: b.status,
+      legal_entity_id: w.legalEntityId,
       owner_id: b.owner_id,
       disqualification_reason_code: b.status === 'disqualified' ? b.disqualification_reason_code : null,
       disqualification_note: null,
@@ -326,6 +328,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         const b = ctx.body
         // Vlastník leadu je nepovinný, zadaný musí být známý aktivní uživatel (ADR-138).
         if (b.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
+        // Bez zadaného subjektu patří lead do výchozího právního subjektu (ADR-176).
+        const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, null)
         const hours = await ctx.policies.get<number>('lead_first_response_hours')
         const now = new Date()
         const id = randomUUID()
@@ -340,6 +344,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             phone: b.phone ?? null,
             source: b.source,
             status: 'new',
+            legal_entity_id: legalEntityId,
             owner_id: b.owner_id ?? null,
             disqualification_reason_code: null,
             disqualification_note: null,
@@ -357,7 +362,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           .returningAll()
           .executeTakeFirstOrThrow()
         await recordChange(ctx, {
-          event: { type: 'lead.created', aggregateType: 'lead', aggregateId: id, aggregateVersion: 1, data: { lead_id: id, source: row.source, owner_id: row.owner_id } },
+          event: { type: 'lead.created', aggregateType: 'lead', aggregateId: id, aggregateVersion: 1, data: { lead_id: id, source: row.source, owner_id: row.owner_id, legal_entity_id: row.legal_entity_id } },
           audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: Object.keys(b) },
         })
         // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
@@ -510,7 +515,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           }
         }
 
-        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id! })).id
+        // Nová firma, kontakt i obchod z konverze patří do právního subjektu leadu (ADR-176).
+        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id!, legal_entity_id: lead.legal_entity_id })).id
         const contactId: string =
           b.contact_id ??
           (
@@ -521,6 +527,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
               email: lead.email,
               phone: lead.phone,
               owner_id: lead.owner_id!,
+              legal_entity_id: lead.legal_entity_id,
             })
           ).id
         let dealId: string | null = null
@@ -535,6 +542,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             stage_id: stageId!,
             amount: b.deal_amount,
             owner_id: lead.owner_id!,
+            legal_entity_id: lead.legal_entity_id,
           })
           dealId = deal.id
           // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).

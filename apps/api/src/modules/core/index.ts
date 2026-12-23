@@ -2,6 +2,7 @@ import { replayById, type ModuleDefinition } from '../../platform/modules.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
+import { legalEntityOperations } from './legal-entities.js'
 import { eraseContacts } from './erasure.js'
 import { accountSearch, contactSearch } from './search.js'
 
@@ -25,20 +26,21 @@ export const coreModule: ModuleDefinition = {
     createContact: replayById('getContact'),
     archiveContact: replayById('getContact'),
   },
-  operations: { ...accountOperations, ...contactOperations },
+  operations: { ...accountOperations, ...contactOperations, ...legalEntityOperations },
 }
 
 // Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.
 // locked je zámek běžící žádosti o výmaz (ADR-83), anonymized dokončená anonymizace (ADR-59). Firma se neanonymizuje.
 // mergedIntoId je záznam, do kterého byl tento sloučen (ADR-68). Na sloučený záznam nová data nevznikají, zápis volající
 // odmítne s 409 conflict, protože sloučení přesunulo odkazy na přeživší jen jednou (ADR-172).
-export type RecordState = { exists: boolean; active: boolean; locked: boolean; anonymized: boolean; mergedIntoId: string | null; ownerId: string | null }
+// legalEntityId je právní subjekt záznamu, výchozí subjekt navázaného záznamu při jeho založení (ADR-176).
+export type RecordState = { exists: boolean; active: boolean; locked: boolean; anonymized: boolean; mergedIntoId: string | null; ownerId: string | null; legalEntityId: string | null }
 
 async function readAccountState(db: Db | Tx, id: string, forShare: boolean): Promise<RecordState> {
-  let q = db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', id)
+  let q = db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id', 'legal_entity_id']).where('id', '=', id)
   if (forShare) q = q.forShare()
   const r = await q.executeTakeFirst()
-  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, anonymized: false, mergedIntoId: r?.merged_into_id ?? null, ownerId: r?.owner_id ?? null }
+  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, anonymized: false, mergedIntoId: r?.merged_into_id ?? null, ownerId: r?.owner_id ?? null, legalEntityId: r?.legal_entity_id ?? null }
 }
 
 export async function accountState(db: Db | Tx, id: string): Promise<RecordState> {
@@ -52,11 +54,12 @@ export async function accountForWrite(tx: Tx, id: string): Promise<RecordState> 
 }
 
 async function readContactState(db: Db | Tx, id: string, forShare: boolean): Promise<RecordState> {
-  let q = db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at', 'owner_id']).where('id', '=', id)
+  let q = db.selectFrom('core.contacts').select(['status', 'merged_into_id', 'erasure_pending', 'anonymized_at', 'owner_id', 'legal_entity_id']).where('id', '=', id)
   if (forShare) q = q.forShare()
   const r = await q.executeTakeFirst()
   return {
     ownerId: r?.owner_id ?? null,
+    legalEntityId: r?.legal_entity_id ?? null,
     exists: !!r,
     active: !!r && r.status === 'active' && !r.merged_into_id && !r.anonymized_at,
     locked: !!r?.erasure_pending,
@@ -80,6 +83,7 @@ export async function contactForWrite(tx: Tx, id: string): Promise<RecordState> 
 export { insertAccount, importAccount, accountsByOrigin } from './accounts.js'
 export { insertContact, importContact, contactsByOrigin, contactOrigins, type ImportedContactState } from './contacts.js'
 export { mergeAccounts, mergeContacts } from './merge.js'
+export { defaultLegalEntityId, resolveLegalEntity } from './legal-entities.js'
 export { contactNode, contactsMergedInto, setContactsErasurePending, ANONYMIZED, type ContactNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------

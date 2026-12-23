@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { contract, createTestApp, type TestApp } from './helpers.js'
+import { DEFAULT_LEGAL_ENTITY, contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 
@@ -56,7 +56,7 @@ describe.skipIf(!DATABASE_URL)('firmy (integrace s Postgresem)', () => {
     expectSchema('Account', body)
     const event = await t.db.selectFrom('platform.outbox').selectAll().where('aggregate_id', '=', body.id).executeTakeFirstOrThrow()
     expect(event.type).toBe('account.created')
-    expect(event.data).toEqual({ account_id: body.id, owner_id: SALES })
+    expect(event.data).toEqual({ account_id: body.id, owner_id: SALES, legal_entity_id: DEFAULT_LEGAL_ENTITY })
     const audit = await t.db.selectFrom('platform.audit_events').selectAll().where('entity_id', '=', body.id).execute()
     expect(audit.map((a) => a.action)).toEqual(['account.created'])
   })

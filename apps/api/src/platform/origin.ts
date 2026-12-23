@@ -7,7 +7,8 @@ export type RecordOrigin = { system: string; object: string; id: string }
 
 // Zápis z běhu importu do doménového modulu. Nepotřebuje RequestContext, jen transakci běhu, politiky, uživatele,
 // který běh spustil, a id korelace běhu. Zápis nepublikuje událost záznamu (ADR-143) a audituje se s odkazem na běh.
-export type ImportWriter = { tx: Tx; policies: PolicyReader; actorId: string; correlationId: string; runId: string }
+// legalEntityId je právní subjekt všech záznamů běhu. V G0 výchozí subjekt, s G1 subjekt zvolený pro běh (ADR-176).
+export type ImportWriter = { tx: Tx; policies: PolicyReader; actorId: string; correlationId: string; runId: string; legalEntityId: string }
 
 // Výsledek zápisu z importu. existing znamená, že záznam se stejným původem už existuje a nic se nezměnilo.
 export type ImportOutcome = { result: 'created'; id: string } | { result: 'existing'; id: string }

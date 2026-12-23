@@ -129,12 +129,27 @@ export type Database = {
     changed_by: string | null
     changed_at: Timestamp
   }
+  'core.legal_entities': {
+    id: string
+    name: string
+    country: string
+    currency: string
+    default_locale: string
+    time_zone: string
+    is_default: boolean
+    status: string
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'core.accounts': {
     id: string
     name: string
     ico: string | null
     dic: string | null
     erp_id: string | null
+    // Právní subjekt (ADR-176). Povinný při zápisu, výchozí hodnota v databázi slouží jen podům staré verze při rolling deploy.
+    legal_entity_id: string
     owner_id: string
     status: string
     merged_into_id: string | null
@@ -150,6 +165,8 @@ export type Database = {
     last_name: string
     email: string | null
     phone: string | null
+    // Právní subjekt (ADR-176). Povinný při zápisu, výchozí hodnota v databázi slouží jen podům staré verze při rolling deploy.
+    legal_entity_id: string
     owner_id: string
     master_source: string
     status: string
@@ -188,6 +205,8 @@ export type Database = {
     phone: string | null
     source: string
     status: string
+    // Právní subjekt (ADR-176). Povinný při zápisu, výchozí hodnota v databázi slouží jen podům staré verze při rolling deploy.
+    legal_entity_id: string
     owner_id: string | null
     disqualification_reason_code: string | null
     disqualification_note: string | null
@@ -240,6 +259,8 @@ export type Database = {
     forecast_category: string
     expected_close_date: string | null
     closed_at: string | null
+    // Právní subjekt (ADR-176). Povinný při zápisu, výchozí hodnota v databázi slouží jen podům staré verze při rolling deploy.
+    legal_entity_id: string
     owner_id: string
     actual_amount: Num | null
     loss_reason_code: string | null
