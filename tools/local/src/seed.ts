@@ -34,6 +34,8 @@ const admin = USERS.alena
 // připojený zvlášť (compose.yaml, DEFINITIONS_DIR), jinak se čte přímo z repozitáře.
 const DEFINITIONS_DIR = process.env.DEFINITIONS_DIR ?? resolve(import.meta.dirname, '../../../docs/provoz/definice')
 const LEGAL_PILOT = JSON.parse(readFileSync(resolve(DEFINITIONS_DIR, 'pravni-kontrola-pilot.json'), 'utf8')) as S['ProcessDefinitionWrite']
+// Role řešitelů předprodeje z pilotní definice, posuzovatelka smluv řešitelkou předprodeje není (ADR-175).
+const PRESALES_ROLES = (JSON.parse(readFileSync(resolve(DEFINITIONS_DIR, 'predprodej-pilot.json'), 'utf8')) as S['ProcessDefinitionWrite']).resolver_roles
 const u = (key: UserKey): LocalUser => USERS[key]
 
 type Pipeline = S['Pipeline']
@@ -121,8 +123,9 @@ async function pipelines() {
   log('pipeline Prodej a Servisní smlouvy')
 }
 
-// 5. Definice podprocesů: pevný řešitel předprodeje, právní kontrola podle pilotní definice bez fáze podpisu
-// s frontou role legal ve fázi Posouzení i Podpis mimo CRM, uložená beze změny (ADR-54, ADR-63, ADR-144, ADR-174).
+// 5. Definice podprocesů: pevný řešitel předprodeje s rolemi řešitelů z pilotní definice, právní kontrola podle pilotní
+// definice bez fáze podpisu s frontou role legal ve fázi Posouzení i Podpis mimo CRM, uložená beze změny
+// (ADR-54, ADR-63, ADR-144, ADR-174, ADR-175).
 async function definitions() {
   const defs = (await api.get<{ items: S['ProcessDefinition'][] }>(admin, '/v1/process-definitions')).items
   const presales = defs.find((d) => d.type === 'presales')!
@@ -139,12 +142,13 @@ async function definitions() {
     sla_hours: s.sla_hours ?? null,
     ...extra,
   })
-  if (presales.stages[0]?.assignee_user_id !== USERS.petr.id) {
+  const sameRoles = (a: readonly string[] | undefined, b: readonly string[]) => JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...b].sort())
+  if (presales.stages[0]?.assignee_user_id !== USERS.petr.id || !sameRoles(presales.resolver_roles, PRESALES_ROLES)) {
     const [first, ...rest] = presales.stages
     await api.call(admin, `/v1/process-definitions/${presales.id}`, {
       method: 'PUT',
       ifMatch: presales.version,
-      body: { name: presales.name, attachable_to: presales.attachable_to, stages: [stage(first!, { assignee_user_id: USERS.petr.id, sla_hours: 72 }), ...rest.map((s) => stage(s))] },
+      body: { name: presales.name, attachable_to: presales.attachable_to, resolver_roles: PRESALES_ROLES, stages: [stage(first!, { assignee_user_id: USERS.petr.id, sla_hours: 72 }), ...rest.map((s) => stage(s))] },
     })
     log('předprodej: řešitel Petr Technik')
   }
@@ -152,7 +156,7 @@ async function definitions() {
   // Posouzení nebo s frontou sales dostalo frontu legal v obou fázích.
   const shape = (stages: readonly { name: string; completion?: string; terminal_outcome?: string; assignee_role?: string | null; assignee_user_id?: string | null }[]) =>
     JSON.stringify(stages.map((s) => [s.name, s.completion ?? 'manual', s.terminal_outcome ?? 'none', s.assignee_role ?? null, s.assignee_user_id ?? null]))
-  if (shape(legal.stages) !== shape(LEGAL_PILOT.stages)) {
+  if (shape(legal.stages) !== shape(LEGAL_PILOT.stages) || !sameRoles(legal.resolver_roles, LEGAL_PILOT.resolver_roles)) {
     await api.call(admin, `/v1/process-definitions/${legal.id}`, { method: 'PUT', ifMatch: legal.version, body: LEGAL_PILOT })
     log('právní kontrola: pilotní definice bez fáze podpisu, fronta role legal')
   }

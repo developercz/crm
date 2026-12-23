@@ -4,6 +4,7 @@ import type { ProcessInstance } from '../../api/types'
 import { usePaged } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
+import { QUEUE_PERMISSIONS } from './resolvers'
 import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
@@ -11,10 +12,11 @@ import { dueOf } from './due'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 
+// Fronta role vyžaduje obě oprávnění práce z fronty, crm:processes:queue je citlivé (ADR-175).
 const QUEUES = [
-  { id: 'mine', permission: 'crm:processes:read' },
-  { id: 'role', permission: 'crm:processes:write' },
-  { id: 'unassigned', permission: 'crm:processes:manage' },
+  { id: 'mine', permissions: ['crm:processes:read'] },
+  { id: 'role', permissions: QUEUE_PERMISSIONS },
+  { id: 'unassigned', permissions: ['crm:processes:manage'] },
 ] as const
 type Queue = (typeof QUEUES)[number]['id']
 
@@ -23,7 +25,7 @@ export function WorkQueue() {
   const t = useT()
   const { can } = useSession()
   const [params, setParams] = useSearchParams()
-  const visible = QUEUES.filter((q) => can(q.permission))
+  const visible = QUEUES.filter((q) => q.permissions.every((p) => can(p)))
   const queue: Queue = visible.some((q) => q.id === params.get('queue')) ? (params.get('queue') as Queue) : 'mine'
   return (
     <section aria-labelledby="work-title">

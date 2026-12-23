@@ -51,9 +51,11 @@ Pilotní definice je v `docs/provoz/definice/pravni-kontrola-pilot.json` a ově�
 
 Fáze Podpis mimo CRM drží bránu `legal_review` zavřenou, dokud není smlouva podepsaná. Bez ní by brána prošla hned po posouzení a obchod by šel vyhrát bez podepsané smlouvy.
 
-Obě ruční fáze před Dokončeno mají v definici frontu výchozí role `legal` podle rozhodnutí vlastníka (ADR-174) a žádná nemá pevného řešitele (`assignee_user_id` je `null`). Definice se proto ukládá beze změny. Úkol najdou členové role legal v Ke zpracování na kartě Moje role. Vlastník obchodu fázi neposune a fronta mu úkol neukáže (ADR-97). Pilot proto potřebuje aspoň jednoho aktivního uživatele s rolí legal, přiřazenou přes Terraform s revizí druhou osobou (ADR-90). Role se v CRM projeví až prvním přihlášením uživatele s novým tokenem (ADR-165). Pokud kromě vlastníka nemá roli legal žádný aktivní uživatel, fáze je bez řešitele a pokračuje se přeřazením přes /assignee. Kdo má jinou frontu, upraví `assignee_role` fází před uložením definice. Role musí mít `crm:processes:write`, jinak API definici odmítne s 422.
+Obě ruční fáze před Dokončeno mají v definici frontu výchozí role `legal` podle rozhodnutí vlastníka (ADR-174) a žádná nemá pevného řešitele (`assignee_user_id` je `null`). Definice se proto ukládá beze změny. Úkol najdou členové role legal v Ke zpracování na kartě Moje role. Vlastník obchodu fázi neposune a fronta mu úkol neukáže (ADR-97). Pilot proto potřebuje aspoň jednoho aktivního uživatele s rolí legal, přiřazenou přes Terraform s revizí druhou osobou (ADR-90). Role se v CRM projeví až prvním přihlášením uživatele s novým tokenem (ADR-165). Pokud kromě vlastníka nemá roli legal žádný aktivní uživatel, fáze je bez řešitele a pokračuje se přeřazením přes /assignee. Kdo má jinou frontu, upraví `assignee_role` fází i `resolver_roles` před uložením definice. Role fronty musí mít `crm:processes:write` i citlivé `crm:processes:queue`, jinak API definici odmítne s 422 (ADR-175).
 
-Člen fronty má po dobu, kdy podproces čeká ve frontě jeho role, stejnou výjimku z rozsahu dat jako přidělený řešitel. Vidí detail podprocesu, obchod a posuzovanou smlouvu včetně stažení, každý přístup se audituje (ADR-92, ADR-99). Výjimka platí v obou ručních fázích, proto mají frontu legal obě. Role legal má jen `crm:processes:read`, `crm:processes:write`, `crm:deals:read`, `crm:attachments:read` a `crm:users:read`, rozsah vlastních záznamů a žádné citlivé oprávnění, takže mimo podproces žádný obchod nevidí. Smlouvu tak během kontroly vidí jen posuzovatelé, ne každý obchodník. Posuzovanou smlouvu stáhne posuzovatel v detailu podprocesu v části Posuzovaná smlouva, protože seznam příloh obchodu výjimku nemá. Po přesunu do Dokončeno výjimka zaniká a podproces, obchod ani smlouvu už nevidí.
+Definice má `resolver_roles` s jedinou rolí `legal`. Řešitelem právní kontroly tak smí být jen posuzovatel smluv, a to i při spuštění s vybraným řešitelem a při přeřazení. Web obchodníky v těchto nabídkách nenabízí a API je odmítne s 422 (ADR-175).
+
+Člen fronty má po dobu, kdy podproces čeká ve frontě jeho role, stejnou výjimku z rozsahu dat jako přidělený řešitel. Vidí detail podprocesu, obchod a posuzovanou smlouvu včetně stažení, každý přístup se audituje (ADR-92, ADR-99). Výjimka platí v obou ručních fázích, proto mají frontu legal obě. Role legal má jen `crm:processes:read`, `crm:processes:write`, citlivé `crm:processes:queue`, `crm:deals:read`, `crm:attachments:read` a `crm:users:read` a rozsah vlastních záznamů, takže mimo podproces žádný obchod nevidí. Protože práce z fronty otevírá smlouvy všech kontrol ve frontě, nový držitel role legal vyvolá alert `CrmSensitiveAccessGranted` a upozornění adminů (`docs/provoz/citliva-opravneni.md`, ADR-175). Smlouvu tak během kontroly vidí jen posuzovatelé, ne každý obchodník. Posuzovanou smlouvu stáhne posuzovatel v detailu podprocesu v části Posuzovaná smlouva, protože seznam příloh obchodu výjimku nemá. Obchod mu web ukáže jen se souhrnem, pruhem fází a podrobnostmi, bez souvisejících seznamů a akcí. Po přesunu do Dokončeno výjimka zaniká a podproces, obchod ani smlouvu už nevidí. Web mu to oznámí místo chyby (ADR-175).
 
 Fronta role nemá konkrétního řešitele, a proto při příchodu do fáze nikdo nedostane upozornění na přidělení a po uplynutí lhůty 48 hodin u Posouzení dostanou upozornění držitelé `crm:processes:manage`, ne členové fronty (ADR-122). Lhůta se počítá od vstupu do fáze bez ohledu na řešitele.
 
@@ -68,6 +70,16 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "If-Match: \"$VERSION\"" -H 
 ```
 
 Uložení se audituje jako `process_definition.replaced`. Pokus uložit definici s fází `signature` bez zapnutého konektoru vrátí 422.
+
+## Definice předprodeje s rolemi řešitelů
+
+Role legal má `crm:processes:write` kvůli právní kontrole. Výchozí definice předprodeje z migrace role řešitelů neomezuje, posuzovatel smluv by tak šel vybrat i jako řešitel předprodeje. Pro pilot ji admin před prvním skutečným obchodem uloží jako novou verzi podle `docs/provoz/definice/predprodej-pilot.json` s `resolver_roles` admin, manager a sales (ADR-175). Fáze a jejich id zůstávají jako ve výchozí definici. Pokud prostředí mezitím definici předprodeje upravilo, admin v editoru jen zaškrtne Role řešitelů a fáze nechá. Ověřuje ji test `apps/api/test/processes.test.ts`.
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" "$CRM/v1/process-definitions" | jq '.items[] | select(.type=="presales") | {id, version}'
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "If-Match: \"$VERSION\"" -H 'Content-Type: application/json' \
+  --data @docs/provoz/definice/predprodej-pilot.json "$CRM/v1/process-definitions/$ID"
+```
 
 Ověření: pipeline pilotu má bránu Právní kontrola u fáze se smlouvou. Na testovacím obchodu nahrát smlouvu, spustit právní kontrolu, projít všemi fázemi a ověřit, že obchod bránou projde až po fázi Dokončeno.
 

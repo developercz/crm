@@ -92,12 +92,38 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
       ['Podpis mimo CRM', 'manual', 'none'],
       ['Dokončeno', 'manual', 'completed'],
     ])
+    // Řešitelem právní kontroly smí být jen posuzovatel smluv (ADR-175).
+    expect(put.json().resolver_roles).toEqual(['legal'])
     // Posouzení i Podpis mimo CRM mají frontu role legal, smlouvu tak po dobu kontroly vidí jen posuzovatelé (ADR-174).
     expect(put.json().stages.map((x: Stage & { assignee_role: string | null, assignee_user_id: string | null }) => [x.assignee_role, x.assignee_user_id])).toEqual([
       ['legal', null],
       ['legal', null],
       [null, null],
     ])
+  })
+
+  // Řešitel fáze s frontou role musí mít tuto roli. Obchodník s crm:processes:write řešitelem právní kontroly být nesmí,
+  // posuzovatel smluv ano (ADR-175).
+  it('řešitelem právní kontroly s frontou legal smí být jen držitel role legal', async () => {
+    const deal = await s.newDeal()
+    const attachment = await s.upload(deal.id)
+    const byColleague = await s.start(deal.id, { attachment_id: attachment, assignee_id: COLLEAGUE })
+    expect(byColleague.statusCode).toBe(422)
+    expect(byColleague.json().errors[0].field).toBe('assignee_id')
+    const started = await s.start(deal.id, { attachment_id: attachment, assignee_id: LAWYER })
+    expect(started.statusCode).toBe(201)
+    const p = started.json()
+    expect(p).toMatchObject({ assignee_id: LAWYER, assignee_role: null })
+    const toColleague = await s.req('POST', `/v1/processes/${p.id}/assignee`, 'admin', { assignee_id: COLLEAGUE, reason: 'kapacita' }, `"${p.version}"`)
+    expect(toColleague.statusCode).toBe(422)
+    expect(toColleague.json().errors[0].field).toBe('assignee_id')
+    // Pevný řešitel fáze bez role legal se v definici odmítne.
+    const def = await s.legal()
+    const bad = { ...PILOT, stages: PILOT.stages.map((x: object, i: number) => (i === 0 ? { ...x, assignee_user_id: COLLEAGUE } : x)) }
+    const put = await s.req('PUT', `/v1/process-definitions/${def.id}`, 'admin', bad, `"${def.version}"`)
+    expect(put.statusCode).toBe(422)
+    expect(put.json().errors.map((e: { field: string }) => e.field)).toContain('stages.0.assignee_user_id')
+    expect((await s.req('POST', `/v1/processes/${p.id}/cancel`, 'owner', { reason: 'test' }, `"${p.version}"`)).statusCode).toBe(200)
   })
 
   it('posuzovaná verze musí být dostupná příloha téhož obchodu', async () => {
@@ -127,13 +153,14 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect((await flag(true, off.json().version)).statusCode).toBe(200)
   })
 
-  it('výchozí role legal má jen oprávnění pro frontu, žádné citlivé a rozsah vlastních záznamů (ADR-174)', async () => {
+  it('výchozí role legal má jen oprávnění pro frontu, z citlivých jen crm:processes:queue, a rozsah vlastních záznamů (ADR-174, ADR-175)', async () => {
     const roles = (await s.req('GET', '/v1/settings/roles', 'admin')).json().items as { role: string; permissions: string[]; is_default: boolean }[]
     const legal = roles.find((r) => r.role === 'legal')!
     expect(legal.is_default).toBe(true)
-    expect([...legal.permissions].sort()).toEqual(['crm:attachments:read', 'crm:deals:read', 'crm:processes:read', 'crm:processes:write', 'crm:users:read'])
+    expect([...legal.permissions].sort()).toEqual(['crm:attachments:read', 'crm:deals:read', 'crm:processes:queue', 'crm:processes:read', 'crm:processes:write', 'crm:users:read'])
+    // Oprávnění fronty otevírá smlouvy všech kontrol ve frontě, proto je citlivé a nový držitel role vyvolá alert (ADR-175).
     const sensitive = [...contract.permissions].filter(([, d]) => d.sensitive).map(([p]) => p)
-    expect(legal.permissions.filter((p) => sensitive.includes(p))).toEqual([])
+    expect(legal.permissions.filter((p) => sensitive.includes(p))).toEqual(['crm:processes:queue'])
     // Mimo podproces posuzovatelka žádný obchod nevidí a nic nezakládá. Firmy, leady a úkoly číst nesmí.
     const deal = await s.newDeal()
     expect((await s.req('GET', '/v1/deals', 'lawyer')).json().items).toEqual([])
@@ -160,12 +187,21 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect((await s.req('POST', `/v1/attachments/${attachment}/archive`, 'owner', undefined, '"2"')).statusCode).toBe(409)
     const def = await s.legal()
     const [, offline, done] = def.stages
-    const queue = async (who: string) => ((await s.req('GET', '/v1/processes?queue=role', who)).json().items as { id: string }[]).map((x) => x.id)
+    const queueItems = async (who: string) => (await s.req('GET', '/v1/processes?queue=role', who)).json().items as { id: string; access: string }[]
+    const queue = async (who: string) => (await queueItems(who)).map((x) => x.id)
     // Členka fronty legal s rozsahem vlastních záznamů najde úkol ve frontě své role a vidí podproces, obchod
     // a posuzovanou smlouvu včetně stažení (ADR-92, ADR-99, ADR-115). Seznam obchodů výjimku nemá a zůstává prázdný.
     expect(await queue('lawyer')).toContain(p.id)
     expect((await s.req('GET', `/v1/processes/${p.id}`, 'lawyer')).statusCode).toBe(200)
-    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(200)
+    const viaQueue = await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')
+    expect(viaQueue.statusCode).toBe(200)
+    // Odpověď říká, že obchod je vidět jen výjimkou řešitele, vlastník ho vidí v rozsahu dat (ADR-175).
+    expect(viaQueue.json().access).toBe('resolver')
+    expect(contract.validateSchema('Deal', viaQueue.json())).toEqual([])
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'owner')).json().access).toBe('scope')
+    expect((await s.req('GET', `/v1/processes/${p.id}`, 'lawyer')).json().access).toBe('resolver')
+    expect((await s.req('GET', `/v1/processes/${p.id}`, 'owner')).json().access).toBe('scope')
+    expect((await queueItems('lawyer')).find((x) => x.id === p.id)?.access).toBe('resolver')
     expect((await s.req('GET', `/v1/attachments/${attachment}`, 'lawyer')).statusCode).toBe(200)
     const download = await s.req('POST', `/v1/attachments/${attachment}/download`, 'lawyer')
     expect(download.statusCode).toBe(200)
@@ -173,23 +209,26 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect((await s.req('GET', '/v1/deals', 'lawyer')).json().items).toEqual([])
     // Výjimka platí jen pro detail obchodu a posuzovanou přílohu, ne pro jiné podzdroje (ADR-99).
     expect((await s.req('GET', `/v1/deals/${deal.id}/history`, 'lawyer')).statusCode).toBe(404)
+    expect((await s.req('GET', `/v1/deals/${deal.id}/gates`, 'lawyer')).statusCode).toBe(404)
+    expect((await s.req('GET', `/v1/processes?parent_type=deal&parent_id=${deal.id}`, 'lawyer')).json().items).toEqual([])
     expect((await s.req('GET', `/v1/attachments?parent_type=deal&parent_id=${deal.id}`, 'lawyer')).json().items).toEqual([])
     // Obchodník s rolí sales, který obchod nevlastní, úkol ve frontě nemá a podproces, obchod ani smlouvu nevidí.
     // Neviditelný záznam se tváří jako neexistující. Posun podprocesu neprojde, protože kolega není řešitelem.
-    expect(await queue('colleague')).not.toContain(p.id)
+    // Fronta role vyžaduje citlivé crm:processes:queue, které role sales nemá (ADR-175).
+    expect((await s.req('GET', '/v1/processes?queue=role', 'colleague')).statusCode).toBe(403)
     expect((await s.req('GET', `/v1/processes/${p.id}`, 'colleague')).statusCode).toBe(404)
     expect((await s.req('GET', `/v1/deals/${deal.id}`, 'colleague')).statusCode).toBe(404)
     expect((await s.req('GET', `/v1/attachments/${attachment}`, 'colleague')).statusCode).toBe(404)
     expect((await s.req('POST', `/v1/attachments/${attachment}/download`, 'colleague')).statusCode).toBe(404)
     expect([403, 404]).toContain((await s.req('POST', `/v1/processes/${p.id}/transition`, 'colleague', { stage_id: offline!.id }, `"${p.version}"`)).statusCode)
     // Vlastník obchodu roli legal nemá, úkol ve frontě nevidí a Posouzení neposune (ADR-97).
-    expect(await queue('owner')).not.toContain(p.id)
+    expect((await s.req('GET', '/v1/processes?queue=role', 'owner')).statusCode).toBe(403)
     const byOwner = await s.req('POST', `/v1/processes/${p.id}/transition`, 'owner', { stage_id: offline!.id }, `"${p.version}"`)
     expect(byOwner.statusCode).toBe(403)
     const step1 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: offline!.id }, `"${p.version}"`)
     expect(step1.statusCode).toBe(200)
     // Podpis mimo CRM má frontu role legal stejně jako Posouzení, platí v něm stejná výjimka z rozsahu dat.
-    expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active', assignee_id: null, assignee_role: 'legal', unassigned: false, parent_owner_id: OWNER })
+    expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active', assignee_id: null, assignee_role: 'legal', unassigned: false, parent_owner_id: OWNER, access: 'resolver' })
     expect(await queue('lawyer')).toContain(p.id)
     expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(200)
     expect((await s.req('GET', `/v1/deals/${deal.id}`, 'colleague')).statusCode).toBe(404)
@@ -198,6 +237,9 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Smlouva') }, `"${deal.version}"`)).statusCode).toBe(409)
     const step2 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: done!.id }, `"${step1.json().version}"`)
     expect(step2.json().status).toBe('completed')
+    // Dokončením posuzovatelka přístup ztratila. Odpověď to řekne, aby klient podproces ani obchod znovu nenačítal (ADR-175).
+    expect(step2.json().access).toBe('none')
+    expect(contract.validateSchema('ProcessInstance', step2.json())).toEqual([])
     // Výjimka rozsahu dat trvá jen po dobu přidělení (ADR-92). Po dokončení posuzovatelka nevidí podproces, obchod
     // ani smlouvu a záznamy mimo rozsah se tváří jako neexistující.
     expect(await queue('lawyer')).not.toContain(p.id)

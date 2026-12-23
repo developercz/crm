@@ -5,6 +5,7 @@ import { MESSAGES, apiProblem, forbidden } from './problem'
 // Definice právní kontroly prostředí pilotu bez fáze podpisu (ADR-144, docs/provoz/docusign-pilot.md). Ukázka nemá konektor
 // DocuSign, a API by proto právní kontrolu podle definice s fází signature nespustilo (startProcess, 409).
 import legalPilot from '../../../docs/provoz/definice/pravni-kontrola-pilot.json'
+import presalesPilot from '../../../docs/provoz/definice/predprodej-pilot.json'
 import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 import { fakeImport, NOT_HANDLED } from './fakeImport'
 
@@ -134,12 +135,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const P = (n: number) => `70000000-0000-4000-8000-00000000001${n}`
   const D = (n: number) => `71000000-0000-4000-8000-00000000000${n}`
   const definitions: ProcessDefinition[] = [
-    { id: D(1), type: 'presales', name: 'Předprodej', attachable_to: ['lead', 'deal'], version: 1, stages: [
+    // Role řešitelů podle pilotní definice předprodeje, posuzovatelka smluv řešitelkou předprodeje být nesmí (ADR-175).
+    { id: D(1), type: 'presales', name: 'Předprodej', attachable_to: ['lead', 'deal'], resolver_roles: (presalesPilot as ProcessDefinitionWrite).resolver_roles, version: 1, stages: [
       { id: D(1) + 'a', name: 'Analýza', order: 10, completion: 'manual', can_reject: true, terminal_outcome: 'none' },
       { id: D(1) + 'b', name: 'Návrh', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
       { id: D(1) + 'c', name: 'Dokončeno', order: 30, completion: 'manual', can_reject: false, terminal_outcome: 'completed' },
     ] },
-    { id: D(2), type: 'discount_approval', name: 'Schválení slevy', attachable_to: ['deal'], version: 1, stages: [
+    { id: D(2), type: 'discount_approval', name: 'Schválení slevy', attachable_to: ['deal'], resolver_roles: [], version: 1, stages: [
       { id: D(2) + 'a', name: 'Schvalování', order: 10, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
       { id: D(2) + 'b', name: 'Schváleno', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'approved' },
     ] },
@@ -151,7 +153,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const proc = (id: string, def: ProcessDefinition, extra: Partial<ProcessInstance>): ProcessInstance => ({
     id, definition_id: def.id, definition_version: 1, type: def.type, parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', parent_name: 'Licence',
     stage_id: def.stages[0]!.id, stage_name: def.stages[0]!.name, status: 'active', assignee_id: ME, assignee_role: null, unassigned: false, due_at: inHours(-2),
-    requested_by: OTHER, started_at: '2026-12-01T08:00:00Z', version: 1, ...extra,
+    requested_by: OTHER, started_at: '2026-12-01T08:00:00Z', access: 'scope', version: 1, ...extra,
   })
   const processes: ProcessInstance[] = [
     proc(P(1), definitions[0]!, {}),
@@ -380,38 +382,56 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   }
   // Kdo smí podprocesy řešit a schvalovat, stejně jako v modulu processes API (instances.ts, discounts.ts).
   // Oprávnění ostatních uživatelů se odvozuje z jejich rolí podle katalogu kontraktu jako knownUser v API (ADR-56).
+  const rolePermissions = (roles: readonly string[] = []) => PERMISSIONS.filter((p) => p.roles.some((r) => roles.includes(r))).map((p) => p.name)
+  const permissionsOf = (u: User) => (u.id === SELF ? user.permissions! : rolePermissions(u.roles))
   const WRITE_ROLES = PERMISSIONS.find((p) => p.name === 'crm:processes:write')!.roles
+  const QUEUE_ROLES = PERMISSIONS.find((p) => p.name === 'crm:processes:queue')!.roles
   const roleCanWrite = (role: string) => WRITE_ROLES.includes(role)
+  // Fronta role potřebuje roli s crm:processes:write i crm:processes:queue (ADR-175).
+  const roleWorksQueue = (role: string) => roleCanWrite(role) && QUEUE_ROLES.includes(role)
   const canWrite = (id: string) => !!users.find((u) => u.id === id)?.roles?.some(roleCanWrite)
+  // Člen fronty role: má roli a obě oprávnění práce z fronty (queueMember).
+  const queueMember = (role: string | null | undefined) => !!role && !!user.roles?.includes(role as never) && ['crm:processes:write', 'crm:processes:queue'].every((p) => user.permissions!.includes(p))
   const ownerOf = (x: Pick<ProcessInstance, 'parent_type' | 'parent_id'>) =>
     (x.parent_type === 'deal' ? deals.find((d) => d.id === x.parent_id)?.owner_id : leads.find((l) => l.id === x.parent_id)?.owner_id) ?? null
   // Podproces jako z API: vlastník rodiče podle aktuálního obchodu nebo leadu (presentInstance, ADR-97).
-  const presentProcess = (x: ProcessInstance): ProcessInstance => ({ ...structuredClone(x), parent_owner_id: ownerOf(x) })
-  // Řešitel nesmí být vlastník rodiče a musí mít crm:processes:write (eligible, ADR-97).
-  const eligible = (id: string, ownerId: string | null) => id !== ownerId && canWrite(id)
-  // Fronta role má držitele mimo vlastníka rodiče a role má crm:processes:write (roleQueueAvailable, ADR-76, ADR-97).
-  const roleQueueAvailable = (role: string, ownerId: string | null) => roleCanWrite(role) && users.some((u) => u.id !== ownerId && !!u.roles?.includes(role as never))
+  const presentProcess = (x: ProcessInstance): ProcessInstance => ({ ...structuredClone(x), parent_owner_id: ownerOf(x), access: accessOf(x) })
   type StageDef = ProcessDefinition['stages'][number]
+  // Role řešitelů fáze: fronta role, jinak resolver_roles definice (resolverRolesFor, ADR-175).
+  const rolesFor = (def: ProcessDefinition, stage: StageDef | undefined) => (stage?.assignee_role ? [stage.assignee_role as string] : def.resolver_roles?.length ? (def.resolver_roles as string[]) : null)
+  // Řešitel nesmí být vlastník rodiče, musí mít crm:processes:write a povolenou roli (eligible, ADR-97, ADR-175).
+  const eligible = (id: string, ownerId: string | null, roles: string[] | null) => id !== ownerId && canWrite(id) && (!roles || !!users.find((u) => u.id === id)?.roles?.some((r) => roles.includes(r)))
+  // Fronta role má držitele mimo vlastníka rodiče a role má obě oprávnění fronty (roleQueueAvailable, ADR-76, ADR-97, ADR-175).
+  const roleQueueAvailable = (role: string, ownerId: string | null) => roleWorksQueue(role) && users.some((u) => u.id !== ownerId && !!u.roles?.includes(role as never))
   // Řešitel fáze: pevný uživatel z definice, fronta role, nebo dosavadní řešitel (assignmentFor).
-  const assignmentFor = (stage: StageDef, ownerId: string | null, carry: string | null) => {
-    if (stage.assignee_user_id) return eligible(stage.assignee_user_id, ownerId) ? { assignee_id: stage.assignee_user_id, assignee_role: null, unassigned: false } : { assignee_id: null, assignee_role: null, unassigned: true }
+  const assignmentFor = (def: ProcessDefinition, stage: StageDef, ownerId: string | null, carry: string | null) => {
+    const roles = rolesFor(def, stage)
+    if (stage.assignee_user_id) return eligible(stage.assignee_user_id, ownerId, roles) ? { assignee_id: stage.assignee_user_id, assignee_role: null, unassigned: false } : { assignee_id: null, assignee_role: null, unassigned: true }
     if (stage.assignee_role) return { assignee_id: null, assignee_role: stage.assignee_role, unassigned: !roleQueueAvailable(stage.assignee_role, ownerId) }
-    if (carry && eligible(carry, ownerId)) return { assignee_id: carry, assignee_role: null, unassigned: false }
+    if (carry && eligible(carry, ownerId, roles)) return { assignee_id: carry, assignee_role: null, unassigned: false }
     return { assignee_id: null, assignee_role: null, unassigned: true }
   }
   // Přihlášený uživatel jako přidělený řešitel, nebo člen fronty role, který není vlastníkem rodiče (isActor).
   const isActor = (x: ProcessInstance) => {
     if (x.status !== 'active' || x.unassigned) return false
     if (x.assignee_id) return x.assignee_id === SELF
-    return !!x.assignee_role && !!user.roles?.includes(x.assignee_role) && SELF !== ownerOf(x) && user.permissions!.includes('crm:processes:write')
+    return queueMember(x.assignee_role) && SELF !== ownerOf(x)
   }
+  // Výjimka podprocesu pro volajícího (resolverAccess): aktivní, s řešitelem volajícím, nebo ve frontě, jejímž je členem.
+  const resolverAccess = (x: ProcessInstance) => x.status === 'active' && !x.unassigned && (x.assignee_id ? x.assignee_id === SELF : queueMember(x.assignee_role))
   // Výjimka z rozsahu dat po dobu přidělení (scopeExceptions, ADR-92, ADR-99): aktivní podproces s řešitelem
   // přihlášeným uživatelem nebo s frontou jeho role.
   const scopeException = (match: (x: ProcessInstance) => boolean) =>
-    processes.some((x) => match(x) && x.status === 'active' && !x.unassigned && (x.assignee_id ? x.assignee_id === SELF : !!x.assignee_role && !!user.roles?.includes(x.assignee_role) && user.permissions!.includes('crm:processes:write')))
+    processes.some((x) => match(x) && resolverAccess(x))
   // Rozsah dat posuzovatelky jsou jen vlastní záznamy (ADR-174). Ostatní uživatelé ukázky vidí vše.
   const dealInScope = (d: Deal) => !legal || d.owner_id === SELF
   const dealVisible = (d: Deal) => dealInScope(d) || scopeException((x) => x.parent_type === 'deal' && x.parent_id === d.id)
+  // Rodič podprocesu v rozsahu dat. Leady ukázky vlastní Jana, posuzovatelka je v rozsahu nemá (ADR-174).
+  const parentInScope = (x: Pick<ProcessInstance, 'parent_type' | 'parent_id'>) =>
+    x.parent_type === 'deal' ? !!deals.find((d) => d.id === x.parent_id && dealInScope(d)) : !legal || leads.find((l) => l.id === x.parent_id)?.owner_id === SELF
+  // Proč volající podproces vidí, po provedení operace (presentInstance, ADR-175).
+  const accessOf = (x: ProcessInstance): ProcessInstance['access'] => (parentInScope(x) ? 'scope' : resolverAccess(x) ? 'resolver' : 'none')
+  const processVisible = (x: ProcessInstance) => parentInScope(x) || resolverAccess(x)
   const attachmentVisible = (a: StoredAttachment) =>
     !legal || deals.some((d) => a.parent_type === 'deal' && d.id === a.parent_id && dealInScope(d)) || scopeException((x) => x.subject_attachment_id === a.id)
   // Nadřízení uživatele podle hierarchie platné dnes, od přímého nahoru (managerChain, ADR-58).
@@ -443,7 +463,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     const none: Resolved = { approver_id: null, approver_role: null, unassigned: true, cause: 'rule' }
     if (r.approver.kind === 'manager_level') return fromChain(level - 1) ?? none
     const role = r.approver.role!
-    if (roleCanWrite(role) && users.some((u) => !blocked.has(u.id) && !!u.roles?.includes(role))) return { approver_id: null, approver_role: role, unassigned: false, cause: 'rule' }
+    if (roleWorksQueue(role) && users.some((u) => !blocked.has(u.id) && !!u.roles?.includes(role))) return { approver_id: null, approver_role: role, unassigned: false, cause: 'rule' }
     const up = escalate ? fromChain(0) : null
     return up ? { ...up, cause: 'escalated' } : none
   }
@@ -464,7 +484,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     if (SELF === ownerOf(x) || SELF === x.requested_by) return false
     if (steps.some((st) => st.level !== step.level && (st.approver_id === SELF || st.decided_by === SELF))) return false
     if (step.approver_id) return step.approver_id === SELF
-    return !!step.approver_role && !!user.roles?.includes(step.approver_role) && user.permissions!.includes('crm:processes:write')
+    return queueMember(step.approver_role)
   }
   const sameMoney = (a?: { amount: string; currency: string } | null, b?: { amount: string; currency: string } | null) => (a?.currency ?? null) === (b?.currency ?? null) && Number(a?.amount ?? NaN) === Number(b?.amount ?? NaN)
   // Stav brány podle GateStatus (ADR-119). Schválení slevy splní bránu jen se snapshotem shodným s aktuálním obchodem (ADR-65).
@@ -531,7 +551,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (!user.permissions!.includes('crm:users:read')) throw forbidden('crm:users:read')
         // Uživatelé se mohou načíst až po záznamech. UI musí jména doplnit i potom.
         if (opts.slowUsers) await new Promise((r) => setTimeout(r, 150))
-        return { items: users } as T
+        // Oprávnění ostatních uživatelů podle rolí jako knownUser v API, výběr řešitele podle nich filtruje (ADR-175).
+        return { items: users.map((u) => ({ ...u, permissions: permissionsOf(u) })) } as T
       }
       if (path.startsWith('/v1/i18n/messages/')) {
         const code = path.split('/').pop()!
@@ -598,26 +619,38 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       // Metadata jedné přílohy, například posuzované verze v detailu podprocesu. Rozsah dat hlídá versioned (ADR-99).
       if (/^\/v1\/attachments\/[^/]+$/.test(path)) return (await api.versioned<T>('GET', path)).body
-      if (path === '/v1/attachments') return { items: latest().filter((a) => a.parent_type === query?.parent_type && a.parent_id === query?.parent_id).map(publicAttachment), next_cursor: null } as T
+      if (path === '/v1/attachments') {
+        // Seznam příloh výjimku řešitele nemá, záznam mimo rozsah dat vrací prázdný seznam (listAttachments, ADR-99).
+        const outside = query?.parent_type === 'deal' && !deals.some((d) => d.id === query?.parent_id && dealInScope(d))
+        return { items: outside ? [] : latest().filter((a) => a.parent_type === query?.parent_type && a.parent_id === query?.parent_id).map(publicAttachment), next_cursor: null } as T
+      }
       if (path === '/v1/processes') {
         if (query?.parent_id === L(2)) return { items: [{ id: '70000000-0000-4000-8000-000000000001', type: 'presales', status: 'completed' }], next_cursor: null } as T
         const q = query?.queue
+        // Fronta role vyžaduje obě oprávnění práce z fronty (ADR-175).
+        if (q === 'role' && !['crm:processes:write', 'crm:processes:queue'].every((p) => user.permissions!.includes(p))) throw forbidden('crm:processes:queue')
         const items = processes.filter((x) =>
           q === 'mine' ? x.status === 'active' && x.assignee_id === SELF
           // Vlastník rodiče není řešitelem z fronty role, úkol k vlastnímu záznamu mu fronta neukáže (listProcesses, ADR-97).
-          : q === 'role' ? x.status === 'active' && !x.assignee_id && !x.unassigned && !!x.assignee_role && !!user.roles?.includes(x.assignee_role) && ownerOf(x) !== SELF
+          : q === 'role' ? x.status === 'active' && !x.assignee_id && !x.unassigned && queueMember(x.assignee_role) && ownerOf(x) !== SELF
           : q === 'unassigned' ? x.status === 'active' && x.unassigned
-          : (!query?.parent_id || x.parent_id === query.parent_id))
+          // Mimo frontu jen podprocesy s rodičem v rozsahu dat (listProcesses, ADR-99).
+          : (!query?.parent_id || x.parent_id === query.parent_id) && parentInScope(x))
         return { items: items.map(presentProcess), next_cursor: null } as T
       }
       const pd = path.match(/^\/v1\/process-definitions\/(.+)$/)
       if (pd) return definitions.find((x) => x.id === pd[1]) as T
       const ph = path.match(/^\/v1\/processes\/(.+)\/history$/)
-      if (ph) return { items: processHistory.get(ph[1]!) ?? [], next_cursor: null } as T
+      if (ph) {
+        // Historie podprocesu má stejnou výjimku jako detail (listProcessHistory, ADR-99).
+        const x = processes.find((y) => y.id === ph[1])
+        if (!x || !processVisible(x)) throw apiProblem(404, 'not-found')
+        return { items: processHistory.get(ph[1]!) ?? [], next_cursor: null } as T
+      }
       const pm = path.match(/^\/v1\/processes\/([^/]+)$/)
       if (pm) {
         const x = processes.find((y) => y.id === pm[1])
-        if (!x) throw apiProblem(404, 'not-found')
+        if (!x || !processVisible(x)) throw apiProblem(404, 'not-found')
         return presentProcess(x) as T
       }
       if (path === '/v1/accounts') return page(accounts.filter((a) => !query?.q || a.name.includes(String(query.q)) || a.ico === query.q), query) as T
@@ -647,7 +680,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const gm = path.match(/^\/v1\/deals\/(.+)\/gates$/)
       if (gm) {
         // Stejné vyhodnocení jako přechod, bez vedlejších účinků (getDealGates). Schválení slevy obchodu Licence běží jako P(2).
-        const d = deals.find((x) => x.id === gm[1])!
+        // Stav bran výjimku řešitele nemá (ADR-119), obchod mimo rozsah dat vrací 404.
+        const d = deals.find((x) => x.id === gm[1])
+        if (!d || !dealInScope(d)) throw apiProblem(404, 'not-found')
         const stages = [...pipelineOf(d).stages]
           .sort((a, b) => a.order - b.order)
           .filter((x) => !x.archived && x.id !== d.stage_id)
@@ -656,12 +691,18 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return { stages } as T
       }
       const h = path.match(/^\/v1\/deals\/(.+)\/history$/)
-      if (h) return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
+      if (h) {
+        // Historie obchodu výjimku řešitele nemá (ADR-99), obchod mimo rozsah dat vrací 404.
+        const d = deals.find((x) => x.id === h[1])
+        if (!d || !dealInScope(d)) throw apiProblem(404, 'not-found')
+        return { items: history.get(h[1]!) ?? [], next_cursor: null } as T
+      }
       const dm = path.match(/^\/v1\/deals\/([^/]+)$/)
       if (dm) {
         const d = deals.find((x) => x.id === dm[1])
         if (!d || !dealVisible(d)) throw apiProblem(404, 'not-found')
-        return { ...d } as T
+        // Obchod mimo rozsah dat je vidět jen výjimkou řešitele (getDeal, ADR-175).
+        return { ...d, access: dealInScope(d) ? 'scope' : 'resolver' } as T
       }
       const m = path.match(/^\/v1\/accounts\/(.+)$/)
       if (m) {
@@ -849,8 +890,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
           return presentProcess(created) as T
         }
         // Zvolený řešitel nesmí být vlastník rodiče, jinak řešitele určí první fáze definice (startProcess, ADR-97).
-        if (b.assignee_id && !eligible(b.assignee_id, ownerId)) throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.resitel_neni_znam_nema' }])
-        const assignment = b.assignee_id ? { assignee_id: b.assignee_id, assignee_role: null, unassigned: false } : assignmentFor(def.stages[0]!, ownerId, SELF)
+        if (b.assignee_id && !eligible(b.assignee_id, ownerId, rolesFor(def, [...def.stages].sort((a, c) => a.order - c.order)[0]))) throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.resitel_neni_znam_nema' }])
+        const assignment = b.assignee_id ? { assignee_id: b.assignee_id, assignee_role: null, unassigned: false } : assignmentFor(def, def.stages[0]!, ownerId, SELF)
         if (running) throw apiProblem(409, 'conflict', { key: 'api.processes.podproces_stejneho_typu_uz' })
         const created = proc(id, def, { parent_type: b.parent_type, parent_id: b.parent_id, parent_name: parent?.name ?? 'Lead', requested_by: SELF, started_at: '2026-12-04T09:00:00Z', ...assignment, due_at: null })
         processes.unshift(created)
@@ -860,6 +901,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const pa = path.match(/^\/v1\/processes\/(.+)\/(transition|decision|cancel|assignee)$/)
       if (pa) {
         const x = processes.find((y) => y.id === pa[1])!
+        // Podproces mimo rozsah dat bez výjimky řešitele se tváří jako neexistující (loadVisible, ADR-99).
+        if (!processVisible(x)) throw apiProblem(404, 'not-found')
         if ((o as { ifMatch: number }).ifMatch !== x.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { stage_id?: string; outcome?: string; comment?: string; decision?: string; reason?: string; assignee_id?: string }
         const def = definitions.find((d) => d.id === x.definition_id)!
@@ -890,7 +933,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
             if (current.completion === 'signature') throw apiProblem(409, 'invalid-transition', { key: 'api.processes.fazi_podpisu_posune_jen' })
             if (!to || to.id !== b.stage_id) throw apiProblem(409, 'invalid-transition', { key: 'api.processes.podproces_se_posouva_jen' })
             const terminal = to.terminal_outcome !== 'none'
-            const assignment = terminal ? {} : assignmentFor(to, ownerId, x.assignee_id ?? null)
+            const assignment = terminal ? {} : assignmentFor(def, to, ownerId, x.assignee_id ?? null)
             log({ change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: to.id })
             Object.assign(x, { stage_id: to.id, stage_name: to.name, ...assignment })
             if (terminal) {
@@ -948,7 +991,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
             if (allowed && rule.approver.kind === 'role') allowed = !!target?.roles?.includes(rule.approver.role!) || chain.includes(b.assignee_id!)
             if (!allowed) throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.schvalovatel_nesplnuje_pravidla_prerazeni' }])
             Object.assign(step, { approver_id: b.assignee_id, approver_role: null, unassigned: false, assignment_cause: 'reassigned' })
-          } else if (!b.assignee_id || !eligible(b.assignee_id, ownerId)) {
+          } else if (!b.assignee_id || !eligible(b.assignee_id, ownerId, rolesFor(def, def.stages.find((st) => st.id === x.stage_id)))) {
             // Řešitel předprodeje ani právní kontroly nesmí být vlastník rodiče (reassignProcess, ADR-97).
             throw apiProblem(422, 'validation', undefined, [{ field: 'assignee_id', key: 'api.processes.resitel_neni_znam_nema' }])
           }

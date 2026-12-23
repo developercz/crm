@@ -445,9 +445,10 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 - Stav bran se čte z `GET /v1/deals/{id}/gates` (ADR-119). 🔒 má fáze s nesplněnou branou a tooltip „Chybí: …“. Bez přístupu k bránám se ukáže ◆ u fází s branou podle konfigurace a tooltip „Vyžaduje: …“.
 - Seznam nesplněných bran vybrané fáze má odkaz otevřít podproces, pokud brána podproces má.
 - Rychlé akce v souhrnu jsou jen u otevřeného obchodu: Spustit podproces (`crm:processes:write`), Pozastavit nebo Prodloužit pozastavení a Obnovit (`crm:deals:write`), Změnit pipeline (jen nepozastavený obchod).
+- Obchod s `access` resolver (řešitel nebo člen fronty mimo rozsah dat, ADR-175) ukáže jen souhrn, text „Záznam vidíte jen jako řešitel podprocesu…“, neaktivní pruh fází bez stavu bran a Podrobnosti. Firma je jen názvem bez odkazu, nejsou záložky, rychlé akce, úprava ani boční panel. Stav bran, historie, podprocesy ani přílohy se nenačítají. Stejně se chová stránka leadu.
 - Částka je zamčená, když obchod má položky nebo je uzavřený (`web/features/deals/DealForm.tsx`). Karta Položky a tabulka položek v UI nejsou.
 
-**Stavy:** načítání kostra. 404 `NotFound`. Chybějící pipeline obchodu ukáže obecnou chybu. 409 při přechodu `ProblemAlert` se seznamem `errors` z odpovědi. 412 při přechodu, pozastavení, změně pipeline a úpravě `ConflictAlert`, u úpravy s porovnáním polí. Prázdná historie „Obchod zatím nemá historii.“ Pozastavený obchod má pruh neaktivní. Bez `crm:deals:write` je pruh neaktivní a chybí úpravy a rychlé akce.
+**Stavy:** načítání kostra. 404 `NotFound`, u obchodu dřív načteného s `access` resolver „Přístup skončil“ (`AccessEnded`). Chybějící pipeline obchodu ukáže obecnou chybu. 409 při přechodu `ProblemAlert` se seznamem `errors` z odpovědi. 412 při přechodu, pozastavení, změně pipeline a úpravě `ConflictAlert`, u úpravy s porovnáním polí. Prázdná historie „Obchod zatím nemá historii.“ Pozastavený obchod má pruh neaktivní. Bez `crm:deals:write` je pruh neaktivní a chybí úpravy a rychlé akce.
 
 **Zkratky:** E úprava (v kartě Podrobnosti), Ctrl+S uložení, Esc zavře dialog. Pruh fází se ovládá Tab a Enter nebo mezerníkem.
 
@@ -529,13 +530,13 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 
 - Schválit a Zamítnout jsou zvětšená tlačítka a vidí je jen schvalovatel aktuální úrovně (`approver_id` je přihlášený uživatel). Vlastník obchodu ani žadatel je tedy nevidí, pokud nejsou schvalovatelem.
 - Schválení má dialog s nepovinným komentářem, zamítnutí s povinným. Text pod polem připomíná, že komentář nemá nést osobní údaje.
-- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`. Dialog přeřazení nenabízí vlastníka rodiče podle `parent_owner_id` (ADR-97) a u schválení slevy ani žadatele a schvalovatele jiných úrovní (ADR-86). Hierarchii kontroluje API a odmítnutí ukáže u pole.
+- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`. Dialog přeřazení nenabízí vlastníka rodiče podle `parent_owner_id` (ADR-97) a u schválení slevy ani žadatele a schvalovatele jiných úrovní (ADR-86). U předprodeje a právní kontroly nabízí jen držitele `crm:processes:write` s rolí fronty aktuální fáze, jinak s rolí z `resolver_roles` verze definice, stejně jako výběr řešitele v dialogu Spustit podproces pro první fázi (ADR-175). Hierarchii kontroluje API a odmítnutí ukáže u pole.
 - Úrovně neukazují, kterou podmínkou úroveň vznikla, a to pro nikoho.
 - Právní kontrola s posuzovanou verzí (`subject_attachment_id`) má pod pruhem fází část Posuzovaná smlouva s názvem souboru, verzí a tlačítkem Stáhnout. Řešitel a člen fronty ji stáhnou i mimo rozsah dat, protože seznam příloh obchodu výjimku nemá (ADR-99). Po skončení přidělení API vrátí 404 a část zmizí (ADR-174). Zobrazí se jen s `crm:attachments:read`.
 - Fronta role se v souhrnu ukazuje českým názvem role (fronta role Právník), ne kódem role.
 - Upozornění na audit je vidět vždy, ne jen u záznamu mimo rozsah dat.
 
-**Stavy:** kostra. 404 `NotFound`. 409 a jiné chyby akcí `ProblemAlert` se seznamem `errors`, chyby polí u komentáře a řešitele. 412 `ConflictAlert`. Ukončený podproces nemá akce ani řešitele v souhrnu. Bez `crm:processes:write` žádné akce.
+**Stavy:** kostra. 404 `NotFound`. Krok, po kterém odpověď nese `access` none, nahradí detail oznámením „Váš krok je uložený. Podproces už neřešíte…“ s odkazem Zpět na Ke zpracování, podproces ani historie se znovu nenačítají. 404 při akci nebo novém načtení podprocesu viděného přes výjimku ukáže „Přístup skončil“ (ADR-175). 409 a jiné chyby akcí `ProblemAlert` se seznamem `errors`, chyby polí u komentáře a řešitele. 412 `ConflictAlert`. Ukončený podproces nemá akce ani řešitele v souhrnu. Bez `crm:processes:write` žádné akce.
 
 **Zkratky:** Esc zavře dialog.
 
@@ -745,12 +746,13 @@ Prahy částek se zadávají pro každou měnu. Bez `crm:products:cost` se marž
  Editor: {typ}, verze {n}                [Zpět na definice podprocesů]
  Uložení vytvoří novou verzi. Běžící podprocesy dobíhají podle verze...
  Lze spustit na ☐ Leadu ☐ Obchodu
+ Role řešitelů ☐ Admin ☐ Manažer ☐ Obchodník ... ☐ Právník
  Fáze: Název, Řešitel, Lhůta, ☐ Řešitel může zamítnout,
        ☐ Fázi dokončí podpis smlouvy, Výsledek po dokončení, [↑] [↓]
  [Přidat fázi]                                [Uložit novou verzi]
 ```
 
-U schválení slevy se fáze neupravují, úrovně určují pravidla slev. Pravidla hlídá `definitionRules.ts`. 412 `ConflictAlert`.
+U schválení slevy se fáze neupravují a role řešitelů nejsou, úrovně určují pravidla slev. Role řešitelů omezují, kdo smí řešit fáze bez fronty, fáze s frontou role připouští jen tuto roli a fronta mimo vybrané role je chyba editoru (ADR-175). Pravidla hlídá `definitionRules.ts`, oprávnění rolí fronty kontroluje API. 412 `ConflictAlert`.
 
 **Role a oprávnění** (`RolesPage.tsx`)
 

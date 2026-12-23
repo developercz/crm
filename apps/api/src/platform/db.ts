@@ -285,6 +285,7 @@ export type Database = {
     name: string
     name_translations: Json
     attachable_to: string[]
+    resolver_roles: Generated<string[]>
     stages: Json
     version: number
     updated_at: Timestamp
@@ -296,6 +297,7 @@ export type Database = {
     version: number
     name: string
     attachable_to: string[]
+    resolver_roles: Generated<string[]>
     stages: Json
     created_at: Timestamp
   }

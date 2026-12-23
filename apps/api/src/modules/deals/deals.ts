@@ -445,7 +445,10 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
 
     async getDeal(ctx) {
       const { deal, stage } = await loadDeal(ctx, ctx.params.id, false)
-      return { status: 200, body: await present(ctx.db, deal, stage), headers: { ETag: etag(deal.version) } }
+      // Obchod mimo rozsah dat je vidět jen výjimkou řešitele. Klient podle access ukáže jen detail (ADR-99, ADR-175).
+      const owners = await ctx.visibleOwners()
+      const access = owners === null || owners.includes(deal.owner_id) ? 'scope' : 'resolver'
+      return { status: 200, body: { ...(await present(ctx.db, deal, stage)), access }, headers: { ETag: etag(deal.version) } }
     },
 
     async updateDeal(ctx) {

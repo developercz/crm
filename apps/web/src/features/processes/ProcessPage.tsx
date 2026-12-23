@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Dialog, FieldError, Form, Heading, Label, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
@@ -19,6 +19,8 @@ import steps from '../../components/steps.module.css'
 import styles from './Process.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 import { useAttachmentDownload } from '../attachments/shared'
+import { AccessEnded } from '../../components/AccessEnded'
+import { queueMember, resolverCandidates } from './resolvers'
 
 type Stage = ProcessDefinition['stages'][number]
 
@@ -60,7 +62,8 @@ export function ProcessPage() {
   const { id } = useParams<{ id: string }>()
   const t = useT()
   const api = useApi()
-  const process = useQuery({ queryKey: ['process', id], queryFn: () => api.get<ProcessInstance>(`/v1/processes/${id}`) })
+  // Podproces, ke kterému uživatel krokem ztratil přístup (access none), se už nenačítá, API by vrátilo 404 (ADR-175).
+  const process = useQuery({ queryKey: ['process', id], enabled: (q) => q.state.data?.access !== 'none', queryFn: () => api.get<ProcessInstance>(`/v1/processes/${id}`) })
   const definition = useQuery({
     queryKey: ['process-definition', process.data?.definition_id, process.data?.definition_version],
     enabled: !!process.data,
@@ -68,6 +71,8 @@ export function ProcessPage() {
     queryFn: () => api.get<ProcessDefinition>(`/v1/process-definitions/${process.data!.definition_id}`, { version: process.data!.definition_version }),
   })
   if (process.isPending || (process.data && definition.isPending)) return <Skeleton lines={6} label={t('common.loading')} />
+  // Podproces viděný jen výjimkou řešitele po zániku přidělení, například když ho mezitím posunul nebo přeřadil někdo jiný.
+  if (process.error instanceof ApiError && process.error.status === 404 && process.data && process.data.access !== 'scope') return <AccessEnded />
   if (process.error instanceof ApiError && process.error.status === 404) return <NotFound />
   if (process.error || definition.error) return <ProblemAlert error={process.error ?? definition.error} />
   return <ProcessDetail process={process.data!} definition={definition.data!} />
@@ -86,7 +91,7 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
   const current = stages.find((s) => s.id === process.stage_id)
   const next = current ? stages.find((s) => s.order > current.order) : undefined
   const active = process.status === 'active'
-  const actor = active && !process.unassigned && (process.assignee_id ? process.assignee_id === user.id : !!process.assignee_role && user.roles?.includes(process.assignee_role))
+  const actor = active && !process.unassigned && (process.assignee_id ? process.assignee_id === user.id : queueMember(user, process.assignee_role))
   const writer = can('crm:processes:write')
   const manager = can('crm:processes:manage')
   const approval = process.type === 'discount_approval' ? process.approval : undefined
@@ -95,7 +100,9 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
 
   const send = (path: string) => (body: unknown, o: { idempotencyKey: string; ifMatch: number }) => api.post<ProcessInstance>(`/v1/processes/${process.id}/${path}`, body, o)
   // Stav podprocesu mění stav bran rodičovského obchodu, pruh fází ho jinak ukazuje z cache až do vypršení (ADR-119).
-  const related = [['processes'], ['process-history', process.id], ...(process.parent_type === 'deal' ? [['deal-gates', process.parent_id]] : [])]
+  // Krok, kterým uživatel přístup ztratil (access none), obnoví jen seznamy. Historie a stav bran by vrátily 404 (ADR-175).
+  const related = (result: ProcessInstance) =>
+    result.access === 'none' ? [['processes']] : [['processes'], ['process-history', process.id], ...(process.parent_type === 'deal' ? [['deal-gates', process.parent_id]] : [])]
   const done = () => setDialog(null)
   const transition = useRecordChange<ProcessInstance, ProcessTransition>({ key: ['process', process.id], version: process.version, send: send('transition'), related, onDone: done })
   const decide = useRecordChange<ProcessInstance, ApprovalDecision>({ key: ['process', process.id], version: process.version, send: send('decision'), related, onDone: done })
@@ -109,6 +116,29 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
 
   const parentPath = process.parent_type === 'deal' ? `/deals/${process.parent_id}` : `/leads/${process.parent_id}`
   const stageName = (s: Stage | undefined) => (s ? localized(s.name, s.name_translations, i18n.locale) : '')
+
+  // Akce nad podprocesem, ke kterému mezitím přístup výjimkou řešitele skončil, například ho posunul nebo přeřadil
+  // někdo jiný, vrátí 404. Stránka to oznámí místo chyby (ADR-175).
+  if (process.access !== 'scope' && changes.some((c) => c.mutation.error instanceof ApiError && c.mutation.error.status === 404)) return <AccessEnded />
+
+  if (process.access === 'none') {
+    return (
+      <article aria-labelledby="process-title">
+        <header className={record.summary}>
+          <p className={record.kind}>{t('processes.kind')}</p>
+          <h1 id="process-title">{t('processes.type', { type: process.type })}</h1>
+          <p className={record.facts}>
+            <span>{process.parent_name ?? t('common.anonymized')}</span>
+            <span className={ui.badge}>{t('processes.status', { status: process.status })}</span>
+          </p>
+        </header>
+        <p role="status">{t('processes.access_ended')}</p>
+        <p>
+          <Link to="/work">{t('processes.back_to_work')}</Link>
+        </p>
+      </article>
+    )
+  }
 
   return (
     <article aria-labelledby="process-title">
@@ -233,6 +263,8 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
       <ReassignDialog
         isOpen={dialog === 'reassign'}
         excluded={reassignExcluded(process)}
+        definition={approval ? undefined : definition}
+        stage={current}
         pending={pending}
         error={reassign.mutation.error}
         onClose={() => {
@@ -284,12 +316,20 @@ function History({ process, stages }: { process: ProcessInstance; stages: Stage[
   const t = useT()
   const i18n = useI18n()
   const { nameOf, users } = useUsers()
+  const queryClient = useQueryClient()
   const history = usePaged<ProcessHistoryEntry>(['process-history', process.id], `/v1/processes/${process.id}/history`)
+  const gone = history.error instanceof ApiError && history.error.status === 404
+  // 404 historie znamená, že přístup výjimkou řešitele mezitím skončil. Stránka to oznámí po novém načtení podprocesu
+  // a historie se znovu nenačítá (ADR-175).
+  useEffect(() => {
+    if (gone) void queryClient.invalidateQueries({ queryKey: ['process', process.id], exact: true })
+  }, [gone, process.id, queryClient])
   const stageName = (id: string | null | undefined) => {
     const s = stages.find((x) => x.id === id)
     return s ? localized(s.name, s.name_translations, i18n.locale) : ''
   }
   if (history.isPending) return <Skeleton label={t('common.loading')} />
+  if (gone) return null
   if (history.error) return <ProblemAlert error={history.error} />
   return (
     <div className={ui.tableContainer}>
@@ -381,9 +421,12 @@ function reassignExcluded(p: ProcessInstance): ReadonlySet<string> {
 }
 
 // Přeřazení řešitele s důvodem. Zbylá pravidla, kdo smí být řešitelem, kontroluje API a odmítnutí ukáže u pole (ADR-86, ADR-97).
-function ReassignDialog(props: { isOpen: boolean; excluded: ReadonlySet<string>; pending: boolean; error: unknown; onClose(): void; onSubmit(b: ProcessReassign): void }) {
+// Předprodej a právní kontrola nabízí jen uživatele s rolí povolenou pro aktuální fázi (ADR-175). Schvalovatele slev
+// omezuje hierarchie a role úrovně, které zná jen API, proto dialog nabízí všechny, kdo smí podprocesy řešit.
+function ReassignDialog(props: { isOpen: boolean; excluded: ReadonlySet<string>; definition: ProcessDefinition | undefined; stage: Stage | undefined; pending: boolean; error: unknown; onClose(): void; onSubmit(b: ProcessReassign): void }) {
   const t = useT()
   const { users } = useUsers()
+  const candidates = props.definition ? resolverCandidates(users, props.definition, props.stage, props.excluded) : users.filter((u) => !props.excluded.has(u.id) && !!u.permissions?.includes('crm:processes:write'))
   const [assignee, setAssignee] = useState<string | null>(null)
   const fieldErrors = props.error instanceof ApiError && props.error.status === 422 ? props.error.fieldErrors() : {}
   return (
@@ -406,7 +449,7 @@ function ReassignDialog(props: { isOpen: boolean; excluded: ReadonlySet<string>;
               </Button>
               <FieldError className={ui.fieldError} />
               <Popover className={ui.popover}>
-                <ListBox className={ui.listBox} items={users.filter((u) => !props.excluded.has(u.id))}>
+                <ListBox className={ui.listBox} items={candidates}>
                   {(u) => (
                     <ListBoxItem id={u.id} className={ui.option}>
                       {u.display_name}

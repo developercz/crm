@@ -152,6 +152,47 @@ describe.skipIf(!DATABASE_URL)('nový držitel citlivého oprávnění (ADR-90)'
     expect(await grantsMetric()).toBe(base)
   })
 
+  // Role legal dává přístup ke smlouvám všech kontrol ve frontě, proto nese citlivé crm:processes:queue (ADR-175).
+  // Nový držitel role vyvolá stejný audit, událost, čítač pro alert a upozornění adminů jako ostatní citlivá oprávnění.
+  it('nový držitel role legal získá citlivé crm:processes:queue s alertem a upozorněním adminů', async () => {
+    expect(contract.permissions.get('crm:processes:queue')).toMatchObject({ sensitive: true, roles: ['admin', 'manager', 'legal'] })
+    const lawyer = randomUUID()
+    const base = await grantsMetric()
+    await signIn(lawyer, ['legal'])
+    const [ev] = await changes(lawyer)
+    expect(ev).toMatchObject({ actor: { type: 'system', id: null }, data: { user_id: lawyer, gained: ['crm:processes:queue'], lost: [] } })
+    expect((await audits(lawyer))[0]).toMatchObject({ changed_fields: ['crm:processes:queue'] })
+    expect(await grantsMetric()).toBe(base + 1)
+    await t.deliver()
+    await t.deliver()
+    const about = (recipient: string) =>
+      t.db.selectFrom('notifications.notifications').select('id').where('recipient_id', '=', recipient).where('entity_id', '=', lawyer).where('kind', '=', 'sensitive_access_granted').execute()
+    expect(await about(admin1)).toHaveLength(1)
+    expect(await about(admin2)).toHaveLength(1)
+  })
+
+  // Vlastní role s oprávněním fronty je chráněná stejně: přidání i odebrání jde jen přes schválení druhou osobou (ADR-78).
+  it('přidání crm:processes:queue roli vytvoří žádost pro druhou osobu a odebrání roli používané frontou vrací 409', async () => {
+    const current = await role('service')
+    const requested = await req('PUT', '/v1/settings/roles/service', 'admin1', { permissions: [...current.permissions, 'crm:processes:write', 'crm:processes:queue'], reason: 'fronta servisu' }, `"${current.version}"`)
+    expect(requested.statusCode).toBe(202)
+    expect(requested.json()).toMatchObject({ role: 'service', added: ['crm:processes:queue'], removed: [], status: 'pending' })
+    // Necitlivé crm:processes:write platí hned, citlivé oprávnění fronty až po schválení.
+    expect((await role('service')).permissions).toContain('crm:processes:write')
+    expect((await role('service')).permissions).not.toContain('crm:processes:queue')
+    expect((await req('POST', `/v1/settings/role-changes/${requested.json().id}/decision`, 'admin1', { decision: 'approve' }, '"1"')).statusCode).toBe(403)
+    expect((await req('POST', `/v1/settings/role-changes/${requested.json().id}/withdraw`, 'admin1', { reason: 'jinak' }, '"1"')).statusCode).toBe(200)
+    // Definice s frontou role legal. Oprávnění fronty roli nejde odebrat, dokud ji definice používá.
+    const defs = (await req('GET', '/v1/process-definitions', 'admin1')).json().items as { id: string; type: string; version: number; name: string; attachable_to: string[]; stages: { assignee_role: string | null }[] }[]
+    const presales = defs.find((d) => d.type === 'presales')!
+    const stages = presales.stages.map((s, i) => ({ ...s, assignee_role: i === 0 ? 'legal' : s.assignee_role }))
+    expect((await req('PUT', `/v1/process-definitions/${presales.id}`, 'admin1', { name: presales.name, attachable_to: presales.attachable_to, stages }, `"${presales.version}"`)).statusCode).toBe(200)
+    const legal = await role('legal')
+    const removal = await req('PUT', '/v1/settings/roles/legal', 'admin1', { permissions: legal.permissions.filter((p: string) => p !== 'crm:processes:queue'), reason: 'bez fronty' }, `"${legal.version}"`)
+    expect(removal.statusCode).toBe(409)
+    expect(removal.json().detail).toContain('crm:processes:queue')
+  })
+
   // Upozornění adminů v aplikaci (ADR-165, doplňuje ADR-122). Modul upozornění odebírá user.sensitive_access_changed.
   it('získání citlivého oprávnění upozorní ostatní držitele crm:settings:admin bez osobních údajů, nového držitele ani ztrátu ne', async () => {
     const about = (recipient: string, userId: string) =>

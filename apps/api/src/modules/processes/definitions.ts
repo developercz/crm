@@ -23,7 +23,18 @@ export type StageDef = {
   sla_hours: number | null
 }
 
-export type DefinitionVersion = { definitionId: string; version: number; type: ProcessType; attachableTo: string[]; stages: StageDef[] }
+export type DefinitionVersion = { definitionId: string; version: number; type: ProcessType; attachableTo: string[]; resolverRoles: string[]; stages: StageDef[] }
+
+// Role, jejichž držitel smí být řešitelem fáze (ADR-175). Fáze s frontou role připouští jen tuto roli, jinak platí
+// resolver_roles definice. Null znamená bez omezení rolí, rozhoduje jen crm:processes:write.
+export function resolverRolesFor(def: Pick<DefinitionVersion, 'resolverRoles'>, stage: Pick<StageDef, 'assignee_role'>): string[] | null {
+  if (stage.assignee_role) return [stage.assignee_role]
+  return def.resolverRoles.length ? def.resolverRoles : null
+}
+
+// Práce z fronty role vyžaduje obě oprávnění. crm:processes:queue je citlivé, protože otevírá rodiče a posuzované
+// přílohy všech podprocesů ve frontě mimo rozsah dat (ADR-99, ADR-175).
+export const QUEUE_PERMISSIONS = ['crm:processes:write', 'crm:processes:queue'] as const
 
 type DefRow = Selectable<Database['processes.definitions']>
 
@@ -36,6 +47,7 @@ function toDefinition(d: DefRow) {
     name: d.name,
     name_translations: d.name_translations ?? {},
     attachable_to: d.attachable_to,
+    resolver_roles: d.resolver_roles ?? [],
     stages: sorted(d.stages as StageDef[]).map((s) => ({ ...s, name_translations: s.name_translations ?? {} })),
     version: d.version,
     changed_by: d.changed_by ?? null,
@@ -45,7 +57,7 @@ function toDefinition(d: DefRow) {
 
 export async function currentDefinition(db: Db | Tx, type: ProcessType): Promise<DefinitionVersion | null> {
   const d = await db.selectFrom('processes.definitions').selectAll().where('type', '=', type).executeTakeFirst()
-  return d ? { definitionId: d.id, version: d.version, type, attachableTo: d.attachable_to, stages: sorted(d.stages as StageDef[]) } : null
+  return d ? { definitionId: d.id, version: d.version, type, attachableTo: d.attachable_to, resolverRoles: d.resolver_roles ?? [], stages: sorted(d.stages as StageDef[]) } : null
 }
 
 export async function definitionVersion(db: Db | Tx, definitionId: string, version: number, type: ProcessType): Promise<DefinitionVersion> {
@@ -55,14 +67,14 @@ export async function definitionVersion(db: Db | Tx, definitionId: string, versi
     .where('definition_id', '=', definitionId)
     .where('version', '=', version)
     .executeTakeFirstOrThrow()
-  return { definitionId, version, type, attachableTo: v.attachable_to, stages: sorted(v.stages as StageDef[]) }
+  return { definitionId, version, type, attachableTo: v.attachable_to, resolverRoles: v.resolver_roles ?? [], stages: sorted(v.stages as StageDef[]) }
 }
 
 const FINAL: Record<ProcessType, Outcome> = { presales: 'completed', legal_review: 'completed', discount_approval: 'approved' }
 
 // Pravidla ProcessDefinitionWrite a StageCompletion (ADR-54, ADR-63, ADR-72, ADR-74, ADR-76). Fázi signature posune jen
 // obálka DocuSign, proto ji lze uložit jen s konektorem zapnutým v nasazení (ADR-144).
-async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_to: string[]; stages: Partial<StageDef>[] }, signatureAvailable: boolean): Promise<FieldError[]> {
+async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_to: string[]; resolver_roles?: string[]; stages: Partial<StageDef>[] }, signatureAvailable: boolean): Promise<FieldError[]> {
   const errors: FieldError[] = []
   const stages = [...b.stages].sort((x, y) => x.order! - y.order!)
   if (new Set(stages.map((s) => s.order)).size !== stages.length) errors.push({ field: 'stages', message: msg('api.processes.poradi_fazi_musi_byt') })
@@ -78,13 +90,21 @@ async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_
   if (stages[0]?.completion === 'signature') errors.push({ field: 'stages', message: msg('api.processes.faze_signature_nesmi_byt') })
   if (signatures.length && !signatureAvailable) errors.push({ field: 'stages', message: msg('api.processes.faze_signature_bez_docusign') })
   if (type === 'discount_approval' && b.attachable_to.some((a) => a !== 'deal')) errors.push({ field: 'attachable_to', message: msg('api.processes.discount_approval_jen_na') })
+  // Schvalovatele slev určují pravidla slev, role řešitelů pro ně nemají význam (ADR-50, ADR-175).
+  const allowed = b.resolver_roles ?? []
+  if (type === 'discount_approval' && allowed.length) errors.push({ field: 'resolver_roles', message: msg('api.processes.resolver_roles_schvaleni_slevy') })
   for (const [i, s] of b.stages.entries()) {
-    if (s.assignee_role && !(await ctx.roleHas(s.assignee_role, 'crm:processes:write'))) {
-      errors.push({ field: `stages.${i}.assignee_role`, message: msg('api.processes.role_nema_crm_processes') })
+    if (s.assignee_role) {
+      for (const p of QUEUE_PERMISSIONS) {
+        if (!(await ctx.roleHas(s.assignee_role, p))) errors.push({ field: `stages.${i}.assignee_role`, message: msg('api.processes.role_nema_opravneni_fronty', { p }) })
+      }
+      if (allowed.length && !allowed.includes(s.assignee_role)) errors.push({ field: `stages.${i}.assignee_role`, message: msg('api.processes.fronta_mimo_resolver_roles') })
     }
     if (s.assignee_user_id) {
       const u = await ctx.knownUser(s.assignee_user_id)
+      const roles = resolverRolesFor({ resolverRoles: allowed }, { assignee_role: s.assignee_role ?? null })
       if (!u?.active || !u.permissions.has('crm:processes:write')) errors.push({ field: `stages.${i}.assignee_user_id`, message: msg('api.processes.uzivatel_neni_znam_nebo') })
+      else if (roles && !u.roles.some((r) => roles.includes(r))) errors.push({ field: `stages.${i}.assignee_user_id`, message: msg('api.processes.uzivatel_nema_roli_resitele') })
     }
   }
   return errors
@@ -107,7 +127,7 @@ function normalize(b: { stages: Partial<StageDef>[] }, previous: StageDef[]): St
 }
 
 async function audit(ctx: RequestContext, action: string, id: string) {
-  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process_definition', entityId: id, changedFields: ['name', 'stages'], correlationId: ctx.correlationId })
+  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'process_definition', entityId: id, changedFields: ['name', 'resolver_roles', 'stages'], correlationId: ctx.correlationId })
 }
 
 // Je fáze signature v nasazení použitelná, tedy je zapnutý konektor DocuSign (ADR-144)?
@@ -133,14 +153,14 @@ export function definitionOperations({ signatureAvailable }: SignatureAvailabili
       const stages = normalize(b, [])
       const row = await tx
         .insertInto('processes.definitions')
-        .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
+        .values({ id, type: b.type, name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, resolver_roles: b.resolver_roles ?? [], stages: JSON.stringify(stages), version: 1, changed_by: ctx.principal.id, changed_at: new Date() })
         .returningAll()
         .executeTakeFirstOrThrow()
         .catch((e) => {
           if (e?.code === '23505') throw problems.conflict(msg('api.processes.definice_tohoto_typu_uz'))
           throw e
         })
-      await tx.insertInto('processes.definition_versions').values({ definition_id: id, version: 1, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
+      await tx.insertInto('processes.definition_versions').values({ definition_id: id, version: 1, name: b.name, attachable_to: b.attachable_to, resolver_roles: b.resolver_roles ?? [], stages: JSON.stringify(stages) }).execute()
       await audit(ctx, 'process_definition.created', id)
       return { status: 201, body: toDefinition(row), headers: { ETag: etag(1) } }
     },
@@ -155,7 +175,7 @@ export function definitionOperations({ signatureAvailable }: SignatureAvailabili
         if (!v) throw problems.notFound()
         // Verze neukládá překlady názvu definice. Starší verze je proto vrací prázdné, aby se nemíchaly s aktuální verzí
         // a UI ukázalo název té verze. Překlady názvů fází jsou součástí uložených fází.
-        return { status: 200, body: toDefinition({ ...row, name: v.name, name_translations: {}, attachable_to: v.attachable_to, stages: v.stages, version: v.version }), headers: { ETag: etag(row.version) } }
+        return { status: 200, body: toDefinition({ ...row, name: v.name, name_translations: {}, attachable_to: v.attachable_to, resolver_roles: v.resolver_roles, stages: v.stages, version: v.version }), headers: { ETag: etag(row.version) } }
       }
       return { status: 200, body: toDefinition(row), headers: { ETag: etag(row.version) } }
     },
@@ -175,12 +195,12 @@ export function definitionOperations({ signatureAvailable }: SignatureAvailabili
       const version = row.version + 1
       const updated = await tx
         .updateTable('processes.definitions')
-        .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, stages: JSON.stringify(stages), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
+        .set({ name: b.name, name_translations: JSON.stringify(b.name_translations ?? {}), attachable_to: b.attachable_to, resolver_roles: b.resolver_roles ?? [], stages: JSON.stringify(stages), version, updated_at: new Date(), changed_by: ctx.principal.id, changed_at: new Date() })
         .where('id', '=', row.id)
         .returningAll()
         .executeTakeFirstOrThrow()
       // Běžící instance dobíhají podle verze platné při spuštění (ADR-54).
-      await tx.insertInto('processes.definition_versions').values({ definition_id: row.id, version, name: b.name, attachable_to: b.attachable_to, stages: JSON.stringify(stages) }).execute()
+      await tx.insertInto('processes.definition_versions').values({ definition_id: row.id, version, name: b.name, attachable_to: b.attachable_to, resolver_roles: b.resolver_roles ?? [], stages: JSON.stringify(stages) }).execute()
       await audit(ctx, 'process_definition.replaced', row.id)
       return { status: 200, body: toDefinition(updated), headers: { ETag: etag(version) } }
     },

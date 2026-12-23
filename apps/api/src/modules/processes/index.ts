@@ -8,7 +8,7 @@ import { sql } from 'kysely'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type GateEvaluator, type GateStatusReader } from '../deals/ports.js'
 import { leadProcessesPort, type LeadProcesses } from '../leads/ports.js'
 import { erasureDealIds } from '../leads/index.js'
-import { definitionOperations, type SignatureAvailability } from './definitions.js'
+import { definitionOperations, QUEUE_PERMISSIONS, type SignatureAvailability } from './definitions.js'
 import { allProcessPorts } from './ports.js'
 import { ERASED_REASON, cancelErased, cancelInstance, instanceOperations, reassignInactiveAssignee, toInstance, type Instance, type ProcessCtx } from './instances.js'
 import { approvalOperations, dealApprovals, discountGate, discountGateStatus, reassignInactiveApprovals, ruleOperations } from './discounts.js'
@@ -102,7 +102,8 @@ const leadProcesses: LeadProcesses = {
   },
 }
 
-// Výjimka rozsahu dat pro přiděleného řešitele a frontu role po dobu přidělení (ADR-92, ADR-99).
+// Výjimka rozsahu dat pro přiděleného řešitele a frontu role po dobu přidělení (ADR-92, ADR-99). Člen fronty musí mít
+// citlivé crm:processes:queue, protože výjimka otevírá rodiče a přílohy všech podprocesů ve frontě (ADR-175).
 const scopeExceptions: ScopeExceptionProvider = async (db: Db | Tx, principal, entityType, id) => {
   let q = db.selectFrom('processes.instances').select('id').where('status', '=', 'active').where('unassigned', '=', false)
   if (entityType === 'process') q = q.where('id', '=', id)
@@ -110,7 +111,7 @@ const scopeExceptions: ScopeExceptionProvider = async (db: Db | Tx, principal, e
   else if (entityType === 'deal' || entityType === 'lead') q = q.where('parent_type', '=', entityType).where('parent_id', '=', id)
   else return false
   q = q.where((eb) =>
-    principal.roles.length && principal.has('crm:processes:write')
+    principal.roles.length && QUEUE_PERMISSIONS.every((p) => principal.has(p))
       ? eb.or([eb('assignee_id', '=', principal.id), eb.and([eb('assignee_id', 'is', null), eb('assignee_role', 'in', principal.roles)])])
       : eb('assignee_id', '=', principal.id),
   )

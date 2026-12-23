@@ -1,0 +1,9 @@
+{
+  "name": "Předprodej",
+  "attachable_to": ["lead", "deal"],
+  "resolver_roles": ["admin", "manager", "sales"],
+  "stages": [
+    { "name": "Analýza", "order": 10, "completion": "manual", "can_reject": true, "terminal_outcome": "none", "assignee_role": null, "assignee_user_id": null, "sla_hours": null },
+    { "name": "Dokončeno", "order": 20, "completion": "manual", "can_reject": false, "terminal_outcome": "completed", "assignee_role": null, "assignee_user_id": null, "sla_hours": null }
+  ]
+}

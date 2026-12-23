@@ -92,10 +92,11 @@ function DefinitionEditor({ def, saved, onSaved }: { def: ProcessDefinition; sav
   const queryClient = useQueryClient()
   const [name, setName] = useState(def.name)
   const [attachable, setAttachable] = useState<string[]>([...def.attachable_to])
+  const [resolverRoles, setResolverRoles] = useState<string[]>([...(def.resolver_roles ?? [])])
   const [stages, setStages] = useState<DefStage[]>(() => [...def.stages].sort((a, b) => a.order - b.order).map((s) => ({ ...s, key: s.id })))
   // Úrovně schválení slevy určují pravidla slev, fáze se neupravují (ProcessDefinitionWrite).
   const fixedStages = def.type === 'discount_approval'
-  const issues = definitionIssues(def.type, stages, attachable)
+  const issues = definitionIssues(def.type, stages, attachable, resolverRoles)
   const save = useMutation({
     mutationFn: (body: ProcessDefinitionWrite) => api.put<ProcessDefinition>(`/v1/process-definitions/${def.id}`, body, { ifMatch: def.version }),
     onSuccess: async (updated) => {
@@ -143,6 +144,8 @@ function DefinitionEditor({ def, saved, onSaved }: { def: ProcessDefinition; sav
           save.mutate({
             name: name.trim(),
             attachable_to: attachable as ProcessDefinitionWrite['attachable_to'],
+            // Pořadí rolí podle výčtu, aby nová verze nevznikla jen přeskládáním výběru.
+            resolver_roles: ROLES.filter((r) => resolverRoles.includes(r)),
             stages: stages.map(({ key: _key, ...s }, i) => ({ ...s, name: s.name.trim(), order: (i + 1) * 10 })),
           })
         }}
@@ -159,6 +162,20 @@ function DefinitionEditor({ def, saved, onSaved }: { def: ProcessDefinition; sav
             </Checkbox>
           ))}
         </fieldset>
+        {/* Role řešitelů fází (ADR-175). Schvalovatele slev určují pravidla slev, proto je schválení slevy nemá. */}
+        {!fixedStages ? (
+          <fieldset className={ui.field} aria-describedby="resolver-roles-hint">
+            <legend>{t('definitions.resolver_roles')}</legend>
+            <p id="resolver-roles-hint" className={ui.hint}>
+              {t('definitions.resolver_roles_hint')}
+            </p>
+            {ROLES.map((r) => (
+              <Checkbox key={r} className={ui.checkbox} isSelected={resolverRoles.includes(r)} onChange={(v) => setResolverRoles((all) => (v ? [...all, r] : all.filter((x) => x !== r)))}>
+                {t('roles.role', { role: r })}
+              </Checkbox>
+            ))}
+          </fieldset>
+        ) : null}
         <h3>{t('pipelines.field_stages')}</h3>
         {fixedStages ? <p className={ui.hint}>{t('definitions.approval_hint')}</p> : null}
         <ol className={styles.stages}>
