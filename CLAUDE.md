@@ -76,7 +76,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 - Stanovisko právníka (blokuje pilot).
 - Specifikace a sandbox ERP (blokuje čtení cen v F1).
-- Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC, tajemství pod `crm/docusign` a zapnutí komponentou `deploy/components/docusign` až s konektorem C3. Před pilotem admin nastaví definici právní kontroly bez fáze podpisu, řešitele fáze Posouzení a ověří frontu role sales ve fázi Podpis mimo CRM (`docs/provoz/docusign-pilot.md`).
+- Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC, tajemství pod `crm/docusign` a zapnutí komponentou `deploy/components/docusign` až s konektorem C3. Před pilotem admin nastaví definici právní kontroly bez fáze podpisu podle `docs/provoz/definice/pravni-kontrola-pilot.json` s frontou role sales ve fázi Posouzení i Podpis mimo CRM (`docs/provoz/docusign-pilot.md`).
 - Registrace addonu Shoptet v partnerské sekci (ADR-43, týden 1).
 - Ověření Google OAuth pro omezené scope Gmailu (podat v F1).
 - Výrobce PBX zatím neurčen.
