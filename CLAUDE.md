@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.35.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.36.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -76,7 +76,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 - Stanovisko právníka (blokuje pilot).
 - Specifikace a sandbox ERP (blokuje čtení cen v F1).
-- Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC, tajemství pod `crm/docusign` a zapnutí komponentou `deploy/components/docusign` až s konektorem C3. Před pilotem admin nastaví definici právní kontroly bez fáze podpisu a řešitele fáze Posouzení (`docs/provoz/docusign-pilot.md`).
+- Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC, tajemství pod `crm/docusign` a zapnutí komponentou `deploy/components/docusign` až s konektorem C3. Před pilotem admin nastaví definici právní kontroly bez fáze podpisu, řešitele fáze Posouzení a ověří frontu role sales ve fázi Podpis mimo CRM (`docs/provoz/docusign-pilot.md`).
 - Registrace addonu Shoptet v partnerské sekci (ADR-43, týden 1).
 - Ověření Google OAuth pro omezené scope Gmailu (podat v F1).
 - Výrobce PBX zatím neurčen.
@@ -111,14 +111,14 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Kód v TypeScriptu bez středníků na konci řádků.
 - Výchozí rozsah dat rolí je v ADR-104, lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 - Nový text UI se přidá jako klíč do `i18n/messages/cs-CZ.json`. Ostatní jazyky překládá držitel crm:i18n:translate přes API (ADR-108).
-- Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110). Texty pro uživatele neobsahují odkazy na ADR ani interní značky, hlídá to test katalogu textů.
+- Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110). Texty pro uživatele neobsahují odkazy na ADR ani interní značky, hlídá to test katalogu textů. Ukázka a testy webu skládají chyby jen z katalogu přes `apps/web/test/problem.ts`.
 - Výmaz osobních údajů: modul s osobními údaji má v registru `erasurePhase` a idempotentní obsluhu `erase` (ADR-107).
 
 ## Struktura
 
 ```
 docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-173 a historický ADR-11
-docs/api/crm-openapi-v1.35.yaml platný kontrakt (v0.2 až v1.34 jsou historické)
+docs/api/crm-openapi-v1.36.yaml platný kontrakt (v0.2 až v1.35 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
