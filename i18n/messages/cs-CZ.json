@@ -102,7 +102,7 @@
   "api.deals.faze_nepatri_do_teto": "fáze nepatří do této pipeline",
   "api.deals.faze_prohry_nesmi_mit": "fáze prohry nesmí mít brány (ADR-87)",
   "api.deals.firma_neexistuje_nebo_neni": "firma neexistuje nebo není aktivní",
-  "api.deals.gate_unmet": "{process_type} {required_outcome}",
+  "api.deals.gate_unmet": "Chybí {process_type, select, presales {předprodej} discount_approval {schválení slevy} legal_review {právní kontrola} other {podproces}}",
   "api.deals.gates_unmet": "Nesplněné brány (ADR-49, ADR-72)",
   "api.deals.kontakt_je_zamceny_zadosti": "Kontakt je zamčený žádostí o výmaz (ADR-98)",
   "api.deals.kontakt_neexistuje_nebo_neni": "kontakt neexistuje nebo není aktivní",

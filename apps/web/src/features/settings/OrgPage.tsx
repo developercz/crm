@@ -53,26 +53,28 @@ function Teams() {
       ) : !items.length ? (
         <EmptyState text={t('org.teams_empty')} />
       ) : (
-        <Table aria-labelledby="teams-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('pipelines.field_name')}</Column>
-            <Column>{t('common.status')}</Column>
-            <Column>{t('attachments.field_actions')}</Column>
-          </TableHeader>
-          <TableBody items={items}>
-            {(team) => (
-              <Row id={team.id}>
-                <Cell>{team.name}</Cell>
-                <Cell>{team.status === 'archived' ? t('org.archived') : t('reason_codes.active')}</Cell>
-                <Cell>
-                  <Button className={ui.button} onPress={() => setEdited(team)} aria-label={t('org.team_edit_named', { name: team.name })}>
-                    {t('common.edit')}
-                  </Button>
-                </Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-labelledby="teams-title" className={ui.table}>
+            <TableHeader>
+              <Column isRowHeader>{t('pipelines.field_name')}</Column>
+              <Column>{t('common.status')}</Column>
+              <Column>{t('attachments.field_actions')}</Column>
+            </TableHeader>
+            <TableBody items={items}>
+              {(team) => (
+                <Row id={team.id}>
+                  <Cell>{team.name}</Cell>
+                  <Cell>{team.status === 'archived' ? t('org.archived') : t('reason_codes.active')}</Cell>
+                  <Cell>
+                    <Button className={ui.button} onPress={() => setEdited(team)} aria-label={t('org.team_edit_named', { name: team.name })}>
+                      {t('common.edit')}
+                    </Button>
+                  </Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       )}
       {edited ? <TeamDialog team={edited === 'new' ? null : edited} onClose={() => setEdited(null)} /> : null}
     </section>
@@ -154,38 +156,40 @@ function People() {
       ) : current.error ? (
         <ProblemAlert error={current.error} />
       ) : (
-        <Table aria-labelledby="people-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('org.user')}</Column>
-            <Column>{t('org.team')}</Column>
-            <Column>{t('org.manager')}</Column>
-            <Column>{t('org.since')}</Column>
-            <Column>{t('attachments.field_actions')}</Column>
-          </TableHeader>
-          <TableBody items={users} dependencies={[current.data, teams.data]}>
-            {(u) => {
-              const a = byUser.get(u.id)
-              return (
-                <Row id={u.id}>
-                  <Cell>{u.display_name}</Cell>
-                  <Cell>{a ? teamName(a.team_id) : '—'}</Cell>
-                  <Cell>{a?.manager_id ? nameOf(a.manager_id) : '—'}</Cell>
-                  <Cell>{a ? i18n.date(a.valid_from) : '—'}</Cell>
-                  <Cell>
-                    <div className={ui.rowActions}>
-                      <Button className={ui.button} onPress={() => setAssigning(u)} aria-label={t('org.assign_named', { name: u.display_name })}>
-                        {t('org.assign')}
-                      </Button>
-                      <Button className={ui.button} onPress={() => setHistory(u)} aria-label={t('org.history_named', { name: u.display_name })}>
-                        {t('record.tab_history')}
-                      </Button>
-                    </div>
-                  </Cell>
-                </Row>
-              )
-            }}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-labelledby="people-title" className={ui.table}>
+            <TableHeader>
+              <Column isRowHeader>{t('org.user')}</Column>
+              <Column>{t('org.team')}</Column>
+              <Column>{t('org.manager')}</Column>
+              <Column>{t('org.since')}</Column>
+              <Column>{t('attachments.field_actions')}</Column>
+            </TableHeader>
+            <TableBody items={users} dependencies={[current.data, teams.data]}>
+              {(u) => {
+                const a = byUser.get(u.id)
+                return (
+                  <Row id={u.id}>
+                    <Cell>{u.display_name}</Cell>
+                    <Cell>{a ? teamName(a.team_id) : '—'}</Cell>
+                    <Cell>{a?.manager_id ? nameOf(a.manager_id) : '—'}</Cell>
+                    <Cell>{a ? i18n.date(a.valid_from) : '—'}</Cell>
+                    <Cell>
+                      <div className={ui.rowActions}>
+                        <Button className={ui.button} onPress={() => setAssigning(u)} aria-label={t('org.assign_named', { name: u.display_name })}>
+                          {t('org.assign')}
+                        </Button>
+                        <Button className={ui.button} onPress={() => setHistory(u)} aria-label={t('org.history_named', { name: u.display_name })}>
+                          {t('record.tab_history')}
+                        </Button>
+                      </div>
+                    </Cell>
+                  </Row>
+                )
+              }}
+            </TableBody>
+          </Table>
+        </div>
       )}
       {assigning ? <AssignDialog user={assigning} current={byUser.get(assigning.id)} onClose={() => setAssigning(null)} /> : null}
       {history ? <HistoryDialog user={history} onClose={() => setHistory(null)} /> : null}

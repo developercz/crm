@@ -44,33 +44,35 @@ export function MailVisibilityPage() {
         {t('mail.legal_note')}
       </p>
       <p className={ui.hint}>{t('mail.intro')}</p>
-      <Table aria-labelledby="mail-title" className={ui.table}>
-        <TableHeader>
-          <Column isRowHeader>{t('mail.scope')}</Column>
-          <Column>{t('mail.preview')}</Column>
-          <Column>{t('mail.source')}</Column>
-          <Column>{t('mail.changed')}</Column>
-          <Column>{t('attachments.field_actions')}</Column>
-        </TableHeader>
-        <TableBody items={scopes.map((s) => ({ ...s, id: s.scope_id ?? 'company' }))} dependencies={[settings.data, nameOf]}>
-          {(s) => {
-            const e = effective(s)
-            return (
-              <Row id={s.id}>
-                <Cell>{s.name}</Cell>
-                <Cell>{e.visible ? t('mail.on') : t('mail.off')}</Cell>
-                <Cell>{t('mail.source_value', { source: e.source })}</Cell>
-                <Cell>{e.setting?.changed_at ? `${i18n.dateTime(e.setting.changed_at)} · ${nameOf(e.setting.changed_by)}` : '—'}</Cell>
-                <Cell>
-                  <Button className={ui.button} onPress={() => setEdited(s)} aria-label={t('mail.edit_named', { name: s.name })}>
-                    {t('common.edit')}
-                  </Button>
-                </Cell>
-              </Row>
-            )
-          }}
-        </TableBody>
-      </Table>
+      <div className={ui.tableContainer}>
+        <Table aria-labelledby="mail-title" className={ui.table}>
+          <TableHeader>
+            <Column isRowHeader>{t('mail.scope')}</Column>
+            <Column>{t('mail.preview')}</Column>
+            <Column>{t('mail.source')}</Column>
+            <Column>{t('mail.changed')}</Column>
+            <Column>{t('attachments.field_actions')}</Column>
+          </TableHeader>
+          <TableBody items={scopes.map((s) => ({ ...s, id: s.scope_id ?? 'company' }))} dependencies={[settings.data, nameOf]}>
+            {(s) => {
+              const e = effective(s)
+              return (
+                <Row id={s.id}>
+                  <Cell>{s.name}</Cell>
+                  <Cell>{e.visible ? t('mail.on') : t('mail.off')}</Cell>
+                  <Cell>{t('mail.source_value', { source: e.source })}</Cell>
+                  <Cell>{e.setting?.changed_at ? `${i18n.dateTime(e.setting.changed_at)} · ${nameOf(e.setting.changed_by)}` : '—'}</Cell>
+                  <Cell>
+                    <Button className={ui.button} onPress={() => setEdited(s)} aria-label={t('mail.edit_named', { name: s.name })}>
+                      {t('common.edit')}
+                    </Button>
+                  </Cell>
+                </Row>
+              )
+            }}
+          </TableBody>
+        </Table>
+      </div>
       {edited ? <MailDialog scope={edited} current={find(edited)} onClose={() => setEdited(null)} /> : null}
     </section>
   )

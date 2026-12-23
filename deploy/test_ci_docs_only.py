@@ -23,6 +23,11 @@ class DocsOnly(unittest.TestCase):
         self.assertFalse(docs.docs_only(['docs/provoz/schemas/erasure-journal-entry.v1.json']))
         self.assertTrue(docs.docs_only(['docs/provoz/obnova-ze-zalohy.md']))
 
+    def test_definice_podprocesu_neni_dokumentace(self):
+        # Pilotní definici právní kontroly načítají testy API, seed lokálního prostředí a ukázka webu (ADR-144).
+        self.assertFalse(docs.docs_only(['docs/provoz/definice/pravni-kontrola-pilot.json']))
+        self.assertTrue(docs.docs_only(['docs/provoz/docusign-pilot.md']))
+
     def test_kod_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/plan/backlog-po-revizi.md', 'apps/api/src/app.ts']))
 

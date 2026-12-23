@@ -10,6 +10,12 @@ const renderApp = (fake: ReturnType<typeof fakeApi>, path: string) => render(<Ap
 const LICENCE = '/deals/30000000-0000-4000-8000-000000000001'
 const SERVIS = '/deals/30000000-0000-4000-8000-000000000002'
 const stageCalls = (fake: ReturnType<typeof fakeApi>) => fake.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/stage'))
+// Schvalovatel dokončí běžící schválení slevy obchodu Licence. Brána Nabídky pak platí pro Nabídku i pozdější fáze (ADR-72).
+const approveDiscount = (fake: ReturnType<typeof fakeApi>) => {
+  const p = fake.processes.find((x) => x.type === 'discount_approval' && x.parent_id === fake.deals[0]!.id)!
+  for (const step of p.approval!.steps!) Object.assign(step, { decision: 'approved', decided_by: step.approver_id })
+  Object.assign(p, { status: 'approved', version: p.version + 1 })
+}
 
 describe('pohled Obchody (UX 5)', () => {
   it('výchozí filtr otevřené, firma, fáze a částka, filtr stavu v URL', async () => {
@@ -41,6 +47,8 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
     expect(within(bar).getByRole('button', { name: /Kvalifikace/ }).textContent).not.toContain('Chybí')
     expect(await axeViolations(container)).toEqual([])
 
+    // Schválení mezitím doběhne. Přechod brány vyhodnotí znovu, takže projde, i když pruh ukázal stav před schválením (getDealGates).
+    approveDiscount(fake)
     await userEvent.click(within(bar).getByRole('button', { name: /Jednání/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Přesunout do fáze Jednání' }))
     await waitFor(() => expect(within(bar).getByRole('button', { name: /Jednání, aktuální fáze/ })).toBeTruthy())
@@ -131,6 +139,7 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
 
   it('souběžná změna: 412 nabídne načtení znovu', async () => {
     const fake = fakeApi({ permissions: WRITER })
+    approveDiscount(fake)
     renderApp(fake, LICENCE)
     const bar = await screen.findByRole('navigation', { name: 'Pruh fází' })
     ;(fake.deals[0] as { version: number }).version = 2
@@ -272,6 +281,7 @@ describe('tabule pipeline (UX 5, 6.4)', () => {
 
   it('přesun tlačítkem pošle přechod s If-Match a karta se přesune', async () => {
     const fake = fakeApi({ permissions: WRITER })
+    approveDiscount(fake)
     renderApp(fake, '/deals?view=board')
     await screen.findByRole('region', { name: /Kvalifikace/ })
     await userEvent.click(screen.getByRole('button', { name: 'Přesunout obchod Licence' }))

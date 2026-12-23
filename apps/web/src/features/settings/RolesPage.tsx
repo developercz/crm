@@ -48,40 +48,43 @@ export function RolesPage() {
           ))}
         </div>
       )}
-      <table className={`${ui.table} ${styles.matrix}`}>
-        <caption className="visually-hidden">{t('roles.matrix')}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t('roles.permission')}</th>
-            {ROLES.map((r) => (
-              <th key={r} scope="col">
-                {t('roles.role', { role: r })}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {PERMISSIONS.map((p) => (
-            <tr key={p.name}>
-              <th scope="row">
-                {t(permKey(p.name))}
-                {p.sensitive ? <span className={styles.sensitive}>{t('roles.sensitive')}</span> : null}
-                <br />
-                <code className={ui.hint}>{p.name}</code>
-              </th>
-              {ROLES.map((r) => {
-                const has = byRole.get(r)?.permissions.includes(p.name) ?? false
-                return (
-                  <td key={r}>
-                    <span aria-hidden="true">{has ? '✓' : '·'}</span>
-                    <span className="visually-hidden">{has ? t('roles.has') : t('roles.has_not')}</span>
-                  </td>
-                )
-              })}
+      {/* Zaškrtávací pole matice můžou být všechna zakázaná, oblast se proto posouvá klávesnicí sama (WCAG 2.1.1, 1.4.10). */}
+      <div className={ui.tableContainer} role="region" aria-label={t('roles.matrix')} tabIndex={0}>
+        <table className={`${ui.table} ${styles.matrix}`}>
+          <caption className="visually-hidden">{t('roles.matrix')}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t('roles.permission')}</th>
+              {ROLES.map((r) => (
+                <th key={r} scope="col">
+                  {t('roles.role', { role: r })}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {PERMISSIONS.map((p) => (
+              <tr key={p.name}>
+                <th scope="row">
+                  {t(permKey(p.name))}
+                  {p.sensitive ? <span className={styles.sensitive}>{t('roles.sensitive')}</span> : null}
+                  <br />
+                  <code className={ui.hint}>{p.name}</code>
+                </th>
+                {ROLES.map((r) => {
+                  const has = byRole.get(r)?.permissions.includes(p.name) ?? false
+                  return (
+                    <td key={r}>
+                      <span aria-hidden="true">{has ? '✓' : '·'}</span>
+                      <span className="visually-hidden">{has ? t('roles.has') : t('roles.has_not')}</span>
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   )
 }

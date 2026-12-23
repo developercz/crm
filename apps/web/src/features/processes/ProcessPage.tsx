@@ -62,7 +62,8 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
   const myDecision = active && writer && !!pendingStep && pendingStep.approver_id === user.id
 
   const send = (path: string) => (body: unknown, o: { idempotencyKey: string; ifMatch: number }) => api.post<ProcessInstance>(`/v1/processes/${process.id}/${path}`, body, o)
-  const related = [['processes'], ['process-history', process.id]]
+  // Stav podprocesu mění stav bran rodičovského obchodu, pruh fází ho jinak ukazuje z cache až do vypršení (ADR-119).
+  const related = [['processes'], ['process-history', process.id], ...(process.parent_type === 'deal' ? [['deal-gates', process.parent_id]] : [])]
   const done = () => setDialog(null)
   const transition = useRecordChange<ProcessInstance, ProcessTransition>({ key: ['process', process.id], version: process.version, send: send('transition'), related, onDone: done })
   const decide = useRecordChange<ProcessInstance, ApprovalDecision>({ key: ['process', process.id], version: process.version, send: send('decision'), related, onDone: done })
@@ -256,33 +257,35 @@ function History({ process, stages }: { process: ProcessInstance; stages: Stage[
   if (history.isPending) return <Skeleton label={t('common.loading')} />
   if (history.error) return <ProblemAlert error={history.error} />
   return (
-    <Table aria-labelledby="process-history" className={ui.table}>
-      <TableHeader>
-        <Column isRowHeader>{t('deals.history_when')}</Column>
-        <Column>{t('deals.history_change')}</Column>
-        <Column>{t('processes.history_detail')}</Column>
-        <Column>{t('deals.history_who')}</Column>
-      </TableHeader>
-      <TableBody items={history.items} dependencies={[users, stages]}>
-        {(h) => (
-          <Row id={h.id}>
-            <Cell>{i18n.dateTime(h.occurred_at)}</Cell>
-            <Cell>{t('processes.history_type', { type: h.change_type })}</Cell>
-            <Cell>
-              {[
-                h.from_stage_id || h.to_stage_id ? [stageName(h.from_stage_id), stageName(h.to_stage_id)].filter(Boolean).join(' → ') : '',
-                h.assignee_id ? nameOf(h.assignee_id) : '',
-                h.level ? t('processes.level', { level: h.level }) : '',
-                h.comment ?? '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Cell>
-            <Cell>{h.actor_id ? nameOf(h.actor_id) : t('deals.history_system')}</Cell>
-          </Row>
-        )}
-      </TableBody>
-    </Table>
+    <div className={ui.tableContainer}>
+      <Table aria-labelledby="process-history" className={ui.table}>
+        <TableHeader>
+          <Column isRowHeader>{t('deals.history_when')}</Column>
+          <Column>{t('deals.history_change')}</Column>
+          <Column>{t('processes.history_detail')}</Column>
+          <Column>{t('deals.history_who')}</Column>
+        </TableHeader>
+        <TableBody items={history.items} dependencies={[users, stages]}>
+          {(h) => (
+            <Row id={h.id}>
+              <Cell>{i18n.dateTime(h.occurred_at)}</Cell>
+              <Cell>{t('processes.history_type', { type: h.change_type })}</Cell>
+              <Cell>
+                {[
+                  h.from_stage_id || h.to_stage_id ? [stageName(h.from_stage_id), stageName(h.to_stage_id)].filter(Boolean).join(' → ') : '',
+                  h.assignee_id ? nameOf(h.assignee_id) : '',
+                  h.level ? t('processes.level', { level: h.level }) : '',
+                  h.comment ?? '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Cell>
+              <Cell>{h.actor_id ? nameOf(h.actor_id) : t('deals.history_system')}</Cell>
+            </Row>
+          )}
+        </TableBody>
+      </Table>
+    </div>
   )
 }
 

@@ -125,7 +125,8 @@ describe('spuštění podprocesu z obchodu a leadu', () => {
 
   it('schválení slevy, které obchod nepotřebuje, je informace, ne chyba', async () => {
     const fake = fakeApi({ permissions: START })
-    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000001')
+    // Rozšíření úložiště nemá ceníkovou cenu, takže žádné pravidlo slev se neuplatní (ADR-64, ADR-72).
+    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000004')
     await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
     const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
     await userEvent.click(within(dialog).getByRole('button', { name: /Typ/ }))

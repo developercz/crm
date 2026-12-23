@@ -40,6 +40,8 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
     onSuccess: async (p) => {
       idempotencyKey.current = crypto.randomUUID()
       await queryClient.invalidateQueries({ queryKey: ['processes'] })
+      // Nový podproces mění stav bran obchodu z chybí na běží (ADR-119).
+      if (parentType === 'deal') await queryClient.invalidateQueries({ queryKey: ['deal-gates', parentId] })
       onOpenChange(false)
       navigate(`/processes/${p.id}`)
     },

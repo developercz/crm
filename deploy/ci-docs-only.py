@@ -5,13 +5,14 @@ Použití: git diff --name-only BASE...HEAD | ci-docs-only.py
 
 Vypíše true, když jsou všechny změněné soubory dokumentace, jinak false.
 Kontrakt v docs/api, schémata událostí v docs/events a schéma deníku výmazů v docs/provoz/schemas dokumentace nejsou,
-protože je načítá API a kopíruje image.
+protože je načítá API a kopíruje image. Definice podprocesů v docs/provoz/definice dokumentace nejsou, protože je načítají
+testy API, lokální seed a ukázka webu.
 Prázdný seznam vrací false, aby chyba při zjišťování rozdílu nikdy nepřeskočila kontroly.
 """
 import sys
 
 # Cesty, které načítá API, testy nebo image. Mají přednost před obecným pravidlem pro docs/.
-CODE_PREFIXES = ('docs/api/', 'docs/events/', 'docs/provoz/schemas/')
+CODE_PREFIXES = ('docs/api/', 'docs/events/', 'docs/provoz/schemas/', 'docs/provoz/definice/')
 
 
 def is_doc(path: str) -> bool:

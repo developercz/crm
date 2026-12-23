@@ -60,28 +60,30 @@ export function PrivacyPage() {
       ) : !items.length ? (
         <EmptyState text={t('privacy.empty')} />
       ) : (
-        <Table aria-label={t('privacy.list')} className={ui.table} selectionMode="single" selectedKeys={open ? [open] : []} onSelectionChange={(keys) => setOpen(keys === 'all' ? null : (String([...keys][0] ?? '') || null))}>
-          <TableHeader>
-            <Column isRowHeader>{t('privacy.subject')}</Column>
-            <Column>{t('privacy.field_reason')}</Column>
-            <Column>{t('common.status')}</Column>
-            <Column>{t('privacy.requested')}</Column>
-            <Column>{t('privacy.due')}</Column>
-          </TableHeader>
-          <TableBody items={items} dependencies={[nameOf]}>
-            {(r) => (
-              <Row id={r.id}>
-                <Cell>
-                  <LinkedName type={r.subject_type} id={r.subject_id} />
-                </Cell>
-                <Cell>{t('privacy.reason', { reason: r.reason_code ?? 'other' })}</Cell>
-                <Cell>{t('privacy.status', { status: r.status })}</Cell>
-                <Cell>{`${i18n.date(r.requested_at)} · ${nameOf(r.requested_by)}`}</Cell>
-                <Cell>{r.status === 'requested' && r.due_at ? i18n.date(r.due_at) : '—'}</Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-label={t('privacy.list')} className={ui.table} selectionMode="single" selectedKeys={open ? [open] : []} onSelectionChange={(keys) => setOpen(keys === 'all' ? null : (String([...keys][0] ?? '') || null))}>
+            <TableHeader>
+              <Column isRowHeader>{t('privacy.subject')}</Column>
+              <Column>{t('privacy.field_reason')}</Column>
+              <Column>{t('common.status')}</Column>
+              <Column>{t('privacy.requested')}</Column>
+              <Column>{t('privacy.due')}</Column>
+            </TableHeader>
+            <TableBody items={items} dependencies={[nameOf]}>
+              {(r) => (
+                <Row id={r.id}>
+                  <Cell>
+                    <LinkedName type={r.subject_type} id={r.subject_id} />
+                  </Cell>
+                  <Cell>{t('privacy.reason', { reason: r.reason_code ?? 'other' })}</Cell>
+                  <Cell>{t('privacy.status', { status: r.status })}</Cell>
+                  <Cell>{`${i18n.date(r.requested_at)} · ${nameOf(r.requested_by)}`}</Cell>
+                  <Cell>{r.status === 'requested' && r.due_at ? i18n.date(r.due_at) : '—'}</Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       )}
       {selected ? <RequestDetail key={`${selected.id}-${selected.version}`} request={selected} /> : null}
     </section>
@@ -133,37 +135,40 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
       {request.modules?.length ? (
         <>
           <h4>{t('privacy.progress')}</h4>
-          <table className={ui.table}>
-            <thead>
-              <tr>
-                <th scope="col">{t('privacy.phase')}</th>
-                <th scope="col">{t('privacy.module')}</th>
-                <th scope="col">{t('common.status')}</th>
-                <th scope="col">{t('privacy.counts')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...request.modules]
-                .sort((a, b) => a.phase - b.phase)
-                .map((m) => (
-                  <tr key={m.module_id}>
-                    <td>{m.phase}</td>
-                    <td>
-                      <code>{m.module_id}</code>
-                    </td>
-                    <td>
-                      {t('privacy.module_status', { status: m.status })}
-                      {m.error_code ? ` · ${m.error_code}` : ''}
-                    </td>
-                    <td>
-                      {Object.entries(m.counts ?? {})
-                        .map(([k, v]) => `${k} ${v}`)
-                        .join(', ') || '—'}
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
+          {/* Tabulka bez ovládacích prvků se při úzkém okně posouvá v oblasti, která musí jít posunout klávesnicí (WCAG 2.1.1, 1.4.10). */}
+          <div className={ui.tableContainer} role="region" aria-label={t('privacy.progress')} tabIndex={0}>
+            <table className={ui.table}>
+              <thead>
+                <tr>
+                  <th scope="col">{t('privacy.phase')}</th>
+                  <th scope="col">{t('privacy.module')}</th>
+                  <th scope="col">{t('common.status')}</th>
+                  <th scope="col">{t('privacy.counts')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...request.modules]
+                  .sort((a, b) => a.phase - b.phase)
+                  .map((m) => (
+                    <tr key={m.module_id}>
+                      <td>{m.phase}</td>
+                      <td>
+                        <code>{m.module_id}</code>
+                      </td>
+                      <td>
+                        {t('privacy.module_status', { status: m.status })}
+                        {m.error_code ? ` · ${m.error_code}` : ''}
+                      </td>
+                      <td>
+                        {Object.entries(m.counts ?? {})
+                          .map(([k, v]) => `${k} ${v}`)
+                          .join(', ') || '—'}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : null}
       <ProblemAlert error={act.error} listErrors />

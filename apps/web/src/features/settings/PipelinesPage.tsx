@@ -40,30 +40,32 @@ export function PipelinesPage() {
       ) : !pipelines.length ? (
         <EmptyState text={t('pipelines.empty')} />
       ) : (
-        <Table aria-labelledby="pipelines-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('pipelines.field_name')}</Column>
-            <Column>{t('pipelines.field_stages')}</Column>
-            <Column>{t('mail.changed')}</Column>
-          </TableHeader>
-          <TableBody items={pipelines} dependencies={[locale]}>
-            {(p) => (
-              <Row id={p.id} href={`/settings/pipelines/${p.id}`}>
-                <Cell>{localized(p.name, p.name_translations, locale)}</Cell>
-                <Cell>
-                  {[...p.stages]
-                    .filter((s) => !s.archived)
-                    .sort((a, b) => a.order - b.order)
-                    .map((s) => localized(s.name, s.name_translations, locale))
-                    .join(' → ')}
-                </Cell>
-                <Cell>
-                  <Changed by={p.changed_by} at={p.changed_at} />
-                </Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-labelledby="pipelines-title" className={ui.table}>
+            <TableHeader>
+              <Column isRowHeader>{t('pipelines.field_name')}</Column>
+              <Column>{t('pipelines.field_stages')}</Column>
+              <Column>{t('mail.changed')}</Column>
+            </TableHeader>
+            <TableBody items={pipelines} dependencies={[locale]}>
+              {(p) => (
+                <Row id={p.id} href={`/settings/pipelines/${p.id}`}>
+                  <Cell>{localized(p.name, p.name_translations, locale)}</Cell>
+                  <Cell>
+                    {[...p.stages]
+                      .filter((s) => !s.archived)
+                      .sort((a, b) => a.order - b.order)
+                      .map((s) => localized(s.name, s.name_translations, locale))
+                      .join(' → ')}
+                  </Cell>
+                  <Cell>
+                    <Changed by={p.changed_by} at={p.changed_at} />
+                  </Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       )}
     </section>
   )
@@ -248,13 +250,16 @@ function PipelineEditor({ pipeline }: { pipeline?: Pipeline }) {
         <Button className={ui.button} onPress={() => setStages((all) => [...all.filter((s) => !s.is_won && !s.is_lost), blank(), ...all.filter((s) => s.is_won || s.is_lost)])}>
           {t('pipelines.add_stage')}
         </Button>
-        {issues.length ? (
-          <ul className={styles.issues} role="status">
-            {issues.map((i) => (
-              <li key={i}>{t('pipelines.issue', { issue: i })}</li>
-            ))}
-          </ul>
-        ) : null}
+        {/* Oblast stavu je v DOM stále, aby čtečka oznámila nově přidané problémy. Role status na seznamu by mu vzala sémantiku seznamu. */}
+        <div role="status">
+          {issues.length ? (
+            <ul className={styles.issues}>
+              {issues.map((i) => (
+                <li key={i}>{t('pipelines.issue', { issue: i })}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         <div className={ui.actions}>
           <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || issues.length > 0}>
             {t('common.save')}

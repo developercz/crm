@@ -38,33 +38,35 @@ export function DefinitionsPage() {
       ) : defs.error ? (
         <ProblemAlert error={defs.error} />
       ) : (
-        <Table aria-labelledby="definitions-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('work.field_type')}</Column>
-            <Column>{t('pipelines.field_name')}</Column>
-            <Column>{t('pipelines.field_stages')}</Column>
-            <Column>{t('definitions.version')}</Column>
-            <Column>{t('mail.changed')}</Column>
-          </TableHeader>
-          <TableBody items={defs.data.items} dependencies={[locale]}>
-            {(d) => (
-              <Row id={d.id} href={`/settings/definitions/${d.id}`}>
-                <Cell>{t('processes.type', { type: d.type })}</Cell>
-                <Cell>{localized(d.name, d.name_translations, locale)}</Cell>
-                <Cell>
-                  {[...d.stages]
-                    .sort((a, b) => a.order - b.order)
-                    .map((s) => localized(s.name, s.name_translations, locale))
-                    .join(' → ')}
-                </Cell>
-                <Cell>{d.version}</Cell>
-                <Cell>
-                  <Changed by={d.changed_by} at={d.changed_at} />
-                </Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-labelledby="definitions-title" className={ui.table}>
+            <TableHeader>
+              <Column isRowHeader>{t('work.field_type')}</Column>
+              <Column>{t('pipelines.field_name')}</Column>
+              <Column>{t('pipelines.field_stages')}</Column>
+              <Column>{t('definitions.version')}</Column>
+              <Column>{t('mail.changed')}</Column>
+            </TableHeader>
+            <TableBody items={defs.data.items} dependencies={[locale]}>
+              {(d) => (
+                <Row id={d.id} href={`/settings/definitions/${d.id}`}>
+                  <Cell>{t('processes.type', { type: d.type })}</Cell>
+                  <Cell>{localized(d.name, d.name_translations, locale)}</Cell>
+                  <Cell>
+                    {[...d.stages]
+                      .sort((a, b) => a.order - b.order)
+                      .map((s) => localized(s.name, s.name_translations, locale))
+                      .join(' → ')}
+                  </Cell>
+                  <Cell>{d.version}</Cell>
+                  <Cell>
+                    <Changed by={d.changed_by} at={d.changed_at} />
+                  </Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       )}
     </section>
   )
@@ -259,13 +261,16 @@ function DefinitionEditor({ def, saved, onSaved }: { def: ProcessDefinition; sav
             {t('pipelines.add_stage')}
           </Button>
         ) : null}
-        {issues.length ? (
-          <ul className={styles.issues} role="status">
-            {issues.map((i) => (
-              <li key={i}>{t('definitions.issue', { issue: i })}</li>
-            ))}
-          </ul>
-        ) : null}
+        {/* Oblast stavu je v DOM stále, aby čtečka oznámila nově přidané problémy. Role status na seznamu by mu vzala sémantiku seznamu. */}
+        <div role="status">
+          {issues.length ? (
+            <ul className={styles.issues}>
+              {issues.map((i) => (
+                <li key={i}>{t('definitions.issue', { issue: i })}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         <div className={ui.actions}>
           <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || issues.length > 0}>
             {t('definitions.save')}
