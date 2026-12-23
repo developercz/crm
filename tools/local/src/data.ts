@@ -136,7 +136,7 @@ export const LEADS: LeadSpec[] = [
 
 // Scénáře obchodů. Fáze se procházejí postupně přes /stage, brány se plní podprocesy (ADR-49, ADR-72).
 // contract nahraje smlouvu jako přílohu obchodu (ADR-51). legal spustí právní kontrolu této smlouvy, completed ji
-// Lucie Právníková jako členka fronty role sales dovede přes Posouzení a Podpis mimo CRM do Dokončeno (ADR-63, ADR-144). Fáze Smlouva a pozdější
+// Lucie Právníková jako členka fronty role legal dovede přes Posouzení a Podpis mimo CRM do Dokončeno (ADR-63, ADR-144). Fáze Smlouva a pozdější
 // ji vyžadují jako bránu.
 export type DealSpec = {
   name: string
@@ -193,7 +193,8 @@ export const TASKS: TaskSpec[] = [
   { title: 'Aktualizovat kontakty firmy', assignee: 'simona', dueInDays: 3, account: 'Chladírny Sever s.r.o.' },
   { title: 'První kontakt s novým leadem', assignee: 'ondrej', dueInDays: 1, lead: 'adam.riha@zrnko.test' },
   { title: 'Poslat podklady k předprodeji', assignee: 'ondrej', dueInDays: -3, lead: 'irena.simkova@skola-most.test' },
-  { title: 'Kontrola smluvních podmínek', assignee: 'lucie', dueInDays: 2, deal: 'Zálohování a obnova dat' },
+  // Lucie s rolí legal úkoly číst nesmí, její práce je právní kontrola v Ke zpracování (ADR-174).
+  { title: 'Ověřit technické přílohy smlouvy', assignee: 'petr', dueInDays: 2, deal: 'Zálohování a obnova dat' },
   { title: 'Technická analýza integrace', assignee: 'petr', dueInDays: 4, deal: 'Integrace výroby s ERP' },
   { title: 'Měsíční přehled pipeline týmu', assignee: 'marketa', dueInDays: 6 },
   { title: 'Zkontrolovat nastavení pravidel slev', assignee: 'alena', dueInDays: 10 },

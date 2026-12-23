@@ -39,7 +39,8 @@
             "manager",
             "service",
             "readonly",
-            "bi"
+            "bi",
+            "legal"
           ]
         },
         "status": {

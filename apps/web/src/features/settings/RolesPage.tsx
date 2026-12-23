@@ -16,7 +16,7 @@ import styles from './Settings.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
 type Role = RolePermissions['role']
-const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi']
+const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi', 'legal']
 const permKey = (name: string) => `permissions.${name.replace('crm:', '').replace(':', '.')}`
 
 // Role a oprávnění (UX 12, ADR-56, ADR-78, ADR-90). Matice rolí a oprávnění, citlivá oprávnění mají štítek.

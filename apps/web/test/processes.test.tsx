@@ -23,17 +23,31 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     expect(screen.queryByRole('tab', { name: 'Bez řešitele' })).toBeNull()
     expect(await axeViolations(container)).toEqual([])
 
+    // Právní kontrola čeká ve frontě role legal, obchodnice s rolí sales ji ve frontě svých rolí nemá (ADR-174).
     await userEvent.click(screen.getByRole('tab', { name: 'Moje role' }))
-    const legal = (await screen.findByRole('rowheader', { name: 'Právní kontrola' })).closest('tr')!
-    expect(within(legal).getByText('zbývá 5 hodin')).toBeTruthy()
+    expect(await screen.findByText('Ve frontě vašich rolí nic nečeká.')).toBeTruthy()
     // Fronty načítá pohled i počítadlo v navigaci, ověřuje se, které fronty se načetly.
     expect([...new Set(fake.calls.filter((c) => c.path === '/v1/processes').map((c) => c.query?.queue))].sort()).toEqual(['mine', 'role'])
   })
 
+  it('posuzovatelka s rolí legal začíná v Ke zpracování a právní kontrolu najde ve frontě své role (ADR-174)', async () => {
+    const fake = fakeApi({ as: 'legal' })
+    const { container } = renderApp(fake, '/')
+    expect(await screen.findByRole('heading', { name: 'Ke zpracování', level: 1 })).toBeTruthy()
+    // Firmy, kontakty, leady ani úkoly role legal číst nesmí, navigace je nenabízí.
+    const nav = screen.getByRole('navigation', { name: 'Navigace' })
+    expect(within(nav).getAllByRole('link')).toEqual([within(nav).getByRole('link', { name: /Ke zpracování/ }), within(nav).getByRole('link', { name: 'Obchody' })])
+    expect(await screen.findByText('Nemáte žádné přidělené úkoly.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('tab', { name: 'Moje role' }))
+    const legal = (await screen.findByRole('rowheader', { name: 'Právní kontrola' })).closest('tr')!
+    expect(within(legal).getByText('zbývá 5 hodin')).toBeTruthy()
+    expect(await axeViolations(container)).toEqual([])
+  })
+
   it('navigace ukazuje počet čekajících úkolů ze všech front podle oprávnění (UX 3)', async () => {
-    renderApp(fakeApi({ permissions: RESOLVER }), '/accounts')
+    renderApp(fakeApi({ permissions: [...RESOLVER, 'crm:processes:manage'] }), '/accounts')
     const link = await screen.findByRole('link', { name: /Ke zpracování/ })
-    // Moje dva úkoly a jeden ve frontě role, fronta bez řešitele vyžaduje crm:processes:manage.
+    // Moje dva úkoly a jeden bez řešitele, který vidí jen držitel crm:processes:manage. Ve frontě role sales nic nečeká.
     await waitFor(() => expect(link.textContent).toContain('3'))
     expect(link.textContent).toContain('3 úkoly čekají')
   })
@@ -122,8 +136,10 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     }
     const detail = await fake.api.get<{ parent_owner_id?: string | null }>('/v1/processes/70000000-0000-4000-8000-000000000011')
     expect(detail.parent_owner_id).toBe(fake.LEAD_MANAGER)
-    expect(await options(1, 'Předprodej')).toEqual(['Jana Nováková', 'Petr Svoboda'])
-    expect(await options(2, 'Schválení slevy')).toEqual(['Jana Nováková'])
+    // Lucie má crm:processes:write přes roli legal, řešitelkou předprodeje ji API přijme stejně jako ostatní držitele (ADR-76).
+    expect(await options(1, 'Předprodej')).toEqual(['Jana Nováková', 'Petr Svoboda', 'Lucie Právníková'])
+    // Hierarchii vlastníka kontroluje až API (ADR-86), dialog vynechá jen vlastníka, žadatele a schvalovatele jiných úrovní.
+    expect(await options(2, 'Schválení slevy')).toEqual(['Jana Nováková', 'Lucie Právníková'])
   })
 })
 
@@ -138,7 +154,7 @@ describe('spuštění podprocesu z obchodu a leadu', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
     expect(await axeViolations(dialog)).toEqual([])
     await userEvent.click(within(dialog).getByRole('button', { name: /Řešitel/ }))
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková'])
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková', 'Lucie Právníková'])
     await userEvent.click(screen.getByRole('option', { name: 'Petr Svoboda' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Spustit' }))
     expect(await screen.findByRole('heading', { name: 'Předprodej', level: 1 })).toBeTruthy()
@@ -246,10 +262,10 @@ describe('pravidla řešitelů a schvalovatelů v ukázce stejně jako v API (AD
   })
 
   it('fronta role neukáže vlastníkovi úkol k jeho vlastnímu obchodu a vlastník ho neposune', async () => {
-    const fake = fakeApi({ permissions: RESOLVER })
+    const fake = fakeApi({ as: 'legal' })
     const queue = async () => (await fake.api.get<{ items: { id: string }[] }>('/v1/processes', { queue: 'role' })).items.map((x) => x.id)
     expect(await queue()).toEqual([P(3)])
-    fake.deals.find((d) => d.id === LICENCE)!.owner_id = fake.ME
+    fake.deals.find((d) => d.id === LICENCE)!.owner_id = fake.SELF
     expect(await queue()).toEqual([])
     const legal = fake.processes.find((x) => x.id === P(3))!
     const r = await failure(fake.api.post(`/v1/processes/${P(3)}/transition`, { stage_id: legal.stage_id }, opts(legal.version)))

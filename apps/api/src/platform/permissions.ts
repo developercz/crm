@@ -46,7 +46,8 @@ export async function loadRolePermissions(db: Db | Tx, catalog: PermissionCatalo
 
 export type DataScope = 'own' | 'team' | 'all'
 
-// Výchozí rozsah dat podle role (ADR-104, návrh). Konfigurace, ne větvení v kódu.
+// Výchozí rozsah dat podle role (ADR-104, návrh). Konfigurace, ne větvení v kódu. Posuzovatel smluv s rolí legal vidí
+// jen vlastní záznamy, obchod a smlouvu jen přes výjimku člena fronty po dobu kontroly (ADR-99, ADR-174).
 export const DEFAULT_DATA_SCOPE: Record<Role, DataScope> = {
   admin: 'all',
   service: 'all',
@@ -54,6 +55,7 @@ export const DEFAULT_DATA_SCOPE: Record<Role, DataScope> = {
   bi: 'all',
   manager: 'team',
   sales: 'own',
+  legal: 'own',
 }
 
 const SCOPE_ORDER: DataScope[] = ['own', 'team', 'all']

@@ -204,16 +204,34 @@ async function main() {
       if (manager.problems.length) throw new Error(manager.problems.join(' | '))
     })
 
-    console.log('členka fronty sales u právní kontroly lucie.pravnikova')
+    console.log('posuzovatelka smluv s rolí legal lucie.pravnikova')
     const legal = await login(browser, 'lucie.pravnikova', secret)
-    // Posouzení nemá pevného řešitele, úkol čeká ve frontě role sales a Lucie ho najde na kartě Moje role (ADR-115).
+    // Role legal nečte firmy, úvodní stránka je proto Ke zpracování a navigace nabízí jen ji a Obchody (ADR-174).
+    await check('po přihlášení Ke zpracování, navigace jen Ke zpracování a Obchody', async () => {
+      await legal.page.getByRole('heading', { level: 1, name: 'Ke zpracování' }).waitFor({ timeout: 15_000 })
+      const nav = legal.page.getByRole('navigation', { name: 'Navigace' })
+      const counts = [await nav.getByRole('link').count(), await nav.getByRole('link', { name: /Ke zpracování/ }).count(), await nav.getByRole('link', { name: 'Obchody', exact: true }).count()]
+      if (counts.join() !== '2,1,1') throw new Error(`odkazy navigace celkem, Ke zpracování, Obchody: ${counts.join(', ')}`)
+    })
+    // Posouzení nemá pevného řešitele, úkol čeká ve frontě role legal a Lucie ho najde na kartě Moje role (ADR-115).
     await check('Ke zpracování, Moje role: právní kontrola ve fázi Posouzení', async () => {
       await legal.page.goto(`${CRM_URL}/work?queue=role`)
       await row(legal.page, 'Právní kontrola', 'Zálohování a obnova dat', 'Posouzení')
     })
+    await check('detail právní kontroly s posuzovanou smlouvou přes výjimku člena fronty (ADR-99)', async () => {
+      await legal.page.getByRole('row').filter({ hasText: 'Zálohování a obnova dat' }).first().click()
+      await legal.page.getByRole('heading', { level: 1, name: 'Právní kontrola' }).waitFor({ timeout: 15_000 })
+      const subject = legal.page.getByRole('region', { name: 'Posuzovaná smlouva' })
+      await subject.getByText('Smlouva Zálohování a obnova dat.pdf', { exact: false }).waitFor({ timeout: 15_000 })
+    })
     await check('Ke zpracování, Moje: bez přidělené právní kontroly', async () => {
       await legal.page.goto(`${CRM_URL}/work`)
       await seeText(legal.page, 'Nemáte žádné přidělené úkoly.')
+    })
+    await check('Obchody: posuzovatelka nevidí žádný obchod', async () => {
+      await heading(legal.page, '/deals', 'Obchody')
+      await legal.page.waitForLoadState('networkidle')
+      if ((await legal.page.getByText('Zálohování a obnova dat').count()) > 0) throw new Error('posuzovatelka vidí obchod v seznamu')
     })
     await check('bez chyb API a konzole (CSP)', async () => {
       if (legal.problems.length) throw new Error(legal.problems.join(' | '))

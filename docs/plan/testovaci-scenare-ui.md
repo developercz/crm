@@ -59,7 +59,7 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 | 3.6 | petr.technik | Předprodej obchodu Integrace výroby s ERP, Zamítnout s komentářem. | Stav Zamítnutý, brána Nabídka zůstává nesplněná. |
 | 3.7 | ondrej.obchodnik | Obchod Zálohování a obnova dat (Vyjednávání, běžící právní kontrola), fáze Smlouva. | Odmítnuto, brána Právní kontrola je rozpracovaná (ADR-72). |
 | 3.8 | ondrej.obchodnik | Stejný obchod, Přílohy, archivovat Smlouva Zálohování a obnova dat.pdf. | Odmítnuto, verzi posuzuje běžící právní kontrola (ADR-63). |
-| 3.9 | lucie.pravnikova | Ke zpracování, záložka Moje role, právní kontrola obchodu Zálohování a obnova dat, stáhnout posuzovanou smlouvu, posunout do Podpis mimo CRM a pak do Dokončeno. | Úkol je ve frontě role sales, záložka Moje ho neukazuje. Smlouva se stáhne přes výjimku člena fronty (ADR-99). Definice nemá fázi podpisu přes DocuSign, obě fáze posune Lucie ručně z fronty role sales, protože obchod nevlastní (ADR-97, ADR-144). Ondřej jako vlastník úkol ve své frontě nevidí. Stav Dokončeno. |
+| 3.9 | lucie.pravnikova | Po přihlášení zkontrolovat navigaci. Ke zpracování, záložka Moje role, právní kontrola obchodu Zálohování a obnova dat, v části Posuzovaná smlouva stáhnout smlouvu, otevřít obchod, posunout do Podpis mimo CRM a pak do Dokončeno. Potom znovu otevřít obchod. | Lucie má jen roli legal. Po přihlášení začíná v Ke zpracování, navigace nabízí jen Ke zpracování a Obchody a seznam Obchody je prázdný. Úkol je ve frontě role legal, záložka Moje ho neukazuje. Smlouva se stáhne a obchod otevře přes výjimku člena fronty (ADR-99). Definice nemá fázi podpisu přes DocuSign, obě fáze posune Lucie ručně z fronty role legal, protože obchod nevlastní (ADR-97, ADR-144, ADR-174). Ondřej jako vlastník ani Simona s rolí sales úkol ve své frontě nevidí. Stav Dokončeno. Po dokončení obchod ukáže Záznam neexistuje nebo k němu nemáte přístup. |
 | 3.10 | ondrej.obchodnik | Obchod Zálohování a obnova dat, fáze Smlouva. | Přechod projde, brána Právní kontrola splněná. |
 | 3.11 | alena.adminova | Nastavení, Definice podprocesů, Právní kontrola, přidat fázi s dokončením podpisem smlouvy a uložit. | Odmítnuto, fázi podpisu lze použít jen se zapnutým konektorem DocuSign (ADR-144). |
 
@@ -92,7 +92,7 @@ Výsledek zapisujte do sloupce „Výsledek“ v kopii tabulky na konci dokument
 |---|---|---|---|
 | 6.1 | simona.prodejni | Úkoly. | Úkol Ověřit počet vozidel ve flotile je po termínu a zvýrazněný. |
 | 6.2 | ondrej.obchodnik | Obchod Pokladní systém pro prodejny, panel Úkoly, Nový úkol na zítra. Pak ho označit jako splněný a vrátit. | Úkol vznikne, přiřazený autorovi, stav se mění oběma směry. |
-| 6.3 | lucie.pravnikova | Úkoly. | Úkol Kontrola smluvních podmínek, který jí založil Ondřej. |
+| 6.3 | petr.technik | Úkoly. | Úkol Ověřit technické přílohy smlouvy, který mu založil Ondřej. Lucie s rolí legal Úkoly v navigaci nemá (ADR-174). |
 | 6.4 | ondrej.obchodnik | Firma Strojírny Bystřice a.s., časová osa, Zapsat schůzku. | Schůzka na časové ose firmy s datem a předmětem. |
 | 6.5 | marketa.manazerova | Firma Klinika Zdravý krok s.r.o. | Hovor Kontrolní hovor po roce a úkol Roční schůzka s klientem. |
 

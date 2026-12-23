@@ -126,6 +126,26 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "data": {
+            "properties": {
+              "role": {
+                "const": "legal"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_id": {
+            "const": "6f1c2a00-0000-4000-8000-000000000016"
+          }
+        }
+      }
     }
   ],
   "properties": {
@@ -156,7 +176,8 @@
             "manager",
             "service",
             "readonly",
-            "bi"
+            "bi",
+            "legal"
           ]
         },
         "added": {

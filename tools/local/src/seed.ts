@@ -122,7 +122,7 @@ async function pipelines() {
 }
 
 // 5. Definice podprocesů: pevný řešitel předprodeje, právní kontrola podle pilotní definice bez fáze podpisu
-// s frontou role sales ve fázi Posouzení i Podpis mimo CRM, uložená beze změny (ADR-54, ADR-63, ADR-144).
+// s frontou role legal ve fázi Posouzení i Podpis mimo CRM, uložená beze změny (ADR-54, ADR-63, ADR-144, ADR-174).
 async function definitions() {
   const defs = (await api.get<{ items: S['ProcessDefinition'][] }>(admin, '/v1/process-definitions')).items
   const presales = defs.find((d) => d.type === 'presales')!
@@ -149,12 +149,12 @@ async function definitions() {
     log('předprodej: řešitel Petr Technik')
   }
   // Tvar porovnává i frontu role a pevného řešitele, aby prostředí z dřívějšího běhu seedu s Lucií jako pevnou řešitelkou
-  // Posouzení dostalo frontu sales v obou fázích.
+  // Posouzení nebo s frontou sales dostalo frontu legal v obou fázích.
   const shape = (stages: readonly { name: string; completion?: string; terminal_outcome?: string; assignee_role?: string | null; assignee_user_id?: string | null }[]) =>
     JSON.stringify(stages.map((s) => [s.name, s.completion ?? 'manual', s.terminal_outcome ?? 'none', s.assignee_role ?? null, s.assignee_user_id ?? null]))
   if (shape(legal.stages) !== shape(LEGAL_PILOT.stages)) {
     await api.call(admin, `/v1/process-definitions/${legal.id}`, { method: 'PUT', ifMatch: legal.version, body: LEGAL_PILOT })
-    log('právní kontrola: pilotní definice bez fáze podpisu, fronta role sales')
+    log('právní kontrola: pilotní definice bez fáze podpisu, fronta role legal')
   }
   const fresh = (await api.get<{ items: S['ProcessDefinition'][] }>(admin, '/v1/process-definitions')).items
   state.presalesDone = fresh.find((d) => d.type === 'presales')!.stages.find((s) => s.terminal_outcome === 'completed')!.id
@@ -254,7 +254,7 @@ async function attachment(owner: LocalUser, parentType: S['AttachmentInit']['par
 
 // Právní kontrola smlouvy: spustí vlastník s posuzovanou verzí, frontu určí definice. completed ji Lucie Právníková
 // posune všemi fázemi pilotní definice až do Dokončeno, takže brána fáze Smlouva projde (ADR-63, ADR-72, ADR-144).
-// Posouzení i Podpis mimo CRM jdou do fronty role sales a Lucie je posune jako její členka, která obchod nevlastní (ADR-97).
+// Posouzení i Podpis mimo CRM jdou do fronty role legal a Lucie je posune jako její členka, která obchod nevlastní (ADR-97, ADR-174).
 async function legalReview(owner: LocalUser, deal: Deal, attachmentId: string, target: 'running' | 'completed') {
   let [p] = await processes(owner, 'deal', deal.id, 'legal_review')
   if (!p) p = await api.post<Process>(owner, '/v1/processes', { type: 'legal_review', parent_type: 'deal', parent_id: deal.id, attachment_id: attachmentId })

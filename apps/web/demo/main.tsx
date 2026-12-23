@@ -14,12 +14,18 @@ const PERMISSIONS = [
   'crm:privacy:request', 'crm:privacy:approve',
 ]
 const params = new URLSearchParams(window.location.search)
-const start = params.get('path') ?? '/accounts'
+// Úvodní stránku určí aplikace podle oprávnění, Jana začíná ve Firmách a posuzovatelka v Ke zpracování (ADR-174).
+const start = params.get('path') ?? '/'
 // Upozornění na nového držitele citlivého oprávnění s odkazem do auditu (ADR-165).
 const NOTIFICATIONS = [
   { id: '99000000-0000-4000-8000-000000000010', kind: 'sensitive_access_granted' as const, entity_type: 'user' as const, entity_id: '00000000-0000-4000-8000-000000000002', details: {}, created_at: '2026-12-04T07:00:00Z', read_at: null },
 ]
-const { api, imports, failNext } = fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true })
+// Parametr as=legal přihlásí posuzovatelku smluv Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
+// Úkol právní kontroly najde ve frontě role legal a obchod i smlouvu vidí jen po dobu kontroly (ADR-99, ADR-174).
+const legal = params.get('as') === 'legal'
+const { api, imports, failNext } = legal
+  ? fakeApi({ as: 'legal', blobDownloads: true })
+  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
 // například POST /v1/tasks, a retry_after počet sekund. Další požadavek na stejnou cestu už projde.
 const limited = params.get('limit429')

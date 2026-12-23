@@ -1,9 +1,9 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 
-// Otevře ukázku na dané cestě a počká na nadpis obrazovky.
-export async function open(page: Page, path: string, heading?: string | RegExp) {
-  await page.goto(`/demo.html?path=${encodeURIComponent(path)}`)
+// Otevře ukázku na dané cestě a počká na nadpis obrazovky. as: 'legal' přihlásí posuzovatelku smluv (ADR-174).
+export async function open(page: Page, path: string, heading?: string | RegExp, opts: { as?: 'legal' } = {}) {
+  await page.goto(`/demo.html?path=${encodeURIComponent(path)}${opts.as ? `&as=${opts.as}` : ''}`)
   await expect(page.getByRole('heading', { level: 1, ...(heading ? { name: heading } : {}) })).toBeVisible()
 }
 

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, Cell, Column, Dialog, FieldError, Form, Heading, Label, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { ApprovalDecision, ProcessCancel, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, ProcessReassign, ProcessTransition } from '../../api/types'
+import type { ApprovalDecision, Attachment, ProcessCancel, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, ProcessReassign, ProcessTransition } from '../../api/types'
 import { usePaged, useUsers } from '../../api/hooks'
 import { useRecordChange } from '../../api/useRecordChange'
 import { localized, useI18n, useT } from '../../i18n/I18n'
@@ -18,8 +18,40 @@ import record from '../../components/record.module.css'
 import steps from '../../components/steps.module.css'
 import styles from './Process.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { useAttachmentDownload } from '../attachments/shared'
 
 type Stage = ProcessDefinition['stages'][number]
+
+// Posuzovaná verze smlouvy právní kontroly (ADR-63). Přidělený řešitel a člen fronty ji stáhnou i mimo svůj rozsah dat,
+// protože seznam příloh obchodu výjimku nemá (ADR-99). Po skončení přidělení API odpoví 404 jako u neexistující přílohy
+// a sekce zmizí, ostatní chyby ukáže (ADR-174).
+function SubjectAttachment({ id }: { id: string }) {
+  const t = useT()
+  const api = useApi()
+  const download = useAttachmentDownload()
+  const attachment = useQuery({ queryKey: ['attachment', id], queryFn: () => api.get<Attachment>(`/v1/attachments/${id}`) })
+  if (attachment.error instanceof ApiError && attachment.error.status === 404) return null
+  if (attachment.error) return <ProblemAlert error={attachment.error} />
+  const a = attachment.data
+  return (
+    <section aria-labelledby="subject-title" className={styles.subject}>
+      <h2 id="subject-title">{t('processes.subject_attachment')}</h2>
+      {!a ? (
+        <Skeleton label={t('common.loading')} />
+      ) : (
+        <p>
+          <span>
+            {a.filename} · {t('attachments.version', { version: a.version })}
+          </span>{' '}
+          <Button className={ui.button} onPress={() => download.start(a)} aria-label={t('attachments.download_named', { name: a.filename })}>
+            {t('attachments.download')}
+          </Button>
+        </p>
+      )}
+      <ProblemAlert error={download.error} />
+    </section>
+  )
+}
 type Step = NonNullable<NonNullable<ProcessInstance['approval']>['steps']>[number]
 
 // Detail podprocesu (UX 7): průběh fází, řešitel, lhůta, akce a historie. Schválení slevy ukazuje úrovně a snapshot žádosti.
@@ -92,7 +124,7 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
                 ? t('processes.unassigned')
                 : process.assignee_id
                   ? t('processes.assignee_value', { name: nameOf(process.assignee_id) })
-                  : t('processes.role_queue', { role: process.assignee_role ?? '' })}
+                  : t('processes.role_queue', { role: t('roles.role', { role: process.assignee_role ?? '' }) })}
             </span>
           ) : null}
           {active && process.due_at ? <span>{t('processes.due_value', { date: i18n.dateTime(process.due_at) })}</span> : null}
@@ -115,6 +147,8 @@ function ProcessDetail({ process, definition }: { process: ProcessInstance; defi
           })}
         </ol>
       </nav>
+
+      {process.subject_attachment_id && can('crm:attachments:read') ? <SubjectAttachment id={process.subject_attachment_id} /> : null}
 
       {approval ? <ApprovalLevels process={process} /> : null}
 
@@ -223,7 +257,7 @@ function ApprovalLevels({ process }: { process: ProcessInstance }) {
   const { nameOf } = useUsers()
   const approval = process.approval!
   const snap = approval.snapshot
-  const who = (s: Step) => (s.approver_id ? nameOf(s.approver_id) : s.approver_role ? t('processes.role_queue', { role: s.approver_role }) : s.unassigned ? t('processes.unassigned') : '—')
+  const who = (s: Step) => (s.approver_id ? nameOf(s.approver_id) : s.approver_role ? t('processes.role_queue', { role: t('roles.role', { role: s.approver_role }) }) : s.unassigned ? t('processes.unassigned') : '—')
   return (
     <section aria-labelledby="approval-title" className={styles.approval}>
       <h2 id="approval-title">{t('processes.approval_title')}</h2>

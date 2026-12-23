@@ -15,7 +15,7 @@ import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
 type Role = NonNullable<DiscountRule['approver']['role']>
-const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi']
+const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi', 'legal']
 
 // Pravidla schvalování slev (UX 12, ADR-50, ADR-77, ADR-81). Úroveň s podmínkami a schvalovatelem. Prahy částek jsou po měnách
 // bez přepočtu kurzem. Podmínku marže vidí a mění jen držitel crm:products:cost, jinak se ukáže jako skrytá a neodešle se.
