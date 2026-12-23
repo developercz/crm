@@ -23,7 +23,7 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 
 | Routa | Obrazovka | Komponenta | Oprávnění (viditelnost) | ux-ui.md |
 |---|---|---|---|---|
-| `/` | přesměrování na Firmy | `Navigate` v `web/app/App.tsx` | žádné | 3 |
+| `/` | přesměrování na Firmy, bez `crm:accounts:read` na první oblast navigace, kterou uživatel smí otevřít (role legal na Ke zpracování, ADR-174) | `Home` v `web/app/Shell.tsx` | žádné | 3 |
 | `/auth/callback` | dokončení přihlášení | `start()` v `web/main.tsx` | žádné | 9 (401) |
 | (všechny) | rozvržení aplikace | `Shell` v `web/app/Shell.tsx` | přihlášený uživatel | 3 |
 | `/accounts` | pohled Firmy | `AccountsView` v `web/features/accounts/AccountsView.tsx` | `crm:accounts:read`, tlačítko Nová firma `crm:accounts:write` | 5 |
@@ -529,15 +529,17 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 
 - Schválit a Zamítnout jsou zvětšená tlačítka a vidí je jen schvalovatel aktuální úrovně (`approver_id` je přihlášený uživatel). Vlastník obchodu ani žadatel je tedy nevidí, pokud nejsou schvalovatelem.
 - Schválení má dialog s nepovinným komentářem, zamítnutí s povinným. Text pod polem připomíná, že komentář nemá nést osobní údaje.
-- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`.
+- Posunout dál a Zamítnout vidí řešitel (přidělený uživatel nebo člen role fronty). Zrušit vidí řešitel nebo držitel `crm:processes:manage` a vyžaduje důvod. Přeřadit vidí jen držitel `crm:processes:manage`. Dialog přeřazení nenabízí vlastníka rodiče podle `parent_owner_id` (ADR-97) a u schválení slevy ani žadatele a schvalovatele jiných úrovní (ADR-86). Hierarchii kontroluje API a odmítnutí ukáže u pole.
 - Úrovně neukazují, kterou podmínkou úroveň vznikla, a to pro nikoho.
+- Právní kontrola s posuzovanou verzí (`subject_attachment_id`) má pod pruhem fází část Posuzovaná smlouva s názvem souboru, verzí a tlačítkem Stáhnout. Řešitel a člen fronty ji stáhnou i mimo rozsah dat, protože seznam příloh obchodu výjimku nemá (ADR-99). Po skončení přidělení API vrátí 404 a část zmizí (ADR-174). Zobrazí se jen s `crm:attachments:read`.
+- Fronta role se v souhrnu ukazuje českým názvem role (fronta role Právník), ne kódem role.
 - Upozornění na audit je vidět vždy, ne jen u záznamu mimo rozsah dat.
 
 **Stavy:** kostra. 404 `NotFound`. 409 a jiné chyby akcí `ProblemAlert` se seznamem `errors`, chyby polí u komentáře a řešitele. 412 `ConflictAlert`. Ukončený podproces nemá akce ani řešitele v souhrnu. Bez `crm:processes:write` žádné akce.
 
 **Zkratky:** Esc zavře dialog.
 
-**Komponenty:** `web/features/processes/ProcessPage.tsx` (funkce `ProcessDetail`, `ApprovalLevels`, `History`, `CommentDialog`, `ReassignDialog`), `web/features/processes/Process.module.css`.
+**Komponenty:** `web/features/processes/ProcessPage.tsx` (funkce `ProcessDetail`, `SubjectAttachment`, `ApprovalLevels`, `History`, `CommentDialog`, `ReassignDialog`), `web/features/processes/Process.module.css`.
 
 ### 2.12 Právní kontrola a podpis
 
@@ -996,7 +998,7 @@ Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastaven�
 | ux-ui.md | Co chybí | Soubor |
 |---|---|---|
 | 6.4 Položky | Karta Položky s tabulkou produktů z ERP, ceníkovou a jednotkovou cenou, slevou a součtem. Upozornění na zneplatnění schválení při změně položek. Režim jen pro čtení při 503 z ERP s časem posledních dat. UI jen zamkne částku u obchodu s položkami. | `apps/web/src/features/deals/DealPage.tsx`, `apps/web/src/features/deals/DealForm.tsx` |
-| 7 Právní kontrola | Náhled posuzované verze smlouvy, stav obálky DocuSign, akce Odeslat k podpisu a Nahrát novou verzi v detailu podprocesu, aktualizace stavu obálky bez obnovení stránky. | `apps/web/src/features/processes/ProcessPage.tsx` |
+| 7 Právní kontrola | Náhled posuzované verze smlouvy (stažení už je v části Posuzovaná smlouva), stav obálky DocuSign, akce Odeslat k podpisu a Nahrát novou verzi v detailu podprocesu, aktualizace stavu obálky bez obnovení stránky. | `apps/web/src/features/processes/ProcessPage.tsx` |
 | 6 Souhrn | Menu ⋯ a rychlé akce Zapsat hovor a Nový úkol v souhrnu. Zápis aktivit a úkolů je v pravém panelu. Změna pipeline je tlačítko v souhrnu, ne položka menu ⋯. | `apps/web/src/features/deals/DealPage.tsx`, `apps/web/src/features/activities/Timeline.tsx` |
 | 6 Karty | Karta Související na stránce kontaktu, leadu a obchodu. Karta Historie na firmě, kontaktu a leadu. | `apps/web/src/features/contacts/ContactPage.tsx`, `apps/web/src/features/leads/LeadPage.tsx`, `apps/web/src/features/accounts/AccountPage.tsx` |
 | 6 Pole jiného systému | Štítek zdroje u IČO a DIČ po spárování s ERP. Souhrn firmy ukazuje jen Spárováno s ERP. | `apps/web/src/features/accounts/AccountPage.tsx` |

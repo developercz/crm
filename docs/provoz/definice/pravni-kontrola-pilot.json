@@ -2,8 +2,8 @@
   "name": "Právní kontrola",
   "attachable_to": ["deal"],
   "stages": [
-    { "name": "Posouzení", "order": 10, "completion": "manual", "can_reject": true, "terminal_outcome": "none", "assignee_role": null, "assignee_user_id": null, "sla_hours": 48 },
-    { "name": "Podpis mimo CRM", "order": 20, "completion": "manual", "can_reject": false, "terminal_outcome": "none", "assignee_role": null, "assignee_user_id": null, "sla_hours": null },
+    { "name": "Posouzení", "order": 10, "completion": "manual", "can_reject": true, "terminal_outcome": "none", "assignee_role": "legal", "assignee_user_id": null, "sla_hours": 48 },
+    { "name": "Podpis mimo CRM", "order": 20, "completion": "manual", "can_reject": false, "terminal_outcome": "none", "assignee_role": "legal", "assignee_user_id": null, "sla_hours": null },
     { "name": "Dokončeno", "order": 30, "completion": "manual", "can_reject": false, "terminal_outcome": "completed", "assignee_role": null, "assignee_user_id": null, "sla_hours": null }
   ]
 }

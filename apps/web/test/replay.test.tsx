@@ -7,8 +7,9 @@ import { useRecordChange, type ChangeOpts } from '../src/api/useRecordChange'
 import { ProblemAlert } from '../src/components/ProblemAlert'
 import { createI18n, I18nProvider } from '../src/i18n/I18n'
 import { MESSAGES } from './fakeApi'
+import { text } from './problem'
 
-const notFound = { type: 'https://crm.example.cz/problems/not-found', title: 'Nenalezeno', status: 404 }
+const notFound = { type: 'https://crm.example.cz/problems/not-found', title: text('api.problem.not_found'), status: 404 }
 
 // Opakování požadavku se stejným Idempotency-Key vrací aktuální stav záznamu (ADR-142).
 describe('opakovaný požadavek s Idempotency-Key', () => {

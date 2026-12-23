@@ -54,7 +54,7 @@ describe('hromadné akce v dalších pohledech', () => {
     renderApp(fake, '/deals')
     await userEvent.click(await screen.findByRole('checkbox', { name: /^Vybrat Licence/ }))
     await userEvent.click(screen.getByRole('checkbox', { name: /^Vybrat Školení obchodníků/ }))
-    fake.failNext.set(`PATCH /v1/deals/${fake.deals[0]!.id}`, fake.problem(412, 'precondition-failed', 'Záznam mezitím změnil někdo jiný'))
+    fake.failNext.set(`PATCH /v1/deals/${fake.deals[0]!.id}`, fake.problem(412, 'precondition-failed'))
     await userEvent.click(within(screen.getByRole('toolbar', { name: 'Hromadné akce' })).getByRole('button', { name: 'Změnit vlastníka' }))
     const dialog = await screen.findByRole('dialog', { name: 'Změnit vlastníka 2 záznamů' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Změnit vlastníka' }))

@@ -3,11 +3,12 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { ApiError, createApi, retryAfterSeconds } from '../src/api/client'
+import { apiProblem, rateLimited, upstreamThrottled } from './problem'
 import { RateLimitState } from '../src/api/rateLimit'
 import { fakeApi } from './fakeApi'
 import { axeViolations } from './axe'
 
-const limited = (seconds: number) => new ApiError(429, { type: 'https://crm.example.cz/problems/rate-limited', title: 'Překročen limit požadavků', status: 429 }, false, seconds)
+const limited = rateLimited
 const problem429 = (seconds: number) =>
   new Response(JSON.stringify({ type: 'https://crm.example.cz/problems/rate-limited', title: 'Překročen limit požadavků', status: 429 }), { status: 429, headers: { 'Retry-After': String(seconds), 'Content-Type': 'application/problem+json' } })
 
@@ -90,7 +91,7 @@ describe('hláška 429 a zakázaná akce v UI (ADR-163)', () => {
 
   it('503 upstream-throttled říká, že je přetížený externí systém, a nabídne opakování', async () => {
     const fake = fakeApi({ permissions: ['crm:settings:admin', 'crm:users:read'] })
-    fake.failNext.set('GET /v1/accounts', new ApiError(503, { type: 'https://crm.example.cz/problems/upstream-throttled', title: 'Externí systém je přetížený', status: 503, detail: 'za 2 s' }, false, 2))
+    fake.failNext.set('GET /v1/accounts', upstreamThrottled(2))
     render(<App api={fake.api} logout={() => {}} initialPath="/accounts" />)
     expect(await screen.findByText('Externí systém teď nepřijímá další požadavky. Zkuste to za chvíli znovu.')).toBeTruthy()
   })
@@ -135,7 +136,7 @@ describe('hláška 429 a zakázaná akce v UI (ADR-163)', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const fake = fakeApi()
-      fake.failNext.set('GET /v1/users/me', new ApiError(500, { type: 'about:blank', title: 'Interní chyba', status: 500 }))
+      fake.failNext.set('GET /v1/users/me', apiProblem(500, 'internal'))
       render(<App api={fake.api} logout={() => {}} initialPath="/accounts" />)
       expect((await screen.findByRole('alert')).textContent).toBe('Interní chyba')
       await act(async () => {

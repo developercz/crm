@@ -103,7 +103,8 @@ test.describe('spuštění podprocesu (ADR-76, ADR-97)', () => {
     await page.getByRole('button', { name: 'Spustit podproces' }).click()
     const start = page.getByRole('dialog', { name: 'Spustit podproces' })
     await start.getByRole('button', { name: /Řešitel/ }).click()
-    await expect(page.getByRole('option')).toHaveText(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková'])
+    // Lucie má crm:processes:write přes roli legal, řešitelkou ji API přijme stejně jako ostatní držitele (ADR-76).
+    await expect(page.getByRole('option')).toHaveText(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková', 'Lucie Právníková'])
     await page.getByRole('option', { name: 'Marie Horáková' }).click()
     await start.getByRole('button', { name: 'Spustit' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Předprodej' })).toBeVisible()
@@ -137,16 +138,12 @@ test.describe('detail podprocesu (UX 7)', () => {
     const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
     await expectAccessible(page, '[role="dialog"]')
     const assignee = reassign.getByRole('button', { name: /Nový řešitel/ })
-    // Vlastnice obchodu řešitelkou předprodeje být nesmí, odmítnutí se ukáže u pole (ADR-97).
+    // Vlastnice obchodu Marie Horáková řešitelkou předprodeje být nesmí, dialog ji podle parent_owner_id nenabízí (ADR-97).
     await assignee.click()
-    await page.getByRole('option', { name: 'Marie Horáková' }).click()
-    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
-    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
-    await expect(reassign.getByText(/je vlastníkem záznamu/)).toBeVisible()
-    await expect(page.getByText('řeší Jana Nováková')).toBeVisible()
-    await expectAccessible(page, '[role="dialog"]')
-    await assignee.click()
+    await expect(page.getByRole('option')).toHaveText(['Jana Nováková', 'Petr Svoboda', 'Lucie Právníková'])
     await page.getByRole('option', { name: 'Petr Svoboda' }).click()
+    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
+    await expectAccessible(page, '[role="dialog"]')
     await reassign.getByRole('button', { name: 'Přeřadit' }).click()
     await expect(reassign).toBeHidden()
     await expect(page.getByText('řeší Petr Svoboda')).toBeVisible()
@@ -167,31 +164,56 @@ test.describe('detail podprocesu (UX 7)', () => {
     await expectAccessible(page)
   })
 
-  test('právní kontrola bez fáze podpisu projde ručně až do dokončení (ADR-144)', async ({ page }) => {
-    await open(page, LEGAL, 'Právní kontrola')
+  test('posuzovatelka s rolí legal najde právní kontrolu ve frontě a projde ji ručně až do dokončení (ADR-144, ADR-174)', async ({ page }) => {
+    // Lucie má jen roli legal. Úvodní stránka je Ke zpracování, protože firmy číst nesmí, a navigace nabízí jen
+    // Ke zpracování a Obchody. Vlastní obchody nemá, seznam obchodů je proto prázdný.
+    await open(page, '/', 'Ke zpracování', { as: 'legal' })
+    const nav = page.getByRole('navigation', { name: 'Navigace' })
+    await expect(nav.getByRole('link')).toHaveCount(2)
+    await expect(nav.getByRole('link', { name: /Ke zpracování/ })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'Obchody', exact: true })).toBeVisible()
+    await page.getByRole('tab', { name: 'Moje role' }).click()
+    await page.getByRole('row', { name: /Právní kontrola/ }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Právní kontrola' })).toBeVisible()
     const steps = page.getByRole('navigation', { name: 'Průběh podprocesu' })
     await expect(steps.getByRole('listitem')).toHaveText([/Posouzení/, /Podpis mimo CRM/, /Dokončeno/])
     await expect(page.getByText('Fáze čeká na podpis smlouvy')).toHaveCount(0)
+    // Fáze Posouzení i Podpis mimo CRM mají v pilotní definici frontu role legal (docs/provoz/docusign-pilot.md).
+    // Lucie obchod nevlastní, obě fáze proto posune jako členka fronty a posuzovanou smlouvu stáhne přes výjimku (ADR-99).
+    await expect(steps.locator('[aria-current="step"]')).toContainText('Posouzení')
+    await expect(page.getByText('fronta role Právník', { exact: true })).toBeVisible()
+    const subject = page.getByRole('region', { name: 'Posuzovaná smlouva' })
+    await expect(subject).toContainText('smlouva.pdf · v1')
+    const popup = page.waitForEvent('popup')
+    await subject.getByRole('button', { name: 'Stáhnout smlouva.pdf' }).click()
+    await (await popup).close()
+    await expectAccessible(page)
     await page.getByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }).click()
     await expect(steps.locator('[aria-current="step"]')).toContainText('Podpis mimo CRM')
-    // Fáze Podpis mimo CRM nemá pravidlo řešitele a frontu role nepřebírá. Zůstane bez řešitele a přidělí ji držitel
-    // crm:processes:manage (docs/provoz/docusign-pilot.md). Do té doby ji nikdo neposune.
-    await expect(page.getByText('Bez řešitele', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: /Posunout/ })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Přeřadit' }).click()
-    const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
-    await reassign.getByRole('button', { name: /Nový řešitel/ }).click()
-    await page.getByRole('option', { name: 'Jana Nováková' }).click()
-    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Podpis zajistím')
-    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
-    await expect(reassign).toBeHidden()
+    await expect(page.getByText('fronta role Právník', { exact: true })).toBeVisible()
+    await expect(page.getByText('Bez řešitele', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()
     await expect(status(page, 'Dokončený')).toBeVisible()
     await expectAccessible(page)
+
+    // Po dokončení výjimka zaniká. Obchod mimo rozsah dat se tváří jako neexistující a seznam obchodů zůstává prázdný.
+    await page.getByRole('link', { name: 'Licence' }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Záznam neexistuje nebo k němu nemáte přístup.' })).toBeVisible()
+    await nav.getByRole('link', { name: 'Obchody' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Obchody' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Licence' })).toHaveCount(0)
+  })
+
+  test('obchodnice bez role legal právní kontrolu ve frontě nemá a neposune ji', async ({ page }) => {
+    await open(page, '/work?queue=role', 'Ke zpracování')
+    await expect(page.getByRole('row', { name: /Právní kontrola/ })).toHaveCount(0)
+    await open(page, LEGAL, 'Právní kontrola')
+    await expect(page.getByText('fronta role Právník', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Posunout|Zamítnout/ })).toHaveCount(0)
   })
 
   test('právní kontrola: zamítnutí v posouzení s komentářem v historii', async ({ page }) => {
-    await open(page, LEGAL, 'Právní kontrola')
+    await open(page, LEGAL, 'Právní kontrola', { as: 'legal' })
     await page.getByRole('button', { name: 'Zamítnout' }).click()
     const dialog = page.getByRole('dialog', { name: 'Zamítnout podproces' })
     await expectAccessible(page, '[role="dialog"]')

@@ -664,8 +664,8 @@ Zbytek C8 počítá s možností 1.
 
 - Před startem pilotu admin v prostředí pilotu vytvoří novou verzi definice `legal_review` přes `replaceProcessDefinition` (PUT `/v1/process-definitions/{id}`, ADR-54). Běžící instance zůstávají na své verzi, proto se to dělá před prvním skutečným obchodem.
 - Navržené fáze:
-  - Posouzení: `completion: manual`, `can_reject: true`, řešitel pevný (firemní právník přes `assignee_user_id`) nebo fronta role [POTVRDIT].
-  - Podpis mimo CRM: `completion: manual`. Řešitel ji posune, až je podepsaná verze nahraná jako příloha obchodu. Systém nahrání nekontroluje, je to organizační pravidlo [POTVRDIT].
+  - Posouzení: `completion: manual`, `can_reject: true`, fronta výchozí role `legal` bez pevného řešitele (rozhodnutí vlastníka 23. 12. 2026, ADR-174, `docs/provoz/definice/pravni-kontrola-pilot.json`). Role legal je jen pro posuzovatele smluv, takže smlouvu po dobu kontroly nevidí každý obchodník.
+  - Podpis mimo CRM: `completion: manual`, fronta role `legal` stejně jako Posouzení, protože v ní platí stejná výjimka z rozsahu dat (ADR-99, ADR-174). Řešitel ji posune, až je podepsaná verze nahraná jako příloha obchodu. Systém nahrání nekontroluje, je to organizační pravidlo [POTVRDIT].
   - Dokončeno: `terminal_outcome: completed`, aby brána `legal_review` prošla (ADR-72).
 - Bez fáze Podpis mimo CRM by brána prošla hned po posouzení a obchod by šel vyhrát bez podepsané smlouvy. Proto ji zadání doporučuje.
 - Postup se zapíše do provozní dokumentace v `docs/provoz/` jako krok přípravy pilotu.
@@ -693,7 +693,7 @@ Pro možnost 1 žádné. Pro možnost 2 nový ADR a změny `ProcessStart` a `Pro
 
 - Konfigurace: `demo` s produkčním hostitelem a `production` s demo hostitelem zastaví start. Zapnutý konektor bez tajemství zastaví start.
 - Render overlay v CI: v pilotu žádné overlay nemá prostředí `production`.
-- Definice: navržená pilotní definice projde validací kontraktu. Brána `legal_review` projde až po fázi Dokončeno. `requestSignature` na podprocesu s pilotní definicí vrátí 409.
+- Definice: navržená pilotní definice projde validací kontraktu. Brána `legal_review` projde až po fázi Dokončeno. Člen fronty legal podproces posune a smlouvu stáhne, obchodník s rolí sales, který obchod nevlastní, je nevidí a po dokončení přístup ztratí i člen fronty (`apps/api/test/legal-review.test.ts`). `requestSignature` na podprocesu s pilotní definicí vrátí 409.
 
 ### C8.10 Kritéria přijetí
 
@@ -712,7 +712,7 @@ Pro možnost 1 žádné. Pro možnost 2 nový ADR a změny `ProcessStart` a `Pro
 
 - Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC (otevřený bod v CLAUDE.md).
 - Rozhodnutí vlastníka ke C8.3 a k vypnutí konektoru v prod během pilotu.
-- Určení řešitele fáze Posouzení.
+- Určení řešitele fáze Posouzení i Podpis mimo CRM. Rozhodnuto 23. 12. 2026, fronta nové výchozí role legal (ADR-174). V pilotu aspoň jeden aktivní uživatel s rolí legal přiřazenou přes Terraform (ADR-90).
 
 ### C8.13 Odhad
 

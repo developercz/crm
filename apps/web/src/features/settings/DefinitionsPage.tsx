@@ -17,7 +17,7 @@ import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
-const ROLES = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi'] as const
+const ROLES = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi', 'legal'] as const
 const OUTCOMES = ['none', 'completed', 'approved', 'rejected', 'cancelled'] as const
 const NOBODY = 'nobody'
 const useDefinitions = () => {

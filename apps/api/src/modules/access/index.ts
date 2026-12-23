@@ -150,7 +150,7 @@ export const accessModule: ModuleDefinition = {
       const unknown = (b.permissions as string[]).filter((p) => !catalog.has(p))
       if (unknown.length) throw problems.validation(unknown.map((p) => ({ field: 'permissions', message: msg('api.access.nezname_opravneni', { p }) })))
       const wanted = new Set<string>(b.permissions)
-      if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: msg('api.access.roli_admin_nelze_odebrat_crm') }])
+      if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: msg('api.access.roli_admin_nelze_odebrat') }])
       const state = await roleState(tx, catalog, role, true)
       requireVersion(ctx.ifMatch, state.version)
       const added = sortedDiff(wanted, state.perms)

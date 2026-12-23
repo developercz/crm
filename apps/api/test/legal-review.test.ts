@@ -8,6 +8,7 @@ const DATABASE_URL = process.env.TEST_DATABASE_URL
 const S3 = process.env.TEST_S3_ENDPOINT
 const OWNER = randomUUID()
 const LAWYER = randomUUID()
+const COLLEAGUE = randomUUID()
 const czk = (amount: string) => ({ amount, currency: 'CZK' })
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 
@@ -21,7 +22,9 @@ async function setup(opts: { docusignEnabled?: boolean } = {}) {
   const t = await createTestApp(DATABASE_URL!, opts)
   const auth: Record<string, string> = {
     owner: `Bearer ${await t.token(OWNER, ['sales'])}`,
-    lawyer: `Bearer ${await t.token(LAWYER, ['sales'])}`,
+    // Posuzovatelka smluv má jen roli legal, kolega obchodník roli sales a obchod nevlastní (ADR-174).
+    lawyer: `Bearer ${await t.token(LAWYER, ['legal'])}`,
+    colleague: `Bearer ${await t.token(COLLEAGUE, ['sales'])}`,
     admin: `Bearer ${await t.token(randomUUID(), ['admin'])}`,
   }
   const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
@@ -31,7 +34,7 @@ async function setup(opts: { docusignEnabled?: boolean } = {}) {
       headers: { authorization: auth[who]!, ...(method === 'POST' && !url.endsWith('/download') ? { 'idempotency-key': randomUUID() } : {}), ...(ifMatch ? { 'if-match': ifMatch } : {}) },
       ...(payload ? { payload } : {}),
     })
-  for (const who of ['owner', 'lawyer', 'admin']) await req('GET', '/v1/users/me', who)
+  for (const who of ['owner', 'lawyer', 'colleague', 'admin']) await req('GET', '/v1/users/me', who)
   const accountId = (await req('POST', '/v1/accounts', 'owner', { name: 'Smluvní a.s.', owner_id: OWNER })).json().id
   const pipeline = (
     await req('POST', '/v1/pipelines', 'admin', {
@@ -81,13 +84,19 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
   it('pilotní definice bez podpisu projde kontraktem a uloží se jako nová verze', async () => {
     expect(contract.validateSchema('ProcessDefinitionWrite', PILOT)).toEqual([])
     const def = await s.legal()
-    const body = { ...PILOT, stages: PILOT.stages.map((x: object, i: number) => (i === 0 ? { ...x, assignee_user_id: LAWYER } : x)) }
-    const put = await s.req('PUT', `/v1/process-definitions/${def.id}`, 'admin', body, `"${def.version}"`)
+    // Definice se ukládá beze změny, pevného řešitele nemá žádná fáze.
+    const put = await s.req('PUT', `/v1/process-definitions/${def.id}`, 'admin', PILOT, `"${def.version}"`)
     expect(put.statusCode).toBe(200)
     expect(put.json().stages.map((x: Stage) => [x.name, x.completion, x.terminal_outcome])).toEqual([
       ['Posouzení', 'manual', 'none'],
       ['Podpis mimo CRM', 'manual', 'none'],
       ['Dokončeno', 'manual', 'completed'],
+    ])
+    // Posouzení i Podpis mimo CRM mají frontu role legal, smlouvu tak po dobu kontroly vidí jen posuzovatelé (ADR-174).
+    expect(put.json().stages.map((x: Stage & { assignee_role: string | null, assignee_user_id: string | null }) => [x.assignee_role, x.assignee_user_id])).toEqual([
+      ['legal', null],
+      ['legal', null],
+      [null, null],
     ])
   })
 
@@ -118,6 +127,25 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect((await flag(true, off.json().version)).statusCode).toBe(200)
   })
 
+  it('výchozí role legal má jen oprávnění pro frontu, žádné citlivé a rozsah vlastních záznamů (ADR-174)', async () => {
+    const roles = (await s.req('GET', '/v1/settings/roles', 'admin')).json().items as { role: string; permissions: string[]; is_default: boolean }[]
+    const legal = roles.find((r) => r.role === 'legal')!
+    expect(legal.is_default).toBe(true)
+    expect([...legal.permissions].sort()).toEqual(['crm:attachments:read', 'crm:deals:read', 'crm:processes:read', 'crm:processes:write', 'crm:users:read'])
+    const sensitive = [...contract.permissions].filter(([, d]) => d.sensitive).map(([p]) => p)
+    expect(legal.permissions.filter((p) => sensitive.includes(p))).toEqual([])
+    // Mimo podproces posuzovatelka žádný obchod nevidí a nic nezakládá. Firmy, leady a úkoly číst nesmí.
+    const deal = await s.newDeal()
+    expect((await s.req('GET', '/v1/deals', 'lawyer')).json().items).toEqual([])
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(404)
+    for (const url of ['/v1/accounts', '/v1/leads', '/v1/tasks']) expect((await s.req('GET', url, 'lawyer')).statusCode).toBe(403)
+    expect((await s.req('POST', '/v1/deals', 'lawyer', { name: 'Cizí', account_id: deal.account_id, pipeline_id: deal.pipeline_id, stage_id: s.stage('Kvalifikace'), amount: czk('1.00'), owner_id: LAWYER })).statusCode).toBe(403)
+    // Obchod mimo rozsah dat se při spuštění podprocesu tváří jako neexistující rodič (ADR-127).
+    const foreign = await s.req('POST', '/v1/processes', 'lawyer', { type: 'presales', parent_type: 'deal', parent_id: deal.id })
+    expect(foreign.statusCode).toBe(422)
+    expect(foreign.json().errors[0].field).toBe('parent_id')
+  })
+
   it('brána legal_review projde až po fázi Dokončeno a posuzovanou verzi nejde archivovat', async () => {
     const deal = await s.newDeal()
     const attachment = await s.upload(deal.id)
@@ -127,16 +155,55 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect(started.statusCode).toBe(201)
     const p = started.json()
     expect(contract.validateSchema('ProcessInstance', p)).toEqual([])
-    expect(p).toMatchObject({ subject_attachment_id: attachment, assignee_id: LAWYER, stage_name: 'Posouzení', status: 'active' })
+    // Posouzení jde do fronty role legal. Fronta má aktivní držitelku, která obchod nevlastní, takže fáze má řešitele.
+    expect(p).toMatchObject({ subject_attachment_id: attachment, assignee_id: null, assignee_role: 'legal', unassigned: false, stage_name: 'Posouzení', status: 'active' })
     expect((await s.req('POST', `/v1/attachments/${attachment}/archive`, 'owner', undefined, '"2"')).statusCode).toBe(409)
     const def = await s.legal()
     const [, offline, done] = def.stages
+    const queue = async (who: string) => ((await s.req('GET', '/v1/processes?queue=role', who)).json().items as { id: string }[]).map((x) => x.id)
+    // Členka fronty legal s rozsahem vlastních záznamů najde úkol ve frontě své role a vidí podproces, obchod
+    // a posuzovanou smlouvu včetně stažení (ADR-92, ADR-99, ADR-115). Seznam obchodů výjimku nemá a zůstává prázdný.
+    expect(await queue('lawyer')).toContain(p.id)
+    expect((await s.req('GET', `/v1/processes/${p.id}`, 'lawyer')).statusCode).toBe(200)
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(200)
+    expect((await s.req('GET', `/v1/attachments/${attachment}`, 'lawyer')).statusCode).toBe(200)
+    const download = await s.req('POST', `/v1/attachments/${attachment}/download`, 'lawyer')
+    expect(download.statusCode).toBe(200)
+    expect((await fetch(download.json().download_url)).status).toBe(200)
+    expect((await s.req('GET', '/v1/deals', 'lawyer')).json().items).toEqual([])
+    // Výjimka platí jen pro detail obchodu a posuzovanou přílohu, ne pro jiné podzdroje (ADR-99).
+    expect((await s.req('GET', `/v1/deals/${deal.id}/history`, 'lawyer')).statusCode).toBe(404)
+    expect((await s.req('GET', `/v1/attachments?parent_type=deal&parent_id=${deal.id}`, 'lawyer')).json().items).toEqual([])
+    // Obchodník s rolí sales, který obchod nevlastní, úkol ve frontě nemá a podproces, obchod ani smlouvu nevidí.
+    // Neviditelný záznam se tváří jako neexistující. Posun podprocesu neprojde, protože kolega není řešitelem.
+    expect(await queue('colleague')).not.toContain(p.id)
+    expect((await s.req('GET', `/v1/processes/${p.id}`, 'colleague')).statusCode).toBe(404)
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'colleague')).statusCode).toBe(404)
+    expect((await s.req('GET', `/v1/attachments/${attachment}`, 'colleague')).statusCode).toBe(404)
+    expect((await s.req('POST', `/v1/attachments/${attachment}/download`, 'colleague')).statusCode).toBe(404)
+    expect([403, 404]).toContain((await s.req('POST', `/v1/processes/${p.id}/transition`, 'colleague', { stage_id: offline!.id }, `"${p.version}"`)).statusCode)
+    // Vlastník obchodu roli legal nemá, úkol ve frontě nevidí a Posouzení neposune (ADR-97).
+    expect(await queue('owner')).not.toContain(p.id)
+    const byOwner = await s.req('POST', `/v1/processes/${p.id}/transition`, 'owner', { stage_id: offline!.id }, `"${p.version}"`)
+    expect(byOwner.statusCode).toBe(403)
     const step1 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: offline!.id }, `"${p.version}"`)
     expect(step1.statusCode).toBe(200)
-    expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active' })
+    // Podpis mimo CRM má frontu role legal stejně jako Posouzení, platí v něm stejná výjimka z rozsahu dat.
+    expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active', assignee_id: null, assignee_role: 'legal', unassigned: false, parent_owner_id: OWNER })
+    expect(await queue('lawyer')).toContain(p.id)
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(200)
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'colleague')).statusCode).toBe(404)
+    expect((await s.req('POST', `/v1/processes/${p.id}/transition`, 'owner', { stage_id: done!.id }, `"${step1.json().version}"`)).statusCode).toBe(403)
+    expect(contract.validateSchema('ProcessInstance', step1.json())).toEqual([])
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Smlouva') }, `"${deal.version}"`)).statusCode).toBe(409)
     const step2 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: done!.id }, `"${step1.json().version}"`)
     expect(step2.json().status).toBe('completed')
+    // Výjimka rozsahu dat trvá jen po dobu přidělení (ADR-92). Po dokončení posuzovatelka nevidí podproces, obchod
+    // ani smlouvu a záznamy mimo rozsah se tváří jako neexistující.
+    expect(await queue('lawyer')).not.toContain(p.id)
+    expect((await s.req('GET', `/v1/processes/${p.id}`, 'lawyer')).statusCode).toBe(404)
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(404)
+    expect((await s.req('POST', `/v1/attachments/${attachment}/download`, 'lawyer')).statusCode).toBe(404)
     const moved = await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Smlouva') }, `"${deal.version}"`)
     expect(moved.statusCode).toBe(200)
     const won = await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Vyhráno'), closed_at: new Date().toISOString().slice(0, 10) }, `"${moved.json().version}"`)

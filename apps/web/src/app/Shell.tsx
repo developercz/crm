@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useHref, useNavigate } from 'react-router'
+import { Navigate, NavLink, Outlet, useHref, useNavigate } from 'react-router'
 import { Button, Menu, MenuItem, MenuTrigger, Popover, RouterProvider as AriaRouter } from 'react-aria-components'
 import { useT } from '../i18n/I18n'
 import { useSession } from './Session'
@@ -38,6 +38,20 @@ const CREATE = [
   { path: '/deals', type: 'deals', permission: 'crm:deals:write' },
 ]
 const COLLAPSED_KEY = 'crm.nav.collapsed'
+
+// Oblasti navigace, které uživatel smí otevřít.
+function visibleAreas(can: (permission: string) => boolean, moduleEnabled: (module: string) => boolean) {
+  return AREAS.filter((a) => a.permissions.some(can) && (!a.module || moduleEnabled(a.module)))
+}
+
+// Úvodní stránka. Firmy, pokud je uživatel smí číst, jinak první oblast navigace, kterou otevřít smí. Posuzovatel smluv
+// s rolí legal firmy nečte a začíná v Ke zpracování (ADR-174).
+export function Home() {
+  const { can, moduleEnabled } = useSession()
+  const areas = visibleAreas(can, moduleEnabled)
+  const home = areas.find((a) => a.path === '/accounts') ?? areas[0]
+  return <Navigate to={home?.path ?? '/accounts'} replace />
+}
 
 export function Shell() {
   const t = useT()
@@ -117,7 +131,7 @@ export function Shell() {
             <span className={collapsed ? 'visually-hidden' : undefined}>{t('shell.collapse')}</span>
           </Button>
           <ul>
-            {AREAS.filter((a) => a.permissions.some(can) && (!a.module || moduleEnabled(a.module))).map((a) => (
+            {visibleAreas(can, moduleEnabled).map((a) => (
               <li key={a.path}>
                 <NavLink
                   to={a.path}

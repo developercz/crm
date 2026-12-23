@@ -127,7 +127,9 @@ function BulkOwnerDialog({
         await api.patch(`${path}/${item.id}`, { owner_id: owner }, { ifMatch: item.version })
         ok += 1
       } catch (e) {
-        failed.push({ label: item.label, message: e instanceof ApiError ? (e.problem.detail ?? e.problem.title) : t('error.generic') })
+        // 412 hlásí stejně jako formulář záznamu (ConflictAlert), titulek API o If-Match uživateli nic neřekne.
+        const message = !(e instanceof ApiError) ? t('error.generic') : e.status === 412 ? t('error.conflict') : (e.problem.detail ?? e.problem.title)
+        failed.push({ label: item.label, message })
       }
     }
     for (const key of invalidate) await queryClient.invalidateQueries({ queryKey: key })

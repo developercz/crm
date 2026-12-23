@@ -24,7 +24,8 @@
       { "name": "sales", "description": "Obchodník, rozsah dat vlastní (ADR-104)" },
       { "name": "service", "description": "Servis, rozsah dat vše (ADR-104)" },
       { "name": "readonly", "description": "Jen čtení, rozsah dat vše (ADR-104)" },
-      { "name": "bi", "description": "Export pro BI, rozsah dat vše (ADR-104)" }
+      { "name": "bi", "description": "Export pro BI, rozsah dat vše (ADR-104)" },
+      { "name": "legal", "description": "Posuzovatel smluv, fronta právní kontroly, rozsah dat vlastní (ADR-174)" }
     ]
   },
   "clients": [
@@ -187,7 +188,7 @@
       "email": "lucie.pravnikova@firma.test",
       "emailVerified": true,
       "enabled": true,
-      "realmRoles": ["sales"],
+      "realmRoles": ["legal"],
       "credentials": [{ "type": "password", "value": "__LOCAL_USER_PASSWORD__", "temporary": false }]
     },
     {

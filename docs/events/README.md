@@ -1,6 +1,6 @@
 # Katalog událostí – CRM
 
-Verze katalogu 0.14. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143 a ADR-158.
+Verze katalogu 0.15. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143 a ADR-158.
 
 Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v1 ještě měnit bez nové verze (ADR-75). Schémata jsou v `schemas/` ve formátu JSON Schema 2020-12.
 
@@ -24,6 +24,7 @@ Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v
   | role_permissions service | `6f1c2a00-0000-4000-8000-000000000013` |
   | role_permissions readonly | `6f1c2a00-0000-4000-8000-000000000014` |
   | role_permissions bi | `6f1c2a00-0000-4000-8000-000000000015` |
+  | role_permissions legal | `6f1c2a00-0000-4000-8000-000000000016` |
 
   Nová role nebo nový agregát nastavení dostane další pevné id v této tabulce. Schémata `settings.policies_changed`, `settings.role_permissions_changed`, `settings.mail_visibility_changed` a `settings.feature_flag_changed` pevná id vynucují. U `settings.feature_flag_changed` je `aggregate_version` nová verze nastavení z čítače platformy, která roste monotónně (ADR-136).
 - **Verze.** Do existující verze lze přidat jen nepovinné pole. Odebrání, přejmenování, změna typu nebo povinnosti znamená novou verzi. Producent během přechodu publikuje obě verze, dokud je registr modulů eviduje jako odebírané. Příjemce ignoruje pole, která nezná. Pravidlo platí pro událost od prvního nasazení jejího producenta do sdíleného prostředí (test, staging, produkce). Do té doby se v1 smí měnit a změna se zapíše do changelogu katalogu (ADR-75).
@@ -40,6 +41,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.15:** výchozí role `legal` jako fronta právní kontroly (ADR-174). Výčty rolí v `settings.role_permissions_changed`, `settings.role_change_requested`, `settings.role_change_decided` a `discount_approval.step_assigned` mají hodnotu `legal` a agregát role_permissions legal má pevné id `6f1c2a00-0000-4000-8000-000000000016`. Změna jen přidává hodnotu výčtu, producenti ani příjemci se nemění (ADR-75).
 - **0.14:** `user.sensitive_access_changed` publikuje platforma i při schválené změně oprávnění role, a to za každého známého uživatele s touto rolí, kterému se změnila citlivá oprávnění, s aktérem schvalovatelem a id korelace schválení (A6, ADR-90). Dosud jen při změně rolí v tokenu s aktérem system. Struktura schématu se nemění. Odebírá ji `notifications.notify` a při získání oprávnění upozorní ostatní držitele `crm:settings:admin` upozorněním `sensitive_access_granted` jen s id uživatele (ADR-165, doplňuje ADR-122). Alerting místo odběru čte metriku `crm_sensitive_access_grants_total` (`docs/provoz/citliva-opravneni.md`).
 - **0.13:** nová událost `import.run_completed` od modulu `import`, jediná za ostrý běh importu s výsledkem a počty po druzích záznamů (C6, ADR-143). Import nepublikuje události jednotlivých záznamů (`account.created`, `contact.created`, `lead.created`, `deal.created`, `deal.stage_changed`, `activity.created`), deduplikaci volá přímo v transakci zápisu. Výčet `cause` historie obchodu má hodnotu `import`, události obchodu ji nenesou, protože je import nepublikuje (ADR-147). Modul `import` je účastníkem výmazu `erasure:import` ve fázi 2. Ostatní schémata se nemění.
 - **0.12:** pravidlo uchování podle ADR-135. Událost s položkou dead letter se neuklízí ani po 30 dnech, replay funguje kdykoli a přehraná událost jde jen zvoleným odběratelům. Nepřehratelnou položku lze uzavřít (ADR-158). Schémata událostí se nemění (B1).

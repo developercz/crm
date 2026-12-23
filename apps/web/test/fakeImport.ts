@@ -1,8 +1,7 @@
 import type { ImportIssue, ImportMapping, ImportMappingWrite, ImportObject, ImportObjectCounts, ImportRun, ImportSource, ImportSourceCatalog } from '../src/api/types'
-import { ApiError, type Query } from '../src/api/client'
-import catalogMessages from '../../../i18n/messages/cs-CZ.json'
+import type { Query } from '../src/api/client'
+import { apiProblem as problem } from './problem'
 
-const MESSAGES: Record<string, string> = catalogMessages
 const OBJECTS: ImportObject[] = ['accounts', 'contacts', 'leads', 'deals', 'activities', 'tasks']
 export const NOT_HANDLED = Symbol('not-handled')
 
@@ -10,14 +9,6 @@ export const NOT_HANDLED = Symbol('not-handled')
 // advance, kterou test volá ručně a ukázka v intervalu. Krok posune každý čekající nebo běžící běh o jeden stav.
 // Zdroj je jeden, HubSpot, obrazovky ale berou seznam zdrojů z API.
 export function fakeImport(deps: { me: string; other: string; stages: { open: string; gated: string } }) {
-  const problem = (status: number, slug: string, detail?: string, errors?: { field: string; message: string }[]) =>
-    new ApiError(status, {
-      type: `https://crm.example.cz/problems/${slug}`,
-      title: MESSAGES[`api.problem.${slug.replaceAll('-', '_')}`] ?? slug,
-      status,
-      ...(detail ? { detail } : {}),
-      ...(errors ? { errors } : {}),
-    })
   const sources: ImportSource[] = [{ source: 'hubspot', enabled: true, configured: true, mapping_version: 1 }]
   const catalog: ImportSourceCatalog = {
     source: 'hubspot',
@@ -166,7 +157,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
     const cat = path.match(/^\/v1\/import\/sources\/([^/]+)\/catalog$/)
     if (cat) {
       const s = sources.find((x) => x.source === cat[1])
-      if (!s || !s.enabled || !s.configured) throw problem(409, 'conflict', MESSAGES['api.import.zdroj_neni_zapnuty'])
+      if (!s || !s.enabled || !s.configured) throw problem(409, 'conflict', { key: 'api.import.zdroj_neni_zapnuty' })
       return structuredClone(catalog)
     }
     const map = path.match(/^\/v1\/import\/sources\/([^/]+)\/mapping$/)
@@ -200,29 +191,29 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
     if (path === '/v1/import/runs') {
       const b = body as { source: string; mode: 'dry_run' | 'live'; scope?: Partial<ImportRun['scope']>; dry_run_id?: string; default_owner_id?: string | null; default_phone_prefix?: string }
       const s = sources.find((x) => x.source === b.source)
-      if (!s?.enabled) throw problem(409, 'conflict', MESSAGES['api.import.zdroj_neni_zapnuty'])
+      if (!s?.enabled) throw problem(409, 'conflict', { key: 'api.import.zdroj_neni_zapnuty' })
       let created: ImportRun
       const id = `a1000000-0000-4000-8000-0000000001${String(nextRun++).padStart(2, '0')}`
       if (b.mode === 'dry_run') {
-        if (b.scope?.attachments) throw problem(422, 'validation', undefined, [{ field: 'scope.attachments', message: MESSAGES['api.import.prilohy_zdroj_neprevadi']! }])
+        if (b.scope?.attachments) throw problem(422, 'validation', undefined, [{ field: 'scope.attachments', key: 'api.import.prilohy_zdroj_neprevadi' }])
         created = run(id, {
           status: 'queued', scope: scopeOf(b.scope?.activities_since, b.scope?.objects ?? OBJECTS), mapping_version: mapping.version, default_owner_id: b.default_owner_id ?? null,
           default_phone_prefix: b.default_phone_prefix ?? '+420', source_account_id: null, created_by: deps.me, created_at: new Date().toISOString(), started_at: null, finished_at: null, version: 1,
         })
       } else {
         const extra = (['scope', 'default_owner_id', 'default_phone_prefix'] as const).filter((k) => b[k] !== undefined)
-        if (extra.length) throw problem(422, 'validation', undefined, extra.map((field) => ({ field, message: MESSAGES['api.import.ostry_beh_prebira_zkusebni']! })))
+        if (extra.length) throw problem(422, 'validation', undefined, extra.map((field) => ({ field, key: 'api.import.ostry_beh_prebira_zkusebni' })))
         const dry = runs.find((r) => r.id === b.dry_run_id && r.mode === 'dry_run')
-        if (!dry) throw problem(422, 'validation', undefined, [{ field: 'dry_run_id', message: MESSAGES['api.import.zkusebni_beh_neexistuje']! }])
-        if (dry.status !== 'completed') throw problem(409, 'conflict', MESSAGES['api.import.zkusebni_beh_nedokoncen'])
-        if (dry.mapping_version !== mapping.version) throw problem(409, 'conflict', MESSAGES['api.import.mapovani_se_zmenilo'])
-        if (dry.live_run_id) throw problem(409, 'conflict', MESSAGES['api.import.ostry_beh_uz_existuje'])
+        if (!dry) throw problem(422, 'validation', undefined, [{ field: 'dry_run_id', key: 'api.import.zkusebni_beh_neexistuje' }])
+        if (dry.status !== 'completed') throw problem(409, 'conflict', { key: 'api.import.zkusebni_beh_nedokoncen' })
+        if (dry.mapping_version !== mapping.version) throw problem(409, 'conflict', { key: 'api.import.mapovani_se_zmenilo' })
+        if (dry.live_run_id) throw problem(409, 'conflict', { key: 'api.import.ostry_beh_uz_existuje' })
         created = run(id, {
           mode: 'live', status: 'queued', scope: structuredClone(dry.scope), dry_run_id: dry.id, mapping_version: mapping.version, default_owner_id: dry.default_owner_id,
           default_phone_prefix: dry.default_phone_prefix, source_account_id: null, created_by: deps.me, created_at: new Date().toISOString(), started_at: null, finished_at: null, version: 1,
         })
       }
-      if (runs.some((r) => r.status === 'queued' || r.status === 'running')) throw problem(409, 'conflict', MESSAGES['api.import.jiny_beh_probiha'])
+      if (runs.some((r) => r.status === 'queued' || r.status === 'running')) throw problem(409, 'conflict', { key: 'api.import.jiny_beh_probiha' })
       runs.push(created)
       // Ze zkušebního běhu jen jeden ostrý běh (ADR-160).
       if (created.dry_run_id) Object.assign(runs.find((r) => r.id === created.dry_run_id)!, { live_run_id: created.id })
@@ -234,7 +225,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       const r = runs.find((x) => x.id === cancel[1])
       if (!r) throw problem(404, 'not-found')
       if (o.ifMatch !== r.version) throw problem(412, 'precondition-failed')
-      if (r.status !== 'queued' && r.status !== 'running') throw problem(409, 'invalid-transition', MESSAGES['api.import.beh_nelze_zrusit'])
+      if (r.status !== 'queued' && r.status !== 'running') throw problem(409, 'invalid-transition', { key: 'api.import.beh_nelze_zrusit' })
       // Ostrý běh zrušený před zahájením další ostrý běh ze stejného zkušebního neblokuje (ADR-160).
       if (r.mode === 'live' && !r.started_at) Object.assign(runs.find((x) => x.id === r.dry_run_id)!, { live_run_id: null })
       Object.assign(r, { status: 'cancelled', current_object: null, finished_at: new Date().toISOString(), version: r.version + 1 })

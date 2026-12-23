@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
-import { ApiError } from '../src/api/client'
+import { forbidden as missingPermission, moduleDisabled } from './problem'
 import { axeViolations } from './axe'
 
 const renderApp = (fake: ReturnType<typeof fakeApi>, path = '/accounts') => render(<App api={fake.api} logout={() => {}} initialPath={path} />)
@@ -74,7 +74,7 @@ describe('založení firmy', () => {
     renderApp(fake)
     const dialog = await openDialog(user)
     await fill(user, within(dialog).getByRole('textbox', { name: /Název/ }), 'Gama s.r.o.')
-    fake.failNext.set('POST /v1/accounts', fake.problem(422, 'validation', 'Neplatný požadavek', [{ field: 'ico', message: 'Aktivní firma se stejným IČO už existuje' }]))
+    fake.failNext.set('POST /v1/accounts', fake.problem(409, 'conflict', { key: 'api.core.aktivni_firma_se_stejnym' }))
     await fill(user, within(dialog).getByRole('textbox', { name: 'IČO' }), '12345678')
     await user.click(within(dialog).getByRole('button', { name: 'Založit firmu' }))
     expect(await within(dialog).findByText('Aktivní firma se stejným IČO už existuje')).toBeTruthy()
@@ -186,7 +186,7 @@ describe('lišta a navigace (UX 3)', () => {
 
 describe('hlášení chyb (UX 9)', () => {
   const forbidden = (fake: ReturnType<typeof fakeApi>) =>
-    fake.failNext.set('GET /v1/accounts', new ApiError(403, { type: 'https://crm.example.cz/problems/forbidden', title: 'Zakázáno', status: 403, detail: 'Chybí oprávnění: crm:accounts:read' }))
+    fake.failNext.set('GET /v1/accounts', missingPermission('crm:accounts:read'))
 
   it('403 řekne, že akce není povolená, název oprávnění vidí jen správce', async () => {
     const user = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
@@ -224,7 +224,7 @@ describe('vypnutý modul (ADR-137)', () => {
 
   it('503 module-disabled řekne, že je část aplikace vypnutá, bez opakování', async () => {
     const fake = fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] })
-    fake.failNext.set('GET /v1/accounts', new ApiError(503, { type: 'https://crm.example.cz/problems/module-disabled', title: 'Modul je vypnutý', status: 503, detail: 'Modul core je dočasně vypnutý.' }))
+    fake.failNext.set('GET /v1/accounts', moduleDisabled('core'))
     renderApp(fake)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Tato část aplikace je dočasně vypnutá.')

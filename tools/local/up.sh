@@ -54,7 +54,7 @@ Lokální CRM běží.
   ondrej.obchodnik    sales    Ondřej Obchodník
   simona.prodejni     sales    Simona Prodejní
   petr.technik        sales    Petr Technik (řešitel předprodeje)
-  lucie.pravnikova    sales    Lucie Právníková (řešitelka právní kontroly)
+  lucie.pravnikova    sales    Lucie Právníková (fronta sales u právní kontroly)
   radek.ctenar        readonly Radek Čtenář
   vera.servisni       service  Věra Servisní
 

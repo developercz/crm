@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from 'react-router'
+import { RouterProvider, createBrowserRouter, createMemoryRouter, type RouteObject } from 'react-router'
 import { ApiProvider, useApi } from '../api/ApiContext'
 import { ApiError, type Api } from '../api/client'
 import { RateLimitProvider, RateLimitState, noteRateLimit } from '../api/rateLimit'
 import type { FeatureFlag, MessageBundle, User } from '../api/types'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
-import { Shell } from './Shell'
+import { Home, Shell } from './Shell'
 import { clearRecent } from '../features/search/recent'
 import { NotFound } from '../components/NotFound'
 
@@ -18,7 +18,7 @@ export const routes: RouteObject[] = [
   {
     element: <Shell />,
     children: [
-      { index: true, element: <Navigate to="/accounts" replace /> },
+      { index: true, element: <Home /> },
       { path: 'accounts', lazy: screen(() => import('../features/accounts/AccountsView'), 'AccountsView') },
       { path: 'accounts/:id', lazy: screen(() => import('../features/accounts/AccountPage'), 'AccountPage') },
       { path: 'contacts', lazy: screen(() => import('../features/contacts/ContactsView'), 'ContactsView') },

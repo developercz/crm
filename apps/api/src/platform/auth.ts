@@ -1,7 +1,8 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { msg, ProblemError, problems } from './problem.js'
 
-export const ROLES = ['admin', 'sales', 'manager', 'service', 'readonly', 'bi'] as const
+// Nová role se přidává na konec, pořadí určuje stálé id agregátu role v modulu access. Role legal je fronta právní kontroly (ADR-174).
+export const ROLES = ['admin', 'sales', 'manager', 'service', 'readonly', 'bi', 'legal'] as const
 export type Role = (typeof ROLES)[number]
 
 // clientId je klient, který token vydal (azp). Určuje pool příchozí kvóty, token bez azp patří do poolu bulk (ADR-163).
