@@ -4,7 +4,9 @@ Jak CRM zjistí, že uživatel nově drží citlivé oprávnění, a co dělat p
 
 ## Jak to funguje
 
-Citlivá oprávnění jsou v katalogu kontraktu označená `sensitive: true` (například `crm:settings:admin`, `crm:audit:read`, `crm:privacy:approve`, `crm:products:cost`). Uživatel je drží přes role. Role přiřazuje jen Terraform realmu Keycloaku s revizí druhou osobou a oprávnění rolím mění admin přes `/v1/settings/roles`, citlivou část jen se schválením druhou osobou (ADR-78, ADR-90).
+Citlivá oprávnění jsou v katalogu kontraktu označená `sensitive: true` (například `crm:settings:admin`, `crm:audit:read`, `crm:privacy:approve`, `crm:products:cost`, `crm:processes:queue`). Citlivost má jen oprávnění, ne role. Role je citlivá tím, že citlivé oprávnění obsahuje, a stejně chráněná je i vlastní role se stejným oprávněním.
+
+Role legal (posuzovatel smluv) je citlivá díky `crm:processes:queue`. Práce z fronty role otevírá podproces, obchod a posuzovanou smlouvu všech podprocesů ve frontě mimo rozsah dat, proto nového posuzovatele ověřuje pohotovost stejně jako nového admina (ADR-175). Totéž platí pro každou roli, které admin oprávnění fronty se schválením přidá. Uživatel je drží přes role. Role přiřazuje jen Terraform realmu Keycloaku s revizí druhou osobou a oprávnění rolím mění admin přes `/v1/settings/roles`, citlivou část jen se schválením druhou osobou (ADR-78, ADR-90).
 
 CRM drží v `platform.users.sensitive_permissions` poslední známou sadu citlivých oprávnění každého uživatele. Sada se mění na dvou místech:
 
@@ -33,7 +35,8 @@ Alert řeší pohotovost spolu s druhým adminem CRM. Cílem je do hodiny potvrd
 1. Admin v CRM otevře upozornění „Uživatel získal citlivé oprávnění“, odkaz vede do auditu (`/settings/audit`, oprávnění `crm:audit:read`) s filtrem akce `user.sensitive_access_changed` a uživatele. Bez upozornění vyfiltrovat akci za dobu alertu, přes API `GET /v1/audit?action=user.sensitive_access_changed&from=<začátek>`. Záznam nese id uživatele v `entity_id`, oprávnění v `changed_fields`, aktéra a id korelace.
 2. **Aktér je uživatel (schvalovatel).** Změna přišla ze schválené změny oprávnění role. Podle id korelace najít v auditu `settings.role_change_approved` a `settings.role_permissions_changed`. Schválení je platné, když žadatel a schvalovatel jsou různí lidé, oba drželi `crm:settings:admin` oprávněně a žádost má důvod a odkaz na tiket. Pak je alert potvrzený, zapsat výsledek do tiketu a konec.
 3. **Aktér je system.** Uživatel přišel s tokenem s novou rolí. V repozitáři Terraformu realmu najít PR, který roli přiřadil. Schválení je platné, když PR schválil jiný člověk než autor, je sloučený do chráněné hlavní větve a nasazený. Pak je alert potvrzený, zapsat odkaz na PR do tiketu a konec.
-4. **Po prvním nasazení nebo po obnově databáze ze zálohy** první přihlášení stávajících adminů zapíše získání všech jejich citlivých oprávnění, protože CRM o nich dosud nevědělo. Po obnově ze zálohy CRM vidí starší stav a změny od zálohy se zapíšou znovu. Ověřit každého uživatele podle bodu 3.
+4. **Po nasazení, které přidá citlivé oprávnění do katalogu** (například `crm:processes:queue` v kontraktu v1.38), první požadavek každého držitele dotčené role zapíše jeho získání a alert se jednou spustí. Ověřit, že jde o výchozí přiřazení z nové verze kontraktu (ADR v registru), a držitele role zkontrolovat podle bodu 3.
+5. **Po prvním nasazení nebo po obnově databáze ze zálohy** první přihlášení stávajících adminů zapíše získání všech jejich citlivých oprávnění, protože CRM o nich dosud nevědělo. Po obnově ze zálohy CRM vidí starší stav a změny od zálohy se zapíšou znovu. Ověřit každého uživatele podle bodu 3.
 
 ### Neschválené přidělení
 

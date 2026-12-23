@@ -12,7 +12,8 @@ import { dealForApproval, type DealForApproval } from '../deals/index.js'
 import type { DealApprovals, GateReason, InvalidationCause } from '../deals/ports.js'
 import { managerChain } from '../org/index.js'
 import { currentDefinition, definitionVersion } from './definitions.js'
-import { audit, event, finished, history, loadVisible, parentVisible, save, presentInstance, type Instance, type ProcessCtx } from './instances.js'
+import { audit, event, finished, history, loadVisible, parentVisible, queueMember, save, presentInstance, type Instance, type ProcessCtx } from './instances.js'
+import { QUEUE_PERMISSIONS } from './definitions.js'
 
 type RuleRow = Selectable<Database['processes.discount_rules']>
 type StepRow = Selectable<Database['processes.approval_steps']>
@@ -58,7 +59,10 @@ async function validateRule(ctx: RequestContext, b: Record<string, any>, existin
   if (a.kind === 'manager_level' && !a.manager_level) errors.push({ field: 'approver.manager_level', message: msg('api.processes.povinne_pro_manager_level') })
   if (a.kind === 'role') {
     if (!a.role) errors.push({ field: 'approver.role', message: msg('api.processes.povinne_pro_role') })
-    else if (!(await ctx.roleHas(a.role, 'crm:processes:write'))) errors.push({ field: 'approver.role', message: msg('api.processes.role_nema_crm_processes') })
+    else {
+      // Fronta role vyžaduje obě oprávnění práce z fronty (ADR-175).
+      for (const p of QUEUE_PERMISSIONS) if (!(await ctx.roleHas(a.role, p))) errors.push({ field: 'approver.role', message: msg('api.processes.role_nema_opravneni_fronty', { p }) })
+    }
   }
   return errors
 }
@@ -211,7 +215,7 @@ async function resolveApprover(ctx: ProcessCtx, approver: Approver, ownerId: str
     return (await fromChain((approver.manager_level ?? 1) - 1)) ?? { approver_id: null, approver_role: null, unassigned: true, cause: 'rule' }
   }
   const holders = (await usersWithRole(ctx.db as Db, approver.role!)).filter((id) => !blocked.has(id))
-  if (holders.length && (await ctx.roleHas(approver.role!, 'crm:processes:write'))) return { approver_id: null, approver_role: approver.role!, unassigned: false, cause: 'rule' }
+  if (holders.length && (await roleWorksQueue(ctx, approver.role!))) return { approver_id: null, approver_role: approver.role!, unassigned: false, cause: 'rule' }
   // Fronta bez oprávněného držitele je nedostupná a eskaluje na nadřízené vlastníka (ADR-97).
   if (escalate) {
     const up = await fromChain(0)
@@ -280,7 +284,13 @@ function canDecide(ctx: RequestContext, inst: Instance, step: StepRow, all: Step
   if (me === ownerId || me === inst.requested_by) return false
   if (all.some((s) => s.level !== step.level && (s.approver_id === me || s.decided_by === me))) return false
   if (step.approver_id) return step.approver_id === me
-  return !!step.approver_role && ctx.principal.roles.includes(step.approver_role as never) && ctx.principal.has('crm:processes:write')
+  return queueMember(ctx.principal, step.approver_role)
+}
+
+// Role má obě oprávnění práce z fronty (ADR-175).
+async function roleWorksQueue(ctx: ProcessCtx, role: string): Promise<boolean> {
+  for (const p of QUEUE_PERMISSIONS) if (!(await ctx.roleHas(role, p))) return false
+  return true
 }
 
 // ---------- spuštění, rozhodnutí, přeřazení ----------
@@ -377,7 +387,7 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
   const r = lv1 ? await resolveApprover(ctx, lv1.approver, deal.ownerId, ctx.principal.id, [], escalate) : { approver_id: null, approver_role: null, unassigned: true, cause: 'rule' as const }
   inst = await assignStep(ctx, inst, step1, r, r.cause)
   await audit(ctx, 'process.started', id)
-  return { status: 201, body: { ...(await presentInstance(ctx.db, inst)), approval: await approvalView(ctx, inst) }, headers: { ETag: etag(inst.version) } }
+  return { status: 201, body: { ...(await presentInstance(ctx, inst)), approval: await approvalView(ctx, inst) }, headers: { ETag: etag(inst.version) } }
 }
 
 async function invalidateInstance(ctx: RequestContext, inst: Instance, cause: string) {
@@ -435,7 +445,7 @@ export const approvalOperations: Record<string, OperationHandler> = {
       }
     }
     await audit(ctx, 'discount_approval.decided', inst.id, b.comment ?? null)
-    return { status: 200, body: { ...(await presentInstance(ctx.db, updated)), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
+    return { status: 200, body: { ...(await presentInstance(ctx, updated)), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
   },
 }
 
@@ -460,7 +470,7 @@ export async function reassignApprover(ctx: RequestContext, inst: Instance, assi
   if (!allowed) throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.schvalovatel_nesplnuje_pravidla_prerazeni') }])
   const updated = await assignStep(ctx, inst, step, { approver_id: assigneeId, approver_role: null, unassigned: false, cause: 'rule' }, 'reassigned')
   await audit(ctx, 'discount_approval.reassigned', inst.id, reason)
-  return { status: 200, body: { ...(await presentInstance(ctx.db, updated)), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
+  return { status: 200, body: { ...(await presentInstance(ctx, updated)), approval: await approvalView(ctx, updated) }, headers: { ETag: etag(updated.version) } }
 }
 
 // ---------- brána a háčky obchodu ----------

@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { act } from 'react'
+import { focusManager } from '@tanstack/react-query'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
 import { axeViolations } from './axe'
@@ -23,11 +25,11 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     expect(screen.queryByRole('tab', { name: 'Bez řešitele' })).toBeNull()
     expect(await axeViolations(container)).toEqual([])
 
-    // Právní kontrola čeká ve frontě role legal, obchodnice s rolí sales ji ve frontě svých rolí nemá (ADR-174).
-    await userEvent.click(screen.getByRole('tab', { name: 'Moje role' }))
-    expect(await screen.findByText('Ve frontě vašich rolí nic nečeká.')).toBeTruthy()
+    // Fronta role vyžaduje citlivé crm:processes:queue. Obchodnice ho nemá, záložku Moje role nevidí a fronta rolí
+    // se pro ni nenačítá (ADR-175).
+    expect(screen.queryByRole('tab', { name: 'Moje role' })).toBeNull()
     // Fronty načítá pohled i počítadlo v navigaci, ověřuje se, které fronty se načetly.
-    expect([...new Set(fake.calls.filter((c) => c.path === '/v1/processes').map((c) => c.query?.queue))].sort()).toEqual(['mine', 'role'])
+    expect([...new Set(fake.calls.filter((c) => c.path === '/v1/processes').map((c) => c.query?.queue))].sort()).toEqual(['mine'])
   })
 
   it('posuzovatelka s rolí legal začíná v Ke zpracování a právní kontrolu najde ve frontě své role (ADR-174)', async () => {
@@ -47,7 +49,7 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
   it('navigace ukazuje počet čekajících úkolů ze všech front podle oprávnění (UX 3)', async () => {
     renderApp(fakeApi({ permissions: [...RESOLVER, 'crm:processes:manage'] }), '/accounts')
     const link = await screen.findByRole('link', { name: /Ke zpracování/ })
-    // Moje dva úkoly a jeden bez řešitele, který vidí jen držitel crm:processes:manage. Ve frontě role sales nic nečeká.
+    // Moje dva úkoly a jeden bez řešitele, který vidí jen držitel crm:processes:manage. Frontu rolí obchodnice nemá.
     await waitFor(() => expect(link.textContent).toContain('3'))
     expect(link.textContent).toContain('3 úkoly čekají')
   })
@@ -136,8 +138,9 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     }
     const detail = await fake.api.get<{ parent_owner_id?: string | null }>('/v1/processes/70000000-0000-4000-8000-000000000011')
     expect(detail.parent_owner_id).toBe(fake.LEAD_MANAGER)
-    // Lucie má crm:processes:write přes roli legal, řešitelkou předprodeje ji API přijme stejně jako ostatní držitele (ADR-76).
-    expect(await options(1, 'Předprodej')).toEqual(['Jana Nováková', 'Petr Svoboda', 'Lucie Právníková'])
+    // Lucie má crm:processes:write přes roli legal, předprodej ale podle role řešitelů definice nabízí jen obchodníky,
+    // manažery a adminy (ADR-175).
+    expect(await options(1, 'Předprodej')).toEqual(['Jana Nováková', 'Petr Svoboda'])
     // Hierarchii vlastníka kontroluje až API (ADR-86), dialog vynechá jen vlastníka, žadatele a schvalovatele jiných úrovní.
     expect(await options(2, 'Schválení slevy')).toEqual(['Jana Nováková', 'Lucie Právníková'])
   })
@@ -154,12 +157,25 @@ describe('spuštění podprocesu z obchodu a leadu', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
     expect(await axeViolations(dialog)).toEqual([])
     await userEvent.click(within(dialog).getByRole('button', { name: /Řešitel/ }))
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková', 'Lucie Právníková'])
+    // Posuzovatelka smluv řešitelkou předprodeje být nesmí, výběr ji nenabízí (ADR-175).
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková'])
     await userEvent.click(screen.getByRole('option', { name: 'Petr Svoboda' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Spustit' }))
     expect(await screen.findByRole('heading', { name: 'Předprodej', level: 1 })).toBeTruthy()
     expect(await screen.findByText('řeší Petr Svoboda')).toBeTruthy()
     expect(posts(fake, '/v1/processes')[0]!.body).toEqual({ type: 'presales', parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000004', assignee_id: fake.OTHER })
+  })
+
+  // První fáze právní kontroly má frontu role legal, řešitelem smí být jen posuzovatel smluv (ADR-175).
+  it('právní kontrola nabízí jako řešitele jen držitele role legal', async () => {
+    const fake = fakeApi({ permissions: START })
+    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000004')
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
+    await userEvent.click(within(dialog).getByRole('button', { name: /Typ/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Právní kontrola' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: /Řešitel/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Lucie Právníková'])
   })
 
   it('podproces stejného typu, který na obchodu už běží, se nespustí a dialog ukáže 409', async () => {
@@ -270,5 +286,79 @@ describe('pravidla řešitelů a schvalovatelů v ukázce stejně jako v API (AD
     const legal = fake.processes.find((x) => x.id === P(3))!
     const r = await failure(fake.api.post(`/v1/processes/${P(3)}/transition`, { stage_id: legal.stage_id }, opts(legal.version)))
     expect(r.status).toBe(403)
+  })
+})
+
+// Řešitel mimo rozsah dat vidí obchod jen výjimkou po dobu přidělení (ADR-92, ADR-99, ADR-175). Stránka ukáže jen to,
+// co API výjimkou otevírá, bez chybových hlášek, a po zániku přístupu to srozumitelně oznámí.
+describe('řešitel mimo rozsah dat (ADR-175)', () => {
+  const LICENCE = '/deals/30000000-0000-4000-8000-000000000001'
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('posuzovatelka vidí obchod jen se souhrnem a podrobnostmi, bez souvisejících seznamů, akcí a chyb', async () => {
+    const fake = fakeApi({ as: 'legal' })
+    const { container } = renderApp(fake, LICENCE)
+    expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
+    expect(screen.getByText(/Záznam vidíte jen jako řešitel podprocesu/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Podrobnosti', level: 2 })).toBeTruthy()
+    // Firma mimo rozsah dat se ukazuje jen názvem, bez odkazu na detail, který by vrátil 404.
+    expect(screen.queryByRole('link', { name: 'Firma 00' })).toBeNull()
+    for (const name of ['Historie', 'Přílohy']) expect(screen.queryByRole('tab', { name })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Spustit podproces' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Podprocesy' })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Stav bran, historie, podprocesy ani přílohy obchodu se nenačítají, API by je řešiteli nevrátilo.
+    const dealId = fake.deals[0]!.id
+    expect(fake.calls.filter((c) => c.path.startsWith(`/v1/deals/${dealId}/`) || c.query?.parent_id === dealId)).toEqual([])
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('po dokončení kontroly oznámí, že podproces už není dostupný, a historii znovu nenačítá', async () => {
+    const fake = fakeApi({ as: 'legal' })
+    renderApp(fake, proc(3))
+    expect(await screen.findByRole('heading', { name: 'Právní kontrola', level: 1 })).toBeTruthy()
+    await userEvent.click(await screen.findByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Posunout do fáze Dokončeno' }))
+    expect(await screen.findByText(/Podproces už neřešíte/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Zpět na Ke zpracování' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    const historyCalls = () => fake.calls.filter((c) => c.path.endsWith('/history')).length
+    const before = historyCalls()
+    await act(async () => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(historyCalls()).toBe(before)
+    expect(fake.calls.filter((c) => c.method === 'GET' && c.path === '/v1/processes/70000000-0000-4000-8000-000000000013').length).toBe(1)
+  })
+
+  it('akce nad podprocesem, který mezitím převzal někdo jiný, oznámí konec přístupu místo chyby', async () => {
+    const fake = fakeApi({ as: 'legal' })
+    renderApp(fake, proc(3))
+    expect(await screen.findByRole('heading', { name: 'Právní kontrola', level: 1 })).toBeTruthy()
+    Object.assign(fake.processes.find((x) => x.id.endsWith('13'))!, { assignee_role: null, assignee_id: fake.OTHER })
+    await userEvent.click(await screen.findByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }))
+    expect(await screen.findByRole('heading', { name: 'Přístup skončil', level: 1 })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('Záznam už pro vás není dostupný')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('obchod po skončení přidělení při dalším načtení oznámí konec přístupu, ne neexistující záznam', async () => {
+    const fake = fakeApi({ as: 'legal' })
+    renderApp(fake, LICENCE)
+    expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
+    Object.assign(fake.processes.find((x) => x.id.endsWith('13'))!, { status: 'completed' })
+    // Data z cache zestárnou a návrat do okna obchod načte znovu, API teď vrátí 404.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 120_000)
+    await act(async () => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    expect(await screen.findByRole('heading', { name: 'Přístup skončil', level: 1 })).toBeTruthy()
+    expect(screen.queryByText('Záznam neexistuje nebo k němu nemáte přístup.')).toBeNull()
   })
 })

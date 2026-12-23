@@ -10,6 +10,7 @@ import { useRecordChange } from '../../api/useRecordChange'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { NotFound } from '../../components/NotFound'
+import { AccessEnded } from '../../components/AccessEnded'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
@@ -39,6 +40,8 @@ export function LeadPage() {
   const api = useApi()
   const lead = useQuery({ queryKey: ['lead', id], queryFn: () => api.get<Lead>(`/v1/leads/${id}`) })
   if (lead.isPending) return <Skeleton lines={6} label={t('common.loading')} />
+  // Lead viděný jen výjimkou řešitele po skončení přidělení (ADR-175).
+  if (lead.error instanceof ApiError && lead.error.status === 404 && lead.data?.access === 'resolver') return <AccessEnded />
   if (lead.error instanceof ApiError && lead.error.status === 404) return <NotFound />
   if (lead.error) return <ProblemAlert error={lead.error} />
   return <LeadDetail lead={lead.data} />
@@ -71,7 +74,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
   const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
-  const tab = useRememberedTab('lead', ['details', can('crm:attachments:read') && 'attachments'])
+  const tab = useRememberedTab('lead', ['details', can('crm:attachments:read') && lead.access !== 'resolver' && 'attachments'])
   const { nameOf } = useUsers()
   const policies = usePolicies()
   const location = useLocation()
@@ -86,7 +89,9 @@ function LeadDetail({ lead }: { lead: Lead }) {
     onDone: () => setDialog(null),
   })
   const locked = lead.erasure_pending === true || !!lead.anonymized_at || !!lead.merged_into_id
-  const writable = can('crm:leads:write') && !locked
+  // Řešitel podprocesu mimo rozsah dat vidí jen detail leadu, akce a související seznamy API odmítne (ADR-99, ADR-175).
+  const resolver = lead.access === 'resolver'
+  const writable = can('crm:leads:write') && !locked && !resolver
   const actions = writable ? allowedActions(lead.status) : []
   const canReopen = can('crm:leads:reopen')
   const reasons = useReasonCodes('lead_disqualification', lead.status === 'disqualified')
@@ -132,7 +137,8 @@ function LeadDetail({ lead }: { lead: Lead }) {
         ) : null}
       </header>
       <StatusBar lead={lead} />
-      <div className={record.actions}>
+      {resolver ? <p className={ui.hint}>{t('record.resolver_view')}</p> : null}
+      <div className={record.actions} hidden={resolver}>
         {actions.includes('contacted') ? (
           <Button className={ui.button} isDisabled={status.mutation.isPending} onPress={() => status.submit({ status: 'contacted' })}>
             {t('leads.mark_contacted')}
@@ -148,7 +154,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
             {t('leads.convert')}
           </Button>
         ) : null}
-        {can('crm:processes:write') && !locked && ['new', 'contacted', 'qualified'].includes(lead.status) ? (
+        {can('crm:processes:write') && !locked && !resolver && ['new', 'contacted', 'qualified'].includes(lead.status) ? (
           <Button className={ui.button} onPress={() => setDialog('start')}>
             {t('processes.start_action')}
           </Button>
@@ -158,7 +164,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
             {t('leads.disqualify')}
           </Button>
         ) : null}
-        {can('crm:privacy:request') && !locked ? (
+        {can('crm:privacy:request') && !locked && !resolver ? (
           <Button className={ui.button} onPress={() => setDialog('erase')}>
             {t('privacy.create')}
           </Button>
@@ -198,7 +204,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
             <Tab id="details" className={record.tab}>
               {t('record.tab_details')}
             </Tab>
-            {can('crm:attachments:read') ? (
+            {can('crm:attachments:read') && !resolver ? (
               <Tab id="attachments" className={record.tab}>
                 {t('attachments.title')}
               </Tab>
@@ -206,16 +212,16 @@ function LeadDetail({ lead }: { lead: Lead }) {
           </TabList>
           <TabPanel id="details" className={record.panel}>
             <Details lead={lead} writable={writable && lead.status !== 'converted'} reasonLabel={reason ? localized(reason.label, reason.label_translations, i18n.locale) : null} />
-            <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} restricted={lead.erasure_pending || !!lead.anonymized_at} />
+            {!resolver ? <RecordLinks entity="lead" recordId={lead.id} writable={!lead.erasure_pending && !lead.anonymized_at} restricted={lead.erasure_pending || !!lead.anonymized_at} /> : null}
           </TabPanel>
-          {can('crm:attachments:read') ? (
+          {can('crm:attachments:read') && !resolver ? (
             <TabPanel id="attachments" className={record.panel}>
               <Attachments parentType="lead" parentId={lead.id} writable={!locked} />
             </TabPanel>
           ) : null}
         </Tabs>
-        <aside className={record.aside} aria-label={t('record.aside')}>
-          {can('crm:processes:read') ? (
+        <aside className={record.aside} aria-label={t('record.aside')} hidden={resolver}>
+          {can('crm:processes:read') && !resolver ? (
             <>
               <section aria-labelledby="aside-processes">
                 <h2 id="aside-processes">{t('processes.list')}</h2>
@@ -223,7 +229,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
               </section>
             </>
           ) : null}
-          {can('crm:activities:read') || can('crm:tasks:read') ? (
+          {(can('crm:activities:read') || can('crm:tasks:read')) && !resolver ? (
             <>
               {can('crm:tasks:read') ? <TaskList query={{ lead_id: lead.id }} parent={{ lead_id: lead.id }} writable={!locked} title={t('tasks.title')} /> : null}
               {can('crm:activities:read') ? <Timeline record={{ lead_id: lead.id }} writable={!locked} /> : null}

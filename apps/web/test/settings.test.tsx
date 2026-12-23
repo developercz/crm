@@ -227,6 +227,27 @@ describe('definice podprocesů (UX 12, ADR-54)', () => {
     expect((put.body as { stages: { name: string; assignee_role: string | null; order: number }[] }).stages[0]).toMatchObject({ name: 'Analýza', assignee_role: 'manager', order: 10 })
   })
 
+  // Role řešitelů (ADR-175). Fronta role musí patřit mezi role řešitelů, uloží se seznam ve stálém pořadí výčtu.
+  it('role řešitelů se uloží a fronta mimo ně je chyba', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    renderApp(fake, '/settings/definitions/71000000-0000-4000-8000-000000000001')
+    expect(await screen.findByRole('heading', { name: 'Předprodej, verze 1' })).toBeTruthy()
+    const roles = screen.getByRole('group', { name: 'Role řešitelů' })
+    expect(within(roles).getAllByRole('checkbox').filter((c) => (c as HTMLInputElement).checked).map((c) => c.closest('label')!.textContent)).toEqual(['Admin', 'Manažer', 'Obchodník'])
+    const first = screen.getByRole('listitem', { name: 'Analýza' })
+    await userEvent.click(within(first).getByRole('button', { name: /Řešitel/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'fronta role Právník' }))
+    expect(screen.getByText('Fronta role musí patřit mezi role řešitelů.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Uložit novou verzi' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.click(within(first).getByRole('button', { name: /Řešitel/ }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Určí se při spuštění' }))
+    await userEvent.click(within(roles).getByRole('checkbox', { name: 'Admin' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Uložit novou verzi' }))
+    expect(await screen.findByText(/Nová verze je uložená/)).toBeTruthy()
+    const put = fake.calls.find((c) => c.method === 'PUT' && c.path.startsWith('/v1/process-definitions/'))!
+    expect((put.body as { resolver_roles: string[] }).resolver_roles).toEqual(['manager', 'sales'])
+  })
+
   it('schválení slevy fáze neupravuje', async () => {
     renderApp(fakeApi({ permissions: ADMIN }), '/settings/definitions/71000000-0000-4000-8000-000000000002')
     expect(await screen.findByText(/Úrovně schválení slevy určují pravidla slev/)).toBeTruthy()

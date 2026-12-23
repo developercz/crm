@@ -155,19 +155,20 @@ describe.skipIf(!DATABASE_URL)('přeřazení kroků neaktivního uživatele (ADR
   })
 
   it('fronta role se mění, jen když v ní nezbude oprávněný držitel', async () => {
+    // Fronta role legal, jejíž členové mají crm:processes:write i crm:processes:queue (ADR-175).
     const only = randomUUID()
-    await t.signIn(only, ['sales'])
+    await t.signIn(only, ['legal'])
     await t.scheduler.run('platform.user_status_sync')
     const deal = await newDiscountDeal()
     const inst = (await req('POST', '/v1/processes', 'owner', { type: 'presales', parent_type: 'deal', parent_id: deal.id, assignee_id: ids.M2 })).json()
-    await t.db.updateTable('processes.instances').set({ assignee_id: null, assignee_role: 'sales' }).where('id', '=', inst.id).execute()
+    await t.db.updateTable('processes.instances').set({ assignee_id: null, assignee_role: 'legal' }).where('id', '=', inst.id).execute()
     const before = await getProcess(inst.id)
     const second = randomUUID()
-    await t.signIn(second, ['sales'])
+    await t.signIn(second, ['legal'])
     await t.scheduler.run('platform.user_status_sync')
     // Druhý držitel role zůstává, fronta se nemění.
     await deactivate(only)
-    expect(await getProcess(inst.id)).toMatchObject({ assignee_role: 'sales', unassigned: false, version: before.version })
+    expect(await getProcess(inst.id)).toMatchObject({ assignee_role: 'legal', unassigned: false, version: before.version })
     // Poslední držitel role vypadne, fronta je nedostupná a fáze přejde do unassigned.
     await deactivate(second)
     expect(await getProcess(inst.id)).toMatchObject({ assignee_id: null, unassigned: true })

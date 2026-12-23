@@ -13,7 +13,7 @@ class DocsOnly(unittest.TestCase):
         self.assertTrue(docs.docs_only(['docs/adr/adr-register.md', 'docs/plan/zadani/README.md', 'CLAUDE.md']))
 
     def test_kontrakt_neni_dokumentace(self):
-        self.assertFalse(docs.docs_only(['docs/adr/adr-register.md', 'docs/api/crm-openapi-v1.37.yaml']))
+        self.assertFalse(docs.docs_only(['docs/adr/adr-register.md', 'docs/api/crm-openapi-v1.38.yaml']))
 
     def test_schema_udalosti_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/events/schemas/deal.created.v1.json']))
@@ -24,8 +24,9 @@ class DocsOnly(unittest.TestCase):
         self.assertTrue(docs.docs_only(['docs/provoz/obnova-ze-zalohy.md']))
 
     def test_definice_podprocesu_neni_dokumentace(self):
-        # Pilotní definici právní kontroly načítají testy API, seed lokálního prostředí a ukázka webu (ADR-144).
+        # Pilotní definice právní kontroly a předprodeje načítají testy API, seed lokálního prostředí a ukázka webu (ADR-144, ADR-175).
         self.assertFalse(docs.docs_only(['docs/provoz/definice/pravni-kontrola-pilot.json']))
+        self.assertFalse(docs.docs_only(['docs/provoz/definice/predprodej-pilot.json']))
         self.assertTrue(docs.docs_only(['docs/provoz/docusign-pilot.md']))
 
     def test_kod_neni_dokumentace(self):

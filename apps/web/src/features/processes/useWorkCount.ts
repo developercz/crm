@@ -2,12 +2,13 @@ import { useQueries } from '@tanstack/react-query'
 import { useApi } from '../../api/ApiContext'
 import type { Page, ProcessInstance } from '../../api/types'
 import { useSession } from '../../app/Session'
+import { QUEUE_PERMISSIONS } from './resolvers'
 
 const LIMIT = 50
 const QUEUES = [
-  { queue: 'mine', permission: 'crm:processes:read' },
-  { queue: 'role', permission: 'crm:processes:write' },
-  { queue: 'unassigned', permission: 'crm:processes:manage' },
+  { queue: 'mine', permissions: ['crm:processes:read'] },
+  { queue: 'role', permissions: QUEUE_PERMISSIONS },
+  { queue: 'unassigned', permissions: ['crm:processes:manage'] },
 ] as const
 
 // Počet úkolů Ke zpracování pro navigaci (UX 3): přidělené, fronta rolí a bez řešitele podle oprávnění.
@@ -15,7 +16,7 @@ const QUEUES = [
 export function useWorkCount(): { count: number; more: boolean } | null {
   const api = useApi()
   const { can } = useSession()
-  const visible = QUEUES.filter((q) => can(q.permission))
+  const visible = QUEUES.filter((q) => q.permissions.every((p) => can(p)))
   const results = useQueries({
     queries: visible.map((q) => ({
       queryKey: ['processes', 'queue-count', q.queue],

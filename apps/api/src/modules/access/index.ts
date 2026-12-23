@@ -9,6 +9,7 @@ import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText 
 import { writeAudit } from '../../platform/audit.js'
 import { readRolePermissions, writeRolePermissions } from '../../platform/permissions.js'
 import { roleInUse } from '../processes/index.js'
+import { QUEUE_PERMISSIONS } from '../processes/definitions.js'
 import { syncRoleHolders } from '../../platform/users.js'
 
 type ChangeRow = Selectable<Database['access.role_permission_changes']>
@@ -155,8 +156,10 @@ export const accessModule: ModuleDefinition = {
       requireVersion(ctx.ifMatch, state.version)
       const added = sortedDiff(wanted, state.perms)
       const removed = sortedDiff(state.perms, wanted)
-      if (removed.includes('crm:processes:write') && (await roleInUse(tx, role))) {
-        throw problems.conflict(msg('api.access.roli_pouziva_pravidlo_slev'))
+      // Fronta role v pravidle slev nebo definici potřebuje obě oprávnění práce z fronty (ADR-76, ADR-175).
+      const queueRemoved = QUEUE_PERMISSIONS.find((p) => removed.includes(p))
+      if (queueRemoved && (await roleInUse(tx, role))) {
+        throw problems.conflict(msg('api.access.roli_pouziva_pravidlo_slev', { p: queueRemoved }))
       }
       const sensitive = (p: string) => catalog.get(p)?.sensitive === true
       const plainNext = new Set([...state.perms].filter((p) => !(removed.includes(p) && !sensitive(p))))

@@ -4,18 +4,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Dialog, Form, Heading, Label, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Select, SelectValue } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Attachment, Page, ProcessInstance, ProcessStart } from '../../api/types'
+import type { Attachment, Page, ProcessDefinition, ProcessInstance, ProcessStart } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { resolverCandidates } from './resolvers'
 
 type Startable = 'presales' | 'discount_approval' | 'legal_review'
 const AUTO = 'auto'
 
 // Spuštění podprocesu z obchodu nebo leadu (UX 6). Schválení slevy jen na obchodu. Řešitelem předprodeje nesmí být
-// vlastník záznamu (ADR-97), proto ho výběr nenabízí. Bez výběru určí řešitele pravidlo definice.
+// vlastník záznamu (ADR-97), proto ho výběr nenabízí. Výběr nabízí jen uživatele s rolí povolenou pro první fázi
+// definice (ADR-175). Bez výběru určí řešitele pravidlo definice.
 // Právní kontrola posuzuje konkrétní verzi smlouvy z příloh obchodu (ADR-51, ADR-80).
 export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOpenChange }: { parentType: 'deal' | 'lead'; parentId: string; ownerId: string | null | undefined; isOpen: boolean; onOpenChange(open: boolean): void }) {
   const t = useT()
@@ -28,6 +30,10 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
   const [assignee, setAssignee] = useState<string>(AUTO)
   const [notRequired, setNotRequired] = useState(false)
   const [contract, setContract] = useState<string | null>(null)
+  const definitions = useQuery({ queryKey: ['process-definitions'], enabled: isOpen, queryFn: () => api.get<{ items: ProcessDefinition[] }>('/v1/process-definitions') })
+  const definition = definitions.data?.items.find((d) => d.type === type)
+  const firstStage = definition ? [...definition.stages].sort((a, b) => a.order - b.order)[0] : undefined
+  const candidates = resolverCandidates(users, definition, firstStage, new Set(ownerId ? [ownerId] : []))
   const attachments = useQuery({
     queryKey: ['attachments', parentType, parentId, 'contracts'],
     enabled: isOpen && type === 'legal_review',
@@ -82,7 +88,15 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
             ) : (
               <ProblemAlert error={start.error} listErrors />
             )}
-            <Select className={ui.field} selectedKey={type} onSelectionChange={(k) => setType(k as Startable)}>
+            <Select
+              className={ui.field}
+              selectedKey={type}
+              onSelectionChange={(k) => {
+                // Řešitel vybraný pro jiný typ nemusí mít roli povolenou pro nový typ.
+                setType(k as Startable)
+                setAssignee(AUTO)
+              }}
+            >
               <Label>{t('work.field_type')}</Label>
               <Button>
                 <SelectValue />
@@ -129,13 +143,11 @@ export function StartProcessDialog({ parentType, parentId, ownerId, isOpen, onOp
                     <ListBoxItem id={AUTO} className={ui.option}>
                       {t('processes.assignee_by_rule')}
                     </ListBoxItem>
-                    {users
-                      .filter((u) => u.id !== ownerId)
-                      .map((u) => (
-                        <ListBoxItem key={u.id} id={u.id} className={ui.option}>
-                          {u.display_name}
-                        </ListBoxItem>
-                      ))}
+                    {candidates.map((u) => (
+                      <ListBoxItem key={u.id} id={u.id} className={ui.option}>
+                        {u.display_name}
+                      </ListBoxItem>
+                    ))}
                   </ListBox>
                 </Popover>
               </Select>

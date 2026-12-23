@@ -366,7 +366,9 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
 
       async getLead(ctx) {
         const row = await loadVisible(ctx, ctx.params.id, false)
-        return { status: 200, body: toLead(row), headers: { ETag: etag(row.version) } }
+        // Lead mimo rozsah dat je vidět jen výjimkou řešitele. Klient podle access ukáže jen detail (ADR-99, ADR-175).
+        const access = (await inScope(ctx, row.owner_id)) ? 'scope' : 'resolver'
+        return { status: 200, body: { ...toLead(row), access }, headers: { ETag: etag(row.version) } }
       },
 
       async updateLead(ctx) {

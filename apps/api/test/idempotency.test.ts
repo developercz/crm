@@ -96,7 +96,10 @@ describe.skipIf(!DATABASE_URL)('idempotence bez osobních údajů (ADR-142)', ()
     expect(created.statusCode).toBe(201)
     const replayedLead = await send('POST', '/v1/leads', 'sales', leadKey, leadBody)
     expect(replayedLead.statusCode).toBe(201)
-    expect(replayedLead.json()).toEqual(created.json())
+    // Opakování čte aktuální stav detailem leadu, který navíc nese access (ADR-142, ADR-175). Jinak je odpověď stejná.
+    const { access, ...replayedBody } = replayedLead.json().lead
+    expect(access).toBe('scope')
+    expect({ ...replayedLead.json(), lead: replayedBody }).toEqual(created.json())
     const lead = created.json().lead
     expect((await send('POST', `/v1/leads/${lead.id}/status`, 'sales', randomUUID(), { status: 'qualified' }, '"1"')).statusCode).toBe(200)
 

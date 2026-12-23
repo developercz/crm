@@ -103,8 +103,8 @@ test.describe('spuštění podprocesu (ADR-76, ADR-97)', () => {
     await page.getByRole('button', { name: 'Spustit podproces' }).click()
     const start = page.getByRole('dialog', { name: 'Spustit podproces' })
     await start.getByRole('button', { name: /Řešitel/ }).click()
-    // Lucie má crm:processes:write přes roli legal, řešitelkou ji API přijme stejně jako ostatní držitele (ADR-76).
-    await expect(page.getByRole('option')).toHaveText(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková', 'Lucie Právníková'])
+    // Lucie má crm:processes:write přes roli legal, předprodej ji ale podle rolí řešitelů definice nenabízí (ADR-175).
+    await expect(page.getByRole('option')).toHaveText(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková'])
     await page.getByRole('option', { name: 'Marie Horáková' }).click()
     await start.getByRole('button', { name: 'Spustit' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Předprodej' })).toBeVisible()
@@ -140,7 +140,8 @@ test.describe('detail podprocesu (UX 7)', () => {
     const assignee = reassign.getByRole('button', { name: /Nový řešitel/ })
     // Vlastnice obchodu Marie Horáková řešitelkou předprodeje být nesmí, dialog ji podle parent_owner_id nenabízí (ADR-97).
     await assignee.click()
-    await expect(page.getByRole('option')).toHaveText(['Jana Nováková', 'Petr Svoboda', 'Lucie Právníková'])
+    // Posuzovatelka smluv řešitelkou předprodeje být nesmí (ADR-175).
+    await expect(page.getByRole('option')).toHaveText(['Jana Nováková', 'Petr Svoboda'])
     await page.getByRole('option', { name: 'Petr Svoboda' }).click()
     await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
     await expectAccessible(page, '[role="dialog"]')
@@ -188,17 +189,38 @@ test.describe('detail podprocesu (UX 7)', () => {
     await subject.getByRole('button', { name: 'Stáhnout smlouva.pdf' }).click()
     await (await popup).close()
     await expectAccessible(page)
+    // Obchod vidí jen výjimkou členky fronty: souhrn, pruh fází a podrobnosti, bez souvisejících seznamů, akcí
+    // a chybových hlášek (ADR-175).
+    await page.getByRole('link', { name: 'Licence' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Licence' })).toBeVisible()
+    await expect(page.getByText(/Záznam vidíte jen jako řešitel podprocesu/)).toBeVisible()
+    await expect(page.getByRole('heading', { level: 2, name: 'Podrobnosti' })).toBeVisible()
+    await expect(page.getByRole('tab')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Spustit podproces' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Firma 00' })).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expectAccessible(page)
+    // Ukázka běží v paměťovém routeru bez historie prohlížeče, zpět se jde přes frontu.
+    await nav.getByRole('link', { name: /Ke zpracování/ }).click()
+    await page.getByRole('tab', { name: 'Moje role' }).click()
+    await page.getByRole('row', { name: /Právní kontrola/ }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Právní kontrola' })).toBeVisible()
+
     await page.getByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }).click()
     await expect(steps.locator('[aria-current="step"]')).toContainText('Podpis mimo CRM')
     await expect(page.getByText('fronta role Právník', { exact: true })).toBeVisible()
     await expect(page.getByText('Bez řešitele', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()
+    // Dokončením výjimka zaniká. Stránka to oznámí, podproces, historii ani obchod znovu nenačítá a chybu neukáže.
     await expect(status(page, 'Dokončený')).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'Podproces už neřešíte' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Licence' })).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
     await expectAccessible(page)
+    await page.getByRole('link', { name: 'Zpět na Ke zpracování' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Ke zpracování' })).toBeVisible()
 
-    // Po dokončení výjimka zaniká. Obchod mimo rozsah dat se tváří jako neexistující a seznam obchodů zůstává prázdný.
-    await page.getByRole('link', { name: 'Licence' }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Záznam neexistuje nebo k němu nemáte přístup.' })).toBeVisible()
+    // Obchod mimo rozsah dat se po zániku výjimky v seznamu obchodů neobjeví.
     await nav.getByRole('link', { name: 'Obchody' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Obchody' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Licence' })).toHaveCount(0)
@@ -212,7 +234,7 @@ test.describe('detail podprocesu (UX 7)', () => {
     await expect(page.getByRole('button', { name: /Posunout|Zamítnout/ })).toHaveCount(0)
   })
 
-  test('právní kontrola: zamítnutí v posouzení s komentářem v historii', async ({ page }) => {
+  test('právní kontrola: zamítnutí v posouzení s komentářem ukončí přístup posuzovatelky', async ({ page }) => {
     await open(page, LEGAL, 'Právní kontrola', { as: 'legal' })
     await page.getByRole('button', { name: 'Zamítnout' }).click()
     const dialog = page.getByRole('dialog', { name: 'Zamítnout podproces' })
@@ -221,8 +243,11 @@ test.describe('detail podprocesu (UX 7)', () => {
     await dialog.getByRole('button', { name: 'Zamítnout' }).click()
     await expect(dialog).toBeHidden()
     await expect(status(page, 'Zamítnutý')).toBeVisible()
-    await expect(history(page)).toContainText('Zamítnutí')
-    await expect(history(page)).toContainText('Chybí ujednání o odpovědnosti')
+    // Zamítnutím posuzovatelka kontrolu ukončila a obchod mimo svůj rozsah dat už nevidí. Historii proto stránka
+    // nenačítá a oznámí konec přístupu (ADR-175). Komentář v historii ověřují testy API.
+    await expect(page.getByRole('status').filter({ hasText: 'Podproces už neřešíte' })).toBeVisible()
+    await expect(history(page)).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
     await page.setViewportSize({ width: 320, height: 640 })
     await expectReflow(page)
     await expectAccessible(page)

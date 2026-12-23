@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { contract, createTestApp, type TestApp } from './helpers.js'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { ROOT, contract, createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const OWNER = randomUUID()
 const ENGINEER = randomUUID()
 const MANAGER = randomUUID()
+const LAWYER = randomUUID()
+// Pilotní definice předprodeje s rolemi řešitelů bez posuzovatelů smluv (ADR-175, docs/provoz/docusign-pilot.md).
+const PRESALES_PILOT = JSON.parse(readFileSync(resolve(ROOT, 'docs/provoz/definice/predprodej-pilot.json'), 'utf8'))
 const czk = (amount: string) => ({ amount, currency: 'CZK' })
 
 describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, ADR-76, ADR-97, ADR-99)', () => {
@@ -29,12 +34,13 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     auth.owner = `Bearer ${await t.token(OWNER, ['sales'])}`
     auth.engineer = `Bearer ${await t.token(ENGINEER, ['sales'])}`
     auth.manager = `Bearer ${await t.token(MANAGER, ['manager'])}`
+    auth.lawyer = `Bearer ${await t.token(LAWYER, ['legal'])}`
     auth.admin = `Bearer ${await t.token(randomUUID(), ['admin'])}`
     // Manažer a vlastník obchodů jsou ve stejném týmu, aby manažer obchody viděl (ADR-104).
     const team = (await req('POST', '/v1/org/teams', 'admin', { name: 'Prodej' })).json()
     for (const user of [OWNER, MANAGER]) await req('POST', '/v1/org/assignments', 'admin', { user_id: user, team_id: team.id, valid_from: '2020-01-01', reason: 'nástup' })
     // Uživatele CRM zná z prvního přihlášení (ADR-90).
-    for (const who of ['owner', 'engineer', 'manager', 'admin']) await req('GET', '/v1/users/me', who)
+    for (const who of ['owner', 'engineer', 'manager', 'admin', 'lawyer']) await req('GET', '/v1/users/me', who)
     accountId = (await req('POST', '/v1/accounts', 'owner', { name: 'Delta', owner_id: OWNER })).json().id
     pipeline = (
       await req('POST', '/v1/pipelines', 'admin', {
@@ -140,12 +146,20 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect((await queue('mine', 'owner')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
     expect((await queue('unassigned')).statusCode).toBe(403)
     expect((await queue('unassigned', 'admin')).statusCode).toBe(200)
-    expect((await queue('role')).statusCode).toBe(200)
+    // Fronta role vyžaduje citlivé crm:processes:queue, role sales ho nemá (ADR-175).
+    const forbidden = await queue('role')
+    expect(forbidden.statusCode).toBe(403)
+    expect((await queue('role', 'manager')).statusCode).toBe(200)
     expect((await req('GET', '/v1/processes?queue=all', 'engineer')).statusCode).toBe(422)
-    // Fronta role: řešitel ji vidí, vlastník obchodu ne, protože řešitelem být nesmí (ADR-97).
-    await t.db.updateTable('processes.instances').set({ assignee_id: null, assignee_role: 'sales' }).where('id', '=', inst.id).execute()
-    expect((await queue('role')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(true)
-    expect((await queue('role', 'owner')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
+    // Fronta role: člen fronty ji vidí i u obchodu mimo svůj rozsah dat (ADR-115). Obchodník bez oprávnění fronty ne,
+    // ani přes assignee=me, a obchod mu výjimka neotevře.
+    await t.db.updateTable('processes.instances').set({ assignee_id: null, assignee_role: 'manager' }).where('id', '=', inst.id).execute()
+    const roleItem = (await queue('role', 'manager')).json().items.find((p: { id: string }) => p.id === inst.id)
+    expect(roleItem).toMatchObject({ access: 'scope' })
+    await t.db.updateTable('processes.instances').set({ assignee_role: 'sales' }).where('id', '=', inst.id).execute()
+    expect((await req('GET', '/v1/processes?assignee=me&limit=200', 'engineer')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
+    expect((await req('GET', `/v1/deals/${deal.id}`, 'engineer')).statusCode).toBe(404)
+    await t.db.updateTable('processes.instances').set({ assignee_role: 'manager' }).where('id', '=', inst.id).execute()
     await req('POST', `/v1/processes/${inst.id}/cancel`, 'owner', { reason: 'nepotřebné' }, '"1"')
     expect((await queue('mine')).json().items.some((p: { id: string }) => p.id === inst.id)).toBe(false)
   })
@@ -205,6 +219,44 @@ describe.skipIf(!DATABASE_URL)('podprocesy D8 (ADR-49, ADR-54, ADR-63, ADR-73, A
     expect((await req('GET', `/v1/process-definitions/${def.id}?version=99`, 'owner')).statusCode).toBe(404)
     const fin = await req('POST', `/v1/processes/${running.id}/transition`, 'engineer', { stage_id: '7d1e0000-0000-4000-8000-000000000102' }, '"1"')
     expect(fin.json().status).toBe('completed')
+  })
+
+  // Role řešitelů v definici (ADR-175). Posuzovatel smluv má crm:processes:write kvůli právní kontrole, řešitelem
+  // předprodeje ale podle pilotní definice být nesmí. Omezení platí od nové verze, běžící podproces se řídí svou verzí.
+  it('role řešitelů definice omezí spuštění i přeřazení a nepůsobí zpětně', async () => {
+    const before = (await start('deal', (await newDeal()).id, { assignee_id: ENGINEER })).json()
+    const def = (await req('GET', '/v1/process-definitions', 'owner')).json().items.find((d: { type: string }) => d.type === 'presales')
+    expect(def.resolver_roles).toEqual([])
+    expect(contract.validateSchema('ProcessDefinitionWrite', PRESALES_PILOT)).toEqual([])
+    const put = (body: object, version = def.version) => req('PUT', `/v1/process-definitions/${def.id}`, 'admin', body, `"${version}"`)
+    // Fronta role mimo role řešitelů a role bez oprávnění fronty se odmítnou.
+    const stages = PRESALES_PILOT.stages as { assignee_role: string | null }[]
+    const withQueue = (role: string) => ({ ...PRESALES_PILOT, stages: stages.map((x, i) => (i === 0 ? { ...x, assignee_role: role } : x)) })
+    const outside = await put({ ...withQueue('legal') })
+    expect(outside.statusCode).toBe(422)
+    expect(outside.json().errors.map((e: { field: string }) => e.field)).toContain('stages.0.assignee_role')
+    const noQueue = await put({ ...withQueue('sales') })
+    expect(noQueue.statusCode).toBe(422)
+    expect(noQueue.json().errors[0].message).toContain('crm:processes:queue')
+    const saved = await put(PRESALES_PILOT)
+    expect(saved.statusCode).toBe(200)
+    expectSchema('ProcessDefinition', saved.json())
+    expect(saved.json().resolver_roles).toEqual(['admin', 'manager', 'sales'])
+
+    const deal = await newDeal()
+    const byLawyer = await start('deal', deal.id, { assignee_id: LAWYER })
+    expect([byLawyer.statusCode, byLawyer.json().errors[0].field]).toEqual([422, 'assignee_id'])
+    const inst = (await start('deal', deal.id, { assignee_id: ENGINEER })).json()
+    expect((await req('POST', `/v1/processes/${inst.id}/assignee`, 'admin', { assignee_id: LAWYER, reason: 'kapacita' }, '"1"')).statusCode).toBe(422)
+    expect((await req('POST', `/v1/processes/${inst.id}/assignee`, 'admin', { assignee_id: MANAGER, reason: 'kapacita' }, '"1"')).statusCode).toBe(200)
+    // Podproces spuštěný podle starší verze bez omezení rolí se řídí svou verzí (ADR-54).
+    expect((await req('POST', `/v1/processes/${before.id}/assignee`, 'admin', { assignee_id: LAWYER, reason: 'kapacita' }, '"1"')).statusCode).toBe(200)
+
+    // Schválení slevy role řešitelů nemá, schvalovatele určují pravidla slev.
+    const discount = (await req('GET', '/v1/process-definitions', 'owner')).json().items.find((d: { type: string }) => d.type === 'discount_approval')
+    const bad = await req('PUT', `/v1/process-definitions/${discount.id}`, 'admin', { name: discount.name, attachable_to: ['deal'], resolver_roles: ['manager'], stages: discount.stages }, `"${discount.version}"`)
+    expect(bad.statusCode).toBe(422)
+    expect(bad.json().errors.map((e: { field: string }) => e.field)).toContain('resolver_roles')
   })
 
   // Koncová fáze výchozí definice předprodeje (seed v migraci).

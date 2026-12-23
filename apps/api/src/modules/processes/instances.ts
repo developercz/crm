@@ -8,7 +8,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { usersWithRole } from '../../platform/users.js'
 import { leadForWrite, leadInfo } from '../leads/index.js'
 import { dealInfo } from '../deals/index.js'
-import { currentDefinition, definitionVersion, hasSignatureStage, type DefinitionVersion, type ProcessType, type SignatureAvailability, type StageDef } from './definitions.js'
+import { currentDefinition, definitionVersion, hasSignatureStage, QUEUE_PERMISSIONS, resolverRolesFor, type DefinitionVersion, type ProcessType, type SignatureAvailability, type StageDef } from './definitions.js'
 import { subjectAttachmentsPort } from './ports.js'
 import { approvalView, reassignApprover, startApproval } from './discounts.js'
 
@@ -28,13 +28,36 @@ const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
 // parent_owner_id volajícímu nic nového neodhalí: kdo podproces vidí, vidí rodiče v rozsahu dat nebo výjimkou řešitele
 // za stejných podmínek (scopeExceptions, ADR-92, ADR-99). Klient podle něj vlastníka nenabízí v přeřazení (ADR-97).
-type Labels = { parent_name: string | null; parent_owner_id: string | null; stage_name: string; stage_name_translations: Record<string, string> }
+type Labels = { parent_name: string | null; parent_owner_id: string | null; stage_name: string; stage_name_translations: Record<string, string>; access: Access }
+
+// Proč volající podproces vidí (ADR-175): rodič v rozsahu dat, výjimka řešitele, nebo už vůbec, po zápisu, kterým přístup ztratil.
+export type Access = 'scope' | 'resolver' | 'none'
+type Viewer = Pick<RequestContext, 'principal' | 'visibleOwners'>
 
 export type DefinitionCache = Map<string, Promise<DefinitionVersion>>
 
+// Člen fronty role: má roli fronty a obě oprávnění práce z fronty (ADR-76, ADR-175).
+export function queueMember(principal: Pick<RequestContext['principal'], 'roles' | 'has'>, role: string | null): boolean {
+  return !!role && principal.roles.includes(role as never) && QUEUE_PERMISSIONS.every((p) => principal.has(p))
+}
+
+// Výjimka rozsahu dat pro podproces po dobu přidělení (ADR-92, ADR-99): aktivní, s řešitelem, kterým je volající, nebo
+// ve frontě role, jejímž je členem. Stejné pravidlo pro rodiče a přílohu vyhodnocuje scopeExceptions v SQL.
+export function resolverAccess(principal: Pick<RequestContext['principal'], 'id' | 'roles' | 'has'>, i: Pick<Instance, 'status' | 'unassigned' | 'assignee_id' | 'assignee_role'>): boolean {
+  if (i.status !== 'active' || i.unassigned) return false
+  if (i.assignee_id) return i.assignee_id === principal.id
+  return queueMember(principal, i.assignee_role)
+}
+
+async function accessOf(ctx: Viewer, i: Instance, parent: Parent | null): Promise<Access> {
+  if (parent && (await parentVisible(ctx, parent))) return 'scope'
+  return resolverAccess(ctx.principal, i) ? 'resolver' : 'none'
+}
+
 // Podproces s názvem rodiče a aktuální fáze pro zobrazení (ADR-115). Seznam předá cache, aby se každá verze definice
-// načetla jen jednou za stránku.
-export async function presentInstance(db: Db | Tx, i: Instance, parent?: Parent | null, cache?: DefinitionCache) {
+// načetla jen jednou za stránku. access se vyhodnotí pro volajícího po provedení operace (ADR-175).
+export async function presentInstance(ctx: Viewer & Pick<RequestContext, 'db'>, i: Instance, parent?: Parent | null, cache?: DefinitionCache) {
+  const db = ctx.db
   const p = parent === undefined ? await parentInfo(db, i.parent_type, i.parent_id) : parent
   const key = `${i.definition_id}:${i.definition_version}`
   let loading = cache?.get(key)
@@ -44,7 +67,7 @@ export async function presentInstance(db: Db | Tx, i: Instance, parent?: Parent 
   }
   const def = await loading
   const stage = def.stages.find((s) => s.id === i.stage_id)
-  return toInstance(i, { parent_name: p?.name ?? null, parent_owner_id: p?.ownerId ?? null, stage_name: stage?.name ?? '', stage_name_translations: stage?.name_translations ?? {} })
+  return toInstance(i, { parent_name: p?.name ?? null, parent_owner_id: p?.ownerId ?? null, stage_name: stage?.name ?? '', stage_name_translations: stage?.name_translations ?? {}, access: await accessOf(ctx, i, p) })
 }
 
 export function toInstance(i: Instance, labels: Labels) {
@@ -112,43 +135,49 @@ async function assertParentWritable(ctx: RequestContext, inst: Instance) {
 }
 
 // Rodič je v rozsahu dat, lead bez vlastníka vidí všichni (ADR-28, ADR-104).
-export async function parentVisible(ctx: RequestContext, parent: Pick<Parent, 'ownerId'>): Promise<boolean> {
+export async function parentVisible(ctx: Pick<RequestContext, 'visibleOwners'>, parent: Pick<Parent, 'ownerId'>): Promise<boolean> {
   if (parent.ownerId === null) return true
   const owners = await ctx.visibleOwners()
   return owners === null || owners.includes(parent.ownerId)
 }
 
-// Přidělený řešitel nebo člen fronty role, který není vlastníkem rodiče (ADR-76, ADR-97).
+// Přidělený řešitel nebo člen fronty role, který není vlastníkem rodiče (ADR-76, ADR-97, ADR-175).
 function isActor(ctx: RequestContext, i: Instance, ownerId: string | null): boolean {
-  if (i.status !== 'active' || i.unassigned) return false
-  if (i.assignee_id) return i.assignee_id === ctx.principal.id
-  return !!i.assignee_role && ctx.principal.roles.includes(i.assignee_role as never) && ctx.principal.id !== ownerId && ctx.principal.has('crm:processes:write')
+  if (!resolverAccess(ctx.principal, i)) return false
+  return !!i.assignee_id || ctx.principal.id !== ownerId
 }
 
-export async function eligible(ctx: ProcessCtx, userId: string, ownerId: string | null): Promise<boolean> {
+// Smí být uživatel řešitelem fáze? Aktivní držitel crm:processes:write, nikdy vlastník rodiče (ADR-97), a s omezením rolí
+// fáze nebo definice držitel některé z nich (ADR-175).
+export async function eligible(ctx: ProcessCtx, userId: string, ownerId: string | null, roles: string[] | null): Promise<boolean> {
   if (userId === ownerId) return false
   const u = await ctx.knownUser(userId)
-  return !!u?.active && u.permissions.has('crm:processes:write')
+  if (!u?.active || !u.permissions.has('crm:processes:write')) return false
+  return !roles || u.roles.some((r) => roles.includes(r))
 }
 
 type Assignment = { assignee_id: string | null; assignee_role: string | null; unassigned: boolean }
 
-// Řešitel fáze: pevný uživatel z definice, fronta role, nebo dosavadní řešitel. Vlastník rodiče jím nikdy není (ADR-97).
-export async function assignmentFor(ctx: ProcessCtx, stage: StageDef, ownerId: string | null, carry: string | null): Promise<Assignment> {
+// Řešitel fáze: pevný uživatel z definice, fronta role, nebo dosavadní řešitel. Vlastník rodiče jím nikdy není (ADR-97)
+// a pevný i přenesený řešitel musí splnit role řešitelů fáze (ADR-175).
+export async function assignmentFor(ctx: ProcessCtx, def: Pick<DefinitionVersion, 'resolverRoles'>, stage: StageDef, ownerId: string | null, carry: string | null): Promise<Assignment> {
+  const roles = resolverRolesFor(def, stage)
   if (stage.assignee_user_id) {
-    return (await eligible(ctx, stage.assignee_user_id, ownerId))
+    return (await eligible(ctx, stage.assignee_user_id, ownerId, roles))
       ? { assignee_id: stage.assignee_user_id, assignee_role: null, unassigned: false }
       : { assignee_id: null, assignee_role: null, unassigned: true }
   }
   if (stage.assignee_role) return { assignee_id: null, assignee_role: stage.assignee_role, unassigned: !(await roleQueueAvailable(ctx, stage.assignee_role, ownerId)) }
-  if (carry && (await eligible(ctx, carry, ownerId))) return { assignee_id: carry, assignee_role: null, unassigned: false }
+  if (carry && (await eligible(ctx, carry, ownerId, roles))) return { assignee_id: carry, assignee_role: null, unassigned: false }
   return { assignee_id: null, assignee_role: null, unassigned: true }
 }
 
-// Fronta role má aktivního držitele s crm:processes:write mimo vlastníka rodiče (ADR-76, ADR-97).
+// Fronta role má aktivního držitele mimo vlastníka rodiče a role má obě oprávnění práce z fronty (ADR-76, ADR-97, ADR-175).
 async function roleQueueAvailable(ctx: ProcessCtx, role: string, ownerId: string | null): Promise<boolean> {
   const holders = (await usersWithRole(ctx.db as Db, role)).filter((id) => id !== ownerId)
-  return holders.length > 0 && (await ctx.roleHas(role, 'crm:processes:write'))
+  if (!holders.length) return false
+  for (const p of QUEUE_PERMISSIONS) if (!(await ctx.roleHas(role, p))) return false
+  return true
 }
 
 export const dueFor = (stage: StageDef) => (stage.sla_hours ? new Date(Date.now() + stage.sla_hours * 3_600_000) : null)
@@ -256,7 +285,10 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
       // Fronta Ke zpracování (ADR-115). Fronta řešitele platí i pro rodiče mimo rozsah dat, stejně jako výjimka pro detail (ADR-99).
       const queue: string | undefined = ctx.query.queue
-      if (queue === 'role' && !ctx.principal.has('crm:processes:write')) throw problems.forbidden(['crm:processes:write'])
+      if (queue === 'role') {
+        const missing = QUEUE_PERMISSIONS.filter((p) => !ctx.principal.has(p))
+        if (missing.length) throw problems.forbidden(missing)
+      }
       if (queue === 'unassigned' && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
       if (queue) q = q.where('status', '=', 'active')
       if (queue === 'mine') q = q.where('assignee_id', '=', ctx.principal.id)
@@ -267,7 +299,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
         // Fronta řešitele: přidělené mně a fronty mých rolí (ADR-76).
         const me = ctx.query.assignee === 'me' ? ctx.principal.id : String(ctx.query.assignee)
         q = q.where((eb) =>
-          ctx.query.assignee === 'me' && ctx.principal.roles.length
+          ctx.query.assignee === 'me' && ctx.principal.roles.length && QUEUE_PERMISSIONS.every((p) => ctx.principal.has(p))
             ? eb.or([eb('assignee_id', '=', me), eb.and([eb('assignee_id', 'is', null), eb('assignee_role', 'in', ctx.principal.roles)])])
             : eb('assignee_id', '=', me),
         )
@@ -287,7 +319,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
         if (!p) continue
         // Vlastník rodiče není nikdy řešitelem z fronty role, úkol k vlastnímu záznamu mu fronta neukáže (ADR-97).
         if (queue === 'role' && p.ownerId === ctx.principal.id) continue
-        if (resolverQueue || owners === null || p.ownerId === null || owners.includes(p.ownerId)) items.push(await presentInstance(ctx.db, i, p, definitions))
+        if (resolverQueue || owners === null || p.ownerId === null || owners.includes(p.ownerId)) items.push(await presentInstance(ctx, i, p, definitions))
       }
       const last = page.at(-1)
       return { status: 200, body: { items, next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
@@ -316,12 +348,12 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const first = def.stages[0]!
       let assignment: Assignment
       if (b.assignee_id) {
-        if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
+        if (!(await eligible(ctx, b.assignee_id, parent.ownerId, resolverRolesFor(def, first)))) {
           throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.resitel_neni_znam_nema') }])
         }
         assignment = { assignee_id: b.assignee_id, assignee_role: null, unassigned: false }
       } else {
-        assignment = await assignmentFor(ctx, first, parent.ownerId, ctx.principal.id)
+        assignment = await assignmentFor(ctx, def, first, parent.ownerId, ctx.principal.id)
       }
       // Politiky zachycené při spuštění, podle kterých podproces dobíhá (ADR-62, ADR-74).
       const snapshot: Record<string, unknown> = {}
@@ -364,12 +396,12 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
         definition_version: def.version,
       })
       await audit(ctx, 'process.started', id)
-      return { status: 201, body: await presentInstance(ctx.db, inst), headers: { ETag: etag(1) } }
+      return { status: 201, body: await presentInstance(ctx, inst), headers: { ETag: etag(1) } }
     },
 
     async getProcess(ctx) {
       const { inst } = await loadVisible(ctx, ctx.params.id, false)
-      const body = inst.type === 'discount_approval' ? { ...await presentInstance(ctx.db, inst), approval: await approvalView(ctx, inst) } : await presentInstance(ctx.db, inst)
+      const body = inst.type === 'discount_approval' ? { ...await presentInstance(ctx, inst), approval: await approvalView(ctx, inst) } : await presentInstance(ctx, inst)
       return { status: 200, body, headers: { ETag: etag(inst.version) } }
     },
 
@@ -402,13 +434,13 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
         await history(ctx, inst.id, { change_type: 'rejected', from_stage_id: current.id, comment: b.comment })
         await finished(ctx, updated, 'rejected')
         await audit(ctx, 'process.rejected', inst.id)
-        return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
+        return { status: 200, body: await presentInstance(ctx, updated), headers: { ETag: etag(updated.version) } }
       }
       if (current.completion === 'signature') throw problems.invalidTransition(msg('api.processes.fazi_podpisu_posune_jen'))
       const next = stages[idx + 1]
       if (!next || next.id !== b.stage_id) throw problems.invalidTransition(msg('api.processes.podproces_se_posouva_jen'))
       const terminal = next.terminal_outcome !== 'none'
-      const assignment = terminal ? { assignee_id: inst.assignee_id, assignee_role: inst.assignee_role, unassigned: false } : await assignmentFor(ctx, next, parent.ownerId, inst.assignee_id)
+      const assignment = terminal ? { assignee_id: inst.assignee_id, assignee_role: inst.assignee_role, unassigned: false } : await assignmentFor(ctx, def, next, parent.ownerId, inst.assignee_id)
       const updated = await save(ctx, inst, {
         stage_id: next.id,
         ...assignment,
@@ -422,7 +454,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
         await finished(ctx, updated, next.terminal_outcome)
       }
       await audit(ctx, 'process.transitioned', inst.id)
-      return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
+      return { status: 200, body: await presentInstance(ctx, updated), headers: { ETag: etag(updated.version) } }
     },
 
     async cancelProcess(ctx) {
@@ -435,17 +467,18 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       if (!own && !ctx.principal.has('crm:processes:manage')) throw problems.forbidden(['crm:processes:manage'])
       const updated = await cancelInstance(ctx, inst, ctx.body.reason)
       await audit(ctx, 'process.cancelled', inst.id, ctx.body.reason)
-      return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
+      return { status: 200, body: await presentInstance(ctx, updated), headers: { ETag: etag(updated.version) } }
     },
 
     async reassignProcess(ctx) {
-      const { inst, parent } = await loadVisible(ctx, ctx.params.id, true)
+      const { inst, parent, def } = await loadVisible(ctx, ctx.params.id, true)
       requireVersion(ctx.ifMatch, inst.version)
       if (inst.status !== 'active') throw problems.invalidTransition(msg('api.processes.podproces_je_ukonceny'))
       await assertParentWritable(ctx, inst)
       const b = ctx.body
       if (inst.type === 'discount_approval') return reassignApprover(ctx, inst, b.assignee_id, b.reason)
-      if (!(await eligible(ctx, b.assignee_id, parent.ownerId))) {
+      const stage = def.stages.find((s) => s.id === inst.stage_id)!
+      if (!(await eligible(ctx, b.assignee_id, parent.ownerId, resolverRolesFor(def, stage)))) {
         throw problems.validation([{ field: 'assignee_id', message: msg('api.processes.resitel_neni_znam_nema') }])
       }
       const from = inst.assignee_id
@@ -460,7 +493,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
         cause: 'reassigned',
       })
       await audit(ctx, 'process.reassigned', inst.id, b.reason)
-      return { status: 200, body: await presentInstance(ctx.db, updated), headers: { ETag: etag(updated.version) } }
+      return { status: 200, body: await presentInstance(ctx, updated), headers: { ETag: etag(updated.version) } }
     },
   }
 }
@@ -490,7 +523,7 @@ export async function reassignInactiveAssignee(ctx: ProcessCtx, userId: string, 
     const ownerId = parent?.ownerId ?? null
     // Fronta role, ve které zůstal oprávněný držitel, se nemění.
     if (!inst.assignee_id && inst.assignee_role && (await roleQueueAvailable(ctx, inst.assignee_role, ownerId))) continue
-    const next = await assignmentFor(ctx, stage, ownerId, null)
+    const next = await assignmentFor(ctx, def, stage, ownerId, null)
     const updated = await save(ctx, inst, next)
     await history(ctx, inst.id, { change_type: 'assigned', assignee_id: next.assignee_id, assignment_cause: 'assignee_inactive' })
     await event(ctx, updated, 'process.assignee_changed', {

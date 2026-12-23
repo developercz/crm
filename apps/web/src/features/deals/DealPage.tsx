@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Row, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs } from 'react-aria-components'
@@ -9,6 +9,7 @@ import { usePaged, usePipelines, usePolicies, useReasonCodes, useUsers } from '.
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { NotFound } from '../../components/NotFound'
+import { AccessEnded } from '../../components/AccessEnded'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { useRecordChange, type ChangeOpts } from '../../api/useRecordChange'
@@ -38,6 +39,8 @@ export function DealPage() {
   const deal = useQuery({ queryKey: ['deal', id], queryFn: () => api.get<Deal>(`/v1/deals/${id}`) })
   const { pipelines, isPending, error } = usePipelines()
   if (deal.isPending || isPending) return <Skeleton lines={6} label={t('common.loading')} />
+  // Obchod viděný jen výjimkou řešitele po skončení přidělení (ADR-175). Dřív načtený obchod zůstává v cache s access resolver.
+  if (deal.error instanceof ApiError && deal.error.status === 404 && deal.data?.access === 'resolver') return <AccessEnded />
   if (deal.error instanceof ApiError && deal.error.status === 404) return <NotFound />
   if (deal.error || error) return <ProblemAlert error={deal.error ?? error} />
   const pipeline = pipelines.find((p) => p.id === deal.data.pipeline_id)
@@ -46,26 +49,59 @@ export function DealPage() {
 }
 
 function DealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+  useRecordVisit('deal', deal.id, deal.name)
+  return deal.access === 'resolver' ? <ResolverDealDetail deal={deal} pipeline={pipeline} /> : <ScopeDealDetail deal={deal} pipeline={pipeline} />
+}
+
+// Obchod mimo rozsah dat viděný jen výjimkou řešitele podprocesu (ADR-92, ADR-99, ADR-175). API mu otevírá jen detail
+// obchodu, historie, stav bran, související seznamy a akce vrací 404 nebo prázdný výsledek. Stránka proto ukáže jen
+// souhrn, pruh fází bez bran a podrobnosti, bez odkazu na firmu a bez akcí.
+function ResolverDealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+  const t = useT()
+  return (
+    <article aria-labelledby="deal-title">
+      <DealSummary deal={deal} />
+      <p className={ui.hint}>{t('record.resolver_view')}</p>
+      <StageBar deal={deal} pipeline={pipeline} selected={null} onSelect={() => undefined} interactive={false} />
+      <section aria-labelledby="deal-details-title">
+        <h2 id="deal-details-title">{t('record.tab_details')}</h2>
+        <DealFields deal={deal} pipeline={pipeline} />
+      </section>
+    </article>
+  )
+}
+
+function DealSummary({ deal, children }: { deal: Deal; children?: ReactNode }) {
   const t = useT()
   const i18n = useI18n()
   const { nameOf } = useUsers()
+  const resolver = deal.access === 'resolver'
+  return (
+    <header className={record.summary}>
+      <p className={record.kind}>{t('deals.kind')}</p>
+      <h1 id="deal-title">{deal.name}</h1>
+      <p className={record.facts}>
+        {/* Firma mimo rozsah dat se ukazuje jen názvem, její detail by vrátil 404 (ADR-113). */}
+        {deal.account_name && deal.account_id ? resolver ? <span>{deal.account_name}</span> : <Link to={`/accounts/${deal.account_id}`}>{deal.account_name}</Link> : null}
+        <span>{i18n.money(deal.amount.amount, deal.amount.currency)}</span>
+        {deal.expected_close_date ? <span>{t('deals.expected_close_value', { date: i18n.date(deal.expected_close_date) })}</span> : null}
+        <span>{t('deals.owner_value', { name: nameOf(deal.owner_id) })}</span>
+        <span className={ui.badge}>{t(`deals.status_${deal.status}`)}</span>
+      </p>
+      {children}
+    </header>
+  )
+}
+
+function ScopeDealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+  const t = useT()
   const { can } = useSession()
   const tab = useRememberedTab('deal', ['details', 'history', can('crm:attachments:read') && 'attachments'])
-  useRecordVisit('deal', deal.id, deal.name)
   return (
     <article aria-labelledby="deal-title">
-      <header className={record.summary}>
-        <p className={record.kind}>{t('deals.kind')}</p>
-        <h1 id="deal-title">{deal.name}</h1>
-        <p className={record.facts}>
-          {deal.account_name && deal.account_id ? <Link to={`/accounts/${deal.account_id}`}>{deal.account_name}</Link> : null}
-          <span>{i18n.money(deal.amount.amount, deal.amount.currency)}</span>
-          {deal.expected_close_date ? <span>{t('deals.expected_close_value', { date: i18n.date(deal.expected_close_date) })}</span> : null}
-          <span>{t('deals.owner_value', { name: nameOf(deal.owner_id) })}</span>
-          <span className={ui.badge}>{t(`deals.status_${deal.status}`)}</span>
-        </p>
+      <DealSummary deal={deal}>
         <QuickActions deal={deal} />
-      </header>
+      </DealSummary>
       <StageSection deal={deal} pipeline={pipeline} />
       <div className={record.layout}>
         <Tabs className={record.tabs} selectedKey={tab.selectedKey} onSelectionChange={tab.onSelectionChange}>
