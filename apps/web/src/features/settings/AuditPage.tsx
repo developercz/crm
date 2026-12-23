@@ -126,39 +126,41 @@ function AuditTable({ query }: { query: Query }) {
   if (!list.items.length) return <EmptyState text={t('audit.empty')} />
   return (
     <>
-      <Table aria-label={t('settings.audit')} className={ui.table}>
-        <TableHeader>
-          <Column isRowHeader>{t('deals.history_when')}</Column>
-          <Column>{t('audit.actor')}</Column>
-          <Column>{t('audit.action')}</Column>
-          <Column>{t('audit.entity')}</Column>
-          <Column>{t('audit.fields')}</Column>
-          <Column>{t('audit.reason')}</Column>
-        </TableHeader>
-        <TableBody items={list.items} dependencies={[users]}>
-          {(e) => (
-            <Row id={e.id}>
-              <Cell>{i18n.dateTime(e.occurred_at)}</Cell>
-              <Cell>{e.actor_id ? nameOf(e.actor_id) : t('audit.actor_type', { type: e.actor_type })}</Cell>
-              <Cell>
-                <code>{e.action}</code>
-                {e.outcome && e.outcome !== 'success' ? ` · ${t('audit.outcome', { outcome: e.outcome })}` : ''}
-              </Cell>
-              <Cell>
-                {e.entity_type}
-                {e.entity_id ? (
-                  <>
-                    {' '}
-                    <code>{e.entity_id}</code>
-                  </>
-                ) : null}
-              </Cell>
-              <Cell>{(e.changed_fields ?? []).join(', ') || '—'}</Cell>
-              <Cell>{e.reason ?? '—'}</Cell>
-            </Row>
-          )}
-        </TableBody>
-      </Table>
+      <div className={ui.tableContainer}>
+        <Table aria-label={t('settings.audit')} className={ui.table}>
+          <TableHeader>
+            <Column isRowHeader>{t('deals.history_when')}</Column>
+            <Column>{t('audit.actor')}</Column>
+            <Column>{t('audit.action')}</Column>
+            <Column>{t('audit.entity')}</Column>
+            <Column>{t('audit.fields')}</Column>
+            <Column>{t('audit.reason')}</Column>
+          </TableHeader>
+          <TableBody items={list.items} dependencies={[users]}>
+            {(e) => (
+              <Row id={e.id}>
+                <Cell>{i18n.dateTime(e.occurred_at)}</Cell>
+                <Cell>{e.actor_id ? nameOf(e.actor_id) : t('audit.actor_type', { type: e.actor_type })}</Cell>
+                <Cell>
+                  <code>{e.action}</code>
+                  {e.outcome && e.outcome !== 'success' ? ` · ${t('audit.outcome', { outcome: e.outcome })}` : ''}
+                </Cell>
+                <Cell>
+                  {e.entity_type}
+                  {e.entity_id ? (
+                    <>
+                      {' '}
+                      <code>{e.entity_id}</code>
+                    </>
+                  ) : null}
+                </Cell>
+                <Cell>{(e.changed_fields ?? []).join(', ') || '—'}</Cell>
+                <Cell>{e.reason ?? '—'}</Cell>
+              </Row>
+            )}
+          </TableBody>
+        </Table>
+      </div>
       {list.hasNextPage ? (
         <Button className={ui.button} onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>
           {t('common.load_more')}

@@ -56,39 +56,41 @@ export function DiscountRulesPage() {
       ) : !items.length ? (
         <EmptyState text={t('discounts.empty')} />
       ) : (
-        <Table aria-labelledby="discounts-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('discounts.level')}</Column>
-            <Column>{t('discounts.conditions')}</Column>
-            <Column>{t('discounts.approver')}</Column>
-            <Column>{t('discounts.sla')}</Column>
-            <Column>{t('common.status')}</Column>
-            <Column>{t('mail.changed')}</Column>
-            <Column>{t('attachments.field_actions')}</Column>
-          </TableHeader>
-          <TableBody items={items} dependencies={[i18n.locale, marginOn]}>
-            {(r) => (
-              <Row id={r.id}>
-                <Cell>{t('discounts.level_n', { level: r.level })}</Cell>
-                <Cell>
-                  {conditions(r)}
-                  {hasMargin(r) && !marginOn ? <span className={ui.badge}> {t('discounts.margin_inactive')}</span> : null}
-                </Cell>
-                <Cell>{approver(r)}</Cell>
-                <Cell>{r.sla_hours ? t('discounts.sla_hours', { hours: r.sla_hours }) : '—'}</Cell>
-                <Cell>{r.active ? t('reason_codes.active') : t('reason_codes.inactive')}</Cell>
-                <Cell>
-                  <Changed by={r.changed_by} at={r.changed_at} />
-                </Cell>
-                <Cell>
-                  <Button className={ui.button} onPress={() => setEdited(r)} aria-label={t('discounts.edit_named', { level: r.level })}>
-                    {t('common.edit')}
-                  </Button>
-                </Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-labelledby="discounts-title" className={ui.table}>
+            <TableHeader>
+              <Column isRowHeader>{t('discounts.level')}</Column>
+              <Column>{t('discounts.conditions')}</Column>
+              <Column>{t('discounts.approver')}</Column>
+              <Column>{t('discounts.sla')}</Column>
+              <Column>{t('common.status')}</Column>
+              <Column>{t('mail.changed')}</Column>
+              <Column>{t('attachments.field_actions')}</Column>
+            </TableHeader>
+            <TableBody items={items} dependencies={[i18n.locale, marginOn]}>
+              {(r) => (
+                <Row id={r.id}>
+                  <Cell>{t('discounts.level_n', { level: r.level })}</Cell>
+                  <Cell>
+                    {conditions(r)}
+                    {hasMargin(r) && !marginOn ? <span className={ui.badge}> {t('discounts.margin_inactive')}</span> : null}
+                  </Cell>
+                  <Cell>{approver(r)}</Cell>
+                  <Cell>{r.sla_hours ? t('discounts.sla_hours', { hours: r.sla_hours }) : '—'}</Cell>
+                  <Cell>{r.active ? t('reason_codes.active') : t('reason_codes.inactive')}</Cell>
+                  <Cell>
+                    <Changed by={r.changed_by} at={r.changed_at} />
+                  </Cell>
+                  <Cell>
+                    <Button className={ui.button} onPress={() => setEdited(r)} aria-label={t('discounts.edit_named', { level: r.level })}>
+                      {t('common.edit')}
+                    </Button>
+                  </Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       )}
       {edited ? <RuleDialog rule={edited === 'new' ? null : edited} onClose={() => setEdited(null)} /> : null}
     </section>

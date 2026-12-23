@@ -1,7 +1,11 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
+import { IntlMessageFormat } from 'intl-messageformat'
 import { ApiError, type Api, type Query } from '../src/api/client'
 import catalog from '../../../i18n/messages/cs-CZ.json'
+// Definice právní kontroly prostředí pilotu bez fáze podpisu (ADR-144, docs/provoz/docusign-pilot.md). Ukázka nemá konektor
+// DocuSign, a API by proto právní kontrolu podle definice s fází signature nespustilo (startProcess, 409).
+import legalPilot from '../../../docs/provoz/definice/pravni-kontrola-pilot.json'
 import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 import { fakeImport, NOT_HANDLED } from './fakeImport'
 
@@ -95,7 +99,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     list_amount: null, discount_percent: null, version: 1, ...extra,
   })
   const deals: Deal[] = [
-    deal('30000000-0000-4000-8000-000000000001', 'Licence', { primary_contact_id: '20000000-0000-4000-8000-000000000001' }),
+    // Licence má ceníkovou cenu a slevu 10 %, proto potřebuje schválení slevy (ADR-64). Běží jako podproces P(2) se shodným snapshotem.
+    deal('30000000-0000-4000-8000-000000000001', 'Licence', { primary_contact_id: '20000000-0000-4000-8000-000000000001', list_amount: { amount: '138888.89', currency: 'CZK' }, discount_percent: 10 }),
     deal('30000000-0000-4000-8000-000000000002', 'Servis', { stage_id: S(4), status: 'won', amount: { amount: '40000.00', currency: 'CZK' }, expected_close_date: '2026-11-30', closed_at: '2026-11-30', actual_amount: { amount: '40000.00', currency: 'CZK' }, forecast_category: 'closed', probability: 1 }),
     deal('30000000-0000-4000-8000-000000000003', 'Školení obchodníků', { account_id: accounts[5]!.id, account_name: 'Firma 05', stage_id: S(2), amount: { amount: '48000.00', currency: 'CZK' }, expected_close_date: '2027-01-20', owner_id: OTHER }),
     deal('30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště', { account_id: accounts[6]!.id, account_name: 'Firma 06', stage_id: S(3), amount: { amount: '9800.00', currency: 'EUR' }, expected_close_date: '2027-02-10' }),
@@ -127,10 +132,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       { id: D(2) + 'a', name: 'Schvalování', order: 10, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
       { id: D(2) + 'b', name: 'Schváleno', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'approved' },
     ] },
-    { id: D(3), type: 'legal_review', name: 'Právní kontrola', attachable_to: ['deal'], version: 1, stages: [
-      { id: D(3) + 'a', name: 'Posouzení', order: 10, completion: 'manual', can_reject: true, terminal_outcome: 'none' },
-      { id: D(3) + 'b', name: 'Podpis', order: 20, completion: 'signature', can_reject: false, terminal_outcome: 'none' },
-    ] },
+    { id: D(3), type: 'legal_review', ...(legalPilot as ProcessDefinitionWrite), version: 1, stages: (legalPilot as ProcessDefinitionWrite).stages.map((st, i) => ({ ...st, id: D(3) + 'abc'[i], completion: st.completion ?? 'manual', can_reject: st.can_reject ?? false, terminal_outcome: st.terminal_outcome ?? 'none' })) },
   ]
   const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
   const proc = (id: string, def: ProcessDefinition, extra: Partial<ProcessInstance>): ProcessInstance => ({
@@ -142,7 +144,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     proc(P(1), definitions[0]!, {}),
     proc(P(2), definitions[1]!, {
       due_at: inHours(30),
-      approval: { required_level: 2, snapshot: { amount: { amount: '90000.00', currency: 'CZK' }, list_amount: { amount: '100000.00', currency: 'CZK' }, discount_percent: 10 }, steps: [
+      approval: { required_level: 2, snapshot: { amount: { amount: '125000.00', currency: 'CZK' }, list_amount: { amount: '138888.89', currency: 'CZK' }, discount_percent: 10 }, steps: [
         { level: 1, decision: 'approved', approver_id: OTHER, decided_by: OTHER },
         { level: 2, decision: 'pending', approver_id: ME },
       ] },
@@ -331,17 +333,85 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     return { items: slice, next_cursor: start + limit < items.length ? slice.at(-1)!.id : null }
   }
 
-  // Zjednodušená pravidla přechodu podle DealStageChange. Brány a podmínky skutečně kontroluje API, tady jen tvar odpovědí.
+  type Gate = { process_type: 'presales' | 'discount_approval' | 'legal_review'; required_outcome: 'completed' | 'approved' }
+  type Stage = Pipeline['stages'][number]
+  const pipelineOf = (d: Deal) => pipelines.find((p) => p.id === d.pipeline_id)!
+  // Brány, které přechod do cílové fáze kontroluje, podle StageGate (ADR-72, ADR-87). Přechod vpřed kontroluje brány všech otevřených
+  // fází až po cílovou, výhra všech otevřených fází i fáze výhry. Znovuotevření jako přechod vpřed, návrat a prohra nic.
+  const applicableGates = (d: Deal, to: Stage): Gate[] => {
+    const stages = pipelineOf(d).stages.filter((x) => !x.archived)
+    const from = stages.find((x) => x.id === d.stage_id)
+    const open = stages.filter((x) => !x.is_won && !x.is_lost)
+    if (to.is_lost) return []
+    if (to.is_won) return [...open, to].flatMap((x) => (x.gates ?? []) as Gate[])
+    if (d.status === 'open' && from && to.order <= from.order) return []
+    return open.filter((x) => x.order <= to.order).flatMap((x) => (x.gates ?? []) as Gate[])
+  }
+  // Úrovně schválení slevy podle pravidel slev (ADR-50, ADR-77). Prahy částek jen ve stejné měně, bez přepočtu kurzem.
+  // Maržová podmínka se neuplatní, protože funkce margin_rules v ukázce nemá nákupní ceny (ADR-81, ADR-155).
+  const approvalRules = (d: Deal) => {
+    if (!d.list_amount || !d.amount || d.list_amount.currency !== d.amount.currency) return []
+    const list = Number(d.list_amount.amount)
+    const discount = list - Number(d.amount.amount)
+    const percent = list > 0 ? (discount / list) * 100 : 0
+    return discountRules
+      .filter((r) => r.active !== false)
+      .filter((r) => {
+        const conditions = [
+          r.min_discount_percent === null || r.min_discount_percent === undefined ? null : percent >= r.min_discount_percent - 1e-9,
+          !r.min_discount_amounts?.length ? null : r.min_discount_amounts.some((m) => m.currency === d.amount!.currency && discount >= Number(m.amount)),
+        ].filter((c): c is boolean => c !== null)
+        return conditions.length > 0 && (r.combine === 'all' ? conditions.every(Boolean) : conditions.some(Boolean))
+      })
+      .sort((a, b) => a.level - b.level)
+  }
+  // Schvalovatel úrovně se určuje při jejím přidělení: u manager_level nadřízený vlastníka obchodu podle platné hierarchie,
+  // u role fronta role (ADR-58, ADR-76).
+  const assignLevel = (d: Deal, r: DiscountRule) => {
+    const manager = assignments.find((a) => a.user_id === d.owner_id && !a.valid_to)?.manager_id ?? null
+    const byRole = r.approver.kind === 'role'
+    return {
+      decision: 'pending' as const,
+      approver_id: byRole ? null : manager,
+      approver_role: byRole ? (r.approver as { role: NonNullable<User['roles']>[number] }).role : null,
+      unassigned: !byRole && !manager,
+      assignment_cause: 'rule' as const,
+      assigned_at: '2026-12-04T09:00:00Z',
+      due_at: r.sla_hours ? inHours(r.sla_hours) : null,
+    }
+  }
+  const sameMoney = (a?: { amount: string; currency: string } | null, b?: { amount: string; currency: string } | null) => (a?.currency ?? null) === (b?.currency ?? null) && Number(a?.amount ?? NaN) === Number(b?.amount ?? NaN)
+  // Stav brány podle GateStatus (ADR-119). Schválení slevy splní bránu jen se snapshotem shodným s aktuálním obchodem (ADR-65).
+  const gateStatus = (d: Deal, g: Gate) => {
+    const mine = processes.filter((p) => p.parent_type === 'deal' && p.parent_id === d.id && p.type === g.process_type)
+    const done = mine.find((p) => p.status === g.required_outcome)
+    if (done) {
+      const snap = done.approval?.snapshot
+      const matches = g.process_type !== 'discount_approval' || (sameMoney(snap?.amount, d.amount) && sameMoney(snap?.list_amount, d.list_amount))
+      return { ...g, satisfied: matches, reason: matches ? ('satisfied' as const) : ('approval_mismatch' as const), process_id: done.id }
+    }
+    if (g.process_type === 'discount_approval' && !approvalRules(d).length) return { ...g, satisfied: true, reason: 'not_required' as const, process_id: null }
+    const running = mine.find((p) => p.status === 'active')
+    return { ...g, satisfied: false, reason: running ? ('in_progress' as const) : ('missing' as const), process_id: running?.id ?? null }
+  }
+  // Text nesplněné brány z katalogu textů jako v API (api.deals.gate_unmet, ADR-110).
+  const gateText = new IntlMessageFormat(MESSAGES['api.deals.gate_unmet']!, 'cs-CZ')
+
+  // Pravidla přechodu podle DealStageChange a StageGate. Brány vyhodnocuje stejně jako getDealGates.
   const changeStage = (id: string, b: { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, ifMatch: number) => {
     const d = deals.find((x) => x.id === id)!
     if (ifMatch !== d.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
-    const to = pipeline.stages.find((s) => s.id === b.stage_id)!
-    const from = pipeline.stages.find((s) => s.id === d.stage_id)!
+    const stages = pipelineOf(d).stages
+    const to = stages.find((s) => s.id === b.stage_id)!
+    const from = stages.find((s) => s.id === d.stage_id)!
     const toStatus = to.is_won ? 'won' : to.is_lost ? 'lost' : 'open'
     if (d.status !== 'open' && !b.reason) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'reason', message: 'Důvod je povinný' }])
     if (to.is_lost && !b.loss_reason_code) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'loss_reason_code', message: 'Důvod prohry je povinný' }])
-    if (toStatus === 'open' && to.order > from.order && (to.gates ?? []).length) {
-      throw problem(409, 'invalid-transition', 'Přechod není povolen', [{ field: 'gates', message: 'Chybí schválení slevy' }])
+    const unmet = applicableGates(d, to).map((g) => gateStatus(d, g)).filter((g) => !g.satisfied)
+    if (unmet.length) {
+      // Skutečný přechod neshodné schválení zneplatní (ADR-65).
+      for (const g of unmet) if (g.reason === 'approval_mismatch') Object.assign(processes.find((p) => p.id === g.process_id)!, { status: 'invalidated' })
+      throw problem(409, 'invalid-transition', 'Přechod není povolen', unmet.map((g) => ({ field: 'gates', message: String(gateText.format({ process_type: g.process_type, required_outcome: g.required_outcome })) })))
     }
     Object.assign(d, {
       stage_id: to.id,
@@ -488,18 +558,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path === '/v1/deals') return page(deals.filter((d) => (!query?.account_id || d.account_id === query.account_id) && (!query?.contact_id || d.primary_contact_id === query.contact_id) && (!query?.status || d.status === query.status)), query) as T
       const gm = path.match(/^\/v1\/deals\/(.+)\/gates$/)
       if (gm) {
-        // Zjednodušené vyhodnocení: brána platí pro svou fázi i pozdější, výhra kontroluje všechny (ADR-72).
-        // Schválení slevy obchodu Licence běží jako podproces P(2).
+        // Stejné vyhodnocení jako přechod, bez vedlejších účinků (getDealGates). Schválení slevy obchodu Licence běží jako P(2).
         const d = deals.find((x) => x.id === gm[1])!
-        const current = pipeline.stages.find((x) => x.id === d.stage_id)!
-        const open = pipeline.stages.filter((x) => !x.is_won && !x.is_lost).sort((a, b) => a.order - b.order)
-        const status = (g: { process_type: string; required_outcome: string }) => {
-          const running = processes.find((p) => p.parent_id === d.id && p.type === g.process_type && p.status === 'active')
-          return { ...g, satisfied: false, reason: running ? 'in_progress' : 'missing', process_id: running?.id ?? null }
-        }
-        const stages = pipeline.stages
-          .filter((x) => !x.is_lost && x.id !== d.stage_id && (x.is_won || x.order > current.order))
-          .map((x) => ({ stage_id: x.id, gates: open.filter((o) => x.is_won || o.order <= x.order).flatMap((o) => o.gates ?? []).map(status) }))
+        const stages = [...pipelineOf(d).stages]
+          .sort((a, b) => a.order - b.order)
+          .filter((x) => !x.archived && x.id !== d.stage_id)
+          .map((x) => ({ stage_id: x.id, gates: applicableGates(d, x).map((g) => gateStatus(d, g)) }))
           .filter((x) => x.gates.length)
         return { stages } as T
       }
@@ -662,10 +726,26 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path === '/v1/processes') {
         const b = body as { type: 'presales' | 'discount_approval' | 'legal_review'; parent_type: 'deal' | 'lead'; parent_id: string; assignee_id?: string; attachment_id?: string }
         const parent = deals.find((d) => d.id === b.parent_id)
-        // Obchod bez slevy schválení nepotřebuje (ADR-72).
-        if (b.type === 'discount_approval' && !parent?.list_amount) throw problem(422, 'approval-not-required', 'Schválení není potřeba')
         const def = definitions.find((d) => d.type === b.type)!
-        const created = proc('70000000-0000-4000-8000-000000000099', def, { parent_type: b.parent_type, parent_id: b.parent_id, parent_name: parent?.name ?? 'Lead', assignee_id: b.assignee_id ?? null, assignee_role: b.assignee_id ? null : 'sales', due_at: null })
+        const id = `70000000-0000-4000-8000-0000000000${String(90 + processes.length)}`
+        if (b.type === 'discount_approval') {
+          // Úrovně a snapshot z pravidel slev. Obchod, který schválení nevyžaduje, vrací approval-not-required (ADR-50, ADR-72).
+          const rules = approvalRules(parent!)
+          if (!rules.length) throw problem(422, 'approval-not-required', 'Schválení není potřeba')
+          const created = proc(id, def, {
+            parent_name: parent!.name, assignee_id: null, assignee_role: null, requested_by: ME, started_at: '2026-12-04T09:00:00Z', due_at: null,
+            approval: {
+              required_level: rules.at(-1)!.level,
+              snapshot: { amount: parent!.amount!, list_amount: parent!.list_amount!, discount_percent: parent!.discount_percent ?? undefined },
+              steps: rules.map((r, i) => ({ level: r.level, decision: 'waiting' as const, approver_id: null, approver_role: null, ...(i === 0 ? assignLevel(parent!, r) : {}) })),
+            },
+          })
+          Object.assign(created, { assignee_id: created.approval!.steps![0]!.approver_id ?? null, assignee_role: created.approval!.steps![0]!.approver_role ?? null })
+          processes.unshift(created)
+          processHistory.set(id, [{ id: 1, occurred_at: '2026-12-04T09:00:00Z', actor_id: ME, change_type: 'started', to_stage_id: created.stage_id }])
+          return structuredClone(created) as T
+        }
+        const created = proc(id, def, { parent_type: b.parent_type, parent_id: b.parent_id, parent_name: parent?.name ?? 'Lead', assignee_id: b.assignee_id ?? null, assignee_role: b.assignee_id ? null : 'sales', due_at: null })
         processes.unshift(created)
         return structuredClone(created) as T
       }
@@ -675,25 +755,62 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if ((o as { ifMatch: number }).ifMatch !== x.version) throw problem(412, 'precondition-failed', 'Verze neodpovídá If-Match')
         const b = body as { stage_id?: string; outcome?: string; comment?: string; decision?: string; reason?: string; assignee_id?: string }
         const def = definitions.find((d) => d.id === x.definition_id)!
+        // Ukončený podproces další krok nepřijme (409 invalid-transition).
+        if (x.status !== 'active') throw problem(409, 'invalid-transition', 'Přechod není povolen')
         const entries = processHistory.get(x.id) ?? []
+        const log = (e: Omit<ProcessHistoryEntry, 'id' | 'occurred_at' | 'actor_id'>) => entries.push({ id: entries.length + 1, occurred_at: `2026-12-04T10:${String(entries.length).padStart(2, '0')}:00Z`, actor_id: ME, ...e })
+        const finish = (status: ProcessInstance['status']) => Object.assign(x, { status, finished_at: '2026-12-04T10:00:00Z' })
         if (pa[2] === 'transition') {
+          // Schválení slevy rozhoduje /decision, fázi podpisu posouvá jen konektor DocuSign (ProcessTransition).
+          if (x.type === 'discount_approval') throw problem(409, 'invalid-transition', 'Přechod není povolen')
+          const current = def.stages.find((st) => st.id === x.stage_id)!
           if (b.outcome === 'rejected') {
             if (!b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
-            Object.assign(x, { status: 'rejected' })
+            if (!current.can_reject) throw problem(409, 'invalid-transition', 'Přechod není povolen')
+            log({ change_type: 'rejected', from_stage_id: current.id, comment: b.comment })
+            finish('rejected')
           } else {
             const to = def.stages.find((st) => st.id === b.stage_id)!
-            entries.push({ id: entries.length + 1, occurred_at: '2026-12-03T10:00:00Z', actor_id: ME, change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: to.id })
-            Object.assign(x, { stage_id: to.id, stage_name: to.name, status: to.terminal_outcome === 'none' ? 'active' : to.terminal_outcome })
+            if (current.completion === 'signature' || to.order <= current.order) throw problem(409, 'invalid-transition', 'Přechod není povolen')
+            log({ change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: to.id })
+            Object.assign(x, { stage_id: to.id, stage_name: to.name })
+            if (to.terminal_outcome !== 'none') {
+              log({ change_type: 'completed', to_stage_id: to.id })
+              finish(to.terminal_outcome as ProcessInstance['status'])
+            }
           }
         }
         if (pa[2] === 'decision') {
+          // Schválení posune na další úroveň, nebo proces dokončí. Zamítnutí proces ukončí (decideApproval).
           if (b.decision === 'reject' && !b.comment) throw problem(422, 'validation', 'Neplatný požadavek', [{ field: 'comment', message: 'Komentář je povinný' }])
-          const step = x.approval!.steps!.find((st) => st.decision === 'pending')!
-          Object.assign(step, { decision: b.decision === 'approve' ? 'approved' : 'rejected', decided_by: ME, comment: b.comment ?? null })
-          Object.assign(x, { status: b.decision === 'approve' ? 'approved' : 'rejected' })
+          const steps = x.approval!.steps!
+          const step = steps.find((st) => st.decision === 'pending')!
+          if (step.approver_id !== ME && !(step.approver_role && user.roles?.includes(step.approver_role))) throw problem(403, 'forbidden', 'Úroveň schvaluje jiný uživatel')
+          const approved = b.decision === 'approve'
+          Object.assign(step, { decision: approved ? 'approved' : 'rejected', decided_by: ME, decided_at: '2026-12-04T10:00:00Z', comment: b.comment ?? null })
+          log({ change_type: 'decision', level: step.level, decision: approved ? 'approved' : 'rejected', comment: b.comment ?? null })
+          const following = steps.find((st) => st.decision === 'waiting')
+          if (!approved) finish('rejected')
+          else if (following) {
+            const rule = discountRules.find((r) => r.level === following.level)!
+            Object.assign(following, assignLevel(deals.find((d) => d.id === x.parent_id)!, rule))
+            Object.assign(x, { assignee_id: following.approver_id ?? null, assignee_role: following.approver_role ?? null })
+            log({ change_type: 'assigned', level: following.level, assignee_id: following.approver_id ?? null, assignment_cause: 'rule' })
+          } else {
+            const end = def.stages.find((st) => st.terminal_outcome === 'approved')!
+            log({ change_type: 'stage_changed', from_stage_id: x.stage_id, to_stage_id: end.id })
+            Object.assign(x, { stage_id: end.id, stage_name: end.name })
+            finish('approved')
+          }
         }
-        if (pa[2] === 'cancel') Object.assign(x, { status: 'cancelled' })
-        if (pa[2] === 'assignee') Object.assign(x, { assignee_id: b.assignee_id, unassigned: false })
+        if (pa[2] === 'cancel') {
+          log({ change_type: 'cancelled', comment: b.reason ?? null })
+          finish('cancelled')
+        }
+        if (pa[2] === 'assignee') {
+          log({ change_type: 'assigned', assignee_id: b.assignee_id ?? null, assignment_cause: 'reassigned', comment: b.reason ?? null })
+          Object.assign(x, { assignee_id: b.assignee_id, assignee_role: null, unassigned: false })
+        }
         processHistory.set(x.id, entries)
         Object.assign(x, { version: x.version + 1 })
         return structuredClone(x) as T

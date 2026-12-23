@@ -51,50 +51,52 @@ export function LanguagesPage() {
       ) : locales.error ? (
         <ProblemAlert error={locales.error} />
       ) : (
-        <Table aria-labelledby="languages-title" className={ui.table}>
-          <TableHeader>
-            <Column isRowHeader>{t('languages.name')}</Column>
-            <Column>{t('languages.code')}</Column>
-            <Column>{t('languages.coverage')}</Column>
-            <Column>{t('languages.fallback')}</Column>
-            <Column>{t('common.status')}</Column>
-            <Column>{t('mail.changed')}</Column>
-            <Column>{t('attachments.field_actions')}</Column>
-          </TableHeader>
-          <TableBody items={items} dependencies={[defaultLocale, admin]}>
-            {(l) => (
-              <Row id={l.code}>
-                <Cell>
-                  {l.name}
-                  {l.code === defaultLocale ? <span className={ui.badge}> {t('languages.default')}</span> : null}
-                </Cell>
-                <Cell>
-                  <code>{l.code}</code>
-                </Cell>
-                <Cell>{t('deals.percent', { value: l.coverage ?? 0 })}</Cell>
-                <Cell>{l.fallback ?? '—'}</Cell>
-                <Cell>{l.enabled ? t('languages.enabled') : t('languages.disabled')}</Cell>
-                <Cell>
-                  <Changed by={l.changed_by} at={l.changed_at} />
-                </Cell>
-                <Cell>
-                  <div className={ui.rowActions}>
-                    {can('crm:i18n:translate') && l.code !== defaultLocale ? (
-                      <Link className={ui.button} to={`/settings/languages/${l.code}`} aria-label={t('languages.translate_named', { name: l.name })}>
-                        {t('languages.translate')}
-                      </Link>
-                    ) : null}
-                    {admin ? (
-                      <Button className={ui.button} onPress={() => setEdited(l)} aria-label={t('languages.edit_named', { name: l.name })}>
-                        {t('common.edit')}
-                      </Button>
-                    ) : null}
-                  </div>
-                </Cell>
-              </Row>
-            )}
-          </TableBody>
-        </Table>
+        <div className={ui.tableContainer}>
+          <Table aria-labelledby="languages-title" className={ui.table}>
+            <TableHeader>
+              <Column isRowHeader>{t('languages.name')}</Column>
+              <Column>{t('languages.code')}</Column>
+              <Column>{t('languages.coverage')}</Column>
+              <Column>{t('languages.fallback')}</Column>
+              <Column>{t('common.status')}</Column>
+              <Column>{t('mail.changed')}</Column>
+              <Column>{t('attachments.field_actions')}</Column>
+            </TableHeader>
+            <TableBody items={items} dependencies={[defaultLocale, admin]}>
+              {(l) => (
+                <Row id={l.code}>
+                  <Cell>
+                    {l.name}
+                    {l.code === defaultLocale ? <span className={ui.badge}> {t('languages.default')}</span> : null}
+                  </Cell>
+                  <Cell>
+                    <code>{l.code}</code>
+                  </Cell>
+                  <Cell>{t('deals.percent', { value: l.coverage ?? 0 })}</Cell>
+                  <Cell>{l.fallback ?? '—'}</Cell>
+                  <Cell>{l.enabled ? t('languages.enabled') : t('languages.disabled')}</Cell>
+                  <Cell>
+                    <Changed by={l.changed_by} at={l.changed_at} />
+                  </Cell>
+                  <Cell>
+                    <div className={ui.rowActions}>
+                      {can('crm:i18n:translate') && l.code !== defaultLocale ? (
+                        <Link className={ui.button} to={`/settings/languages/${l.code}`} aria-label={t('languages.translate_named', { name: l.name })}>
+                          {t('languages.translate')}
+                        </Link>
+                      ) : null}
+                      {admin ? (
+                        <Button className={ui.button} onPress={() => setEdited(l)} aria-label={t('languages.edit_named', { name: l.name })}>
+                          {t('common.edit')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </Cell>
+                </Row>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       )}
       {edited ? <LocaleDialog locale={edited === 'new' ? null : edited} locales={items} isDefault={edited !== 'new' && edited.code === defaultLocale} onClose={() => setEdited(null)} /> : null}
     </section>

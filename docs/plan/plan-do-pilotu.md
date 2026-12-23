@@ -58,7 +58,7 @@ Legenda stavu: **hotovo**, **částečně**, **chybí**.
 | Schránky M365 v nastavení | chybí | `apps/web/src/app/App.tsx` (pod `settings` jen `mail` pro náhled) | UX 12. |
 | Tělo e-mailu na vyžádání | chybí | v `apps/web/src/` žádné volání `getEmailBody` | |
 | Vizuální styl od grafika | chybí | `apps/web/src/styles/tokens.css` (vlastní tokeny), `docs/ux/ux-ui.md` oddíl 16 | Návrh a logo od grafika jsou otevřená otázka. |
-| Přístupnost v prohlížeči (ADR-134) | částečně | `apps/web/e2e/`, `apps/web/test/axe.ts`, `.github/workflows/ci.yml` (job `e2e`) | Pokryto: založení leadu, konverze, pruh fází s branou, řazení, hledání, úkol. Chybí hlavní úlohy pilotu 4 a 5 z UX 15 (schválení slevy, odeslání k podpisu), obrazovky nastavení a detail podprocesu v `screens.spec.ts`. Testy proti API s Keycloakem ADR-134 odkládá na staging. |
+| Přístupnost v prohlížeči (ADR-134) | částečně | `apps/web/e2e/`, `apps/web/test/axe.ts`, `.github/workflows/ci.yml` (job `e2e`) | Pokryto: založení leadu, konverze, pruh fází s branou, řazení, hledání, úkol, schválení slevy (schválení poslední úrovně a průchod bránou fáze, zamítnutí s povinným komentářem, nová žádost), detail podprocesu (posun předprodeje do dokončení, právní kontrola bez fáze podpisu podle ADR-144, zamítnutí s komentářem, přeřazení, zrušení) v `processes.spec.ts` a všechny obrazovky nastavení a detail podprocesu v `screens.spec.ts` s axe a reflow při 320 CSS px (C4). Chybí hlavní úloha 5 z UX 15 (odeslání k podpisu): UI odeslání není (C2) a API odešle jen z fáze signature se zapnutým konektorem DocuSign (C3), který ukázka nemá. Testy proti API s Keycloakem ADR-134 odkládá na staging. |
 | Jazykové verze | hotovo | `apps/web/src/i18n/I18n.tsx`, `i18n/messages/cs-CZ.json`, `apps/web/src/features/settings/LanguagesPage.tsx` | |
 
 ### 1.3 Provoz
@@ -136,7 +136,7 @@ Odhady jsou **odhad** v MD. „Hned“ znamená bez externího vstupu. „Čeká
 | C1 | UI položek obchodu, výběr produktu, přepsání ceny podle politiky, potvrzení zneplatnění, režim čtení při 503 | Dev C | 6 až 9 | hned nad ukázkou |
 | C2 | UI právní kontroly: odeslání k podpisu, nová verze smlouvy, stav obálky bez obnovení stránky | Dev C | 4 až 6 | hned nad ukázkou |
 | C3 | UI schránek M365 v nastavení a tělo e-mailu na vyžádání v časové ose | Dev C | 4 až 7 | hned nad ukázkou |
-| C4 | Rozšíření testů v prohlížeči: schválení slevy, odeslání k podpisu, obrazovky nastavení, detail podprocesu | Dev C | 4 až 6 | hned |
+| C4 | Rozšíření testů v prohlížeči: schválení slevy, odeslání k podpisu, obrazovky nastavení, detail podprocesu. Hotovo kromě odeslání k podpisu (`apps/web/e2e/processes.spec.ts`, `apps/web/e2e/screens.spec.ts`). Ukázka vyhodnocuje brány a úrovně schválení podle kontraktu a má pilotní definici právní kontroly. Opraveno: reflow obrazovek nastavení a detailu podprocesu při 320 CSS px, sémantika seznamu problémů v editoru pipeline a definice, zastaralý stav bran po rozhodnutí podprocesu, text nesplněné brány z API. Test odeslání k podpisu přijde s C2 a konektorem C3 | Dev C | hotovo, zbývá 0,5 na podpis | podpis čeká na C2 a C3 |
 | C5 | Zapracování vizuálního návrhu grafika do tokenů a komponent | Dev C | 3 až 6 | čeká na 4 |
 | C6 | Úpravy UI podle posouzení právníka | Dev C | 2 až 10 | čeká na 3 |
 | C7 | Ruční test přístupnosti s klávesnicí a čtečkou, testy použitelnosti s 5 uživateli (UX 15) | Dev C | 3 až 5 | čeká na 19 a na staging |

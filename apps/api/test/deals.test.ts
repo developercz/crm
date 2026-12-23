@@ -94,7 +94,7 @@ describe.skipIf(!DATABASE_URL)('pipeline a obchody (ADR-39 až ADR-48, ADR-72, A
     expect(toOffer.json().probability).toBe(0.4)
     const toTalks = await move(deal, stage(gated, 'Jednání'), 2)
     expect(toTalks.statusCode).toBe(409)
-    expect(toTalks.json().errors).toEqual([{ field: 'gates', message: 'presales completed' }])
+    expect(toTalks.json().errors).toEqual([{ field: 'gates', message: 'Chybí předprodej' }])
     expect((await move(deal, stage(gated, 'Vyhráno'), 2, { closed_at: '2026-12-01' })).statusCode).toBe(409)
     expect((await move(deal, stage(gated, 'Kvalifikace'), 2)).statusCode).toBe(200)
     expect((await move(deal, stage(gated, 'Prohráno'), 3, { closed_at: '2026-12-01', loss_reason_code: 'price' })).statusCode).toBe(200)

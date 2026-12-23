@@ -1,0 +1,159 @@
+import { expect, test, type Page } from '@playwright/test'
+import { expectAccessible, expectReflow, open } from './support'
+
+const LICENCE = '/deals/30000000-0000-4000-8000-000000000001'
+const PRESALES = '/processes/70000000-0000-4000-8000-000000000011'
+const APPROVAL = '/processes/70000000-0000-4000-8000-000000000012'
+const LEGAL = '/processes/70000000-0000-4000-8000-000000000013'
+
+const history = (page: Page) => page.getByRole('grid', { name: 'Historie' })
+const levels = (page: Page) => page.getByRole('region', { name: 'Úrovně schválení' }).getByRole('listitem')
+const status = (page: Page, text: string) => page.getByRole('article').locator('header').getByText(text, { exact: true })
+
+test.describe('schválení slevy (UX 15 úloha 4, ADR-50, ADR-72)', () => {
+  test('schválení na poslední úrovni pustí obchod přes bránu fáze', async ({ page }) => {
+    await open(page, LICENCE, 'Licence')
+    const bar = page.getByRole('navigation', { name: 'Pruh fází' })
+    await bar.getByRole('button', { name: /Nabídka/ }).click()
+    const gate = page.getByRole('status').filter({ hasText: 'Do vybrané fáze teď obchod nepustí brány:' })
+    await expect(gate).toContainText('schválení slevy běží')
+    await gate.getByRole('link', { name: 'otevřít podproces' }).click()
+
+    await expect(page.getByRole('heading', { level: 1, name: 'Schválení slevy' })).toBeVisible()
+    await expect(levels(page)).toHaveText(['úroveň 1 · schváleno · Petr Svoboda', 'úroveň 2 · přiděleno · Jana Nováková'])
+    await expectAccessible(page)
+    await page.getByRole('button', { name: 'Schválit' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Schválit slevu' })
+    await expectAccessible(page, '[role="dialog"]')
+    await dialog.getByRole('textbox', { name: /Komentář/ }).fill('Strategický zákazník')
+    await dialog.getByRole('button', { name: 'Schválit' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(status(page, 'Schválený')).toBeVisible()
+    await expect(levels(page).nth(1)).toContainText('úroveň 2 · schváleno · Jana Nováková')
+    await expect(levels(page).nth(1)).toContainText('Strategický zákazník')
+    await expect(page.getByRole('button', { name: 'Schválit' })).toHaveCount(0)
+    await expect(history(page)).toContainText('Rozhodnutí')
+    await expectAccessible(page)
+
+    // Zpět na obchod: brána Nabídky je splněná a přechod projde.
+    await page.getByRole('link', { name: 'Licence' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Licence' })).toBeVisible()
+    await expect(bar.getByRole('button', { name: /Nabídka/ })).not.toHaveAccessibleName(/Chybí/)
+    await bar.getByRole('button', { name: /Nabídka/ }).click()
+    await page.getByRole('button', { name: 'Přesunout do fáze Nabídka' }).click()
+    await expect(bar.getByRole('button', { name: /^Nabídka\s*, aktuální fáze/ })).toHaveAttribute('aria-current', 'step')
+    await expectAccessible(page)
+  })
+
+  test('zamítnutí s povinným komentářem nechá bránu zavřenou a nová žádost jde nadřízenému', async ({ page }) => {
+    await open(page, APPROVAL, 'Schválení slevy')
+    await page.getByRole('button', { name: 'Zamítnout' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Zamítnout slevu' })
+    const comment = dialog.getByRole('textbox', { name: /Komentář/ })
+    // Bez komentáře se zamítnutí neodešle a pole ohlásí chybu (ApprovalDecision).
+    await dialog.getByRole('button', { name: 'Zamítnout' }).click()
+    await expect(comment).toHaveAttribute('aria-invalid', 'true')
+    await expect(comment).toBeFocused()
+    await expectAccessible(page, '[role="dialog"]')
+    await comment.fill('Sleva nad rámec ceníku')
+    await dialog.getByRole('button', { name: 'Zamítnout' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(status(page, 'Zamítnutý')).toBeVisible()
+    await expect(levels(page).nth(1)).toContainText('úroveň 2 · zamítnuto · Jana Nováková')
+    await expect(levels(page).nth(1)).toContainText('Sleva nad rámec ceníku')
+    await expectAccessible(page)
+
+    await page.getByRole('link', { name: 'Licence' }).click()
+    const bar = page.getByRole('navigation', { name: 'Pruh fází' })
+    await bar.getByRole('button', { name: /Nabídka/ }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Do vybrané fáze teď obchod nepustí brány:' })).toContainText('schválení slevy chybí')
+
+    // Nová žádost: úrovně a snapshot z pravidel slev, první úroveň schvaluje nadřízený vlastníka obchodu (ADR-76).
+    await page.getByRole('button', { name: 'Spustit podproces' }).click()
+    const start = page.getByRole('dialog', { name: 'Spustit podproces' })
+    await start.getByRole('button', { name: /Typ/ }).click()
+    await page.getByRole('option', { name: 'Schválení slevy' }).click()
+    await expectAccessible(page, '[role="dialog"]')
+    await start.getByRole('button', { name: 'Spustit' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Schválení slevy' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Úrovně schválení' })).toContainText(/sleva 10\s?%/)
+    await expect(levels(page)).toHaveText(['úroveň 1 · přiděleno · Petr Svoboda'])
+    // Žadatel o své slevě nerozhoduje.
+    await expect(page.getByRole('button', { name: 'Schválit' })).toHaveCount(0)
+    await expectAccessible(page)
+  })
+})
+
+test.describe('detail podprocesu (UX 7)', () => {
+  test('předprodej: posun fází až do dokončení a historie', async ({ page }) => {
+    await open(page, PRESALES, 'Předprodej')
+    await expectAccessible(page)
+    const steps = page.getByRole('navigation', { name: 'Průběh podprocesu' })
+    await page.getByRole('button', { name: 'Posunout do fáze Návrh' }).click()
+    await expect(steps.locator('[aria-current="step"]')).toContainText('Návrh')
+    await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()
+    await expect(status(page, 'Dokončený')).toBeVisible()
+    await expect(steps.locator('[aria-current="step"]')).toContainText('Dokončeno')
+    // Ukončený podproces nemá akce.
+    await expect(page.getByRole('button', { name: /Posunout|Zrušit podproces|Přeřadit/ })).toHaveCount(0)
+    await expect(history(page)).toContainText('Analýza → Návrh')
+    await expect(history(page)).toContainText('Návrh → Dokončeno')
+    await expectAccessible(page)
+  })
+
+  test('přeřazení řešitele s důvodem a zrušení podprocesu', async ({ page }) => {
+    await open(page, PRESALES, 'Předprodej')
+    await page.getByRole('button', { name: 'Přeřadit' }).click()
+    const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
+    await expectAccessible(page, '[role="dialog"]')
+    await reassign.getByRole('button', { name: /Nový řešitel/ }).click()
+    await page.getByRole('option', { name: 'Petr Svoboda' }).click()
+    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
+    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
+    await expect(reassign).toBeHidden()
+    await expect(page.getByText('řeší Petr Svoboda')).toBeVisible()
+    await expect(history(page)).toContainText('Přidělení')
+    await expect(history(page)).toContainText('Má kapacitu')
+    // Posouvá jen řešitel. Správce podprocesů může dál přeřadit nebo zrušit.
+    await expect(page.getByRole('button', { name: /Posunout/ })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Zrušit podproces' }).click()
+    const cancel = page.getByRole('dialog', { name: 'Zrušit podproces' })
+    await expectAccessible(page, '[role="dialog"]')
+    await cancel.getByRole('textbox', { name: /Důvod/ }).fill('Zákazník řešení odložil')
+    await cancel.getByRole('button', { name: 'Zrušit podproces' }).click()
+    await expect(cancel).toBeHidden()
+    await expect(status(page, 'Zrušený')).toBeVisible()
+    await expect(page.getByRole('button', { name: /Zrušit podproces|Přeřadit/ })).toHaveCount(0)
+    await expect(history(page)).toContainText('Zákazník řešení odložil')
+    await expectAccessible(page)
+  })
+
+  test('právní kontrola bez fáze podpisu projde ručně až do dokončení (ADR-144)', async ({ page }) => {
+    await open(page, LEGAL, 'Právní kontrola')
+    const steps = page.getByRole('navigation', { name: 'Průběh podprocesu' })
+    await expect(steps.getByRole('listitem')).toHaveText([/Posouzení/, /Podpis mimo CRM/, /Dokončeno/])
+    await expect(page.getByText('Fáze čeká na podpis smlouvy')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }).click()
+    await expect(steps.locator('[aria-current="step"]')).toContainText('Podpis mimo CRM')
+    await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()
+    await expect(status(page, 'Dokončený')).toBeVisible()
+    await expectAccessible(page)
+  })
+
+  test('právní kontrola: zamítnutí v posouzení s komentářem v historii', async ({ page }) => {
+    await open(page, LEGAL, 'Právní kontrola')
+    await page.getByRole('button', { name: 'Zamítnout' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Zamítnout podproces' })
+    await expectAccessible(page, '[role="dialog"]')
+    await dialog.getByRole('textbox', { name: /Komentář/ }).fill('Chybí ujednání o odpovědnosti')
+    await dialog.getByRole('button', { name: 'Zamítnout' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(status(page, 'Zamítnutý')).toBeVisible()
+    await expect(history(page)).toContainText('Zamítnutí')
+    await expect(history(page)).toContainText('Chybí ujednání o odpovědnosti')
+    await page.setViewportSize({ width: 320, height: 640 })
+    await expectReflow(page)
+    await expectAccessible(page)
+  })
+})
