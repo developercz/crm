@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.38.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.39.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -28,6 +28,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Oprávnění se vyhodnocují fail-closed. Prázdný seznam oprávnění jen u operací z x-authenticated-only, neznámé rozšíření nebo trasa mimo kontrakt zastaví start. Hlídá to architektonický test (ADR-94).
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, volitelný port se nepočítá do závislostí kill switche (ADR-162), modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
+- Právní subjekt je dimenze dat. Subjekty vlastní jádro v `core.legal_entities`, firmy, kontakty, leady a obchody nesou `legal_entity_id` (NOT NULL, cizí klíč do jádra). Kontakt a obchod převezmou subjekt firmy, konverze subjekt leadu, ostatní výchozí subjekt. G0 má jediný výchozí subjekt a rozsah dat se podle subjektu zatím neomezuje. Správa subjektů a filtr rozsahu přijdou s G1 (ADR-176).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta. Událost s položkou dead se neuklízí a přehrává se nástrojem replay-cli s auditem (ADR-135). Cache oprávnění, politik a flagů se zneplatňuje ve všech podech přes pg_notify (ADR-136).
 - Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25). Jen přes samostatný host inbound, každá operace bez tokenu musí mít ověřovač podpisu, jinak aplikace nenaběhne (ADR-141).
 - ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
@@ -118,8 +119,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-175 a historický ADR-11
-docs/api/crm-openapi-v1.38.yaml platný kontrakt (v0.2 až v1.37 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-176 a historický ADR-11
+docs/api/crm-openapi-v1.39.yaml platný kontrakt (v0.2 až v1.38 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
