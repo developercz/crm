@@ -168,10 +168,12 @@ test.describe('detail podprocesu (UX 7)', () => {
     const steps = page.getByRole('navigation', { name: 'Průběh podprocesu' })
     await expect(steps.getByRole('listitem')).toHaveText([/Posouzení/, /Podpis mimo CRM/, /Dokončeno/])
     await expect(page.getByText('Fáze čeká na podpis smlouvy')).toHaveCount(0)
+    // Fáze Posouzení i Podpis mimo CRM mají v pilotní definici frontu role sales (docs/provoz/docusign-pilot.md).
+    // Jana má roli sales a obchod nevlastní, obě fáze proto posune jako členka fronty.
+    await expect(steps.locator('[aria-current="step"]')).toContainText('Posouzení')
+    await expect(page.getByText('fronta role sales', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }).click()
     await expect(steps.locator('[aria-current="step"]')).toContainText('Podpis mimo CRM')
-    // Fáze Podpis mimo CRM má v pilotní definici frontu role sales, podproces po posouzení nezůstane bez řešitele
-    // (docs/provoz/docusign-pilot.md). Jana má roli sales a obchod nevlastní, fázi proto posune sama.
     await expect(page.getByText('fronta role sales', { exact: true })).toBeVisible()
     await expect(page.getByText('Bez řešitele', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()

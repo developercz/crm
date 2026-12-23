@@ -93,7 +93,7 @@ Hotové je doménové jádro bez integrací. Do pilotu chybí všechny tři kone
 | 5 | Specifikace a sandbox ERP | vlastník ERP nebo jeho dodavatel | produkty, ceny, položky, maržová pravidla | CLAUDE.md, ADR-24, ADR-53 |
 | 6 | Vývojový účet DocuSign v demo prostředí a Connect s HMAC, tajemství `crm/docusign` | vlastník, správce DocuSign | podpis smluv přes DocuSign v dev a staging (C3). Bránu legal_review v pilotu neblokuje, pilot má definici bez fáze podpisu (ADR-144, C8) | CLAUDE.md, ADR-51, ADR-144, `docs/provoz/docusign-pilot.md` |
 | 7 | Admin consent v Entra ID a omezení aplikace na skupinu schránek v Exchange Online | správce M365 | konektor M365 | ADR-57 |
-| 6a | Definice právní kontroly bez fáze podpisu a řešitel fáze Posouzení v prostředí pilotu před prvním skutečným obchodem | admin pilotu, řešitele určí vlastník | bránu legal_review v pilotu | ADR-54, ADR-144, `docs/provoz/docusign-pilot.md` |
+| 6a | Definice právní kontroly bez fáze podpisu podle `docs/provoz/definice/pravni-kontrola-pilot.json` s frontou role sales ve fázi Posouzení i Podpis mimo CRM v prostředí pilotu před prvním skutečným obchodem | admin pilotu, frontu sales rozhodl vlastník 23. 12. 2026 | bránu legal_review v pilotu | ADR-54, ADR-144, `docs/provoz/docusign-pilot.md` |
 | 8 | Dva uživatelé s rolí admin | vlastník | schválení výmazu a změn citlivých oprávnění | ADR-59, ADR-78 |
 | 9 | Repozitář Terraformu pro realm s ochranou větve a povinnou revizí | správce Keycloaku | přiřazení rolí pilotním uživatelům | ADR-90 |
 | 10 | Veřejný klient crm-web s PKCE a přesměrováním na `/auth/callback` každého prostředí | správce Keycloaku přes Terraform | přihlášení do UI | ADR-111, ADR-116 |

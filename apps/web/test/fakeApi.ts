@@ -134,9 +134,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       { id: D(2) + 'a', name: 'Schvalování', order: 10, completion: 'manual', can_reject: false, terminal_outcome: 'none' },
       { id: D(2) + 'b', name: 'Schváleno', order: 20, completion: 'manual', can_reject: false, terminal_outcome: 'approved' },
     ] },
-    // Řešitele fáze Posouzení nastaví admin před pilotem (docs/provoz/docusign-pilot.md), ukázka tam má frontu role sales.
-    // Fáze Podpis mimo CRM má frontu role sales přímo v pilotní definici, takže po posouzení podproces nezůstane bez řešitele.
-    { id: D(3), type: 'legal_review', ...(legalPilot as ProcessDefinitionWrite), version: 1, stages: (legalPilot as ProcessDefinitionWrite).stages.map((st, i) => ({ ...st, id: D(3) + 'abc'[i], completion: st.completion ?? 'manual', can_reject: st.can_reject ?? false, terminal_outcome: st.terminal_outcome ?? 'none', ...(i === 0 ? { assignee_role: 'sales' as const } : {}) })) },
+    // Fáze Posouzení i Podpis mimo CRM mají frontu role sales přímo v pilotní definici (docs/provoz/docusign-pilot.md),
+    // ukázka ji bere beze změny.
+    { id: D(3), type: 'legal_review', ...(legalPilot as ProcessDefinitionWrite), version: 1, stages: (legalPilot as ProcessDefinitionWrite).stages.map((st, i) => ({ ...st, id: D(3) + 'abc'[i], completion: st.completion ?? 'manual', can_reject: st.can_reject ?? false, terminal_outcome: st.terminal_outcome ?? 'none' })) },
   ]
   const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
   const proc = (id: string, def: ProcessDefinition, extra: Partial<ProcessInstance>): ProcessInstance => ({

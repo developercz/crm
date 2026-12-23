@@ -136,7 +136,7 @@ export const LEADS: LeadSpec[] = [
 
 // Scénáře obchodů. Fáze se procházejí postupně přes /stage, brány se plní podprocesy (ADR-49, ADR-72).
 // contract nahraje smlouvu jako přílohu obchodu (ADR-51). legal spustí právní kontrolu této smlouvy, completed ji
-// Lucie Právníková dovede přes Posouzení a Podpis mimo CRM do Dokončeno (ADR-63, ADR-144). Fáze Smlouva a pozdější
+// Lucie Právníková jako členka fronty role sales dovede přes Posouzení a Podpis mimo CRM do Dokončeno (ADR-63, ADR-144). Fáze Smlouva a pozdější
 // ji vyžadují jako bránu.
 export type DealSpec = {
   name: string

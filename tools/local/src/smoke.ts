@@ -204,11 +204,16 @@ async function main() {
       if (manager.problems.length) throw new Error(manager.problems.join(' | '))
     })
 
-    console.log('řešitelka právní kontroly lucie.pravnikova')
+    console.log('členka fronty sales u právní kontroly lucie.pravnikova')
     const legal = await login(browser, 'lucie.pravnikova', secret)
-    await check('Ke zpracování: právní kontrola ve fázi Posouzení', async () => {
-      await legal.page.goto(`${CRM_URL}/work`)
+    // Posouzení nemá pevného řešitele, úkol čeká ve frontě role sales a Lucie ho najde na kartě Moje role (ADR-115).
+    await check('Ke zpracování, Moje role: právní kontrola ve fázi Posouzení', async () => {
+      await legal.page.goto(`${CRM_URL}/work?queue=role`)
       await row(legal.page, 'Právní kontrola', 'Zálohování a obnova dat', 'Posouzení')
+    })
+    await check('Ke zpracování, Moje: bez přidělené právní kontroly', async () => {
+      await legal.page.goto(`${CRM_URL}/work`)
+      await seeText(legal.page, 'Nemáte žádné přidělené úkoly.')
     })
     await check('bez chyb API a konzole (CSP)', async () => {
       if (legal.problems.length) throw new Error(legal.problems.join(' | '))

@@ -664,7 +664,7 @@ Zbytek C8 počítá s možností 1.
 
 - Před startem pilotu admin v prostředí pilotu vytvoří novou verzi definice `legal_review` přes `replaceProcessDefinition` (PUT `/v1/process-definitions/{id}`, ADR-54). Běžící instance zůstávají na své verzi, proto se to dělá před prvním skutečným obchodem.
 - Navržené fáze:
-  - Posouzení: `completion: manual`, `can_reject: true`, řešitel pevný (firemní právník přes `assignee_user_id`) nebo fronta role [POTVRDIT].
+  - Posouzení: `completion: manual`, `can_reject: true`, fronta role `sales` bez pevného řešitele (rozhodnutí vlastníka 23. 12. 2026, `docs/provoz/definice/pravni-kontrola-pilot.json`).
   - Podpis mimo CRM: `completion: manual`. Řešitel ji posune, až je podepsaná verze nahraná jako příloha obchodu. Systém nahrání nekontroluje, je to organizační pravidlo [POTVRDIT].
   - Dokončeno: `terminal_outcome: completed`, aby brána `legal_review` prošla (ADR-72).
 - Bez fáze Podpis mimo CRM by brána prošla hned po posouzení a obchod by šel vyhrát bez podepsané smlouvy. Proto ji zadání doporučuje.
@@ -712,7 +712,7 @@ Pro možnost 1 žádné. Pro možnost 2 nový ADR a změny `ProcessStart` a `Pro
 
 - Vývojový účet DocuSign v demo prostředí a nastavení Connect s HMAC (otevřený bod v CLAUDE.md).
 - Rozhodnutí vlastníka ke C8.3 a k vypnutí konektoru v prod během pilotu.
-- Určení řešitele fáze Posouzení.
+- Určení řešitele fáze Posouzení. Rozhodnuto 23. 12. 2026, fronta role sales.
 
 ### C8.13 Odhad
 

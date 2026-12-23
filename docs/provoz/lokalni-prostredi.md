@@ -29,7 +29,7 @@ Skript při prvním běhu:
 
 První běh trvá zhruba 5 až 10 minut (stažení image, build API a webu, inicializace Keycloaku). Další běhy jsou rychlé. Volby: `--no-seed` přeskočí seed, `--no-build` nesestavuje image znovu.
 
-Ověřovací průchod v prohlížeči (přihlášení, hlavní obrazovky, fronta schvalování, právní kontrola na obchodu a ve frontě řešitelky, upozornění, nastavení včetně modulů a importu dat, chování po odpovědi 429 a nahrání přílohy z prohlížeče do úložiště):
+Ověřovací průchod v prohlížeči (přihlášení, hlavní obrazovky, fronta schvalování, právní kontrola na obchodu a ve frontě role sales u Lucie, upozornění, nastavení včetně modulů a importu dat, chování po odpovědi 429 a nahrání přílohy z prohlížeče do úložiště):
 
 ```bash
 pnpm install
@@ -62,7 +62,7 @@ Heslo je pro všechny testovací uživatele stejné, `LOCAL_USER_PASSWORD` z `.e
 | ondrej.obchodnik | sales | Prodej Praha, nadřízená Markéta | obchodník, vidí jen vlastní záznamy |
 | simona.prodejni | sales | Prodej Praha, nadřízená Markéta | druhá obchodnice |
 | petr.technik | sales | Podpora prodeje, nadřízený Richard | pevný řešitel předprodeje v definici podprocesu |
-| lucie.pravnikova | sales | Podpora prodeje, nadřízený Richard | pevná řešitelka fáze Posouzení v pilotní definici právní kontroly bez fáze podpisu |
+| lucie.pravnikova | sales | Podpora prodeje, nadřízený Richard | členka fronty role sales, která v pilotní definici právní kontroly řeší Posouzení i Podpis mimo CRM |
 | radek.ctenar | readonly | bez týmu | jen čtení, ověření skrytých akcí |
 | vera.servisni | service | bez týmu | servis bez přístupu k leadům a obchodním procesům |
 
@@ -74,12 +74,12 @@ Seed zakládá data výhradně přes API kontraktu, každý záznam jménem jeho
 
 - Týmy Prodej Praha, Podpora prodeje a Vedení obchodu, hierarchie s platností od 1. 1. aktuálního roku.
 - Pipeline Prodej (tým Prodej Praha): Kvalifikace, Analýza potřeb, Nabídka (brána předprodej), Vyjednávání (brána schválení slevy), Smlouva (brána právní kontrola), Vyhráno, Prohráno. Pipeline z dřívějšího běhu seedu dostane brány podle současných dat. Pipeline Servisní smlouvy bez bran pro změnu pipeline.
-- Definice podprocesů: předprodej s řešitelem Petr Technik a lhůtou 72 h, právní kontrola podle pilotní definice `docs/provoz/definice/pravni-kontrola-pilot.json` (Posouzení, Podpis mimo CRM, Dokončeno) s řešitelkou Lucie Právníková ve fázi Posouzení a frontou role sales ve fázi Podpis mimo CRM, kterou Lucie posune jako držitelka role sales (ADR-144, `docs/provoz/docusign-pilot.md`). Kontejner seedu má adresář s definicí připojený jen pro čtení.
+- Definice podprocesů: předprodej s řešitelem Petr Technik a lhůtou 72 h, právní kontrola podle pilotní definice `docs/provoz/definice/pravni-kontrola-pilot.json` (Posouzení, Podpis mimo CRM, Dokončeno) s frontou role sales ve fázi Posouzení i Podpis mimo CRM bez pevného řešitele. Seed definici ukládá beze změny a obě fáze posune Lucie jako členka fronty sales, která obchod nevlastní (ADR-144, `docs/provoz/docusign-pilot.md`). Kontejner seedu má adresář s definicí připojený jen pro čtení.
 - Pravidla slev: úroveň 1 od 10 % (přímý nadřízený), úroveň 2 od 20 % nebo od 200 000 CZK či 8 000 EUR (nadřízený nadřízeného), úroveň 3 od 30 % (fronta role admin).
 - Číselníky: výchozí položky a navíc důvod prohry „Nedostatek rozpočtu“ a důvod diskvalifikace „Mimo cílový segment“.
 - 25 firem a 32 kontaktů ze seedu a další 3 firmy a kontakty z konverze leadů. Mezi nimi jedna duplicitní firma (stejný název po normalizaci) a jeden duplicitní kontakt (stejný e-mail), které čekají ve frontě Duplicity.
 - 20 leadů: 6 nových (2 bez vlastníka), 5 kontaktovaných (jeden s běžícím předprodejem), 3 kvalifikované (jeden s dokončeným předprodejem), 3 diskvalifikované, 3 konvertované (jeden s přeneseným předprodejem).
-- 21 obchodů: v Kvalifikaci, v Analýze s běžícím předprodejem, pozastavený do +30 dní, v Nabídce se schválením slevy čekajícím na 1. úrovni (Markéta), na 2. úrovni (Richard) a na 3. úrovni ve frontě role admin, ve Vyjednávání se schválenou slevou, ve Vyjednávání s běžící právní kontrolou smlouvy u Lucie, dva vyhrané s dokončenou právní kontrolou, dva prohrané, jeden v pipeline Servisní smlouvy a tři z konverze leadů.
+- 21 obchodů: v Kvalifikaci, v Analýze s běžícím předprodejem, pozastavený do +30 dní, v Nabídce se schválením slevy čekajícím na 1. úrovni (Markéta), na 2. úrovni (Richard) a na 3. úrovni ve frontě role admin, ve Vyjednávání se schválenou slevou, ve Vyjednávání s běžící právní kontrolou smlouvy ve frontě role sales, dva vyhrané s dokončenou právní kontrolou, dva prohrané, jeden v pipeline Servisní smlouvy a tři z konverze leadů.
 - 15 úkolů s termíny v minulosti i budoucnosti (jeden splněný), 12 aktivit k firmám a obchodům a úvodní hovory u kontaktovaných leadů.
 - 4 přílohy (smlouvy u obchodů a prezentace u firmy Strojírny Bystřice a.s.).
 - Uložené pohledy: soukromý pohled Ondřeje, sdílený pohled týmu Prodej Praha a soukromý pohled Simony.

@@ -81,16 +81,20 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
   it('pilotní definice bez podpisu projde kontraktem a uloží se jako nová verze', async () => {
     expect(contract.validateSchema('ProcessDefinitionWrite', PILOT)).toEqual([])
     const def = await s.legal()
-    const body = { ...PILOT, stages: PILOT.stages.map((x: object, i: number) => (i === 0 ? { ...x, assignee_user_id: LAWYER } : x)) }
-    const put = await s.req('PUT', `/v1/process-definitions/${def.id}`, 'admin', body, `"${def.version}"`)
+    // Definice se ukládá beze změny, pevného řešitele nemá žádná fáze.
+    const put = await s.req('PUT', `/v1/process-definitions/${def.id}`, 'admin', PILOT, `"${def.version}"`)
     expect(put.statusCode).toBe(200)
     expect(put.json().stages.map((x: Stage) => [x.name, x.completion, x.terminal_outcome])).toEqual([
       ['Posouzení', 'manual', 'none'],
       ['Podpis mimo CRM', 'manual', 'none'],
       ['Dokončeno', 'manual', 'completed'],
     ])
-    // Fáze Podpis mimo CRM má frontu role sales, aby po posouzení podproces nezůstal bez řešitele.
-    expect(put.json().stages.map((x: Stage & { assignee_role: string | null }) => x.assignee_role)).toEqual([null, 'sales', null])
+    // Posouzení i Podpis mimo CRM mají frontu role sales, podproces tak nezůstane bez řešitele.
+    expect(put.json().stages.map((x: Stage & { assignee_role: string | null, assignee_user_id: string | null }) => [x.assignee_role, x.assignee_user_id])).toEqual([
+      ['sales', null],
+      ['sales', null],
+      [null, null],
+    ])
   })
 
   it('posuzovaná verze musí být dostupná příloha téhož obchodu', async () => {
@@ -129,19 +133,34 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     expect(started.statusCode).toBe(201)
     const p = started.json()
     expect(contract.validateSchema('ProcessInstance', p)).toEqual([])
-    expect(p).toMatchObject({ subject_attachment_id: attachment, assignee_id: LAWYER, stage_name: 'Posouzení', status: 'active' })
+    // Posouzení jde do fronty role sales. Vlastník má roli sales taky, ale fronta má dalšího držitele, takže fáze má řešitele.
+    expect(p).toMatchObject({ subject_attachment_id: attachment, assignee_id: null, assignee_role: 'sales', unassigned: false, stage_name: 'Posouzení', status: 'active' })
     expect((await s.req('POST', `/v1/attachments/${attachment}/archive`, 'owner', undefined, '"2"')).statusCode).toBe(409)
     const def = await s.legal()
     const [, offline, done] = def.stages
+    // Člen fronty s rozsahem vlastních záznamů najde úkol ve frontě své role a jako přidělený řešitel vidí podproces,
+    // obchod a posuzovanou smlouvu včetně stažení (ADR-92, ADR-99, ADR-115). Vlastníkovi fronta úkol neukáže (ADR-97).
+    expect((await s.req('GET', '/v1/processes?queue=role', 'lawyer')).json().items.map((x: { id: string }) => x.id)).toContain(p.id)
+    expect((await s.req('GET', '/v1/processes?queue=role', 'owner')).json().items.map((x: { id: string }) => x.id)).not.toContain(p.id)
+    expect((await s.req('GET', `/v1/processes/${p.id}`, 'lawyer')).statusCode).toBe(200)
+    expect((await s.req('GET', `/v1/deals/${deal.id}`, 'lawyer')).statusCode).toBe(200)
+    const download = await s.req('POST', `/v1/attachments/${attachment}/download`, 'lawyer')
+    expect(download.statusCode).toBe(200)
+    expect((await fetch(download.json().download_url)).status).toBe(200)
+    // Vlastník obchodu je z fronty vyloučený a Posouzení neposune (ADR-97).
+    const byOwner = await s.req('POST', `/v1/processes/${p.id}/transition`, 'owner', { stage_id: offline!.id }, `"${p.version}"`)
+    expect(byOwner.statusCode).toBe(403)
     const step1 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: offline!.id }, `"${p.version}"`)
     expect(step1.statusCode).toBe(200)
-    // Po posouzení dostane podproces frontu role sales podle pilotní definice a nezůstane bez řešitele. Právník má roli
-    // sales a obchod nevlastní, fázi proto posune z fronty.
+    // Podpis mimo CRM má frontu role sales stejně jako Posouzení. Posune ho opět člen fronty, který obchod nevlastní.
     expect(step1.json()).toMatchObject({ stage_name: 'Podpis mimo CRM', status: 'active', assignee_id: null, assignee_role: 'sales', unassigned: false, parent_owner_id: OWNER })
+    expect((await s.req('POST', `/v1/processes/${p.id}/transition`, 'owner', { stage_id: done!.id }, `"${step1.json().version}"`)).statusCode).toBe(403)
     expect(contract.validateSchema('ProcessInstance', step1.json())).toEqual([])
     expect((await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Smlouva') }, `"${deal.version}"`)).statusCode).toBe(409)
     const step2 = await s.req('POST', `/v1/processes/${p.id}/transition`, 'lawyer', { stage_id: done!.id }, `"${step1.json().version}"`)
     expect(step2.json().status).toBe('completed')
+    // Výjimka rozsahu dat trvá jen po dobu přidělení (ADR-92). Příloha mimo rozsah se tváří jako neexistující.
+    expect((await s.req('POST', `/v1/attachments/${attachment}/download`, 'lawyer')).statusCode).toBe(404)
     const moved = await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Smlouva') }, `"${deal.version}"`)
     expect(moved.statusCode).toBe(200)
     const won = await s.req('POST', `/v1/deals/${deal.id}/stage`, 'owner', { stage_id: s.stage('Vyhráno'), closed_at: new Date().toISOString().slice(0, 10) }, `"${moved.json().version}"`)

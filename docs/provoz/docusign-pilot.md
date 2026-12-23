@@ -45,23 +45,26 @@ Pilotní definice je v `docs/provoz/definice/pravni-kontrola-pilot.json` a ově�
 
 | Fáze | Dokončení | Zamítnutí | Výsledek | Řešitel |
 |---|---|---|---|---|
-| Posouzení | ruční | ano | žádný | firemní právník přes `assignee_user_id`, nebo fronta role [POTVRDIT řešitele] |
-| Podpis mimo CRM | ruční | ne | žádný | fronta role `sales` (`assignee_role`), stejně jako u Posouzení v ukázce. Posune ji kdokoli s rolí sales kromě vlastníka obchodu |
+| Posouzení | ruční | ano | žádný | fronta role `sales` (`assignee_role`). Posoudí a posune ji kdokoli s rolí sales kromě vlastníka obchodu |
+| Podpis mimo CRM | ruční | ne | žádný | fronta role `sales` (`assignee_role`), stejně jako Posouzení. Posune ji kdokoli s rolí sales kromě vlastníka obchodu |
 | Dokončeno | ruční | ne | `completed` | |
 
 Fáze Podpis mimo CRM drží bránu `legal_review` zavřenou, dokud není smlouva podepsaná. Bez ní by brána prošla hned po posouzení a obchod by šel vyhrát bez podepsané smlouvy.
 
-Fáze Podpis mimo CRM má v definici frontu role `sales`, aby po posouzení podproces nezůstal bez řešitele. Fronta role má přednost před dosavadním řešitelem, takže fázi nepřebírá právník z Posouzení, ale fronta. Vlastník obchodu ji neposune (ADR-97). Kdo má jinou frontu, upraví `assignee_role` fáze před uložením definice. Role musí mít `crm:processes:write`, jinak API definici odmítne s 422.
+Obě ruční fáze před Dokončeno mají v definici frontu role `sales` podle rozhodnutí vlastníka a žádná nemá pevného řešitele (`assignee_user_id` je `null`). Definice se proto ukládá beze změny a podproces nezůstane bez řešitele ani při spuštění, ani po posouzení. Úkol najdou členové role sales v Ke zpracování na kartě Moje role. Vlastník obchodu fázi neposune a fronta mu úkol neukáže (ADR-97). Pokud kromě vlastníka nemá roli sales žádný aktivní uživatel s `crm:processes:write`, fáze je bez řešitele a pokračuje se přeřazením přes /assignee. Kdo má jinou frontu, upraví `assignee_role` fází před uložením definice. Role musí mít `crm:processes:write`, jinak API definici odmítne s 422.
 
-Postup v UI: Nastavení, Definice podprocesů, Právní kontrola. Fázi Podpis odebrat, přidat Podpis mimo CRM s ručním dokončením a řešitelem fronta role sales, u Posouzení nastavit řešitele a uložit. Totéž přes API:
+Člen fronty má po dobu, kdy podproces čeká ve frontě jeho role, stejnou výjimku z rozsahu dat jako přidělený řešitel. Vidí detail podprocesu, obchod a posuzovanou smlouvu včetně stažení i u obchodu jiného obchodníka, každý přístup se audituje (ADR-92, ADR-99). Výjimku tak mají všichni držitelé role sales, nejen jeden posuzovatel. Po přesunu do Dokončeno výjimka zaniká.
+
+Fronta role nemá konkrétního řešitele, a proto při příchodu do fáze nikdo nedostane upozornění na přidělení a po uplynutí lhůty 48 hodin u Posouzení dostanou upozornění držitelé `crm:processes:manage`, ne členové fronty (ADR-122). Lhůta se počítá od vstupu do fáze bez ohledu na řešitele.
+
+Postup v UI: Nastavení, Definice podprocesů, Právní kontrola. Fázi Podpis odebrat, přidat Podpis mimo CRM s ručním dokončením a řešitelem fronta role sales, u Posouzení nastavit řešitele fronta role sales a uložit. Totéž přes API se souborem definice beze změny:
 
 ```bash
 # id a verze aktuální definice
 curl -s -H "Authorization: Bearer $TOKEN" "$CRM/v1/process-definitions" | jq '.items[] | select(.type=="legal_review") | {id, version}'
-# nová verze, do první fáze doplnit id právníka
-jq --arg lawyer "$LAWYER_ID" '.stages[0].assignee_user_id = $lawyer' docs/provoz/definice/pravni-kontrola-pilot.json > /tmp/legal.json
+# nová verze podle pilotní definice
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "If-Match: \"$VERSION\"" -H 'Content-Type: application/json' \
-  --data @/tmp/legal.json "$CRM/v1/process-definitions/$ID"
+  --data @docs/provoz/definice/pravni-kontrola-pilot.json "$CRM/v1/process-definitions/$ID"
 ```
 
 Uložení se audituje jako `process_definition.replaced`. Pokus uložit definici s fází `signature` bez zapnutého konektoru vrátí 422.
@@ -71,7 +74,7 @@ Ověření: pipeline pilotu má bránu Právní kontrola u fáze se smlouvou. Na
 ## Průběh právní kontroly v pilotu
 
 1. Obchodník nahraje smlouvu jako přílohu obchodu a spustí právní kontrolu s touto přílohou. Příloha musí být dostupná verze téhož obchodu, jinak 422. Dokud kontrola běží, posuzovanou verzi nejde archivovat.
-2. Právník smlouvu posoudí. Může ji zamítnout s komentářem, nebo posunout do Podpis mimo CRM. Smlouvu vidí i mimo svůj rozsah dat přes výjimku řešitele s auditem (ADR-99).
+2. Člen fronty role sales, který není vlastníkem obchodu, smlouvu posoudí. Může ji zamítnout s komentářem, nebo posunout do Podpis mimo CRM. Smlouvu vidí i mimo svůj rozsah dat přes výjimku řešitele s auditem (ADR-99).
 3. Smlouva se podepíše mimo CRM. Podepsaná verze se nahraje jako nová verze téže přílohy.
 4. Člen fronty role sales, který není vlastníkem obchodu, posune Podpis mimo CRM do Dokončeno. Brána `legal_review` je splněná.
 
