@@ -76,7 +76,10 @@ describe('stránka obchodu a pruh fází (UX 6.4)', () => {
     await userEvent.click(within(bar).getByRole('button', { name: /Nabídka/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Přesunout do fáze Nabídka' }))
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Přechod není povolen')
+    // Titulek a detail jako z API, bez interních odkazů na rozhodnutí.
+    expect(within(alert).getByText('Přechod stavu není povolen')).toBeTruthy()
+    expect(within(alert).getByText('Nesplněné brány')).toBeTruthy()
+    expect(alert.textContent).not.toMatch(/ADR/)
     expect(within(alert).getByRole('listitem').textContent).toBe('Chybí schválení slevy')
   })
 
@@ -321,10 +324,10 @@ describe('pozdě načtení uživatelé', () => {
     const board = fakeApi({ permissions: WRITER, slowUsers: true })
     const { unmount } = renderApp(board, '/deals?view=board')
     const card = await screen.findByRole('row', { name: /Licence/ })
-    await waitFor(() => expect(card.textContent).toContain('Jana Nováková'))
+    await waitFor(() => expect(card.textContent).toContain('Marie Horáková'))
     unmount()
     renderApp(fakeApi({ permissions: WRITER, slowUsers: true }), '/deals')
     const row = (await screen.findByRole('rowheader', { name: 'Licence' })).closest('tr')!
-    await waitFor(() => expect(row.textContent).toContain('Jana Nováková'))
+    await waitFor(() => expect(row.textContent).toContain('Marie Horáková'))
   })
 })

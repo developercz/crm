@@ -6,6 +6,12 @@ import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 
 // Každý text UI má klíč v katalogu zdrojového jazyka (ADR-96, ADR-108). Dynamické klíče se ověřují výčtem.
 describe('texty UI', () => {
+  it('texty pro uživatele neobsahují interní odkazy na rozhodnutí ani položky plánu', () => {
+    // Čísla ADR a značky backlogu uživateli nic neříkají, patří do dokumentace a komentářů v kódu.
+    const internal = Object.entries(MESSAGES).filter(([, text]) => /\bADR-\d+|\b[A-F]\d{1,2}-K\d+\b/.test(text)).map(([key]) => key)
+    expect(internal).toEqual([])
+  })
+
   it('každý klíč t() v kódu je v i18n/messages/cs-CZ.json', () => {
     const files: string[] = []
     const walk = (d: string) => {

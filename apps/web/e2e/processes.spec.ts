@@ -20,7 +20,8 @@ test.describe('schválení slevy (UX 15 úloha 4, ADR-50, ADR-72)', () => {
     await gate.getByRole('link', { name: 'otevřít podproces' }).click()
 
     await expect(page.getByRole('heading', { level: 1, name: 'Schválení slevy' })).toBeVisible()
-    await expect(levels(page)).toHaveText(['úroveň 1 · schváleno · Petr Svoboda', 'úroveň 2 · přiděleno · Jana Nováková'])
+    // Licenci vlastní Marie Horáková a žádost podal Petr Svoboda. Úroveň 1 schvaluje Jana jako nadřízená vlastnice (ADR-76).
+    await expect(levels(page)).toHaveText(['úroveň 1 · přiděleno · Jana Nováková'])
     await expectAccessible(page)
     await page.getByRole('button', { name: 'Schválit' }).click()
     const dialog = page.getByRole('dialog', { name: 'Schválit slevu' })
@@ -29,8 +30,8 @@ test.describe('schválení slevy (UX 15 úloha 4, ADR-50, ADR-72)', () => {
     await dialog.getByRole('button', { name: 'Schválit' }).click()
     await expect(dialog).toBeHidden()
     await expect(status(page, 'Schválený')).toBeVisible()
-    await expect(levels(page).nth(1)).toContainText('úroveň 2 · schváleno · Jana Nováková')
-    await expect(levels(page).nth(1)).toContainText('Strategický zákazník')
+    await expect(levels(page).nth(0)).toContainText('úroveň 1 · schváleno · Jana Nováková')
+    await expect(levels(page).nth(0)).toContainText('Strategický zákazník')
     await expect(page.getByRole('button', { name: 'Schválit' })).toHaveCount(0)
     await expect(history(page)).toContainText('Rozhodnutí')
     await expectAccessible(page)
@@ -59,8 +60,8 @@ test.describe('schválení slevy (UX 15 úloha 4, ADR-50, ADR-72)', () => {
     await dialog.getByRole('button', { name: 'Zamítnout' }).click()
     await expect(dialog).toBeHidden()
     await expect(status(page, 'Zamítnutý')).toBeVisible()
-    await expect(levels(page).nth(1)).toContainText('úroveň 2 · zamítnuto · Jana Nováková')
-    await expect(levels(page).nth(1)).toContainText('Sleva nad rámec ceníku')
+    await expect(levels(page).nth(0)).toContainText('úroveň 1 · zamítnuto · Jana Nováková')
+    await expect(levels(page).nth(0)).toContainText('Sleva nad rámec ceníku')
     await expectAccessible(page)
 
     await page.getByRole('link', { name: 'Licence' }).click()
@@ -68,7 +69,8 @@ test.describe('schválení slevy (UX 15 úloha 4, ADR-50, ADR-72)', () => {
     await bar.getByRole('button', { name: /Nabídka/ }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Do vybrané fáze teď obchod nepustí brány:' })).toContainText('schválení slevy chybí')
 
-    // Nová žádost: úrovně a snapshot z pravidel slev, první úroveň schvaluje nadřízený vlastníka obchodu (ADR-76).
+    // Nová žádost: úrovně a snapshot z pravidel slev. Úroveň 1 by schvalovala Jana jako nadřízená vlastnice obchodu, žádost
+    // ale podala ona, a proto úroveň eskaluje na dalšího nadřízeného v hierarchii (ADR-76, ADR-86).
     await page.getByRole('button', { name: 'Spustit podproces' }).click()
     const start = page.getByRole('dialog', { name: 'Spustit podproces' })
     await start.getByRole('button', { name: /Typ/ }).click()
@@ -80,6 +82,34 @@ test.describe('schválení slevy (UX 15 úloha 4, ADR-50, ADR-72)', () => {
     await expect(levels(page)).toHaveText(['úroveň 1 · přiděleno · Petr Svoboda'])
     // Žadatel o své slevě nerozhoduje.
     await expect(page.getByRole('button', { name: 'Schválit' })).toHaveCount(0)
+    await expectAccessible(page)
+  })
+})
+
+test.describe('spuštění podprocesu (ADR-76, ADR-97)', () => {
+  test('druhý předprodej na obchodu, kde jeden běží, se nespustí a dialog ukáže konflikt', async ({ page }) => {
+    await open(page, LICENCE, 'Licence')
+    await page.getByRole('button', { name: 'Spustit podproces' }).click()
+    const start = page.getByRole('dialog', { name: 'Spustit podproces' })
+    await start.getByRole('button', { name: 'Spustit' }).click()
+    await expect(start.getByRole('alert')).toContainText('Podproces stejného typu už na záznamu běží')
+    await expectAccessible(page, '[role="dialog"]')
+    await expect(start).toBeVisible()
+  })
+
+  test('vlastník obchodu se jako řešitel nenabízí a předprodej s jiným řešitelem se spustí', async ({ page }) => {
+    // Rozšíření úložiště vlastní Jana a žádný podproces na něm neběží.
+    await open(page, '/deals/30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště')
+    await page.getByRole('button', { name: 'Spustit podproces' }).click()
+    const start = page.getByRole('dialog', { name: 'Spustit podproces' })
+    await start.getByRole('button', { name: /Řešitel/ }).click()
+    await expect(page.getByRole('option')).toHaveText(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková'])
+    await page.getByRole('option', { name: 'Marie Horáková' }).click()
+    await start.getByRole('button', { name: 'Spustit' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Předprodej' })).toBeVisible()
+    await expect(page.getByText('řeší Marie Horáková')).toBeVisible()
+    // Posouvá jen řešitelka, vlastnice obchodu ne.
+    await expect(page.getByRole('button', { name: /Posunout/ })).toHaveCount(0)
     await expectAccessible(page)
   })
 })
@@ -106,9 +136,17 @@ test.describe('detail podprocesu (UX 7)', () => {
     await page.getByRole('button', { name: 'Přeřadit' }).click()
     const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
     await expectAccessible(page, '[role="dialog"]')
-    await reassign.getByRole('button', { name: /Nový řešitel/ }).click()
-    await page.getByRole('option', { name: 'Petr Svoboda' }).click()
+    const assignee = reassign.getByRole('button', { name: /Nový řešitel/ })
+    // Vlastnice obchodu řešitelkou předprodeje být nesmí, odmítnutí se ukáže u pole (ADR-97).
+    await assignee.click()
+    await page.getByRole('option', { name: 'Marie Horáková' }).click()
     await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Má kapacitu')
+    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
+    await expect(reassign.getByText(/je vlastníkem záznamu/)).toBeVisible()
+    await expect(page.getByText('řeší Jana Nováková')).toBeVisible()
+    await expectAccessible(page, '[role="dialog"]')
+    await assignee.click()
+    await page.getByRole('option', { name: 'Petr Svoboda' }).click()
     await reassign.getByRole('button', { name: 'Přeřadit' }).click()
     await expect(reassign).toBeHidden()
     await expect(page.getByText('řeší Petr Svoboda')).toBeVisible()
@@ -136,6 +174,17 @@ test.describe('detail podprocesu (UX 7)', () => {
     await expect(page.getByText('Fáze čeká na podpis smlouvy')).toHaveCount(0)
     await page.getByRole('button', { name: 'Posunout do fáze Podpis mimo CRM' }).click()
     await expect(steps.locator('[aria-current="step"]')).toContainText('Podpis mimo CRM')
+    // Fáze Podpis mimo CRM nemá pravidlo řešitele a frontu role nepřebírá. Zůstane bez řešitele a přidělí ji držitel
+    // crm:processes:manage (docs/provoz/docusign-pilot.md). Do té doby ji nikdo neposune.
+    await expect(page.getByText('Bez řešitele', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Posunout/ })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Přeřadit' }).click()
+    const reassign = page.getByRole('dialog', { name: 'Přeřadit řešitele' })
+    await reassign.getByRole('button', { name: /Nový řešitel/ }).click()
+    await page.getByRole('option', { name: 'Jana Nováková' }).click()
+    await reassign.getByRole('textbox', { name: /Důvod/ }).fill('Podpis zajistím')
+    await reassign.getByRole('button', { name: 'Přeřadit' }).click()
+    await expect(reassign).toBeHidden()
     await page.getByRole('button', { name: 'Posunout do fáze Dokončeno' }).click()
     await expect(status(page, 'Dokončený')).toBeVisible()
     await expectAccessible(page)
