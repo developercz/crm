@@ -111,13 +111,13 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Kód v TypeScriptu bez středníků na konci řádků.
 - Výchozí rozsah dat rolí je v ADR-104, lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 - Nový text UI se přidá jako klíč do `i18n/messages/cs-CZ.json`. Ostatní jazyky překládá držitel crm:i18n:translate přes API (ADR-108).
-- Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110).
+- Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110). Texty pro uživatele neobsahují odkazy na ADR ani interní značky, hlídá to test katalogu textů.
 - Výmaz osobních údajů: modul s osobními údaji má v registru `erasurePhase` a idempotentní obsluhu `erase` (ADR-107).
 
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-172 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-173 a historický ADR-11
 docs/api/crm-openapi-v1.35.yaml platný kontrakt (v0.2 až v1.34 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
@@ -138,7 +138,7 @@ security/                      verze Grype a Syft, jejich ověřená instalace, 
 tools/local/                   lokální prostředí: compose profil local, realm, seed a ověřovací průchod v prohlížeči
 deploy/                        Kustomize base, overlay dev, staging, prod a komponenty (zdroj importu, konektor DocuSign), kontrola Pod Security, digestů, prostředí DocuSign a strany API pro kvóty
 Dockerfile, Dockerfile.web     image API a image webu (ADR-116)
-.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image a sken zranitelností, změna jen dokumentace přeskočí build a testy (ADR-153), testy webu ve vlastní úloze (ADR-154)
+.github/workflows/ci.yml       CI: typy, testy, kontrakt, manifesty, image a sken zranitelností, změna jen dokumentace přeskočí build a testy (ADR-153), definice podprocesů v docs/provoz/definice se počítají jako kód (ADR-173), testy webu ve vlastní úloze (ADR-154)
 .github/workflows/release.yml  release: sken, podepsané image s attestací SBOM, digest do overlay dev přes PR, povýšení (ADR-117, ADR-166)
 .github/workflows/security.yml denní sken zranitelností vydaných image a lockfilu, nález jako issue (ADR-166)
 ```
