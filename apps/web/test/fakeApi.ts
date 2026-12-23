@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, LegalEntity, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import { MESSAGES, apiProblem, forbidden } from './problem'
@@ -16,6 +16,8 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 // Vedoucí obchodu, vlastní obchod Licence. Jana je její nadřízená, proto u Licence schvaluje slevu a řeší podprocesy,
 // aniž by byla vlastnicí obchodu nebo žadatelkou (ADR-76, ADR-86, ADR-97).
 const LEAD_MANAGER = '00000000-0000-4000-8000-000000000003'
+// Výchozí právní subjekt jako po migraci jádra. Ukázka má jediný subjekt, takže web subjekt nikde nezobrazuje (ADR-176).
+const LEGAL_ENTITY = 'e0000000-0000-4000-8000-000000000001'
 // Posuzovatelka smluv s rolí legal, členka fronty právní kontroly (ADR-174). Žádný záznam nevlastní.
 const LEGAL = '00000000-0000-4000-8000-000000000004'
 
@@ -69,11 +71,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const users: User[] = [user, ...(legal ? [jana] : []), { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }, { id: LEAD_MANAGER, display_name: 'Marie Horáková', roles: ['manager'] }, ...(legal ? [] : [lucie])]
   // Kontakty, obchody a leady odkazují na firmy 0 až 7, méně firem by vytvořilo neplatná data.
   if ((opts.accountCount ?? 60) < 8) throw new Error('fakeApi: accountCount musí být aspoň 8')
-  const accounts: Account[] = Array.from({ length: opts.accountCount ?? 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, owner_id: ME, status: 'active', version: 1 }))
+  const accounts: Account[] = Array.from({ length: opts.accountCount ?? 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [
-    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
-    { id: '20000000-0000-4000-8000-000000000002', account_id: null, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
-    { id: '20000000-0000-4000-8000-000000000003', account_id: null, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', legal_entity_id: LEGAL_ENTITY, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000002', account_id: null, legal_entity_id: LEGAL_ENTITY, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
+    { id: '20000000-0000-4000-8000-000000000003', account_id: null, legal_entity_id: LEGAL_ENTITY, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
+  ]
+  const legalEntities: LegalEntity[] = [
+    { id: LEGAL_ENTITY, name: 'Výchozí právní subjekt', country: 'CZ', currency: 'CZK', default_locale: 'cs-CZ', time_zone: 'Europe/Prague', is_default: true, status: 'active', version: 1, created_at: '2026-12-23T00:00:00Z', updated_at: '2026-12-23T00:00:00Z' },
   ]
   const S = (n: number) => `40000000-0000-4000-8000-00000000000${n}`
   const pipeline: Pipeline = {
@@ -104,7 +109,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   }
   const pipelines: Pipeline[] = [pipeline, projects]
   const deal = (id: string, name: string, extra: Partial<Deal> = {}): Deal => ({
-    id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
+    id, name, account_id: accounts[0]!.id, account_name: 'Firma 00', legal_entity_id: LEGAL_ENTITY, pipeline_id: pipeline.id, stage_id: S(1), status: 'open',
     amount: { amount: '125000.00', currency: 'CZK' }, probability: 0.1, forecast_category: 'pipeline', expected_close_date: '2026-12-15',
     owner_id: ME, on_hold: false, on_hold_until: null, closed_at: null, actual_amount: null, loss_reason_code: null, loss_note: null,
     list_amount: null, discount_percent: null, version: 1, ...extra,
@@ -121,7 +126,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const history = new Map<string, DealHistoryEntry[]>()
   const L = (n: number) => `60000000-0000-4000-8000-00000000000${n}`
   const lead = (id: string, extra: Partial<Lead>): Lead => ({
-    id, first_name: 'Jan', last_name: 'Nový', company_name: 'Delta s.r.o.', email: 'jan@delta.cz', phone: null, source: 'web', status: 'new', owner_id: ME,
+    id, first_name: 'Jan', last_name: 'Nový', company_name: 'Delta s.r.o.', email: 'jan@delta.cz', phone: null, source: 'web', status: 'new', legal_entity_id: LEGAL_ENTITY, owner_id: ME,
     first_response_due_at: '2026-01-01T09:00:00Z', erasure_pending: false, anonymized_at: null, merged_into_id: null, disqualification_reason_code: null,
     disqualification_note: null, converted_account_id: null, converted_contact_id: null, converted_deal_id: null, version: 1, ...extra,
   })
@@ -593,6 +598,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/settings/roles') return { items: structuredClone(roles) } as T
       if (path === '/v1/settings/role-changes') return { items: roleChanges.filter((c) => !query?.status || c.status === query.status).map((c) => ({ ...c })), next_cursor: null } as T
+      if (path === '/v1/legal-entities') return { items: legalEntities.map((e) => ({ ...e })) } as T
       if (path === '/v1/settings/reason-codes') return { items: reasonCodes.filter((c) => c.list === query?.list && (c.active || query?.include_inactive)).map((c) => ({ ...c })) } as T
       if (path === '/v1/leads') return page(leads.filter((l) => (query?.active === undefined || OPEN.includes(l.status) === query.active) && (!query?.status || l.status === query.status) && (!query?.converted_account_id || l.converted_account_id === query.converted_account_id)), query) as T
       const lm = path.match(/^\/v1\/leads\/([^/]+)$/)
@@ -1026,7 +1032,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return { ...l } as T
       }
       if (path === '/v1/contacts') {
-        const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, ...(body as object) }
+        // Kontakt bez zadaného subjektu převezme subjekt firmy, bez firmy výchozí subjekt jako v API.
+        const b = body as { account_id?: string; legal_entity_id?: string }
+        const legal_entity_id = b.legal_entity_id ?? accounts.find((a) => a.id === b.account_id)?.legal_entity_id ?? LEGAL_ENTITY
+        const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, legal_entity_id, ...(body as object) }
         contacts.unshift(c)
         return { ...c } as T
       }
@@ -1039,7 +1048,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/deals') {
         const b = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string }
-        const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: accounts.find((a) => a.id === b.account_id)?.name ?? null })
+        const account = accounts.find((a) => a.id === b.account_id)
+        const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: account?.name ?? null, legal_entity_id: account?.legal_entity_id ?? LEGAL_ENTITY })
         deals.unshift(created)
         return { ...created } as T
       }
@@ -1064,7 +1074,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (sm) return changeStage(sm[1]!, body as { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, (o as { ifMatch: number }).ifMatch) as T
       if (path === '/v1/accounts') {
         const b = body as { name: string; ico?: string; owner_id: string }
-        const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, owner_id: b.owner_id, status: 'active', version: 1 }
+        const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: b.owner_id, status: 'active', version: 1 }
         accounts.unshift(a)
         return a as T
       }

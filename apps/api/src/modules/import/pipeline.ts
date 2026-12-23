@@ -5,7 +5,7 @@ import type { JobContext, OwnTransactionContext, OwnTransactionJob } from '../..
 import type { ImportWriter, RecordOrigin } from '../../platform/origin.js'
 import { ProblemError } from '../../platform/problem.js'
 import { OutboundDeferred } from '../../platform/outbound.js'
-import { accountNames, accountsByOrigin, contactsByOrigin, importAccount, importContact, type ImportedContactState } from '../core/index.js'
+import { accountNames, accountsByOrigin, contactsByOrigin, defaultLegalEntityId, importAccount, importContact, type ImportedContactState } from '../core/index.js'
 import { importLead, leadsByOrigin } from '../leads/index.js'
 import { dealsByOrigin, importDeal, stageTargets } from '../deals/index.js'
 import { activitiesByOrigin, ensureActivityPartitions, recordSourceActivity } from '../activities/index.js'
@@ -578,7 +578,8 @@ async function applyPage(
   const objectCounts: ObjectCounts = { ...counts[object] }
   const ctx: PageContext = {
     tx,
-    w: { tx, policies: jc.policies, actorId: run.created_by, correlationId: jc.correlationId, runId: run.id },
+    // Všechny záznamy běhu patří do výchozího právního subjektu. Volba subjektu pro běh přibude s G1 (ADR-176).
+    w: { tx, policies: jc.policies, actorId: run.created_by, correlationId: jc.correlationId, runId: run.id, legalEntityId: await defaultLegalEntityId(tx) },
     run,
     scope,
     mapping,

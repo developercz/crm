@@ -32,9 +32,11 @@ import { OutboundGateway } from '../src/platform/outbound.js'
 import { redisUrl } from './redis-helpers.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.38.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.39.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
+// Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
+export const DEFAULT_LEGAL_ENTITY = 'e0000000-0000-4000-8000-000000000001'
 
 const ISSUER = 'https://auth.test/realms/crm'
 const AUDIENCE = 'crm-api'

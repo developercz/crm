@@ -69,6 +69,8 @@ export type DedupeDecision = S['DedupeDecision']
 export type RecordLink = S['RecordLink']
 export type RecordLinkRemove = S['RecordLinkRemove']
 export type Locale = S['Locale']
+// Právní subjekt (ADR-176). Web ho zobrazí, až bude subjektů víc než jeden (G1).
+export type LegalEntity = S['LegalEntity']
 export type LocaleCreate = S['LocaleCreate']
 export type LocaleUpdate = S['LocaleUpdate']
 export type DealGates = S['DealGates']

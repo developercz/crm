@@ -11,7 +11,7 @@ import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
-import { accountForWrite, accountNames, contactForWrite, type RecordState } from '../core/index.js'
+import { accountForWrite, accountNames, contactForWrite, resolveLegalEntity, type RecordState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
 import { applicableGates, gatesForCreation, type Gate } from './gates.js'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type InvalidationCause } from './ports.js'
@@ -55,6 +55,7 @@ export function toDeal(d: DealRow, stage: StageRow, accountName: string | null) 
     name: d.name,
     account_id: d.account_id,
     account_name: accountName,
+    legal_entity_id: d.legal_entity_id,
     primary_contact_id: d.primary_contact_id,
     pipeline_id: d.pipeline_id,
     stage_id: d.stage_id,
@@ -208,7 +209,7 @@ const sameMoney = (a: Money, cents: bigint, currency: string) => a.currency === 
 // Založení obchodu, volá ho i konverze leadu (ADR-66, ADR-72).
 export async function insertDeal(
   ctx: RequestContext,
-  b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string },
+  b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string; legal_entity_id?: string },
 ): Promise<{ deal: DealRow; stage: StageRow }> {
   const tx = ctx.db as Tx
   // Vlastník musí být známý aktivní uživatel (ADR-138).
@@ -238,6 +239,8 @@ export async function insertDeal(
     }
     if (b.list_amount.currency !== b.amount.currency) throw problems.validation([{ field: 'list_amount', message: msg('api.deals.mena_musi_odpovidat_castce') }])
   }
+  // Obchod bez zadaného subjektu převezme právní subjekt firmy (ADR-176).
+  const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, account.legalEntityId)
   const id = randomUUID()
   const deal = await tx
     .insertInto('deals.deals')
@@ -248,6 +251,7 @@ export async function insertDeal(
       primary_contact_id: b.primary_contact_id ?? null,
       pipeline_id: b.pipeline_id,
       stage_id: stage.id,
+      legal_entity_id: legalEntityId,
       currency: b.amount.currency,
       amount: b.amount.amount,
       list_amount: b.list_amount?.amount ?? null,
@@ -275,6 +279,7 @@ export async function insertDeal(
     pipeline_id: deal.pipeline_id,
     stage_id: deal.stage_id,
     owner_id: deal.owner_id,
+    legal_entity_id: deal.legal_entity_id,
     amount: m(deal.amount, deal.currency),
     probability: Number(deal.probability),
     forecast_category: deal.forecast_category,
@@ -323,6 +328,7 @@ export async function importDeal(
       primary_contact_id: b.primary_contact_id,
       pipeline_id: b.pipeline_id,
       stage_id: stage.id,
+      legal_entity_id: w.legalEntityId,
       currency: b.amount.currency,
       amount: b.amount.amount,
       list_amount: null,

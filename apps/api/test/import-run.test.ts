@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
-import { contract, createTestApp, type TestApp } from './helpers.js'
+import { DEFAULT_LEGAL_ENTITY, contract, createTestApp, type TestApp } from './helpers.js'
 import { importRunnerJob } from '../src/modules/import/pipeline.js'
 import { importAdapters } from '../src/modules/import/index.js'
 import type { ImportConfig } from '../src/platform/config.js'
@@ -216,6 +216,12 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     const history = (await req('GET', `/v1/deals/${d2.id}/history`, 'admin')).json().items
     expect(history).toMatchObject([{ change_type: 'created', cause: 'import', actor_id: ADMIN, to_stage_id: stage('Nabídka') }])
     for (const h of history) expect(contract.validateSchema('DealHistoryEntry', h)).toEqual([])
+    // Záznamy běhu patří do výchozího právního subjektu, volba subjektu pro běh přibude s G1 (ADR-176).
+    for (const table of ['core.accounts', 'core.contacts', 'leads.leads', 'deals.deals'] as const) {
+      const entities = await t.db.selectFrom(table).select('legal_entity_id').where('origin_system', '=', 'hubspot:4242').execute()
+      expect(entities.length).toBeGreaterThan(0)
+      expect(new Set(entities.map((e) => e.legal_entity_id))).toEqual(new Set([DEFAULT_LEGAL_ENTITY]))
+    }
     const gated = await t.db.selectFrom('platform.audit_events').select(['entity_id', 'reason', 'actor_id']).where('action', '=', 'deal.imported_gated_stage').execute()
     expect(gated).toEqual([{ entity_id: d2.id, reason: `import_run:${live.id}`, actor_id: ADMIN }])
 

@@ -38,7 +38,7 @@ Rozšíření databáze:
 
 ### 1.2 Pravidla cizích klíčů
 
-- Cizí klíč vede jen uvnitř schématu modulu, nebo do schématu core. Jediné klíče mezi schématy jsou `deals.deals.account_id` do `core.accounts` a `deals.deals.primary_contact_id` do `core.contacts` (`apps/api/migrations/deals/0001_pipelines_deals.sql:33-34`). Obojí ADR-35 dovoluje.
+- Cizí klíč vede jen uvnitř schématu modulu, nebo do schématu core. Jediné klíče mezi schématy jsou `deals.deals.account_id` do `core.accounts` a `deals.deals.primary_contact_id` do `core.contacts` (`apps/api/migrations/deals/0001_pipelines_deals.sql:33-34`) a `legal_entity_id` z `leads.leads` a `deals.deals` do `core.legal_entities` (migrace `0005_legal_entity.sql`, ADR-176). Vše ADR-35 dovoluje.
 - Žádná tabulka nemá cizí klíč do `platform.users`. Sloupce `owner_id`, `actor_id`, `assignee_id`, `created_by`, `changed_by`, `decided_by` a podobné jsou uuid uživatele z Keycloaku bez cizího klíče. Řádek v `platform.users` vzniká až při přihlášení (`apps/api/src/platform/users.ts:28-33`).
 - Polymorfní vazby (`parent_type` a `parent_id` u podprocesů a příloh, `entity_type` a `entity_id` u auditu a upozornění) cizí klíč nemají.
 - Ani povolené vazby do jádra nemají vždy cizí klíč: `leads.leads.converted_account_id` a `converted_contact_id`, `tasks.tasks.account_id`, `activities.activities.account_id` a `contact_id` a `dedupe.*` drží uuid jádra bez cizího klíče. Konzistenci drží aplikace.
@@ -138,33 +138,34 @@ Migrace: `apps/api/migrations/org/0001_assignments.sql`, `0002_teams.sql`.
 
 ### 2.5 core
 
-Migrace: `apps/api/migrations/core/0001_accounts.sql` až `0003_list_indexes.sql`.
+Migrace: `apps/api/migrations/core/0001_accounts.sql` až `0006_legal_entities_validate.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| accounts | firmy (ADR-55, ADR-68) | id, name, ico, dic, erp_id, owner_id, status, merged_into_id, custom, version, created_at, updated_at | id | merged_into_id do core.accounts | accounts_ico_active (ico), částečný: status active a ico vyplněné<br>accounts_erp_id (erp_id), částečný: erp_id vyplněné a merged_into_id prázdné | accounts_owner (owner_id)<br>accounts_list (created_at sestupně, id sestupně)<br>accounts_name_search (lower(name) s text_pattern_ops)<br>accounts_sort_name (name s kolací cs-x-icu, id)<br>accounts_ico (ico), částečný: ico vyplněné | ne | firma se nepovažuje za subjekt výmazu (ADR-59 jmenuje kontakt a lead). Název a `custom` se neanonymizují |
-| contacts | kontakty, subjekt výmazu | id, account_id, first_name, last_name, email, phone, owner_id, master_source, status, merged_into_id, anonymized_at, erasure_pending, custom, version, created_at, updated_at | id | account_id do core.accounts<br>merged_into_id do core.contacts | jen PK | contacts_account (account_id)<br>contacts_owner (owner_id)<br>contacts_list (created_at sestupně, id sestupně)<br>contacts_email (lower(email))<br>contacts_phone (phone)<br>contacts_name_search (lower(last_name) s text_pattern_ops)<br>contacts_sort_last_name (last_name s kolací cs-x-icu, id)<br>contacts_merged_into (merged_into_id), částečný: vyplněné | ne | ano. Fáze 4: first_name, email, phone null, last_name `anonymized`, custom prázdné, anonymized_at (`apps/api/src/modules/core/erasure.ts:9-23`) |
+| legal_entities | právní subjekty, dimenze dat (ADR-176) | id, name, country, currency, default_locale, time_zone, is_default, status, version, created_at, updated_at | id | žádný | legal_entities_default (is_default), částečný: is_default | jen PK a unikátní | ne | ne. Migrace zakládá výchozí subjekt `e0000000-0000-4000-8000-000000000001` (CZ, CZK, cs-CZ, Europe/Prague). CHECK: výchozí subjekt nesmí být archivovaný, formáty kódů země, měny, jazyka a pásma |
+| accounts | firmy (ADR-55, ADR-68) | id, name, ico, dic, erp_id, legal_entity_id, owner_id, status, merged_into_id, custom, version, created_at, updated_at | id | merged_into_id do core.accounts<br>legal_entity_id do core.legal_entities | accounts_ico_active (ico), částečný: status active a ico vyplněné<br>accounts_erp_id (erp_id), částečný: erp_id vyplněné a merged_into_id prázdné | accounts_owner (owner_id)<br>accounts_list (created_at sestupně, id sestupně)<br>accounts_name_search (lower(name) s text_pattern_ops)<br>accounts_sort_name (name s kolací cs-x-icu, id)<br>accounts_ico (ico), částečný: ico vyplněné | ne | firma se nepovažuje za subjekt výmazu (ADR-59 jmenuje kontakt a lead). Název a `custom` se neanonymizují |
+| contacts | kontakty, subjekt výmazu | id, account_id, legal_entity_id, first_name, last_name, email, phone, owner_id, master_source, status, merged_into_id, anonymized_at, erasure_pending, custom, version, created_at, updated_at | id | account_id do core.accounts<br>merged_into_id do core.contacts<br>legal_entity_id do core.legal_entities | jen PK | contacts_account (account_id)<br>contacts_owner (owner_id)<br>contacts_list (created_at sestupně, id sestupně)<br>contacts_email (lower(email))<br>contacts_phone (phone)<br>contacts_name_search (lower(last_name) s text_pattern_ops)<br>contacts_sort_last_name (last_name s kolací cs-x-icu, id)<br>contacts_merged_into (merged_into_id), částečný: vyplněné | ne | ano. Fáze 4: first_name, email, phone null, last_name `anonymized`, custom prázdné, anonymized_at (`apps/api/src/modules/core/erasure.ts:9-23`) |
 
 ### 2.6 deals
 
-Migrace: `apps/api/migrations/deals/0001_pipelines_deals.sql` až `0003_list_indexes.sql`.
+Migrace: `apps/api/migrations/deals/0001_pipelines_deals.sql` až `0006_legal_entity_validate.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | pipelines | pipeline obchodů (ADR-54) | id, name, name_translations, team_id, version, created_at, updated_at, changed_by, changed_at | id | žádné (team_id bez FK do org) | jen PK | žádné | ne | ne |
 | stages | fáze pipeline s příznaky výsledku a branami (ADR-45, ADR-49, ADR-72) | id, pipeline_id, name, name_translations, probability, forecast_category, order, is_won, is_lost, archived, gates (jsonb) | id | pipeline_id do deals.pipelines | jen PK | stages_pipeline (pipeline_id, order) | ne | ne |
-| deals | obchody, stav se odvozuje z fáze (ADR-45) | id, name, account_id, primary_contact_id, pipeline_id, stage_id, currency, amount, list_amount, probability, forecast_category, expected_close_date, closed_at, owner_id, actual_amount, loss_reason_code, loss_note, reopened_count, on_hold, on_hold_until, hold_reason, has_line_items, version, created_at, updated_at | id | account_id do core.accounts<br>primary_contact_id do core.contacts<br>pipeline_id do deals.pipelines<br>stage_id do deals.stages | jen PK | deals_owner (owner_id)<br>deals_account (account_id)<br>deals_stage (stage_id)<br>deals_list (created_at sestupně, id sestupně)<br>deals_hold_until (on_hold_until), částečný: on_hold<br>deals_sort_name (name s kolací cs-x-icu, id)<br>deals_sort_amount (amount, id)<br>deals_sort_close_asc (expected_close_date vzestupně, prázdné na konci, id)<br>deals_sort_close_desc (expected_close_date sestupně, prázdné na konci, id sestupně)<br>deals_pipeline (pipeline_id)<br>deals_primary_contact (primary_contact_id), částečný: vyplněné | ne | volný text. Fáze 3: loss_note a hold_reason null u obchodů s hlavním kontaktem z výmazu a obchodů z konverze leadu z výmazu (`apps/api/src/modules/deals/index.ts:73-87`). Název obchodu se neanonymizuje |
+| deals | obchody, stav se odvozuje z fáze (ADR-45) | id, name, account_id, primary_contact_id, pipeline_id, stage_id, legal_entity_id, currency, amount, list_amount, probability, forecast_category, expected_close_date, closed_at, owner_id, actual_amount, loss_reason_code, loss_note, reopened_count, on_hold, on_hold_until, hold_reason, has_line_items, version, created_at, updated_at | id | account_id do core.accounts<br>primary_contact_id do core.contacts<br>pipeline_id do deals.pipelines<br>stage_id do deals.stages<br>legal_entity_id do core.legal_entities | jen PK | deals_owner (owner_id)<br>deals_account (account_id)<br>deals_stage (stage_id)<br>deals_list (created_at sestupně, id sestupně)<br>deals_hold_until (on_hold_until), částečný: on_hold<br>deals_sort_name (name s kolací cs-x-icu, id)<br>deals_sort_amount (amount, id)<br>deals_sort_close_asc (expected_close_date vzestupně, prázdné na konci, id)<br>deals_sort_close_desc (expected_close_date sestupně, prázdné na konci, id sestupně)<br>deals_pipeline (pipeline_id)<br>deals_primary_contact (primary_contact_id), částečný: vyplněné | ne | volný text. Fáze 3: loss_note a hold_reason null u obchodů s hlavním kontaktem z výmazu a obchodů z konverze leadu z výmazu (`apps/api/src/modules/deals/index.ts:73-87`). Název obchodu se neanonymizuje |
 | history | historie obchodu s hodnotami platnými při změně, vstup forecastu (ADR-32, ADR-40, ADR-100) | id (bigserial), deal_id, occurred_at, actor_id, change_type, cause, from_stage_id, to_stage_id, from_status, to_status, currency, amount, probability, forecast_category, on_hold, on_hold_until, actual_amount, closed_at, loss_reason_code, from_account_id, from_pipeline_id, to_pipeline_id, transient, reason | id | deal_id do deals.deals | jen PK | history_deal (deal_id, id) | ne | `reason` je volný text. Fáze 3 ho maže u stejných obchodů jako výše |
 
 Položky obchodu (ADR-53, ADR-64) tabulku nemají. Obchod nese jen příznak `has_line_items`. Podrobnosti v 5.2.
 
 ### 2.7 leads
 
-Migrace: `apps/api/migrations/leads/0001_leads.sql` až `0003_list_indexes.sql`.
+Migrace: `apps/api/migrations/leads/0001_leads.sql` až `0006_legal_entity_validate.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| leads | leady se stavovým modelem (ADR-31, ADR-44, ADR-69), subjekt výmazu | id, first_name, last_name, company_name, email, phone, source, status, owner_id, disqualification_reason_code, disqualification_note, first_response_due_at, merged_into_id, anonymized_at, erasure_pending, converted_account_id, converted_contact_id, converted_deal_id, version, created_at, updated_at | id | merged_into_id do leads.leads | jen PK | leads_owner (owner_id)<br>leads_list (created_at sestupně, id sestupně)<br>leads_status (status)<br>leads_sort_last_name (last_name s kolací cs-x-icu, id)<br>leads_sort_company_asc (company_name s kolací vzestupně, prázdné na konci, id)<br>leads_sort_company_desc (company_name s kolací sestupně, prázdné na konci, id sestupně)<br>leads_sort_first_response (first_response_due_at, id)<br>leads_converted_account, leads_converted_contact, leads_merged_into (vždy částečný: vyplněné) | ne | ano. Fáze 4: first_name, company_name, email, phone, disqualification_note null, last_name `anonymized`, anonymized_at (`apps/api/src/modules/leads/erasure.ts:8-22`) |
+| leads | leady se stavovým modelem (ADR-31, ADR-44, ADR-69), subjekt výmazu | id, first_name, last_name, company_name, email, phone, source, status, legal_entity_id, owner_id, disqualification_reason_code, disqualification_note, first_response_due_at, merged_into_id, anonymized_at, erasure_pending, converted_account_id, converted_contact_id, converted_deal_id, version, created_at, updated_at | id | merged_into_id do leads.leads | jen PK | leads_owner (owner_id)<br>leads_list (created_at sestupně, id sestupně)<br>leads_status (status)<br>leads_sort_last_name (last_name s kolací cs-x-icu, id)<br>leads_sort_company_asc (company_name s kolací vzestupně, prázdné na konci, id)<br>leads_sort_company_desc (company_name s kolací sestupně, prázdné na konci, id sestupně)<br>leads_sort_first_response (first_response_due_at, id)<br>leads_converted_account, leads_converted_contact, leads_merged_into (vždy částečný: vyplněné) | ne | ano. Fáze 4: first_name, company_name, email, phone, disqualification_note null, last_name `anonymized`, anonymized_at (`apps/api/src/modules/leads/erasure.ts:8-22`) |
 
 ### 2.8 processes
 
@@ -278,6 +279,8 @@ Migrace: `apps/api/migrations/import/0001_import.sql` (C6, ADR-143), `0002_lead_
 | run_planned | záznamy, které by zkušební běh založil, pro vazby dalších stránek | run_id, source_object, source_id | run_id, source_object, source_id | run_id do import.runs | jen PK | žádné | ne | ano, id ve zdroji. Po skončení běhu se smažou, výmaz je smaže hned |
 | lead_conversions | odkazy převedených leadů zdroje (Salesforce) na kontakt, firmu a obchod ve zdroji, přes které se aktivity s vazbou na převedený lead navážou na kontakt. Zrcadlo zdroje, zapisuje ho zkušební i ostrý běh | system, lead_id, contact_id, account_id, deal_id, created_at | system, lead_id | žádné | jen PK | lead_conversions_contact (system, contact_id), částečný | ne | ano, id osoby ve zdroji. Fáze 2: řádky s id zahrnutého kontaktu nebo leadu ve zdroji se smažou (`erase` v `apps/api/src/modules/import/index.ts`) |
 
+Právní subjekt (ADR-176) mají sloupcem `legal_entity_id` všechny tabulky s vlastníkem: `core.accounts`, `core.contacts`, `leads.leads` a `deals.deals` (migrace `0005_legal_entit*.sql`). Sloupec je NOT NULL s konstantní výchozí hodnotou výchozího subjektu, kterou Postgres drží v katalogu bez přepisu tabulky, a s cizím klíčem do `core.legal_entities` založeným NOT VALID a ověřeným v migraci `0006_*`. Výchozí hodnotu potřebují jen pody staré verze během rolling deploy, aplikace subjekt zapisuje výslovně (kontakt a obchod převezmou subjekt firmy, konverze subjekt leadu, import výchozí subjekt). G1 výchozí hodnotu odebere. Indexy podle subjektu zatím nejsou. Ostatní záznamy (aktivity, úkoly, přílohy, podprocesy, položky a historie obchodu) patří k subjektu nadřízeného záznamu.
+
 Původ záznamu převedeného importem (C6, ADR-143) mají sloupce `origin_system`, `origin_object` a `origin_id` v `core.accounts`, `core.contacts`, `leads.leads`, `deals.deals`, `tasks.tasks` a `activities.activities` (migrace `0004_origin.sql`, u aktivit `0003_origin.sql`). Omezení `*_origin` vyžaduje všechny tři hodnoty nebo žádnou a tvar systému `zdroj:id účtu`. Jedinečnost drží částečné indexy `*_origin_key`, u aktivit primární klíč `activities.origin_keys`. Původ zůstává i po sloučení a anonymizaci, aby import vymazanou osobu znovu nezaložil, rozhodnutí o uchování patří do stanoviska právníka k ADR-59 (R3 v zadání C6). Historie obchodu nese u obchodu z importu `cause` import.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
@@ -296,6 +299,10 @@ erDiagram
   CORE_ACCOUNTS |o--o{ CORE_CONTACTS : "account_id"
   CORE_CONTACTS |o--o{ CORE_CONTACTS : "merged_into_id"
   CORE_ACCOUNTS ||--o{ DEALS_DEALS : "account_id"
+  CORE_LEGAL_ENTITIES ||--o{ CORE_ACCOUNTS : "legal_entity_id"
+  CORE_LEGAL_ENTITIES ||--o{ CORE_CONTACTS : "legal_entity_id"
+  CORE_LEGAL_ENTITIES ||--o{ LEADS_LEADS : "legal_entity_id"
+  CORE_LEGAL_ENTITIES ||--o{ DEALS_DEALS : "legal_entity_id"
   CORE_CONTACTS |o--o{ DEALS_DEALS : "primary_contact_id"
   DEALS_PIPELINES ||--|{ DEALS_STAGES : "pipeline_id"
   DEALS_PIPELINES ||--o{ DEALS_DEALS : "pipeline_id"
@@ -313,11 +320,22 @@ erDiagram
   DEALS_DEALS |o..o{ PROC_INSTANCES : "parent_id pro parent_type deal bez FK"
   LEADS_LEADS |o..o{ PROC_INSTANCES : "parent_id pro parent_type lead bez FK"
 
+  CORE_LEGAL_ENTITIES {
+    uuid id PK
+    text name
+    char country
+    char currency
+    text default_locale
+    text time_zone
+    bool is_default "nejvýš jeden"
+    text status
+  }
   CORE_ACCOUNTS {
     uuid id PK
     text name
     char ico "unikátní mezi aktivními"
     text erp_id "unikátní mezi nesloučenými"
+    uuid legal_entity_id FK
     uuid owner_id
     text status
     uuid merged_into_id FK
@@ -326,6 +344,7 @@ erDiagram
   CORE_CONTACTS {
     uuid id PK
     uuid account_id FK
+    uuid legal_entity_id FK
     text first_name
     text last_name
     text email
@@ -544,6 +563,7 @@ CHECK omezení:
 Unikátní indexy a omezení:
 
 - IČO mezi aktivními firmami, erp_id mezi nesloučenými firmami.
+- Nejvýš jeden výchozí právní subjekt (`core.legal_entities_default`, ADR-176).
 - Typ definice podprocesu, kód jazyka, storage_key a dvojice document_id a version u příloh, source_ref úkolu.
 - Nejvýš jeden aktivní podproces daného typu na rodiči (`instances_one_active`).
 - Nejvýš jedna čekající žádost o změnu oprávnění na roli.

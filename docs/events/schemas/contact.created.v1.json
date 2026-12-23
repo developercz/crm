@@ -24,7 +24,8 @@
         "contact_id",
         "account_id",
         "owner_id",
-        "master_source"
+        "master_source",
+        "legal_entity_id"
       ],
       "additionalProperties": false,
       "properties": {
@@ -42,6 +43,11 @@
         "owner_id": {
           "type": "string",
           "format": "uuid"
+        },
+        "legal_entity_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Právní subjekt záznamu (ADR-176)"
         },
         "master_source": {
           "type": "string",
@@ -74,6 +80,7 @@
         "contact_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "account_id": null,
         "owner_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "legal_entity_id": "e0000000-0000-4000-8000-000000000001",
         "master_source": "crm"
       }
     }

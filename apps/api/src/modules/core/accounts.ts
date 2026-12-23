@@ -7,6 +7,7 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
+import { resolveLegalEntity } from './legal-entities.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
@@ -21,6 +22,7 @@ function toAccount(r: Row) {
     ico: r.ico,
     dic: r.dic,
     erp_id: r.erp_id,
+    legal_entity_id: r.legal_entity_id,
     owner_id: r.owner_id,
     status: r.status,
     merged_into_id: r.merged_into_id,
@@ -51,8 +53,10 @@ function assertWritable(row: Row) {
 }
 
 // Založení firmy, volá ho i konverze leadu (ADR-66).
-export async function insertAccount(ctx: RequestContext, b: { name: string; ico?: string; owner_id: string; custom?: object }): Promise<Row> {
+// Bez zadaného subjektu dostane firma výchozí subjekt, konverze předá subjekt leadu (ADR-176).
+export async function insertAccount(ctx: RequestContext, b: { name: string; ico?: string; owner_id: string; custom?: object; legal_entity_id?: string }): Promise<Row> {
   const tx = ctx.db as Tx
+  const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, null)
   // Vlastník musí být známý aktivní uživatel (ADR-138).
   await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
   const id = randomUUID()
@@ -64,6 +68,7 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
       ico: b.ico ?? null,
       dic: null,
       erp_id: null,
+      legal_entity_id: legalEntityId,
       owner_id: b.owner_id,
       status: 'active',
       merged_into_id: null,
@@ -83,7 +88,7 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
     aggregateVersion: 1,
     actor: actor(ctx),
     correlationId: ctx.correlationId,
-    data: { account_id: id, owner_id: row.owner_id },
+    data: { account_id: id, owner_id: row.owner_id, legal_entity_id: row.legal_entity_id },
   })
   await writeAudit(tx, {
     actorType: 'user',
@@ -119,6 +124,7 @@ export async function importAccount(
       ico: holder ? null : (b.ico ?? null),
       dic: null,
       erp_id: null,
+      legal_entity_id: w.legalEntityId,
       owner_id: b.owner_id,
       status: 'active',
       merged_into_id: null,

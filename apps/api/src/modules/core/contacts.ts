@@ -9,6 +9,7 @@ import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
+import { resolveLegalEntity } from './legal-entities.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -22,6 +23,7 @@ function toContact(r: Row, accounts: Map<string, string>) {
     id: r.id,
     account_id: r.account_id,
     account_name: r.account_id ? (accounts.get(r.account_id) ?? null) : null,
+    legal_entity_id: r.legal_entity_id,
     ...(r.first_name !== null ? { first_name: r.first_name } : {}),
     last_name: r.last_name,
     email: r.email,
@@ -66,15 +68,17 @@ function assertWritable(row: Row) {
   if (row.status === 'archived') throw problems.conflict(msg('api.core.kontakt_je_archivovany'))
 }
 
-async function requireAccount(ctx: RequestContext, accountId: string | null | undefined) {
-  if (!accountId) return
+// Vrací právní subjekt firmy, který kontakt bez zadaného subjektu převezme (ADR-176).
+async function requireAccount(ctx: RequestContext, accountId: string | null | undefined): Promise<string | null> {
+  if (!accountId) return null
   // Sdílený zámek řádku do konce transakce, takže kontakt nepřeskočí souběžné sloučení firmy (ADR-172).
-  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', accountId).forShare().executeTakeFirst()
+  const account = await ctx.db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id', 'legal_entity_id']).where('id', '=', accountId).forShare().executeTakeFirst()
   // Firma mimo rozsah dat se chová jako neexistující (ADR-127).
   if (!account || !(await ownerInScope(ctx, account.owner_id))) throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neexistuje') }])
   // Kontakt sloučené firmy by zůstal u archivované firmy, sloučení přesouvá kontakty na přeživší jen jednou (ADR-172).
   if (account.merged_into_id) throw problems.conflict(msg('api.core.firma_je_sloucena_do'))
   if (account.status !== 'active') throw problems.validation([{ field: 'account_id', message: msg('api.core.firma_neni_aktivni') }])
+  return account.legal_entity_id
 }
 
 const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
@@ -82,10 +86,11 @@ const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
 // Založení kontaktu, volá ho i konverze leadu (ADR-66).
 export async function insertContact(
   ctx: RequestContext,
-  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: object },
+  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: object; legal_entity_id?: string },
 ): Promise<Row> {
   const tx = ctx.db as Tx
-  await requireAccount(ctx, b.account_id)
+  // Kontakt bez zadaného subjektu převezme subjekt firmy, bez firmy výchozí subjekt (ADR-176).
+  const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, await requireAccount(ctx, b.account_id))
   // Vlastník musí být známý aktivní uživatel (ADR-138).
   await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
   const id = randomUUID()
@@ -98,6 +103,7 @@ export async function insertContact(
       last_name: b.last_name,
       email: b.email ?? null,
       phone: b.phone ?? null,
+      legal_entity_id: legalEntityId,
       owner_id: b.owner_id,
       master_source: 'crm',
       status: 'active',
@@ -115,7 +121,7 @@ export async function insertContact(
       aggregateType: 'contact',
       aggregateId: id,
       aggregateVersion: 1,
-      data: { contact_id: id, account_id: row.account_id, owner_id: row.owner_id, master_source: 'crm' },
+      data: { contact_id: id, account_id: row.account_id, owner_id: row.owner_id, legal_entity_id: row.legal_entity_id, master_source: 'crm' },
     },
     audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: Object.keys(b) },
   })
@@ -149,6 +155,7 @@ export async function importContact(
       last_name: b.last_name,
       email: b.email,
       phone: b.phone,
+      legal_entity_id: w.legalEntityId,
       owner_id: b.owner_id,
       master_source: 'crm',
       status: 'active',
