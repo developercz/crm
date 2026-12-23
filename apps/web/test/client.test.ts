@@ -21,6 +21,8 @@ describe('klient API', () => {
     expect(err).toBeInstanceOf(ApiError)
     expect((err as ApiError).slug).toBe('validation')
     expect((err as ApiError).fieldErrors()).toEqual({ name: 'povinné pole' })
+    // Stejný objekt pro tutéž chybu, aby formulář po opravě pole chybu ze serveru znovu neukázal.
+    expect((err as ApiError).fieldErrors()).toBe((err as ApiError).fieldErrors())
     expect(unauthorized).not.toHaveBeenCalled()
   })
 

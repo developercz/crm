@@ -25,7 +25,7 @@ describe.skipIf(!DATABASE_URL)('ověření vlastníka a řešitele (ADR-138, ADR
     })
   const expect422 = (res: { statusCode: number; json(): any }, field: string) => {
     expect(res.statusCode).toBe(422)
-    expect(res.json().errors).toEqual([{ field, message: 'uživatel neexistuje nebo není aktivní (ADR-138)' }])
+    expect(res.json().errors).toEqual([{ field, message: 'uživatel neexistuje nebo není aktivní' }])
   }
   const deactivate = (id: string) => t.db.updateTable('platform.users').set({ active: false, deactivated_at: new Date(), deactivation_cause: 'disabled' }).where('id', '=', id).execute()
   const firstStage = () => pipeline.stages.find((s) => s.name === 'Kvalifikace')!.id

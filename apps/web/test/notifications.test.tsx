@@ -15,9 +15,10 @@ describe('upozornění (UX 10, ADR-122)', () => {
     await userEvent.click(bell)
     const dialog = await screen.findByRole('dialog', { name: 'Upozornění' })
     expect(await axeViolations(dialog)).toEqual([])
-    expect(within(dialog).getByRole('button', { name: /Čeká na vás schválení slevy, úroveň 2/ })).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: /Čeká na vás schválení slevy, úroveň 1/ })).toBeTruthy()
+    // Zneplatnění schválení dostává vlastník obchodu, Jana vlastní Rozšíření úložiště.
     await userEvent.click(within(dialog).getByRole('button', { name: /Schválení slevy u vašeho obchodu bylo zneplatněno/ }))
-    expect(await screen.findByRole('heading', { name: 'Licence', level: 1 })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Rozšíření úložiště', level: 1 })).toBeTruthy()
     // Přečtené upozornění se znovu neoznačuje.
     expect(fake.calls.some((c) => c.path.endsWith('/read'))).toBe(false)
   })

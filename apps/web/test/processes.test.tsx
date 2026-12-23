@@ -76,7 +76,8 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     renderApp(fake, proc(2))
     const levels = await screen.findByRole('region', { name: 'Úrovně schválení' })
     expect(within(levels).getByText(/sleva 10\s?%/)).toBeTruthy()
-    await waitFor(() => expect(within(levels).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['úroveň 1 · schváleno · Petr Svoboda', 'úroveň 2 · přiděleno · Jana Nováková']))
+    // Licence vlastní Marie Horáková a žádost podal Petr Svoboda, takže Jana jako nadřízená vlastnice smí rozhodnout (ADR-76).
+    await waitFor(() => expect(within(levels).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['úroveň 1 · přiděleno · Jana Nováková']))
     await userEvent.click(screen.getByRole('button', { name: 'Schválit' }))
     const dialog = await screen.findByRole('dialog', { name: 'Schválit slevu' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Schválit' }))
@@ -111,16 +112,30 @@ describe('spuštění podprocesu z obchodu a leadu', () => {
 
   it('předprodej s vybraným řešitelem, vlastník obchodu se nenabízí', async () => {
     const fake = fakeApi({ permissions: START })
-    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000001')
+    // Rozšíření úložiště vlastní Jana a žádný podproces na něm neběží.
+    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000004')
     await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
     const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
     expect(await axeViolations(dialog)).toEqual([])
     await userEvent.click(within(dialog).getByRole('button', { name: /Řešitel/ }))
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda'])
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Podle pravidla definice', 'Petr Svoboda', 'Marie Horáková'])
     await userEvent.click(screen.getByRole('option', { name: 'Petr Svoboda' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Spustit' }))
     expect(await screen.findByRole('heading', { name: 'Předprodej', level: 1 })).toBeTruthy()
-    expect(posts(fake, '/v1/processes')[0]!.body).toEqual({ type: 'presales', parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000001', assignee_id: fake.OTHER })
+    expect(await screen.findByText('řeší Petr Svoboda')).toBeTruthy()
+    expect(posts(fake, '/v1/processes')[0]!.body).toEqual({ type: 'presales', parent_type: 'deal', parent_id: '30000000-0000-4000-8000-000000000004', assignee_id: fake.OTHER })
+  })
+
+  it('podproces stejného typu, který na obchodu už běží, se nespustí a dialog ukáže 409', async () => {
+    const fake = fakeApi({ permissions: START })
+    // Na Licenci běží předprodej P(1).
+    renderApp(fake, '/deals/30000000-0000-4000-8000-000000000001')
+    await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Spustit' }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('Podproces stejného typu už na záznamu běží')
+    expect(fake.processes.filter((x) => x.parent_id === fake.deals[0]!.id && x.type === 'presales' && x.status === 'active')).toHaveLength(1)
   })
 
   it('schválení slevy, které obchod nepotřebuje, je informace, ne chyba', async () => {
@@ -143,5 +158,81 @@ describe('spuštění podprocesu z obchodu a leadu', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })
     await userEvent.click(within(dialog).getByRole('button', { name: /Typ/ }))
     expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Předprodej'])
+  })
+})
+
+describe('pravidla řešitelů a schvalovatelů v ukázce stejně jako v API (ADR-76, ADR-86, ADR-97)', () => {
+  const ALL = [...RESOLVER, 'crm:deals:write', 'crm:processes:manage']
+  const LICENCE = '30000000-0000-4000-8000-000000000001'
+  const OWN_DEAL = '30000000-0000-4000-8000-000000000004'
+  const P = (n: number) => `70000000-0000-4000-8000-00000000001${n}`
+  const opts = (ifMatch?: number) => ({ idempotencyKey: crypto.randomUUID(), ...(ifMatch ? { ifMatch } : {}) })
+  const failure = async (call: Promise<unknown>) => {
+    const e = await call.then(() => null, (err: unknown) => err as { status: number; problem: { type: string; detail?: string; errors?: { field: string; message: string }[] } })
+    expect(e).not.toBeNull()
+    return e!
+  }
+
+  it('druhý aktivní podproces stejného typu vrátí 409 conflict, po ukončení prvního se spustí', async () => {
+    const fake = fakeApi({ permissions: ALL })
+    const presales = await failure(fake.api.post('/v1/processes', { type: 'presales', parent_type: 'deal', parent_id: LICENCE }, opts()))
+    expect(presales.status).toBe(409)
+    expect(presales.problem.type).toMatch(/\/conflict$/)
+    expect(presales.problem.detail).toBe('Podproces stejného typu už na záznamu běží')
+    const approval = await failure(fake.api.post('/v1/processes', { type: 'discount_approval', parent_type: 'deal', parent_id: LICENCE }, opts()))
+    expect([approval.status, approval.problem.detail]).toEqual([409, 'Schválení slevy už na obchodu běží'])
+
+    await fake.api.post(`/v1/processes/${P(1)}/cancel`, { reason: 'Nový rozsah' }, opts(1))
+    const again = await fake.api.post<{ type: string; status: string }>('/v1/processes', { type: 'presales', parent_type: 'deal', parent_id: LICENCE }, opts())
+    expect(again).toMatchObject({ type: 'presales', status: 'active' })
+  })
+
+  it('vlastník obchodu není řešitelem předprodeje ani při spuštění, ani při přeřazení', async () => {
+    const fake = fakeApi({ permissions: ALL })
+    const start = await failure(fake.api.post('/v1/processes', { type: 'presales', parent_type: 'deal', parent_id: OWN_DEAL, assignee_id: fake.ME }, opts()))
+    expect(start.status).toBe(422)
+    expect(start.problem.errors).toEqual([{ field: 'assignee_id', message: expect.stringContaining('vlastníkem záznamu') }])
+    // Bez zvoleného řešitele by fáze bez pravidla přešla na spouštějícího. Ten je vlastníkem, takže podproces zůstane bez řešitele.
+    const auto = await fake.api.post<{ assignee_id: string | null; unassigned: boolean }>('/v1/processes', { type: 'presales', parent_type: 'deal', parent_id: OWN_DEAL }, opts())
+    expect(auto).toMatchObject({ assignee_id: null, unassigned: true })
+
+    const reassign = await failure(fake.api.post(`/v1/processes/${P(1)}/assignee`, { assignee_id: fake.LEAD_MANAGER, reason: 'Zkouška' }, opts(1)))
+    expect(reassign.status).toBe(422)
+    expect(reassign.problem.errors![0]!.field).toBe('assignee_id')
+  })
+
+  it('vlastník obchodu ani žadatel o slevě nerozhoduje a nová žádost jde dalšímu nadřízenému', async () => {
+    const fake = fakeApi({ permissions: ALL })
+    // Jana se stane vlastnicí Licence, schválit vlastní obchod nesmí, i když je u úrovně uvedená.
+    const licence = fake.deals.find((d) => d.id === LICENCE)!
+    licence.owner_id = fake.ME
+    const own = await failure(fake.api.post(`/v1/processes/${P(2)}/decision`, { decision: 'approve' }, opts(1)))
+    expect([own.status, own.problem.detail]).toEqual([403, 'Rozhoduje jen schvalovatel aktuální úrovně'])
+    licence.owner_id = fake.LEAD_MANAGER
+
+    // Po zamítnutí podá novou žádost Jana. Úroveň 1 by připadla jí jako nadřízené vlastnice, žadatelka ale schvalovat nesmí,
+    // proto úroveň eskaluje na dalšího nadřízeného podle politiky approver_unavailable_action escalate.
+    await fake.api.post(`/v1/processes/${P(2)}/decision`, { decision: 'reject', comment: 'Mimo ceník' }, opts(1))
+    const created = await fake.api.post<{ id: string; version: number; requested_by: string; approval: { steps: { level: number; approver_id: string | null; assignment_cause: string }[] } }>('/v1/processes', { type: 'discount_approval', parent_type: 'deal', parent_id: LICENCE }, opts())
+    expect(created.requested_by).toBe(fake.ME)
+    expect(created.approval.steps).toEqual([expect.objectContaining({ level: 1, approver_id: fake.OTHER, assignment_cause: 'escalated' })])
+    const mine = await failure(fake.api.post(`/v1/processes/${created.id}/decision`, { decision: 'approve' }, opts(created.version)))
+    expect(mine.status).toBe(403)
+    // Přeřadit úroveň na vlastnici obchodu ani na žadatelku nejde.
+    for (const assignee of [fake.LEAD_MANAGER, fake.ME]) {
+      const r = await failure(fake.api.post(`/v1/processes/${created.id}/assignee`, { assignee_id: assignee, reason: 'Zkouška' }, opts(created.version)))
+      expect(r.status).toBe(422)
+    }
+  })
+
+  it('fronta role neukáže vlastníkovi úkol k jeho vlastnímu obchodu a vlastník ho neposune', async () => {
+    const fake = fakeApi({ permissions: RESOLVER })
+    const queue = async () => (await fake.api.get<{ items: { id: string }[] }>('/v1/processes', { queue: 'role' })).items.map((x) => x.id)
+    expect(await queue()).toEqual([P(3)])
+    fake.deals.find((d) => d.id === LICENCE)!.owner_id = fake.ME
+    expect(await queue()).toEqual([])
+    const legal = fake.processes.find((x) => x.id === P(3))!
+    const r = await failure(fake.api.post(`/v1/processes/${P(3)}/transition`, { stage_id: legal.stage_id }, opts(legal.version)))
+    expect(r.status).toBe(403)
   })
 })

@@ -71,7 +71,7 @@ describe.skipIf(!DATABASE_URL || !S3)('právní kontrola bez konektoru DocuSign 
     const deal = await s.newDeal()
     const r = await s.start(deal.id, { attachment_id: await s.upload(deal.id) })
     expect(r.statusCode).toBe(409)
-    expect(r.json().detail).toContain('ADR-144')
+    expect(r.json().detail).toBe('Definice právní kontroly má fázi podpisu, ale konektor DocuSign v tomto nasazení není zapnutý. Admin nastaví definici bez fáze podpisu')
     const def = await s.legal()
     const put = await s.req('PUT', `/v1/process-definitions/${def.id}`, 'admin', { name: 'Právní kontrola', attachable_to: ['deal'], stages: def.stages }, `"${def.version}"`)
     expect(put.statusCode).toBe(422)

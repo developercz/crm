@@ -78,6 +78,8 @@ describe('přílohy (ADR-51, ADR-106)', () => {
 
   it('právní kontrola se spouští s vybranou verzí smlouvy', async () => {
     const fake = fakeApi({ permissions: WRITER })
+    // Na obchodu běží právní kontrola a druhou API odmítne s 409. Nová verze smlouvy jde do kontroly až po ukončení té běžící.
+    Object.assign(fake.processes.find((x) => x.type === 'legal_review' && x.parent_id === '30000000-0000-4000-8000-000000000001' && x.status === 'active')!, { status: 'cancelled' })
     renderApp(fake, DEAL)
     await userEvent.click(await screen.findByRole('button', { name: 'Spustit podproces' }))
     const dialog = await screen.findByRole('dialog', { name: 'Spustit podproces' })

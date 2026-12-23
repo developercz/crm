@@ -201,7 +201,7 @@ describe.skipIf(!DATABASE_URL)('stav uživatele z Keycloaku (ADR-138, ADR-150, A
     expect(ok.statusCode).toBe(200)
     const res = await t.app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: `Bearer ${await t.token(id, ['sales'], {}, 301)}` } })
     expect(res.statusCode).toBe(401)
-    expect(res.json()).toMatchObject({ status: 401, detail: 'platnost přístupového tokenu chybí nebo je delší než 300 s (ADR-156)' })
+    expect(res.json()).toMatchObject({ status: 401, detail: 'platnost přístupového tokenu chybí nebo je delší než 300 s' })
     expect(t.metrics.render()).toContain('crm_auth_token_lifetime_rejected_total 1')
     const audit = await t.db.selectFrom('platform.audit_events').select(['action', 'outcome', 'actor_id', 'entity_id', 'reason']).where('action', '=', 'auth.token_rejected').execute()
     expect(audit).toEqual([{ action: 'auth.token_rejected', outcome: 'denied', actor_id: id, entity_id: 'getCurrentUser', reason: 'token_lifetime' }])

@@ -18,10 +18,16 @@ export class ApiError extends Error {
     return this.problem.type.split('/').pop() ?? ''
   }
 
-  // Chyby polí podle errors[].field pro zobrazení u polí formuláře (UX 8).
+  #fieldErrors: Record<string, string> | null = null
+
+  // Chyby polí podle errors[].field pro zobrazení u polí formuláře (UX 8). Pro tutéž chybu vrací vždy stejný objekt.
+  // Formulář React Aria bere změnu identity validationErrors jako nové chyby ze serveru a znovu je ukáže, i když je uživatel
+  // úpravou pole už smazal. Nový objekt při každém vykreslení by tak po odmítnutí 422 zablokoval opravu a nové odeslání.
   fieldErrors(): Record<string, string> {
+    if (this.#fieldErrors) return this.#fieldErrors
     const out: Record<string, string> = {}
     for (const e of this.problem.errors ?? []) if (e.field && e.message && !(e.field in out)) out[e.field] = e.message
+    this.#fieldErrors = out
     return out
   }
 }
