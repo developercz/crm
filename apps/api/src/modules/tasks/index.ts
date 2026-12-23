@@ -9,7 +9,7 @@ import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText 
 import { writeAudit } from '../../platform/audit.js'
 import { requireActiveUsers } from '../../platform/users.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
-import { accountState } from '../core/index.js'
+import { accountForWrite } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
 import { erasureDealIds, leadForWrite } from '../leads/index.js'
 import { ANONYMIZED } from '../core/index.js'
@@ -47,7 +47,8 @@ async function load(ctx: RequestContext, id: string, forUpdate: boolean) {
   return t
 }
 
-// Navázaný záznam musí existovat, být v rozsahu dat uživatele a nesmí být zamčený výmazem ani anonymizovaný (ADR-89, ADR-98, ADR-127, ADR-170).
+// Navázaný záznam musí existovat, být v rozsahu dat uživatele a nesmí být zamčený výmazem, anonymizovaný ani sloučený
+// (ADR-89, ADR-98, ADR-127, ADR-170, ADR-172). Firma a lead se čtou se sdíleným zámkem řádku kvůli souběhu se sloučením.
 // Záznam mimo rozsah dat se chová jako neexistující.
 async function checkRelated(ctx: RequestContext, related: { deal_id?: string; account_id?: string; lead_id?: string } | undefined) {
   if (!related) return
@@ -56,14 +57,16 @@ async function checkRelated(ctx: RequestContext, related: { deal_id?: string; ac
     if (!deal || !(await ownerInScope(ctx, deal.ownerId))) throw problems.validation([{ field: 'related.deal_id', message: msg('api.tasks.obchod_neexistuje') }])
   }
   if (related.account_id) {
-    const account = await accountState(ctx.db, related.account_id)
+    const account = await accountForWrite(ctx.db as Tx, related.account_id)
     if (!account.exists || !(await ownerInScope(ctx, account.ownerId))) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
+    if (account.mergedIntoId) throw problems.conflict(msg('api.tasks.zaznam_je_slouceny'))
   }
   if (related.lead_id) {
     const lead = await leadForWrite(ctx.db as Tx, related.lead_id)
     if (!lead || !(await ownerInScope(ctx, lead.ownerId))) throw problems.validation([{ field: 'related.lead_id', message: msg('api.tasks.lead_neexistuje') }])
     if (lead.anonymized) throw problems.subjectAnonymized(msg('api.tasks.lead_je_anonymizovany'))
     if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
+    if (lead.mergedIntoId) throw problems.conflict(msg('api.tasks.zaznam_je_slouceny'))
   }
 }
 
@@ -118,12 +121,17 @@ export async function importTask(
   if (existing) return { result: 'existing', id: existing.id }
   await requireActiveUsers(w.tx, [{ field: 'assignee_id', id: b.assignee_id }])
   if (b.related.deal_id && !(await dealInfo(w.tx, b.related.deal_id))) throw problems.validation([{ field: 'related.deal_id', message: msg('api.tasks.obchod_neexistuje') }])
-  if (b.related.account_id && !(await accountState(w.tx, b.related.account_id)).exists) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
+  if (b.related.account_id) {
+    const account = await accountForWrite(w.tx, b.related.account_id)
+    if (!account.exists) throw problems.validation([{ field: 'related.account_id', message: msg('api.tasks.firma_neexistuje') }])
+    if (account.mergedIntoId) throw problems.conflict(msg('api.tasks.zaznam_je_slouceny'))
+  }
   if (b.related.lead_id) {
     const lead = await leadForWrite(w.tx, b.related.lead_id)
     if (!lead) throw problems.validation([{ field: 'related.lead_id', message: msg('api.tasks.lead_neexistuje') }])
     if (lead.anonymized) throw problems.subjectAnonymized(msg('api.tasks.lead_je_anonymizovany'))
     if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
+    if (lead.mergedIntoId) throw problems.conflict(msg('api.tasks.zaznam_je_slouceny'))
   }
   const id = randomUUID()
   await w.tx

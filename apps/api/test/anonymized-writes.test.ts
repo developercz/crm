@@ -155,15 +155,17 @@ describe.skipIf(!DATABASE_URL)('zápis k anonymizovanému kontaktu a leadu (ADR-
     expectAnonymized(await req('POST', `/v1/leads/${fresh.id}/convert`, 'sales', { contact_id: c.id, deal_amount: czk('1000.00') }, '"2"'))
   })
 
-  it('podproces leadu: spuštění, posun, zrušení i přeřazení', async () => {
+  it('podproces leadu: výmaz ho zrušil, spuštění, posun, zrušení i přeřazení vrací subject-anonymized (ADR-171)', async () => {
     expectAnonymized(await req('POST', '/v1/processes', 'sales', { type: 'presales', parent_type: 'lead', parent_id: l.id }))
+    expect((await req('GET', `/v1/processes/${l.processId}`, 'sales')).json().status).toBe('cancelled')
+    // Podproces, který zůstal aktivní z doby před ADR-171, se posunout, zrušit ani přeřadit nedá.
+    await t.db.updateTable('processes.instances').set({ status: 'active', finished_at: null }).where('id', '=', l.processId).execute()
     const p = (await req('GET', `/v1/processes/${l.processId}`, 'sales')).json()
-    expect(p.status).toBe('active')
     expectAnonymized(await req('POST', `/v1/processes/${l.processId}/transition`, 'sales', { stage_id: randomUUID() }, `"${p.version}"`))
     expectAnonymized(await req('POST', `/v1/processes/${l.processId}/cancel`, 'sales', { reason: 'Paní Malá už nemá zájem' }, `"${p.version}"`))
     expectAnonymized(await req('POST', `/v1/processes/${l.processId}/assignee`, 'approver', { assignee_id: SALES, reason: 'Převzetí' }, `"${p.version}"`))
     const history = await t.db.selectFrom('processes.history').select('comment').where('process_id', '=', l.processId).where('comment', 'is not', null).execute()
-    expect(history).toEqual([])
+    expect(history).toEqual([{ comment: 'erased' }])
   })
 
   it('konektor a import: aktivita ze zdroje k anonymizovanému subjektu nevznikne', async () => {

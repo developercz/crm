@@ -77,7 +77,7 @@ Dialogy bez vlastní routy, které otevírají obrazovky výše:
 | Spustit podproces | `StartProcessDialog` v `web/features/processes/StartProcessDialog.tsx` | stránka obchodu a leadu |
 | Schválit, Zamítnout, Zrušit, Přeřadit | `CommentDialog`, `ReassignDialog` v `web/features/processes/ProcessPage.tsx` | detail podprocesu |
 | Žádost o výmaz | `ErasureRequestDialog` v `web/features/privacy/ErasureRequestDialog.tsx` | stránka kontaktu a leadu |
-| Propojit záznam, Zrušit vazbu | `web/features/links/RecordLinks.tsx` | stránka firmy a kontaktu |
+| Propojit záznam, Zrušit vazbu (kód důvodu z číselníku nebo text, u zamčeného či anonymizovaného záznamu jen kód nebo bez důvodu, ADR-171) | `web/features/links/RecordLinks.tsx` | stránka firmy, kontaktu a leadu |
 | Zapsat hovor, schůzku, poznámku | `LogDialog` v `web/features/activities/Timeline.tsx` | panel Aktivity |
 | Nový úkol | `web/features/tasks/TaskList.tsx` | panel Úkoly |
 | Jazyk, Hustota zobrazení, Klávesové zkratky | `LanguageDialog`, `DensityDialog`, `ShortcutsDialog` | nabídka profilu |

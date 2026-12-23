@@ -34,12 +34,14 @@ export async function mergeAccounts(ctx: RequestContext, survivorId: string, mer
 }
 
 // Sloučení kontaktů. Anonymizovaný, archivovaný, sloučený nebo zamčený kontakt sloučit nelze (ADR-68, ADR-83).
+// Anonymizovaný vrací 409 subject-anonymized jako každý zápis k anonymizovanému kontaktu (ADR-170, ADR-171).
 export async function mergeContacts(ctx: RequestContext, survivorId: string, mergedId: string) {
   const tx = ctx.db as Tx
   const [s, m] = await lockPair((id) => tx.selectFrom('core.contacts').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(), survivorId, mergedId)
   for (const r of [s, m]) {
     if (r.erasure_pending) throw problems.conflict(msg('api.core.kontakt_je_zamceny_zadosti'))
-    if (r.anonymized_at || r.merged_into_id || r.status !== 'active') throw problems.conflict(msg('api.core.kontakt_je_anonymizovany_archivovany'))
+    if (r.anonymized_at) throw problems.subjectAnonymized(msg('api.core.anonymizovany_kontakt_nelze_sloucit'))
+    if (r.merged_into_id || r.status !== 'active') throw problems.conflict(msg('api.core.kontakt_je_archivovany_nebo_slouceny'))
   }
   await tx.updateTable('core.contacts').set({ status: 'archived', merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const version = s.version + 1

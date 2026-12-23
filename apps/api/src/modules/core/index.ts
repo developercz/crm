@@ -30,11 +30,25 @@ export const coreModule: ModuleDefinition = {
 
 // Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.
 // locked je zámek běžící žádosti o výmaz (ADR-83), anonymized dokončená anonymizace (ADR-59). Firma se neanonymizuje.
-export type RecordState = { exists: boolean; active: boolean; locked: boolean; anonymized: boolean; ownerId: string | null }
+// mergedIntoId je záznam, do kterého byl tento sloučen (ADR-68). Na sloučený záznam nová data nevznikají, zápis volající
+// odmítne s 409 conflict, protože sloučení přesunulo odkazy na přeživší jen jednou (ADR-172).
+export type RecordState = { exists: boolean; active: boolean; locked: boolean; anonymized: boolean; mergedIntoId: string | null; ownerId: string | null }
+
+async function readAccountState(db: Db | Tx, id: string, forShare: boolean): Promise<RecordState> {
+  let q = db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', id)
+  if (forShare) q = q.forShare()
+  const r = await q.executeTakeFirst()
+  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, anonymized: false, mergedIntoId: r?.merged_into_id ?? null, ownerId: r?.owner_id ?? null }
+}
 
 export async function accountState(db: Db | Tx, id: string): Promise<RecordState> {
-  const r = await db.selectFrom('core.accounts').select(['status', 'merged_into_id', 'owner_id']).where('id', '=', id).executeTakeFirst()
-  return { exists: !!r, active: !!r && r.status === 'active' && !r.merged_into_id, locked: false, anonymized: false, ownerId: r?.owner_id ?? null }
+  return readAccountState(db, id, false)
+}
+
+// Stav firmy pro zápis navázaných dat (aktivita, příloha, úkol, obchod, konverze, vazba). Sdílený zámek řádku platí do konce
+// transakce zápisu, takže souběžné sloučení firmy počká a přesune i nově zapsaná data, nebo zápis uvidí sloučení a odmítne (ADR-172).
+export async function accountForWrite(tx: Tx, id: string): Promise<RecordState> {
+  return readAccountState(tx, id, true)
 }
 
 async function readContactState(db: Db | Tx, id: string, forShare: boolean): Promise<RecordState> {
@@ -47,6 +61,7 @@ async function readContactState(db: Db | Tx, id: string, forShare: boolean): Pro
     active: !!r && r.status === 'active' && !r.merged_into_id && !r.anonymized_at,
     locked: !!r?.erasure_pending,
     anonymized: !!r?.anonymized_at,
+    mergedIntoId: r?.merged_into_id ?? null,
   }
 }
 
@@ -55,8 +70,9 @@ export async function contactState(db: Db | Tx, id: string): Promise<RecordState
 }
 
 // Stav kontaktu pro zápis navázaných dat (aktivita, příloha, obchod, konverze, vazba, ADR-89, ADR-170). Sdílený zámek řádku
-// platí do konce transakce zápisu. Zámek výmazu i anonymizace kontakt mění, takže počkají, až zápis skončí, a zápis
-// souběžný s nimi uvidí jejich výsledek. Nestačí předběžná kontrola: zápis by jinak mohl projít těsně po anonymizaci.
+// platí do konce transakce zápisu. Zámek výmazu, anonymizace i sloučení kontakt mění, takže počkají, až zápis skončí, a zápis
+// souběžný s nimi uvidí jejich výsledek. Nestačí předběžná kontrola: zápis by jinak mohl projít těsně po anonymizaci
+// nebo po sloučení (ADR-172).
 export async function contactForWrite(tx: Tx, id: string): Promise<RecordState> {
   return readContactState(tx, id, true)
 }

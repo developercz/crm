@@ -205,7 +205,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
                     <RelatedDeals scope="contact" query={{ contact_id: contact.id }} labelledBy="contact-deals" emptyText={t('contacts.no_deals')} />
                   </section>
                 ) : null}
-                <RecordLinks entity="contact" recordId={contact.id} writable={!locked && !contact.anonymized_at} />
+                <RecordLinks entity="contact" recordId={contact.id} writable={!locked && !contact.anonymized_at} restricted={locked || !!contact.anonymized_at} />
               </>
             )}
           </TabPanel>

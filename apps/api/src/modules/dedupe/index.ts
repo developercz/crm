@@ -6,8 +6,8 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
-import { writeAudit } from '../../platform/audit.js'
-import { accountMatches, accountSnapshot, accountState, contactForWrite, contactMatches, contactNode, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
+import { clearAuditReasons, writeAudit } from '../../platform/audit.js'
+import { accountForWrite, accountMatches, accountSnapshot, accountState, contactForWrite, contactMatches, contactNode, contactSnapshot, contactState, mergeAccounts, mergeContacts } from '../core/index.js'
 import { leadForWrite, leadInfo, leadMatches, leadNode, leadSnapshot, mergeLeads } from '../leads/index.js'
 
 type CandidateRow = Selectable<Database['dedupe.candidates']>
@@ -41,6 +41,7 @@ function toLink(l: LinkRow) {
     dedupe_candidate_id: l.dedupe_candidate_id === null ? null : Number(l.dedupe_candidate_id),
     status: l.status,
     removal_cause: l.removal_cause,
+    removal_reason_code: l.removal_reason_code,
     created_by: l.created_by,
     created_at: iso(l.created_at),
     removed_at: iso(l.removed_at),
@@ -87,14 +88,21 @@ async function linkEvent(ctx: RequestContext, l: LinkRow, type: string, data: Re
   })
 }
 
-// Vazba nevzniká k zamčenému (ADR-89) ani k anonymizovanému záznamu (ADR-170). Kontakt a lead se čtou portem vlastníka
-// se sdíleným zámkem řádku v pořadí identifikátorů, takže vazba nepřeskočí souběžný zámek výmazu ani anonymizaci.
+// Stav záznamu vazby portem vlastníka se sdíleným zámkem řádku do konce transakce zápisu (ADR-170, ADR-172).
+async function linkedState(tx: Tx, entity: MergeEntity, id: string): Promise<{ locked: boolean; anonymized: boolean; mergedIntoId: string | null } | null> {
+  if (entity === 'account') return accountForWrite(tx, id)
+  return entity === 'contact' ? contactForWrite(tx, id) : leadForWrite(tx, id)
+}
+
+// Vazba nevzniká k zamčenému (ADR-89), anonymizovanému (ADR-170) ani sloučenému záznamu (ADR-172). Záznamy se čtou
+// v pořadí identifikátorů, takže vazba nepřeskočí souběžný zámek výmazu, anonymizaci ani sloučení. Vazba ke sloučenému
+// záznamu by zůstala u archivovaného záznamu, protože sloučení přesouvá vazby na přeživší jen jednou.
 async function assertLinkable(tx: Tx, entity: MergeEntity, ids: [string, string]) {
-  if (entity === 'account') return
   for (const id of ids) {
-    const s = entity === 'contact' ? await contactForWrite(tx, id) : await leadForWrite(tx, id)
+    const s = await linkedState(tx, entity, id)
     if (s?.anonymized) throw problems.subjectAnonymized(msg('api.dedupe.zaznam_je_anonymizovany'))
     if (s?.locked) throw problems.conflict(msg('api.dedupe.zaznam_je_zamceny_zadosti'))
+    if (s?.mergedIntoId) throw problems.conflict(msg('api.dedupe.zaznam_je_slouceny'))
   }
 }
 
@@ -103,7 +111,7 @@ async function createLink(ctx: RequestContext, entity: MergeEntity, a: string, b
   await assertLinkable(ctx.db as Tx, entity, [ra, rb])
   const link = await (ctx.db as Tx)
     .insertInto('dedupe.record_links')
-    .values({ id: randomUUID(), entity_type: entity, record_a: ra, record_b: rb, source, dedupe_candidate_id: candidateId, status: 'active', removal_cause: null, created_by: ctx.principal.id, removed_at: null, version: 1 })
+    .values({ id: randomUUID(), entity_type: entity, record_a: ra, record_b: rb, source, dedupe_candidate_id: candidateId, status: 'active', removal_cause: null, removal_reason_code: null, created_by: ctx.principal.id, removed_at: null, version: 1 })
     .returningAll()
     .executeTakeFirstOrThrow()
     .catch((e) => {
@@ -323,7 +331,16 @@ export const dedupeModule: ModuleDefinition = {
         .executeTakeFirst()
       candidates += Number(r.numUpdatedRows)
     }
-    return { candidates }
+    // Volný text důvodu zrušení vazby se zahrnutým záznamem je v auditu a může nést osobní údaje (ADR-171).
+    // Kód z číselníku na vazbě zůstává, osobní údaj to není.
+    const linkIds: string[] = []
+    for (const [entity, ids] of [['contact', scope.contactIds], ['lead', scope.leadIds]] as const) {
+      if (!ids.length) continue
+      const rows = await tx.selectFrom('dedupe.record_links').select('id').where('entity_type', '=', entity).where((eb) => eb.or([eb('record_a', 'in', ids), eb('record_b', 'in', ids)])).execute()
+      linkIds.push(...rows.map((r) => r.id))
+    }
+    const linkReasons = await clearAuditReasons(tx, 'record_link', linkIds)
+    return { candidates, link_reasons: linkReasons }
   },
   eventHandlers: [detect, lockAcquired, lockReleased],
 
@@ -442,15 +459,32 @@ export const dedupeModule: ModuleDefinition = {
       return { status: 201, body: toLink(link), headers: { ETag: etag(1) } }
     },
 
+    // Zrušení vazby s důvodem z číselníku, s volným textem, nebo s obojím (ADR-79, ADR-171). Vazba se zrušit dá i se záznamem
+    // zamčeným žádostí o výmaz nebo anonymizovaným, ale bez volného textu, který by k subjektu připojil nové údaje. Pak smí
+    // být bez důvodu, nebo s kódem z číselníku. Stav záznamů se čte portem vlastníka se sdíleným zámkem řádku, takže text
+    // nepřeskočí souběžné zamčení ani anonymizaci. Text zapsaný před zamčením smaže fáze výmazu deduplikace.
     async removeRecordLink(ctx) {
       const tx = ctx.db as Tx
+      const b = ctx.body as { reason?: string; reason_code?: string }
       const l = await tx.selectFrom('dedupe.record_links').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
       if (!l || !(await inScope(ctx, l.entity_type as MergeEntity, [l.record_a, l.record_b]))) throw problems.notFound()
       requireVersion(ctx.ifMatch, l.version)
       if (l.status !== 'active') throw problems.invalidTransition(msg('api.dedupe.vazba_je_uz_zrusena'))
-      const removed = await tx.updateTable('dedupe.record_links').set({ status: 'removed', removal_cause: 'manual', removed_at: new Date(), version: l.version + 1 }).where('id', '=', l.id).returningAll().executeTakeFirstOrThrow()
+      const states = []
+      for (const id of [l.record_a, l.record_b]) states.push(await linkedState(tx, l.entity_type as MergeEntity, id))
+      const anonymized = states.some((s) => s?.anonymized)
+      const locked = states.some((s) => s?.locked)
+      if (b.reason !== undefined && anonymized) throw problems.subjectAnonymized(msg('api.dedupe.duvod_k_anonymizovanemu_zaznamu'))
+      if (b.reason !== undefined && locked) throw problems.conflict(msg('api.dedupe.duvod_k_zamcenemu_zaznamu'))
+      if (b.reason === undefined && b.reason_code === undefined && !anonymized && !locked) throw problems.validation([{ field: 'reason', message: msg('api.dedupe.chybi_duvod_zruseni') }])
+      const removed = await tx
+        .updateTable('dedupe.record_links')
+        .set({ status: 'removed', removal_cause: 'manual', removal_reason_code: b.reason_code ?? null, removed_at: new Date(), version: l.version + 1 })
+        .where('id', '=', l.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
       await linkEvent(ctx, removed, 'dedupe.link_removed', { cause: 'manual' })
-      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'dedupe.link_removed', entityType: 'record_link', entityId: l.id, changedFields: [], reason: ctx.body.reason, correlationId: ctx.correlationId })
+      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'dedupe.link_removed', entityType: 'record_link', entityId: l.id, changedFields: [], reason: b.reason ?? null, correlationId: ctx.correlationId })
       return { status: 200, body: toLink(removed), headers: { ETag: etag(removed.version) } }
     },
   },

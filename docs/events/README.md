@@ -83,7 +83,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `deal.account_changed` | 1 | `deals` | deal | Obchod přesunut na přeživší firmu při sloučení (ADR-82) | — | forecast (F2), reporty (F2) |
 | `process.started` | 1 | `processes` | process | Podproces spuštěn (ADR-49) Brány obchodu se vyhodnocují synchronně (ADR-72). | — | — |
 | `process.stage_changed` | 1 | `processes` | process | Posun ve fázi podprocesu | — | — |
-| `process.finished` | 1 | `processes` | process | Podproces ukončen s výsledkem Brány obchodu se vyhodnocují synchronně (ADR-72). | — | — |
+| `process.finished` | 1 | `processes` | process | Podproces ukončen s výsledkem Brány obchodu se vyhodnocují synchronně (ADR-72). Zrušení podprocesu leadu výmazem událost nepublikuje, výmaz oznamují události soukromí (ADR-171). | — | — |
 | `process.transferred` | 1 | `processes` | process | Podproces přenesen z leadu na obchod v transakci konverze, aktivní i ukončený (ADR-66, ADR-73) | — | reporty (F2) |
 | `process.assignee_changed` | 1 | `processes` | process | Přeřazení řešitele fáze předprodeje nebo právní kontroly, nebo přechod fáze do unassigned, i po deaktivaci řešitele s cause assignee_inactive (ADR-76, ADR-97, ADR-150) | `notifications.notify` | — |
 | `process.sla_breached` | 1 | `processes` | process | Uplynula lhůta fáze nebo úrovně schválení u kteréhokoli podprocesu (ADR-65, ADR-93) | `notifications.notify` | — |
