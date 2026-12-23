@@ -166,13 +166,14 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **Úkoly:** G0 ADR k více subjektům (2 až 3, hned), G1 více právních subjektů (25 až 40), G2 kurzy a přepočet (5 až 8), G3 pracovní kalendáře a časová pásma (5 až 8), G4 kontaktní údaje podle země a VIES (5 až 8), G5 soukromí podle jurisdikce (5 až 10), G6 formátování a test (3 až 5).
 
-**První země (rozhodnutí vlastníka 23. 12. 2026):** Česko, Německo, Polsko, Spojené království a USA. Z toho plyne:
-- Jazyky UI: čeština, němčina, polština a angličtina. Mechanismus je hotový (ADR-96), chybí překlady.
+**První země (rozhodnutí vlastníka 23. 12. 2026):** Česko, Německo, Polsko, Španělsko, Itálie, Spojené království a USA. Z toho plyne:
+- Jazyky UI: čeština, němčina, polština, španělština, italština a angličtina. Mechanismus je hotový (ADR-96), chybí překlady.
 - Měny CZK, EUR, PLN, GBP a USD. Kurzovní lístek ČNB je pokrývá všechny.
-- DIČ: VIES pokryje Česko, Německo a Polsko. Spojené království není od roku 2021 ve VIES, potřebuje ověření přes službu HMRC. USA DIČ nemají, identifikátor firmy je EIN a daň z obratu se řeší podle státu.
-- Časová pásma: Evropa má tři, USA čtyři hlavní. Lhůty a připomínky proto musí počítat s pásmem řešitele, ne serveru.
-- Kalendáře svátků pro všech pět zemí, v USA s rozlišením podle státu jen tam, kde to bude potřeba.
-- Soukromí: Česko, Německo a Polsko GDPR, Spojené království UK GDPR s rozhodnutím o odpovídající ochraně (data mohou zůstat v EU), USA zákony jednotlivých států (například CCPA v Kalifornii). Rezidence dat v EU zůstává, pro zákazníky z USA posoudit právníkem.
+- DIČ: VIES pokryje Česko, Německo, Polsko, Španělsko a Itálii. Formáty identifikátorů se liší (španělské NIF, italské partita IVA a codice fiscale), ověření formátu podle země. Spojené království není od roku 2021 ve VIES, potřebuje ověření přes službu HMRC. USA DIČ nemají, identifikátor firmy je EIN a daň z obratu se řeší podle státu.
+- Časová pásma: Evropa má tři (Kanárské ostrovy mají jiné pásmo než pevninské Španělsko), USA čtyři hlavní. Lhůty a připomínky proto musí počítat s pásmem řešitele, ne serveru.
+- Kalendáře svátků pro všech sedm zemí, ve Španělsku s regionálními svátky, v USA s rozlišením podle státu jen tam, kde to bude potřeba.
+- Soukromí: Česko, Německo, Polsko, Španělsko a Itálie GDPR, Spojené království UK GDPR s rozhodnutím o odpovídající ochraně (data mohou zůstat v EU), USA zákony jednotlivých států (například CCPA v Kalifornii). Rezidence dat v EU zůstává, pro zákazníky z USA posoudit právníkem.
+- Itálie má povinnou elektronickou fakturaci přes SDI a Španělsko ji zavádí. Fakturace zůstává v ERP, CRM jen nesmí počítat s tím, že faktura vzniká mimo ERP.
 - Pokud budou v USA nebo ve Spojeném království vlastní obchodníci, je více právních subjektů (G1) skutečná potřeba, ne výhled.
 
 **Riziko:** G1 až po prvním ostrém provozu znamená migraci všech dat do výchozího subjektu. Proto rozhodnout v G0, zda se dimenze subjektu založí aditivně už teď s jediným výchozím subjektem.
@@ -208,7 +209,7 @@ Rozhodnuto vlastníkem 22. a 23. 12. 2026:
 6. ISO 27001 později, audit po roce provozu, příprava průběžně. Kvůli zákazníkům z USA posoudit i SOC 2.
 7. Více právních subjektů (bod 9): dimenzi subjektu založit aditivně hned s jedním výchozím subjektem, plná podpora s expanzí.
 8. Zdroj kurzů ČNB.
-9. První země: Česko, Německo, Polsko, Spojené království a USA (bod 9).
+9. První země: Česko, Německo, Polsko, Španělsko, Itálie, Spojené království a USA (bod 9).
 
 Zbývá: stanovisko právníka k rezidenci dat a soukromí zákazníků z USA a Spojeného království.
 
