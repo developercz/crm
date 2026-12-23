@@ -1,6 +1,6 @@
 # Plán vývoje: dohnat Salesforce tam, kde na tom záleží
 
-Stav k 22. 12. 2026. Dokument je interní plán, ne dokumentace pro uživatele. Název Salesforce se tu používá jen jako měřítko srovnání (CLAUDE.md, ADR-71).
+Stav k 23. 12. 2026. Dokument je interní plán, ne dokumentace pro uživatele. Název Salesforce se tu používá jen jako měřítko srovnání (CLAUDE.md, ADR-71).
 
 ## 0. Výchozí bod a zásady
 
@@ -19,12 +19,13 @@ Stav k 22. 12. 2026. Dokument je interní plán, ne dokumentace pro uživatele. 
 | 2 | Vlastní pole, rozložení a validace (P) | Admin musí přidat pole bez vývojáře. | 50 až 80 | F2 |
 | 3 | Správa konfigurace a sandboxy (K) | Bez verzování a přenosu konfigurace je bod 2 nebezpečný. | 20 až 35 | F2, souběžně s P |
 | 4 | Dokončení integrací (I) | Konektory C2 až C4 jsou součást F1, zbytek F2 a F3. | podle plánu F1 až F3, navíc 15 až 25 | F1 až F3 |
-| 5 | Automatizace (A) | Opakované úkony a upozornění bez vývojáře. | 30 až 50 | F3 |
+| 5 | Automatizace (A) | Opakované úkony a upozornění bez vývojáře, přidělování leadů, playbooky fází, sekvence a obohacení z registrů. | 50 až 85 | pravidla s vlastními poli v F2, zbytek F3 |
 | 6 | Mobilní aplikace (M) | Obchodníci v terénu. | 35 až 90 podle varianty | F3 |
 | 7 | AI asistent a predikce (AI) | Shrnutí a doporučení. Predikce až s daty z provozu. | 25 až 45 | F3, predikce po 6 až 12 měsících dat |
-| 8 | Provoz a certifikace (O) | Důvěra zákazníků a NIS2. Hlavně organizační práce, ne kód. | 20 až 40 MD týmu a externí audit | průběžně, certifikace po roce provozu |
+| 8 | Mezinárodní využití (G) | Dceřiné firmy a zákazníci v dalších zemích, přepočet měn pro reporty, lhůty podle pracovních dnů země. | 50 až 80 | ADR k více subjektům hned, kurzy a kalendáře s reporty v F2, zbytek podle expanze |
+| 9 | Provoz a certifikace (O) | Důvěra zákazníků a NIS2. Hlavně organizační práce, ne kód. | 20 až 40 MD týmu a externí audit | průběžně, certifikace po roce provozu |
 
-Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a běžné údržbě je to 9 až 15 měsíců.
+Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a běžné údržbě je to 11 až 19 měsíců. Okruh G se dá rozdělit: G0, G2 a G3 (10 až 19 MD) patří k reportům v F2, G1 až podle skutečné expanze.
 
 ## 2. Reporty a dashboardy (R)
 
@@ -101,9 +102,15 @@ Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a 
 - Žádný BPMN ani obecný workflow engine (ADR-54). Procesy obchodu zůstávají v modulu processes.
 - Časovače: „3 dny bez aktivity“ přes plánovač.
 
-**ADR:** model pravidel, seznam akcí, ochrana proti cyklům, vztah k ADR-54.
+- Přidělování leadů: pravidla podle teritoria, země, jazyka a zdroje, střídání mezi obchodníky nebo podle vytížení, v nastavení. Navazuje na lhůtu první reakce (ADR-105) a stav uživatele (ADR-138), nedostupného přeskočí.
+- Playbooky fází: vstup obchodu do fáze založí úkoly a připomínky podle šablony fáze, například follow-up 3 dny po Nabídce. Je to předkonfigurované pravidlo nad událostí přechodu fáze, ne nový mechanismus.
+- Sekvence kroků: řada e-mailů a úkolů pro lead nebo kontakt s automatickým zastavením, když kontakt odpoví nebo se změní stav. Potřebuje konektor M365 (C2), souhlasy a výmaz (ADR-59).
+- Obohacení firem z veřejných registrů (ARES, VIES) při založení firmy. IČO po vytvoření spravuje ERP (ADR-55), obohacení proto plní jen pole, která ERP nevlastní, a ukáže návrh k potvrzení.
+- Pravidla vznikají souběžně s vlastními poli (bod 3), protože sdílejí jazyk podmínek. Proto začátek už v F2.
 
-**Úkoly:** A1 model a vyhodnocení (12 až 18), A2 akce a časovače (10 až 18), A3 UI a historie běhů (8 až 14).
+**ADR:** model pravidel, seznam akcí, ochrana proti cyklům, vztah k ADR-54, přidělování leadů, sekvence a souhlasy, obohacení z registrů a vztah k ADR-55.
+
+**Úkoly:** A1 model a vyhodnocení (12 až 18), A2 akce a časovače (10 až 18), A3 UI a historie běhů (8 až 14), A4 přidělování leadů (5 až 8), A5 playbooky fází (4 až 6), A6 sekvence po C2 (8 až 12), A7 obohacení z registrů (4 až 7).
 
 ## 7. Mobilní aplikace (M)
 
@@ -130,6 +137,7 @@ Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a 
 - Volání modelu jen přes platformní bránu odchozích volání s kvótou (ADR-163), audit volání bez obsahu, vypínač firmy a funkce (ADR-137). Do modelu jde jen to, co uživatel smí vidět. Model nic nezapisuje, návrhy potvrzuje člověk.
 - Žádné ukládání promptů ani odpovědí mimo výsledek, který uživatel uloží. Výmaz (ADR-59) se tak modelu netýká.
 - Přepis hlasových poznámek (ADR-169) lokálním modelem pro řeč stejnou cestou, po rozhodnutí vlastníka.
+- Roztřídění příchozích e-mailů k obchodům a návrh překladu nového textu UI pro držitele crm:i18n:translate (ADR-108). Vždy jako návrh, který člověk potvrdí.
 - Predikce pravděpodobnosti výhry není úloha pro jazykový model. Je to klasický model nad historií obchodů (ADR-32, ADR-40), běží bez GPU a smysl má po 6 až 12 měsících dat.
 
 **Co z toho je opravdu práce:** samotné spuštění modelu je jednoduché. Čas stojí výběr modelu a sada testů kvality v češtině, kapacita GPU pro 100 uživatelů a latence, provoz uzlu s GPU (ovladače, aktualizace, monitoring) a obrazovky v CRM, které z výstupu udělají užitečnou věc.
@@ -140,7 +148,27 @@ Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **Mimo tým:** uzel s GPU v clusteru nebo samostatný server s GPU, odhad velikosti podle zvoleného modelu.
 
-## 9. Provoz a certifikace (O)
+## 9. Mezinárodní využití (G)
+
+**Cíl:** CRM používají dceřiné firmy a obchodníci v dalších zemích a pracují se zákazníky z celé EU, aniž by se tým musel vracet k datovému modelu.
+
+**Dnes hotové:** jazykové verze za běhu bez nasazení (ADR-96), překlady konfigurovaných názvů, chyby API podle jazyka uživatele (ADR-110), prahy slev po měnách bez přepočtu (ADR-77), obchod s vlastní měnou.
+
+**Návrh:**
+- **Více právních subjektů.** Subjekt jako dimenze dat: vlastní měna, ceník z ERP, číselné řady, výchozí jazyk a kalendář, rozsah dat po subjektu (ADR-104), reporty po subjektu i souhrnně. Jediná věc z tohoto okruhu, kterou později nejde snadno doplnit, protože prochází datovým modelem, oprávněními, výmazem i reporty. Proto ADR hned, i když implementace přijde až s expanzí.
+- **Kurzy a přepočet.** Konektor na kurzovní lístek (ČNB nebo ECB) přes bránu odchozích volání (ADR-163), denní kurzy uložené s datem. Obchod drží původní měnu. Reporty a forecast přepočítají na měnu firmy kurzem k datu uzavření, otevřené obchody kurzem dne. Měna firmy a zdroj kurzů jako politiky. Prahy slev zůstávají po měnách (ADR-77).
+- **Pracovní kalendáře a časová pásma.** Lhůty SLA, první reakce na lead a pozastavení dnes počítají hodiny. Nově pracovní dny a svátky podle kalendáře země a časové pásmo řešitele. Kalendáře jako konfigurace v nastavení s výchozím českým. Změna nepůsobí zpětně, běžící podproces drží snapshot (ADR-62, ADR-74).
+- **Kontaktní údaje podle země.** Telefony v mezinárodním formátu E.164 s ověřením, adresy podle formátu země, DIČ ověřené přes VIES, identifikátory firem podle země (IČO dál spravuje ERP podle ADR-55), preferovaný jazyk komunikace u kontaktu pro šablony e-mailů.
+- **Soukromí podle jurisdikce.** Lhůty uchování a právní základ zpracování podle země subjektu jako politiky. Výmaz je už fázový (ADR-67), rozšíří se jen o pravidla. Rezidence dat zůstává v EU.
+- **Formátování podle jazyka.** Čísla, data, měny a jednotky všude přes Intl podle jazyka uživatele, nikdy ručně. Hlídá to test stejně jako odkazy na ADR v textech.
+
+**ADR:** více právních subjektů, zdroj a uložení kurzů, pracovní kalendáře a lhůty, kontaktní údaje podle země, soukromí podle jurisdikce.
+
+**Úkoly:** G0 ADR k více subjektům (2 až 3, hned), G1 více právních subjektů (25 až 40), G2 kurzy a přepočet (5 až 8), G3 pracovní kalendáře a časová pásma (5 až 8), G4 kontaktní údaje podle země a VIES (5 až 8), G5 soukromí podle jurisdikce (5 až 10), G6 formátování a test (3 až 5).
+
+**Riziko:** G1 až po prvním ostrém provozu znamená migraci všech dat do výchozího subjektu. Proto rozhodnout v G0, zda se dimenze subjektu založí aditivně už teď s jediným výchozím subjektem.
+
+## 10. Provoz a certifikace (O)
 
 **Cíl:** spolehlivý provoz a doložitelná bezpečnost. Upřímně: 24/7 pohotovost tři lidé dlouhodobě neunesou.
 
@@ -153,19 +181,22 @@ Celkem zhruba 240 až 435 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **Úkoly:** O1 runbooky a pohotovost (5 až 8), O2 cvičení obnovy a výpadku (5 až 10), O3 příprava ISO 27001 (10 až 20 MD týmu a konzultant), O4 penetrační test (externí).
 
-## 10. Co nedohánět
+## 11. Co nedohánět
 
 - AppExchange jako tržiště. Nahradí ho veřejné API a webhooky (bod 5).
 - Vlastní marketingová automatizace, service desk, komunita a portály. Na to existují samostatné nástroje.
 - Obecný low-code pro libovolné aplikace. Vlastní pole, rozložení a automatizace pokryjí většinu potřeb admina.
 
-## 11. Rozhodnutí vlastníka před startem
+## 12. Rozhodnutí vlastníka před startem
 
 1. Pořadí okruhů podle tabulky v bodě 1.
 2. Dynamická část kontraktu pro vlastní pole (bod 3). Mění zásadu pevného kontraktu.
 3. Varianta mobilní aplikace (M-a nejdřív, nebo rovnou M-b).
 4. AI: rozhodnuto, lokální model (bod 8). Zbývá uzel s GPU.
-5. Spravované služby a externí pohotovost (bod 9).
+5. Spravované služby a externí pohotovost (bod 10).
 6. Zda ISO 27001.
+7. Více právních subjektů (bod 9): zda je expanze reálná a zda založit dimenzi subjektu aditivně už teď.
+8. Zdroj kurzů: ČNB, nebo ECB.
+9. Ve kterých zemích se CRM bude používat jako první. Určuje kalendáře, formáty a pravidla soukromí.
 
 Po rozhodnutí vznikne ke každému okruhu ADR a zadání v `docs/plan/zadani/` ve stejné formě jako dosavadní zadání.
