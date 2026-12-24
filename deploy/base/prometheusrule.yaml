@@ -182,3 +182,18 @@ spec:
           annotations:
             summary: Akce uživatelů v {{ $labels.namespace }} čekají na volání systému {{ $labels.system }} déle než 1 s (p95)
             runbook: docs/provoz/kvoty.md
+    # Kurzy ČNB (ADR-177). Ukazatel počítá české pracovní dny od posledního uloženého lístku podle kalendáře CZ, dnešek až po
+    # 15:30, takže víkend ani svátek alert nespustí. Denní úloha běží každých 30 minut, dvě hodiny jsou čtyři neúspěšné běhy.
+    # Vypnutý konektor záměrně nic nestahuje, proto alert jen se zapnutým modulem fx podle crm_module_enabled (ADR-137).
+    - name: crm-fx
+      rules:
+        - alert: CrmFxRatesMissing
+          expr: |
+            max by (namespace) (crm_fx_rates_missing_working_days) > 0
+              and on (namespace) max by (namespace) (crm_module_enabled{module="fx"}) == 1
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: V {{ $labels.namespace }} chybí kurzovní lístek ČNB, chybějících pracovních dnů {{ $value }}
+            runbook: docs/provoz/kurzy.md

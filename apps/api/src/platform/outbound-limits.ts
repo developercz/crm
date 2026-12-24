@@ -3,7 +3,7 @@
 // na tarifu zákazníka se neodhadují, brána je čte z hlaviček odpovědí zdroje. Katalog je horní mez, brána vždy
 // respektuje 429 a Retry-After zdroje. Pravidla firmy (podíl realtime a rezerva pro jiné integrace) jsou politiky.
 
-export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce'] as const
+export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce', 'cnb'] as const
 export type OutboundSystem = (typeof OUTBOUND_SYSTEMS)[number]
 
 // Okno limitu: počet volání za počet sekund.
@@ -81,5 +81,12 @@ export const OUTBOUND_LIMITS: Record<OutboundSystem, SystemLimits> = {
       if (!usage) return null
       return { remaining: Number(usage[2]) - Number(usage[1]), max: Number(usage[2]), windowMs: 'daily' }
     },
+  },
+  // ČNB, kurzovní lístek devizového trhu (ADR-177). ČNB limity veřejného textového výstupu nezveřejňuje. Konektor stahuje
+  // jeden lístek denně a při doplnění roční soubory, proto jedno souběžné volání na rozsah a jinak jen 429 a Retry-After.
+  cnb: {
+    rates: [],
+    concurrency: 1,
+    source: 'https://www.cnb.cz/cs/casto-kladene-dotazy/Kurzy-devizoveho-trhu-na-www-strankach-CNB (ověřeno 24. 12. 2026)',
   },
 }

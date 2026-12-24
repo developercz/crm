@@ -51,6 +51,7 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/settings/roles` | Role a oprávnění | `RolesPage` v `web/features/settings/RolesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/features` | Moduly a funkce | `FeaturesPage` v `web/features/settings/FeaturesPage.tsx` | `crm:settings:admin` | chybí (ADR-137) |
 | `/settings/org` | Organizace | `OrgPage` v `web/features/settings/OrgPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/calendars`, `/settings/calendars/:id` | Pracovní kalendáře a editor kalendáře (ADR-178) | `CalendarsPage`, `CalendarEditorPage` v `web/features/settings/CalendarsPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/import` | Import dat, zdroje a historie běhů | `ImportPage` v `web/features/settings/ImportPage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
 | `/settings/import/sources/:source` | mapování zdroje a zkušební běh | `ImportSourcePage` v `web/features/settings/ImportSourcePage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
 | `/settings/import/runs/:id` | detail běhu, výsledek, problémy, ostrý běh | `ImportRunPage` v `web/features/settings/ImportRunPage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
@@ -896,6 +897,30 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 **Komponenty:** `web/features/settings/*.tsx`, `web/features/settings/pipelineRules.ts`, `web/features/settings/definitionRules.ts`, `web/features/settings/icu.ts`.
 
+#### Pracovní kalendáře (ADR-178)
+
+```text
+ Pracovní kalendáře                                   [Nový kalendář]
+ Název                     Kód     Rozšiřuje   Svátky  Stav
+ Česko                     CZ      Žádný       13      Aktivní, používá ho právní subjekt
+ Německo, Bavorsko         DE-BY   Německo     3       Aktivní
+
+ Kalendář Česko
+ Název [Česko]  Země [CZ]  Region [  ]  Rozšiřuje kalendář [Žádný ▾]
+ Pracovní dny v týdnu [x] pondělí ... [ ] sobota [ ] neděle
+ Začátek pracovní doby [08:00]  Konec pracovní doby [17:00]
+ Svátky: Název | Pravidlo | Náhradní den | Platnost | [Upravit] [Odebrat]
+ [Přidat svátek]  [ ] Archivovaný                               [Uložit]
+ Svátky v roce 2026  [←] [→]   3. 4. 2026 Velký pátek ...
+```
+
+- Seznam kalendářů s kódem, rozšiřovaným kalendářem, počtem vlastních svátků a stavem. Řádek otevře editor.
+- Editor ukládá celý kalendář s If-Match, kód se zadává jen při založení. Svátek se přidává a upravuje v dialogu s druhem pravidla (každý rok stejné datum, podle Velikonoc, den v týdnu v měsíci, jednorázové datum), náhradním dnem a roky platnosti. Názvy dnů a měsíců formátuje Intl podle jazyka uživatele.
+- Náhled Svátky v roce ukazuje uložené svátky včetně zděděných a náhradních dnů (`GET /v1/settings/calendars/{id}/days`).
+- Rozšiřovat lze jen aktivní kalendář, který sám nic nerozšiřuje. Rozšiřovaný kalendář pole Rozšiřuje kalendář nemá.
+
+**Stavy:** kostra při načítání, `ProblemAlert` s chybami polí 422, `ConflictAlert` při 412, 409 při archivaci používaného kalendáře v `ProblemAlert`.
+
 ### 2.17 Výmaz osobních údajů
 
 ```text
@@ -941,7 +966,7 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 ### 2.18 Profil
 
 ```text
- Nabídka profilu: Jazyk | Hustota zobrazení | Klávesové zkratky | Odhlásit
+ Nabídka profilu: Jazyk | Časové pásmo | Hustota zobrazení | Klávesové zkratky | Odhlásit
 
 ┌ Jazyk aplikace ─────────────────────┐   ┌ Hustota zobrazení ───────────────────────┐
 │ Jazyk [Výchozí jazyk firmy ▾]       │   │ ( ) Kompaktní, víc řádků na obrazovce    │
@@ -952,11 +977,12 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 - Jazyk nabízí jen zapnuté jazyky a ukládá se do nastavení uživatele. Po uložení se znovu načtou texty a formáty bez nového přihlášení (`Session.refresh`).
 - Hustota se projeví hned a pamatuje si ji `localStorage`, ne nastavení uživatele na serveru.
+- Časové pásmo (ADR-178) nabízí pásmo firmy (pásmo výchozího právního subjektu) a pásma IANA z prohlížeče s hledáním. Uloží se do nastavení uživatele spolu s nezměněným jazykem a určuje pracovní den a pracovní dobu lhůt, které uživatel řeší. Zobrazení času ve webu dál určuje politika company_timezone.
 - Samostatná stránka profilu není.
 
 **Stavy:** dialog Jazyk má kostru a `ProblemAlert`. 412 při uložení jazyka hlásí `ProblemAlert`.
 
-**Komponenty:** `web/features/profile/LanguageDialog.tsx`, `web/features/profile/DensityDialog.tsx`, `web/features/profile/density.ts`.
+**Komponenty:** `web/features/profile/LanguageDialog.tsx`, `web/features/profile/TimeZoneDialog.tsx`, `web/features/profile/DensityDialog.tsx`, `web/features/profile/density.ts`.
 
 ### 2.19 Klávesové zkratky
 
@@ -1115,6 +1141,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 |---|---|
 | Firmy, stránka firmy, Kontakty, Leady, stránka leadu, Obchody, stránka obchodu, Úkoly, Ke zpracování | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Moduly a funkce a dialog vypnutí modulu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Pracovní kalendáře, editor kalendáře, dialog svátku a dialog časového pásma v profilu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Import dat: mapování, zkušební běh, výsledek, ostrý běh | `import.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |

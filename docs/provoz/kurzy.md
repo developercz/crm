@@ -1,0 +1,50 @@
+# Kurzy ČNB a přepočet měn
+
+Stahování kurzovního lístku ČNB, doplnění historie a postup při alertu. Řídí se ADR-177, kalendáře dnů vyhlášení ADR-178.
+
+## Jak to funguje
+
+Konektor `fx` (vypínatelný kill switchem `module.fx`, ADR-137) stahuje textový výstup kurzovního lístku devizového trhu ČNB jen přes bránu odchozích volání se systémem `cnb` (ADR-163):
+
+- `denni_kurz.txt?date=DD.MM.RRRR` vrací lístek platný k požadovanému dni. První řádek je datum vyhlášení a pořadové číslo (`18.12.2026 #243`), druhý záhlaví `země|měna|množství|kód|kurz`, dál řádek na měnu s desetinnou čárkou. Kurz platí za množství jednotek (například `Filipíny|peso|100|PHP|35,674`). Pro víkend, svátek a den před vyhlášením ČNB vrátí poslední vyhlášený lístek s jeho datem.
+- `rok.txt?rok=RRRR` má záhlaví `Datum|1 AUD|100 HUF|...` a řádek na den vyhlášení. Záhlaví se opakuje před dnem, kdy se změnil seznam měn.
+
+Formát a adresy jsou ověřené 24. 12. 2026 podle stránky ČNB Kurzy devizového trhu na www stránkách ČNB. ČNB vyhlašuje kurzy v české pracovní dny kolem 14:30. Výchozí adresa je `https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/`, přepíše ji proměnná `FX_CNB_BASE_URL` (https, končí lomítkem). Limit jednoho volání je `FX_REQUEST_TIMEOUT_MS`, výchozí 15000.
+
+Úloha `fx.cnb_daily` běží každých 30 minut v jedné replice pod lease. Jde od dneška (před 14:30 od včerejška) zpět po poslední potvrzený den. Jeden požadavek na den D vrátí lístek L a potvrdí všechny dny od L do D, takže víkend nebo svátek stojí jediný požadavek. Dnešek se potvrdí jen s dnešním lístkem, jinak zůstane nepotvrzený a další běh to zkusí znovu. Prázdná databáze začne jen posledním lístkem. Úloha stáhne nejvýš 40 lístků za běh, delší výpadek doplní admin.
+
+Ukládá se každá měna z lístku do `fx.rates`, den vyhlášení do `fx.lists` a potvrzený kalendářní den s platným lístkem do `fx.days`. Uložení je idempotentní a opravený kurz se přepíše.
+
+## Pravidla přepočtu
+
+- Kurz k datu: potvrzený den má svůj lístek (víkend a svátek lístek posledního pracovního dne). Den po posledním potvrzeném dni dostane poslední dostupný lístek a `provisional: true`. Nepotvrzený den uvnitř stažené historie vrací 404 `exchange-rate-missing`, starší lístek se nedosadí.
+- Přepočet z měny A do B jde vždy přes CZK a zaokrouhluje se na setiny matematicky.
+- Reporty a forecast přepočítají obchod do měny jeho právního subjektu, uzavřený kurzem k datu uzavření, otevřený kurzem posledního dostupného dne. Souhrn za skupinu je v měně z politiky `group_currency`. Prahy slev se nepřepočítávají (ADR-77).
+
+## Nasazení
+
+1. **Egress.** Pod API potřebuje odchozí HTTPS na `www.cnb.cz:443`. NetworkPolicy cíl podle jména povolit neumí, egress allowlist podle FQDN je otevřený bod provozu (zadání 0.6). Do jeho vyřešení musí provoz cíl propustit ručně. Tajemství konektor nepotřebuje.
+2. **Doplnění historie.** Po prvním nasazení admin doplní kurzy za období, které reporty potřebují (například dva roky zpět, podle rozsahu importu ADR-146):
+
+   ```
+   POST /v1/settings/exchange-rates/fetches
+   Idempotency-Key: <uuid>
+   { "from": "2025-01-01", "to": "2026-12-24" }
+   ```
+
+   Stažení zpracuje úloha `fx.fetches` z ročních souborů ČNB mimo požadavek. Stav a počty ukáže `GET /v1/settings/exchange-rates/fetches/{id}` (`completed`, nebo `failed` s kódem `unavailable`, `timeout`, `http_status`, `invalid_response`). Opakování stejného období nic nezdvojí. Založení i dokončení se audituje (`fx.fetch_requested`, `fx.fetch_completed`, `fx.fetch_failed`).
+3. **Pravidla alertů.** Pravidlo `CrmFxRatesMissing` je v PrometheusRule `crm-api`. Platí jen tam, kde Prometheus PrometheusRule načítá (otevřený bod v CLAUDE.md).
+
+## Metriky a alert
+
+- `crm_fx_rates_missing_working_days`: počet českých pracovních dnů od posledního uloženého lístku, za které lístek chybí. Svátky a víkendy bere z kalendáře `CZ` (ADR-178), dnešek se počítá až po 15:30. Bez lístku hlásí strop 30.
+- `crm_fx_last_rate_age_seconds`: stáří posledního lístku od jeho vyhlášení ve 14:30, bez lístku 0.
+- `crm_module_enabled{module="fx"}`: 1 se zapnutým konektorem.
+- `crm_outbound_requests_total{system="cnb"}` a další metriky brány odchozích volání (`docs/provoz/kvoty.md`).
+
+**CrmFxRatesMissing** (warning): lístek chybí aspoň jeden pracovní den déle než dvě hodiny a konektor je zapnutý. Postup:
+
+1. V logu podu hledat `chyba úlohy plánovače` s úlohou `fx.cnb_daily`. Chyba `ČNB: unavailable` nebo `ČNB: timeout` znamená nedostupnou síť, zkontrolovat egress na `www.cnb.cz`. `ČNB: http_status` nebo `invalid_response` znamená změnu výstupu ČNB, ověřit adresu a formát podle stránky ČNB a případně opravit parser v `apps/api/src/modules/fx/cnb.ts`.
+2. Zkontrolovat, zda ČNB lístek opravdu vyhlásila. Mimořádný den bez vyhlášení (firemní den v kalendáři `CZ` není den bez vyhlášení) ukazatel zvýší. Kalendář `CZ` má obsahovat jen státní svátky, firemní dny patří do kalendáře, který ho rozšiřuje.
+3. Po opravě úloha díru doplní sama do 40 lístků. Delší výpadek doplnit ručním stažením podle bodu 2 nasazení.
+4. Vypnutí konektoru kill switchem alert ztiší, přepočet pak vrací 503 `module-disabled`.

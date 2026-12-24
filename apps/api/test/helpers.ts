@@ -28,11 +28,11 @@ import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 import { userStatusJob } from '../src/platform/user-status.js'
 import type { UserDirectory } from '../src/platform/keycloak.js'
 import { InboundQuota, RedisQuotaStore } from '../src/platform/quota.js'
-import { OutboundGateway } from '../src/platform/outbound.js'
+import { OutboundGateway, type OutboundDeps } from '../src/platform/outbound.js'
 import { redisUrl } from './redis-helpers.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.39.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.40.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
@@ -157,7 +157,8 @@ export const TEST_QUOTA_POLICIES = { api_quota_realtime_per_minute: 6000, api_qu
 // importConfig zapne zdroje importu, například adaptér HubSpot proti falešnému serveru (ADR-143).
 // docusignEnabled zapne konektor DocuSign, podprocesy pak přijmou fázi podpisu (ADR-144).
 // testQuotaLimits false nechá limity kvót z uložených politik, například pro test změny politiky přes API (ADR-163).
-type TestOptions = InstanceOptions & { testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
+// fx zapne konektor kurzů ČNB (ADR-177) s náhradou fetch brány odchozích volání a volitelně vlastními hodinami.
+type TestOptions = InstanceOptions & { fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -166,11 +167,16 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   // Aplikace v testech běží pod rolí jen s právy k datům jako v produkci (ADR-131).
   const runtime = await createRuntimeRole(database.url)
   // Brána odchozích volání pro zdroje importu bez Redisu, s politikami testu (ADR-163).
-  const outbound = new OutboundGateway({ store: null, policies: { get: async <T,>(key: string) => (key in (opts.policies ?? {}) ? opts.policies![key] : contract.policyDefault(key)) as T }, maxReplicas: 1 })
+  const outbound = new OutboundGateway({
+    store: null,
+    policies: { get: async <T,>(key: string) => (key in (opts.policies ?? {}) ? opts.policies![key] : contract.policyDefault(key)) as T },
+    maxReplicas: 1,
+    ...(opts.fx ? { fetch: opts.fx.fetch, ...(opts.fx.limits ? { limits: opts.fx.limits } : {}) } : {}),
+  })
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
-    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled
+    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled || opts.fx
       ? [
           ...createModules({
             storage: testStorage,
@@ -178,6 +184,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
             messages: MESSAGES,
             ...(opts.inbound ? { inbound: opts.inbound } : {}),
             ...(opts.importConfig ? { import: opts.importConfig, outbound } : {}),
+            ...(opts.fx ? { outbound, fx: { cnbBaseUrl: 'https://cnb.test/kurzy/', requestTimeoutMs: 2000 }, ...(opts.fx.now ? { fxNow: opts.fx.now } : {}) } : {}),
             ...(opts.docusignEnabled ? { docusign: { enabled: true } } : {}),
           }),
           ...(opts.extraModules ?? []),

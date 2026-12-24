@@ -767,10 +767,10 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
 }
 
 // Veřejné API obchodů pro modul podprocesů (ADR-35).
-export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: string; locked: boolean; closed: boolean; name: string } | null> {
-  const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 'd.name', 's.is_won', 's.is_lost']).where('d.id', '=', id).executeTakeFirst()
+export async function dealInfo(db: Db | Tx, id: string): Promise<{ ownerId: string; locked: boolean; closed: boolean; name: string; legalEntityId: string } | null> {
+  const d = await db.selectFrom('deals.deals as d').innerJoin('deals.stages as s', 's.id', 'd.stage_id').select(['d.owner_id', 'd.name', 's.is_won', 's.is_lost', 'd.legal_entity_id']).where('d.id', '=', id).executeTakeFirst()
   if (!d) return null
-  return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost, name: d.name }
+  return { ownerId: d.owner_id, locked: false, closed: d.is_won || d.is_lost, name: d.name, legalEntityId: d.legal_entity_id }
 }
 
 // Dopad zneplatnění schválení podle politiky approval_invalidation_effect (ADR-65, ADR-72, ADR-84).
@@ -808,17 +808,17 @@ export async function revertAfterInvalidation(ctx: RequestContext, deal: DealRow
   return moved
 }
 
-export type DealForApproval = { id: string; ownerId: string; currency: string; amount: string; listAmount: string | null; open: boolean; stageId: string; pipelineId: string }
+export type DealForApproval = { id: string; ownerId: string; currency: string; amount: string; listAmount: string | null; open: boolean; stageId: string; pipelineId: string; legalEntityId: string }
 
 export async function dealForApproval(db: Db | Tx, id: string): Promise<DealForApproval | null> {
   const d = await db
     .selectFrom('deals.deals as d')
     .innerJoin('deals.stages as s', 's.id', 'd.stage_id')
-    .select(['d.id', 'd.owner_id', 'd.currency', 'd.amount', 'd.list_amount', 'd.stage_id', 'd.pipeline_id', 's.is_won', 's.is_lost'])
+    .select(['d.id', 'd.owner_id', 'd.currency', 'd.amount', 'd.list_amount', 'd.stage_id', 'd.pipeline_id', 's.is_won', 's.is_lost', 'd.legal_entity_id'])
     .where('d.id', '=', id)
     .executeTakeFirst()
   if (!d) return null
-  return { id: d.id, ownerId: d.owner_id, currency: d.currency, amount: d.amount, listAmount: d.list_amount, open: !d.is_won && !d.is_lost, stageId: d.stage_id, pipelineId: d.pipeline_id }
+  return { id: d.id, ownerId: d.owner_id, currency: d.currency, amount: d.amount, listAmount: d.list_amount, open: !d.is_won && !d.is_lost, stageId: d.stage_id, pipelineId: d.pipeline_id, legalEntityId: d.legal_entity_id }
 }
 
 // Pozastavené obchody, kterým dnes nebo dřív skončila lhůta (ADR-69).

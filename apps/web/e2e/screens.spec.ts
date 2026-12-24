@@ -42,6 +42,9 @@ const SETTINGS: [string, string | RegExp][] = [
   ['/settings/roles', 'Role a oprávnění'],
   ['/settings/features', 'Moduly a funkce'],
   ['/settings/org', 'Organizace'],
+  ['/settings/calendars', 'Pracovní kalendáře'],
+  ['/settings/calendars/c0000000-0000-4000-8000-000000000101', /Kalendář Německo, Bavorsko/],
+  ['/settings/calendars/new', /Nový kalendář/],
   ['/settings/import', 'Import dat'],
   ['/settings/import/sources/hubspot', /HubSpot/],
   ['/settings/mail', 'Náhled e-mailů'],
@@ -73,6 +76,35 @@ test('obrazovka /settings/features a dialog vypnutí', async ({ page }) => {
   await expectReflow(page)
   await expectAccessible(page)
   await page.getByRole('button', { name: 'Zrušit' }).click()
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+// Dialog svátku v editoru kalendáře (ADR-178).
+test('obrazovka kalendáře a dialog svátku', async ({ page }) => {
+  await open(page, '/settings/calendars/c0000000-0000-4000-8000-000000000001', 'Nastavení')
+  await expect(page.getByRole('heading', { level: 2, name: /Kalendář Česko/ })).toBeVisible()
+  await expect(page.getByText('Velikonoční pondělí').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Přidat svátek' }).click()
+  await expect(page.getByRole('dialog', { name: 'Přidat svátek' })).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Zrušit' }).click()
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+// Časové pásmo uživatele v profilu (ADR-178).
+test('dialog časového pásma v profilu', async ({ page }) => {
+  await open(page, '/accounts', 'Firmy')
+  await page.getByRole('button', { name: 'Jana Nováková, profil uživatele' }).click()
+  await page.getByRole('menuitem', { name: 'Časové pásmo' }).click()
+  await expect(page.getByRole('dialog', { name: 'Moje časové pásmo' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Časové pásmo' })).toHaveValue('Pásmo firmy (Europe/Prague)')
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
   await expectReflow(page)
   await expectAccessible(page)
 })

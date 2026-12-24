@@ -18,7 +18,7 @@ import { loadShippedMessages } from './platform/messages.js'
 import { SettingsListener } from './platform/settings-listener.js'
 import { keycloakDirectory } from './platform/keycloak.js'
 import { userStatusGauge, userStatusJob } from './platform/user-status.js'
-import { FeatureFlags, featureDefinitions } from './platform/features.js'
+import { FeatureFlags, featureDefinitions, moduleEnabledLines } from './platform/features.js'
 import { startTracing } from './platform/tracing.js'
 import { InboundQuota, RedisQuotaStore } from './platform/quota.js'
 import { OutboundGateway } from './platform/outbound.js'
@@ -54,7 +54,7 @@ const outbound = new OutboundGateway({
   maxReplicas: config.quota.maxReplicas,
   log: (message, err) => quotaLog(message, err),
 })
-const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound })
+const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx })
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)
@@ -114,7 +114,7 @@ const management = await buildManagement(
   metrics,
   [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])],
   handlers.map((h) => h.name),
-  [() => outboundUsageLines(dailyQuota)],
+  [() => outboundUsageLines(dailyQuota), () => moduleEnabledLines(features, modules.map((m) => m.id))],
 )
 const relay = new OutboxRelay(db, handlers, events, policies, features, app.log, permissions)
 

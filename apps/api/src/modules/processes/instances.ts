@@ -11,6 +11,7 @@ import { dealInfo } from '../deals/index.js'
 import { currentDefinition, definitionVersion, hasSignatureStage, QUEUE_PERMISSIONS, resolverRolesFor, type DefinitionVersion, type ProcessType, type SignatureAvailability, type StageDef } from './definitions.js'
 import { subjectAttachmentsPort } from './ports.js'
 import { approvalView, reassignApprover, startApproval } from './discounts.js'
+import { deadlineCalendarFor, stageDue } from './deadlines.js'
 
 export type Instance = Selectable<Database['processes.instances']>
 
@@ -22,7 +23,7 @@ export type ProcessCtx = Pick<RequestContext, 'db' | 'events' | 'policies' | 'co
 }
 type HistoryRow = Selectable<Database['processes.history']>
 // anonymized má jen lead, obchod se neanonymizuje (ADR-59, ADR-170).
-type Parent = { ownerId: string | null; locked: boolean; anonymized?: boolean; closed: boolean; name: string | null }
+type Parent = { ownerId: string | null; locked: boolean; anonymized?: boolean; closed: boolean; name: string | null; legalEntityId: string }
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
@@ -179,8 +180,6 @@ async function roleQueueAvailable(ctx: ProcessCtx, role: string, ownerId: string
   for (const p of QUEUE_PERMISSIONS) if (!(await ctx.roleHas(role, p))) return false
   return true
 }
-
-export const dueFor = (stage: StageDef) => (stage.sla_hours ? new Date(Date.now() + stage.sla_hours * 3_600_000) : null)
 
 export async function history(ctx: ProcessCtx, processId: string, e: Partial<Database['processes.history']> & { change_type: string }) {
   await (ctx.db as Tx)
@@ -358,6 +357,8 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       // Politiky zachycené při spuštění, podle kterých podproces dobíhá (ADR-62, ADR-74).
       const snapshot: Record<string, unknown> = {}
       for (const key of ctx.snapshotPolicies(type)) snapshot[key] = await ctx.policies.get(key)
+      // Kalendář lhůt subjektu rodiče, podle kterého podproces počítá lhůty všech fází (ADR-178).
+      const deadlineCalendar = await deadlineCalendarFor(tx, snapshot, parent.legalEntityId)
       const id = randomUUID()
       const inst = await tx
         .insertInto('processes.instances')
@@ -371,11 +372,12 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
           transferred_from_lead_id: null,
           subject_attachment_id: subject,
           policy_snapshot: JSON.stringify(snapshot),
+          deadline_calendar: deadlineCalendar ? JSON.stringify(deadlineCalendar) : null,
           stage_id: first.id,
           status: 'active',
           ...assignment,
           requested_by: ctx.principal.id,
-          due_at: dueFor(first),
+          due_at: await stageDue(tx, { policy_snapshot: snapshot, deadline_calendar: deadlineCalendar }, first.sla_hours, assignment.assignee_id),
           finished_at: null,
           version: 1,
         })
@@ -444,7 +446,7 @@ export function instanceOperations({ ports, signatureAvailable }: InstanceDeps):
       const updated = await save(ctx, inst, {
         stage_id: next.id,
         ...assignment,
-        due_at: terminal ? null : dueFor(next),
+        due_at: terminal ? null : await stageDue(ctx.db, inst, next.sla_hours, assignment.assignee_id),
         ...(terminal ? { status: next.terminal_outcome, finished_at: new Date() } : {}),
       })
       await history(ctx, inst.id, { change_type: 'stage_changed', from_stage_id: current.id, to_stage_id: next.id, assignee_id: updated.assignee_id })

@@ -182,6 +182,21 @@ export async function writeUserLocale(tx: Tx, userId: string, locale: string | n
     .execute()
 }
 
+// Zápis časového pásma uživatele s novou verzí (ADR-178). Null znamená pásmo právního subjektu.
+export async function writeUserTimeZone(tx: Tx, userId: string, timeZone: string | null, version: number): Promise<void> {
+  await tx
+    .insertInto('platform.user_preferences')
+    .values({ user_id: userId, locale: null, time_zone: timeZone, version, updated_at: new Date() })
+    .onConflict((oc) => oc.column('user_id').doUpdateSet({ time_zone: timeZone, version, updated_at: new Date() }))
+    .execute()
+}
+
+// Zvolené časové pásmo uživatele, null bez volby (ADR-178). Výchozí pásmo ze subjektu doplní volající.
+export async function userTimeZone(db: Db | Tx, userId: string): Promise<string | null> {
+  const r = await db.selectFrom('platform.user_preferences').select('time_zone').where('user_id', '=', userId).executeTakeFirst()
+  return r?.time_zone ?? null
+}
+
 // Zvolené jazyky všech uživatelů podle id.
 export async function userLocales(db: Db | Tx): Promise<Map<string, string | null>> {
   return new Map((await db.selectFrom('platform.user_preferences').select(['user_id', 'locale']).execute()).map((p) => [p.user_id, p.locale]))

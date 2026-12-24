@@ -287,3 +287,11 @@ export async function writeFeatureFlag(
   rows.set(d.key, saved)
   return { flag: toView(d, saved, stateOf(definitions, rows)), changed: true, settingsVersion }
 }
+
+// Kill switch modulů pro Prometheus (ADR-137, ADR-177). Alert konektoru, například chybějící kurzy, se podle něj ztiší,
+// když je modul vypnutý, protože vypnutý konektor záměrně nic nestahuje. Hodnota 1 je zapnutý modul.
+export async function moduleEnabledLines(features: Pick<FeatureReader, 'moduleEnabled'>, ids: string[]): Promise<string[]> {
+  const lines = ['# HELP crm_module_enabled 1 když je modul zapnutý, 0 když ho vypnul kill switch', '# TYPE crm_module_enabled gauge']
+  for (const id of ids) lines.push(`crm_module_enabled{module="${id}"} ${(await features.moduleEnabled(id)) ? 1 : 0}`)
+  return lines
+}

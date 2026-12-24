@@ -20,11 +20,12 @@ import { viewsModule } from './views/index.js'
 import { notificationsModule } from './notifications/index.js'
 import { createInboundModule } from './inbound/index.js'
 import { createImportModule } from './import/index.js'
+import { createFxModule } from './fx/index.js'
 import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
 import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
-import type { DocusignConfig, ImportConfig } from '../platform/config.js'
+import type { DocusignConfig, FxConfig, ImportConfig } from '../platform/config.js'
 import type { OutboundGateway } from '../platform/outbound.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
@@ -50,8 +51,12 @@ export type ModuleDeps = {
   inbound?: InboundSource[]
   import?: ImportConfig
   docusign?: Pick<DocusignConfig, 'enabled'>
-  // Brána odchozích volání pro konektory (ADR-163). Bez ní nejde zapnout zdroj importu.
+  // Brána odchozích volání pro konektory (ADR-163). Bez ní nejde zapnout zdroj importu a konektor kurzů nestahuje.
   outbound?: OutboundGateway
+  // Adresa kurzovního lístku ČNB pro konektor kurzů (ADR-177). Bez ní a bez brány úlohy konektoru skončí chybou.
+  fx?: FxConfig
+  // Hodiny konektoru kurzů, jen pro testy času vyhlášení ČNB.
+  fxNow?: () => number
 }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
@@ -75,6 +80,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     notificationsModule,
     createInboundModule(deps.inbound),
     createImportModule(deps.import, deps.outbound),
+    createFxModule({ ...(deps.fx ? { config: deps.fx } : {}), ...(deps.outbound ? { outbound: deps.outbound } : {}), ...(deps.fxNow ? { now: deps.fxNow } : {}) }),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
   const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]

@@ -38,6 +38,27 @@ export type Config = {
   docusign: DocusignConfig
   // Kvóty (ADR-163): Redis (Valkey) a klienti poolu realtime. Limity jsou politiky, ne konfigurace.
   quota: QuotaConfig
+  // Konektor kurzů ČNB (ADR-177). Zapíná a vypíná ho kill switch modulu fx, konfigurace nese jen adresu a časový limit.
+  fx: FxConfig
+}
+
+// Adresa textového výstupu kurzovního lístku ČNB (adresář s denni_kurz.txt a rok.txt) a limit jednoho volání.
+export type FxConfig = { cnbBaseUrl: string; requestTimeoutMs: number }
+export const CNB_DEFAULT_BASE_URL = 'https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/'
+
+// Adresa musí být https a končit lomítkem, aby k ní šly připojit názvy souborů ČNB.
+export function fxConfig(env: NodeJS.ProcessEnv): FxConfig {
+  const raw = env.FX_CNB_BASE_URL || CNB_DEFAULT_BASE_URL
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('FX_CNB_BASE_URL není platná adresa')
+  }
+  if (url.protocol !== 'https:' || url.search || url.username || !url.pathname.endsWith('/')) throw new Error('FX_CNB_BASE_URL musí být adresa https končící lomítkem')
+  const requestTimeoutMs = int(env, 'FX_REQUEST_TIMEOUT_MS', 15000)
+  if (requestTimeoutMs < 1000) throw new Error('FX_REQUEST_TIMEOUT_MS musí být aspoň 1000')
+  return { cnbBaseUrl: url.toString(), requestTimeoutMs }
 }
 
 // redisUrl null znamená výslovně vypnutý Redis (QUOTA_BACKEND=local), jen pro lokální vývoj a testy. Kvóty pak běží
@@ -335,7 +356,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.39.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.40.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
     sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
@@ -356,5 +377,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     import: importConfig(env),
     docusign: docusignConfig(env, secrets),
     quota: quotaConfig(env),
+    fx: fxConfig(env),
   }
 }

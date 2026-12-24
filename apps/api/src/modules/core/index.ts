@@ -3,6 +3,7 @@ import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
 import { legalEntityOperations } from './legal-entities.js'
+import { calendarOperations } from './calendars.js'
 import { eraseContacts } from './erasure.js'
 import { accountSearch, contactSearch } from './search.js'
 
@@ -13,7 +14,7 @@ export const CORE_ERASURE_PHASE = 5
 export const coreModule: ModuleDefinition = {
   id: 'core',
   category: 'domain',
-  dependsOn: ['platform', 'org'],
+  dependsOn: ['platform', 'i18n', 'org'],
   migrations: 'core',
   personalData: true,
   erasurePhase: CORE_ERASURE_PHASE,
@@ -25,8 +26,9 @@ export const coreModule: ModuleDefinition = {
     archiveAccount: replayById('getAccount'),
     createContact: replayById('getContact'),
     archiveContact: replayById('getContact'),
+    createWorkCalendar: replayById('getWorkCalendar'),
   },
-  operations: { ...accountOperations, ...contactOperations, ...legalEntityOperations },
+  operations: { ...accountOperations, ...contactOperations, ...legalEntityOperations, ...calendarOperations },
 }
 
 // Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.
@@ -84,6 +86,7 @@ export { insertAccount, importAccount, accountsByOrigin } from './accounts.js'
 export { insertContact, importContact, contactsByOrigin, contactOrigins, type ImportedContactState } from './contacts.js'
 export { mergeAccounts, mergeContacts } from './merge.js'
 export { defaultLegalEntityId, resolveLegalEntity } from './legal-entities.js'
+export { calendarSpec, legalEntityCalendar, CZECH_CALENDAR_ID } from './calendars.js'
 export { contactNode, contactsMergedInto, setContactsErasurePending, ANONYMIZED, type ContactNode } from './erasure.js'
 
 // ---------- vyhledávání pro deduplikaci (ADR-68) ----------

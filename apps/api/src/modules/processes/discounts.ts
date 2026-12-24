@@ -9,6 +9,7 @@ import type { FeatureReader } from '../../platform/features.js'
 import { usersWithRole } from '../../platform/users.js'
 import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import { dealForApproval, type DealForApproval } from '../deals/index.js'
+import { deadlineCalendarFor, stageDue } from './deadlines.js'
 import type { DealApprovals, GateReason, InvalidationCause } from '../deals/ports.js'
 import { managerChain } from '../org/index.js'
 import { currentDefinition, definitionVersion } from './definitions.js'
@@ -255,7 +256,8 @@ export async function approvalView(ctx: RequestContext, inst: Instance) {
 
 async function assignStep(ctx: ProcessCtx, inst: Instance, step: StepRow, r: Resolved, cause: string): Promise<Instance> {
   const tx = ctx.db as Tx
-  const due = step.sla_hours ? new Date(Date.now() + step.sla_hours * 3_600_000) : null
+  // Lhůta úrovně podle základu a kalendáře ze snapshotu podprocesu v pásmu schvalovatele (ADR-178).
+  const due = await stageDue(tx, inst, step.sla_hours, r.approver_id)
   await tx
     .updateTable('processes.approval_steps')
     .set({ decision: 'pending', approver_id: r.approver_id, approver_role: r.approver_role, unassigned: r.unassigned, assignment_cause: cause, assigned_at: new Date(), due_at: due })
@@ -323,6 +325,8 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
       if (r.approver_id) taken.push(r.approver_id)
     }
   }
+  // Kalendář lhůt subjektu obchodu pro lhůty úrovní schválení (ADR-178).
+  const deadlineCalendar = await deadlineCalendarFor(tx, snapshot, deal.legalEntityId)
   const id = randomUUID()
   const first = def.stages[0]!
   let inst = await tx
@@ -337,6 +341,7 @@ export async function startApproval(ctx: RequestContext, b: { parent_type: strin
       transferred_from_lead_id: null,
       subject_attachment_id: null,
       policy_snapshot: JSON.stringify(snapshot),
+      deadline_calendar: deadlineCalendar ? JSON.stringify(deadlineCalendar) : null,
       stage_id: first.id,
       status: 'active',
       assignee_id: null,

@@ -1,0 +1,43 @@
+# Jednotkové testy alertu chybějících kurzů ČNB pro promtool test rules (ADR-177, docs/provoz/kurzy.md). Soubor pravidel
+# vytvoří deploy/check-prometheus-rules.py z PrometheusRule crm-api.
+rule_files:
+  - crm-api.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Lístek chybí den: alert až po dvou hodinách, jeden za namespace i se dvěma pody. Po stažení skončí.
+  - interval: 1m
+    input_series:
+      - series: 'crm_fx_rates_missing_working_days{namespace="crm-prod",pod="a"}'
+        values: '0 1x149 0x30'
+      - series: 'crm_fx_rates_missing_working_days{namespace="crm-prod",pod="b"}'
+        values: '0 1x149 0x30'
+      - series: 'crm_module_enabled{namespace="crm-prod",pod="a",module="fx"}'
+        values: '1x180'
+      - series: 'crm_module_enabled{namespace="crm-prod",pod="b",module="fx"}'
+        values: '1x180'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: CrmFxRatesMissing
+        exp_alerts: []
+      - eval_time: 2h10m
+        alertname: CrmFxRatesMissing
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: V crm-prod chybí kurzovní lístek ČNB, chybějících pracovních dnů 1
+              runbook: docs/provoz/kurzy.md
+      - eval_time: 3h
+        alertname: CrmFxRatesMissing
+        exp_alerts: []
+
+  # Vypnutý konektor fx alert nespustí, i když lístek chybí.
+  - interval: 1m
+    input_series:
+      - series: 'crm_fx_rates_missing_working_days{namespace="crm-staging",pod="c"}'
+        values: '3x200'
+      - series: 'crm_module_enabled{namespace="crm-staging",pod="c",module="fx"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: CrmFxRatesMissing
+        exp_alerts: []

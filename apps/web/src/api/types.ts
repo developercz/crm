@@ -71,6 +71,12 @@ export type RecordLinkRemove = S['RecordLinkRemove']
 export type Locale = S['Locale']
 // Právní subjekt (ADR-176). Web ho zobrazí, až bude subjektů víc než jeden (G1).
 export type LegalEntity = S['LegalEntity']
+// Pracovní kalendář a pravidlo svátku (ADR-178).
+export type WorkCalendar = S['WorkCalendar']
+export type WorkCalendarCreate = S['WorkCalendarCreate']
+export type WorkCalendarReplace = S['WorkCalendarReplace']
+export type WorkCalendarDays = S['WorkCalendarDays']
+export type HolidayRule = S['HolidayRule']
 export type LocaleCreate = S['LocaleCreate']
 export type LocaleUpdate = S['LocaleUpdate']
 export type DealGates = S['DealGates']

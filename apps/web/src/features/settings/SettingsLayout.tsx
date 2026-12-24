@@ -17,6 +17,7 @@ const SECTIONS: Section[] = [
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
   { path: 'features', key: 'settings.features', permission: 'crm:settings:admin' },
   { path: 'org', key: 'settings.org', permission: 'crm:settings:admin' },
+  { path: 'calendars', key: 'settings.calendars', permission: 'crm:settings:admin' },
   { path: 'import', key: 'settings.import', permission: 'crm:settings:admin', module: 'import' },
   { path: 'mail', key: 'settings.mail', permission: 'crm:settings:admin' },
   { path: 'audit', key: 'settings.audit', permission: 'crm:audit:read' },

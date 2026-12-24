@@ -8,6 +8,7 @@ import legalPilot from '../../../docs/provoz/definice/pravni-kontrola-pilot.json
 import presalesPilot from '../../../docs/provoz/definice/predprodej-pilot.json'
 import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 import { fakeImport, NOT_HANDLED } from './fakeImport'
+import { CZ_CALENDAR, fakeCalendars } from './fakeCalendars'
 
 export { MESSAGES }
 
@@ -78,7 +79,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     { id: '20000000-0000-4000-8000-000000000003', account_id: null, legal_entity_id: LEGAL_ENTITY, first_name: 'Eva', last_name: 'Malová', email: 'eva.mala@firma.cz', phone: null, owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
   ]
   const legalEntities: LegalEntity[] = [
-    { id: LEGAL_ENTITY, name: 'Výchozí právní subjekt', country: 'CZ', currency: 'CZK', default_locale: 'cs-CZ', time_zone: 'Europe/Prague', is_default: true, status: 'active', version: 1, created_at: '2026-12-23T00:00:00Z', updated_at: '2026-12-23T00:00:00Z' },
+    { id: LEGAL_ENTITY, name: 'Výchozí právní subjekt', country: 'CZ', currency: 'CZK', default_locale: 'cs-CZ', time_zone: 'Europe/Prague', calendar_id: CZ_CALENDAR, is_default: true, status: 'active', version: 1, created_at: '2026-12-23T00:00:00Z', updated_at: '2026-12-23T00:00:00Z' },
   ]
   const S = (n: number) => `40000000-0000-4000-8000-00000000000${n}`
   const pipeline: Pipeline = {
@@ -246,6 +247,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   ]
   // Import dat (ADR-143): mapuje na otevřené fáze pipeline Prodej, Nabídka má bránu (ADR-147).
   const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) } })
+  const calendars = fakeCalendars(OTHER, ME)
   const C1 = '20000000-0000-4000-8000-000000000001'
   const C3 = '20000000-0000-4000-8000-000000000003'
   const erasures: ErasureRequest[] = [
@@ -280,7 +282,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const views: SavedView[] = [
     { id: '97000000-0000-4000-8000-000000000001', entity_type: 'deal', name: 'Velké obchody týmu', visibility: 'team', team_id: '94000000-0000-4000-8000-000000000001', filters: { status: 'open', pipeline_id: '50000000-0000-4000-8000-000000000001' }, columns: [], created_by: OTHER, status: 'active', version: 1 },
   ]
-  const preferences = { locale: 'cs-CZ' as string | null, version: 2 }
+  const preferences = { locale: 'cs-CZ' as string | null, time_zone: null as string | null, version: 2 }
   const bundles = new Map<string, { messages: Record<string, string>; version: number }>([['en', { messages: { 'nav.accounts': 'Accounts', 'common.save': 'Save' }, version: 4 }]])
   type Code = { list: string; code: string; label: string; active: boolean; order: number; version: number }
   const reasonCodes: Code[] = [
@@ -550,6 +552,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = imports.get(path, query)
         if (handled !== NOT_HANDLED) return handled as T
       }
+      if (path.startsWith('/v1/settings/calendars')) {
+        const handled = calendars.get(path, query)
+        if (handled !== undefined) return handled as T
+      }
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') {
         // Seznam uživatelů vyžaduje crm:users:read jako v kontraktu, UI pak jména nezobrazí.
@@ -728,6 +734,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path.startsWith('/v1/import/')) {
         const handled = imports.post(path, body, o as { ifMatch?: number })
         if (handled !== NOT_HANDLED) return handled as T
+      }
+      if (path.startsWith('/v1/settings/calendars')) {
+        const handled = calendars.post(path, body as Record<string, unknown>)
+        if (handled !== undefined) return handled as T
       }
       const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
       if (rch) {
@@ -1189,6 +1199,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = imports.put(path, body, o, SELF)
         if (handled !== NOT_HANDLED) return handled as T
       }
+      if (path.startsWith('/v1/settings/calendars')) {
+        const handled = calendars.put(path, body as Record<string, unknown>, o.ifMatch)
+        if (handled !== undefined) return handled as T
+      }
       const ff = features.find((x) => `/v1/settings/features/${x.key}` === path)
       if (ff) {
         if (ff.locked) throw apiProblem(422, 'validation', undefined, [{ field: 'key', key: 'api.settings.modul_nelze_vypnout', params: { module: ff.module_id } }])
@@ -1245,7 +1259,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/users/me/preferences') {
         if (o.ifMatch !== preferences.version) throw apiProblem(412, 'precondition-failed')
-        Object.assign(preferences, { locale: (body as { locale: string | null }).locale, version: preferences.version + 1 })
+        const b = body as { locale: string | null; time_zone?: string | null }
+        Object.assign(preferences, { locale: b.locale, ...(b.time_zone !== undefined ? { time_zone: b.time_zone } : {}), version: preferences.version + 1 })
         return { ...preferences } as T
       }
       const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)
