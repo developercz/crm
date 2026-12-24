@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.39.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.40.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -29,6 +29,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Kategorie modulů: doménový, konektor, rozšíření, platforma (ADR-38). Graf závislostí je acyklický podle skutečných importů, obousměrné vazby jen přes porty, volitelný port se nepočítá do závislostí kill switche (ADR-162), modul přistupuje jen do svého schématu. Hlídají to architektonické testy (ADR-37, ADR-139).
 - Schéma v Postgresu na modul. Cizí klíče jen do jádra (ADR-35).
 - Právní subjekt je dimenze dat. Subjekty vlastní jádro v `core.legal_entities`, firmy, kontakty, leady a obchody nesou `legal_entity_id` (NOT NULL, cizí klíč do jádra). Kontakt a obchod převezmou subjekt firmy, konverze subjekt leadu, ostatní výchozí subjekt. G0 má jediný výchozí subjekt a rozsah dat se podle subjektu zatím neomezuje. Správa subjektů a filtr rozsahu přijdou s G1 (ADR-176).
+- Kurzy ČNB stahuje konektor fx s kill switchem jen přes bránu odchozích volání. Přepočet jde přes CZK do měny subjektu, uzavřený obchod kurzem k datu uzavření, otevřený posledním dostupným kurzem, souhrn skupiny v politice group_currency. Chybějící den v historii vrací 404, starší kurz se nedosazuje (ADR-177).
+- Pracovní kalendáře jsou data v core.work_calendars spravovaná adminem, subjekt má calendar_id, uživatel time_zone. Lhůty podprocesů a první reakce na lead umí pracovní dny nebo hodiny podle politik process_sla_time_basis a lead_first_response_time_basis, výchozí elapsed. Běžící podproces drží snapshot kalendáře (ADR-178).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta. Událost s položkou dead se neuklízí a přehrává se nástrojem replay-cli s auditem (ADR-135). Cache oprávnění, politik a flagů se zneplatňuje ve všech podech přes pg_notify (ADR-136).
 - Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25). Jen přes samostatný host inbound, každá operace bez tokenu musí mít ověřovač podpisu, jinak aplikace nenaběhne (ADR-141).
 - ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
@@ -98,6 +100,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Důvěrný klient crm-user-status v realmu jen s rolí view-users a jeho tajemství crm/keycloak-sync ve správci klíčů v každém prostředí, přístupový token 5 minut a ukončení relací při zakázání uživatele, vše přes Terraform (ADR-138, ADR-152). KEYCLOAK_URL na interní adresu Keycloaku propuštěnou NetworkPolicy a pevný hostname realmu ověřit ve staging. Postup v `docs/provoz/stav-uzivatelu.md`.
 - Pilot potřebuje aspoň dva uživatele s rolí admin, protože výmaz i změnu citlivých oprávnění schvaluje druhá osoba (ADR-59, ADR-78).
 - Pilot potřebuje aspoň jednoho aktivního uživatele s rolí legal (posuzovatel smluv), který nevlastní obchody pilotu, přiřazeného přes Terraform s revizí druhou osobou. Jinak právní kontrola zůstane bez řešitele (ADR-90, ADR-174). Přiřazení role legal vyvolá alert CrmSensitiveAccessGranted, postup v `docs/provoz/citliva-opravneni.md`.
+- Egress na www.cnb.cz:443 pro konektor kurzů a po nasazení doplnění historie kurzů adminem podle `docs/provoz/kurzy.md` (ADR-177).
 - Valkey 9.2 pro kvóty v každém prostředí od provozu v namespace `crm-redis` nebo jako spravovaná služba: bez persistence, TLS, uživatel ACL `crm-api` s příkazy podle `docs/provoz/kvoty.md`, Pod Security restricted s uid 999, tajemství `crm/redis` (url, ca) ve správci klíčů (ADR-163). Zastavení Redisu ve staging bez 5xx a s alertem `CrmQuotaBackendDown` ověřit před pilotem.
 
 ## Vývoj (ADR-103)
@@ -119,8 +122,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-176 a historický ADR-11
-docs/api/crm-openapi-v1.39.yaml platný kontrakt (v0.2 až v1.38 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-178 a historický ADR-11
+docs/api/crm-openapi-v1.40.yaml platný kontrakt (v0.2 až v1.39 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
@@ -130,7 +133,7 @@ docs/data/                     datový model podle migrací
 docs/bezpecnost/               threat model
 docs/provoz/schemas/           schéma položky deníku výmazů, kopíruje ho image (ADR-148)
 docs/plan/                     plán do pilotu, backlog po revizi a implementační zadání v zadani/
-docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144), kvóty a požadavky na Redis (ADR-163), sken zranitelností a výjimky VEX (ADR-166)
+docs/provoz/                   provozní postupy, například obnova ze zálohy a deník výmazů (ADR-133, ADR-148), zneplatnění cache (ADR-136) a stav uživatelů z Keycloaku (ADR-138), dead letter a replay-cli (ADR-135, ADR-158), import dat z HubSpotu a Salesforce (ADR-143, ADR-160), DocuSign a definice právní kontroly bez podpisu pro pilot (ADR-144), kvóty a požadavky na Redis (ADR-163), sken zranitelností a výjimky VEX (ADR-166), kurzy ČNB (ADR-177) a pracovní kalendáře (ADR-178)
 i18n/messages/                 texty UI a chyb API zdrojového jazyka cs-CZ dodávané nasazením (ADR-108, ADR-110)
 apps/api/                      API (Fastify), migrace a testy
 apps/web/                      frontend (React, Vite, React Aria), ADR-111
