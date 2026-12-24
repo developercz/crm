@@ -7,11 +7,13 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { recordChange } from '../../platform/change.js'
 import { writeAudit } from '../../platform/audit.js'
-import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
+import { ownerInactiveCondition, requireActiveUsers, userTimeZone } from '../../platform/users.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
 import type { Handler } from '../../platform/events.js'
 import { isActiveReasonCode } from '../settings/index.js'
-import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, insertAccount, insertContact, resolveLegalEntity } from '../core/index.js'
+import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, insertAccount, insertContact, legalEntityCalendar, resolveLegalEntity } from '../core/index.js'
+import { deadlineAt, type TimeBasis } from '../../platform/business-time.js'
+import type { PolicyReader } from '../../platform/policies.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -96,16 +98,17 @@ function assertWritable(row: Row) {
 // Veřejné API leadů pro modul podprocesů (ADR-35).
 // locked je zámek běžící žádosti o výmaz (ADR-83), anonymized dokončená anonymizace (ADR-59). mergedIntoId je lead, do kterého
 // byl tento sloučen (ADR-68). Na sloučený lead nová data nevznikají a volající zápis odmítne s 409 conflict (ADR-172).
-export type ParentInfo = { ownerId: string | null; locked: boolean; anonymized: boolean; mergedIntoId: string | null; closed: boolean; name: string | null }
+// legalEntityId určuje kalendář lhůt podprocesů leadu (ADR-178).
+export type ParentInfo = { ownerId: string | null; locked: boolean; anonymized: boolean; mergedIntoId: string | null; closed: boolean; name: string | null; legalEntityId: string }
 
 async function readLeadInfo(db: Db | Tx, id: string, forShare: boolean): Promise<ParentInfo | null> {
-  let q = db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status', 'first_name', 'last_name']).where('id', '=', id)
+  let q = db.selectFrom('leads.leads').select(['owner_id', 'erasure_pending', 'anonymized_at', 'merged_into_id', 'status', 'first_name', 'last_name', 'legal_entity_id']).where('id', '=', id)
   if (forShare) q = q.forShare()
   const r = await q.executeTakeFirst()
   if (!r) return null
   // Jméno pro zobrazení ve frontě podprocesů. Anonymizovaný lead jméno nemá (ADR-59, ADR-115).
   const name = r.anonymized_at ? null : [r.first_name, r.last_name].filter(Boolean).join(' ')
-  return { ownerId: r.owner_id, locked: r.erasure_pending, anonymized: !!r.anonymized_at, mergedIntoId: r.merged_into_id, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name }
+  return { ownerId: r.owner_id, locked: r.erasure_pending, anonymized: !!r.anonymized_at, mergedIntoId: r.merged_into_id, closed: r.status === 'converted' || !!r.anonymized_at || !!r.merged_into_id, name, legalEntityId: r.legal_entity_id }
 }
 
 export async function leadInfo(db: Db | Tx, id: string): Promise<ParentInfo | null> {
@@ -123,6 +126,17 @@ export async function leadForWrite(tx: Tx, id: string): Promise<ParentInfo | nul
 // konverze patří jen /convert. Kvalifikovaný lead musí mít vlastníka a diskvalifikovaný aktivní důvod z číselníku (ADR-47).
 // first_response_due_at je okamžik založení plus lead_first_response_hours jako u leadu z API (ADR-105).
 // Lead se stejným původem se nezakládá znovu. Nepublikuje lead.created (ADR-143).
+// Lhůta první reakce (ADR-105, ADR-178): lead_first_response_hours od založení podle lead_first_response_time_basis.
+// Pracovní čas se počítá podle kalendáře subjektu leadu v pásmu vlastníka, bez vlastníka nebo bez jeho volby v pásmu subjektu.
+// Obě politiky se čtou při založení a lhůta se pak nemění, takže změna politiky ani kalendáře nepůsobí zpětně.
+async function firstResponseDue(tx: Tx, policies: Pick<PolicyReader, 'get'>, now: Date, legalEntityId: string, ownerId: string | null): Promise<Date> {
+  const hours = await policies.get<number>('lead_first_response_hours')
+  const basis = await policies.get<TimeBasis>('lead_first_response_time_basis')
+  if (basis === 'elapsed') return deadlineAt(now, hours, basis, null)
+  const zone = ownerId ? await userTimeZone(tx, ownerId) : null
+  return deadlineAt(now, hours, basis, await legalEntityCalendar(tx, legalEntityId), zone)
+}
+
 export type ImportedLeadStatus = 'new' | 'contacted' | 'qualified' | 'disqualified'
 export async function importLead(
   w: ImportWriter,
@@ -136,7 +150,6 @@ export async function importLead(
   if (b.status === 'disqualified' && !(b.disqualification_reason_code && (await isActiveReasonCode(w.tx, 'lead_disqualification', b.disqualification_reason_code)))) {
     throw problems.validation([{ field: 'disqualification_reason_code', message: msg('api.leads.neznamy_nebo_neaktivni_kod') }])
   }
-  const hours = await w.policies.get<number>('lead_first_response_hours')
   const now = new Date()
   const id = randomUUID()
   await w.tx
@@ -154,7 +167,7 @@ export async function importLead(
       owner_id: b.owner_id,
       disqualification_reason_code: b.status === 'disqualified' ? b.disqualification_reason_code : null,
       disqualification_note: null,
-      first_response_due_at: new Date(now.getTime() + hours * 3_600_000),
+      first_response_due_at: await firstResponseDue(w.tx, w.policies, now, w.legalEntityId, b.owner_id),
       merged_into_id: null,
       anonymized_at: null,
       erasure_pending: false,
@@ -330,7 +343,6 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         if (b.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
         // Bez zadaného subjektu patří lead do výchozího právního subjektu (ADR-176).
         const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, null)
-        const hours = await ctx.policies.get<number>('lead_first_response_hours')
         const now = new Date()
         const id = randomUUID()
         const row = await tx
@@ -348,7 +360,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             owner_id: b.owner_id ?? null,
             disqualification_reason_code: null,
             disqualification_note: null,
-            first_response_due_at: new Date(now.getTime() + hours * 3_600_000),
+            first_response_due_at: await firstResponseDue(tx, ctx.policies, now, legalEntityId, b.owner_id ?? null),
             merged_into_id: null,
             anonymized_at: null,
             erasure_pending: false,

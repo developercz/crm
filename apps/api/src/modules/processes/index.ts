@@ -186,7 +186,7 @@ export function createProcessesModule(ports: PortResolver, { signatureAvailable 
   return {
     id: 'processes',
     category: 'domain',
-    dependsOn: ['platform', 'org', 'settings', 'leads', 'deals'],
+    dependsOn: ['platform', 'org', 'settings', 'core', 'leads', 'deals'],
     migrations: 'processes',
     ports: allProcessPorts,
     eventHandlers: [inactiveUser],

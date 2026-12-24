@@ -16,7 +16,7 @@ ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma v Postg
 | i18n | i18n (platforma) | 1 | žádná |
 | settings | settings (platforma) | 3 | žádná |
 | org | org (doménový) | 2 | žádná |
-| core | core (doménový, jádro) | 2 | 5 |
+| core | core (doménový, jádro) | 4 | 5 |
 | deals | deals (doménový) | 4 | 3 |
 | leads | leads (doménový) | 1 | 5 |
 | processes | processes, D8 (doménový) | 6 | 3 |
@@ -28,6 +28,7 @@ ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma v Postg
 | views | views (doménový) | 1 | žádná |
 | notifications | notifications (doménový) | 1 | žádná |
 | privacy | privacy (doménový) | 3 | řídí výmaz |
+| fx | fx (konektor, ADR-177) | 4 | žádná |
 
 Moduly audit a search nemají vlastní migrace (`migrations: null` v `apps/api/src/modules/audit/index.ts:31` a `apps/api/src/modules/search/index.ts:24`). Auditní tabulka leží ve schématu platform. Fáze výmazu jsou v registru (`erasurePhase`), jádro a leady mají fázi 5 přes `CORE_ERASURE_PHASE` (`apps/api/src/modules/core/index.ts`), audit fázi 4 přes `AUDIT_ERASURE_PHASE` (`apps/api/src/modules/audit/index.ts`).
 
@@ -87,7 +88,7 @@ Partitionovaná je jen `activities.activities` (2.11). U ostatních tabulek je s
 
 ### 2.1 platform
 
-Migrace: `apps/api/migrations/platform/0001_init.sql` až `0016_users_sensitive_grants.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
+Migrace: `apps/api/migrations/platform/0001_init.sql` až `0017_user_time_zone.sql`, tabulku historie migrací zakládá `apps/api/src/platform/migrate.ts:45`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
@@ -103,7 +104,7 @@ Migrace: `apps/api/migrations/platform/0001_init.sql` až `0016_users_sensitive_
 | users | poslední známý stav uživatele z přihlášení (ADR-90). `active` mění jen úloha `platform.user_status_sync` podle Keycloaku, přihlášení ho nepřepíše (ADR-138, migrace 0009). `sensitive_grants` je čítač získaných citlivých oprávnění pro metriku `crm_sensitive_access_grants_total`, jen roste (ADR-90, migrace 0016) | id, display_name, email, roles, sensitive_permissions, sensitive_grants, active, version, first_seen_at, last_seen_at, status_checked_at (poslední úspěšná kontrola), deactivated_at, deactivation_cause (disabled, deleted) | id | žádné | jen PK, kontrola deactivation_cause, sensitive_grants >= 0 | users_roles GIN (roles)<br>users_status_checked (status_checked_at NULLS FIRST, id) pro dávku úlohy | ne | ano, jméno a e-mail zaměstnance. Mimo rozsah výmazu ADR-59, anonymizace není |
 | job_leases | lease úloh plánovače s vlastními transakcemi, exkluzivita mezi pody bez obalující transakce (migrace 0010, úloha platform.user_status_sync) | name, holder, lease_until, acquired_at | name | žádné | jen PK | žádné | ne | ne |
 | quota_daily_usage | denní čítače kvót (ADR-163, migrace 0015): denní strop citlivé operace `in:<operace>` (plné tělo e-mailu) a denní spotřeba odchozích volání `out:<systém>` po dávkách. Den v pásmu `company_timezone`. Strop zvyšuje `DailyQuota.consume` jedním příkazem INSERT ON CONFLICT s podmínkou na strop v transakci operace (`apps/api/src/platform/quota-daily.ts`) | quota_key, subject (id uživatele, id účtu zdroje nebo `-`), day, count, limited_at (první odmítnutí stropem v daném dni, podle něj audit `quota.daily_exceeded` jen jednou za den), updated_at | quota_key, subject, day | žádné | jen PK, kontroly tvaru klíče, subjektu a nezáporného počtu | quota_daily_usage_day (day) pro úklid | ne | ne, subjekt je id uživatele CRM jako v auditu, nikdy e-mail (ADR-142). Úklid dnů starších 400 dnů v `platform.housekeeping` |
-| user_preferences | nastavení uživatele, zatím jazyk (ADR-96) | user_id, locale, version, updated_at | user_id | user_id do platform.users | jen PK | žádné | ne | ne |
+| user_preferences | nastavení uživatele: jazyk (ADR-96) a časové pásmo (ADR-178, migrace 0017, null znamená pásmo právního subjektu) | user_id, locale, time_zone, version, updated_at | user_id | user_id do platform.users | jen PK | žádné | ne | ne |
 
 ### 2.2 i18n
 
@@ -138,11 +139,12 @@ Migrace: `apps/api/migrations/org/0001_assignments.sql`, `0002_teams.sql`.
 
 ### 2.5 core
 
-Migrace: `apps/api/migrations/core/0001_accounts.sql` až `0006_legal_entities_validate.sql`.
+Migrace: `apps/api/migrations/core/0001_accounts.sql` až `0008_work_calendars_validate.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
-| legal_entities | právní subjekty, dimenze dat (ADR-176) | id, name, country, currency, default_locale, time_zone, is_default, status, version, created_at, updated_at | id | žádný | legal_entities_default (is_default), částečný: is_default | jen PK a unikátní | ne | ne. Migrace zakládá výchozí subjekt `e0000000-0000-4000-8000-000000000001` (CZ, CZK, cs-CZ, Europe/Prague). CHECK: výchozí subjekt nesmí být archivovaný, formáty kódů země, měny, jazyka a pásma |
+| legal_entities | právní subjekty, dimenze dat (ADR-176) | id, name, country, currency, default_locale, time_zone, calendar_id (ADR-178, migrace 0007), is_default, status, version, created_at, updated_at | id | calendar_id do core.work_calendars (NOT VALID, ověřený v migraci 0008) | legal_entities_default (is_default), částečný: is_default | jen PK a unikátní | ne | ne. Migrace zakládá výchozí subjekt `e0000000-0000-4000-8000-000000000001` (CZ, CZK, cs-CZ, Europe/Prague). CHECK: výchozí subjekt nesmí být archivovaný, formáty kódů země, měny, jazyka a pásma |
+| work_calendars | pracovní kalendáře (ADR-178, migrace 0007): pracovní dny v týdnu, pracovní doba a pravidla svátků jako JSON (druh fixed, easter, nth_weekday, date, náhradní den, roky platnosti). Rozšíření dědí svátky jednoho celostátního kalendáře | id, code, name, name_translations, country, region, extends_id, weekdays (smallint[]), work_start, work_end, holidays (jsonb), status, version, changed_by, created_at, updated_at | id | extends_id do core.work_calendars | code | jen PK a unikátní | ne | ne. Migrace zakládá kalendáře CZ, DE, PL, ES, IT, US, GB-ENG, GB-SCT a GB-NIR s id `c0000000-0000-4000-8000-00000000000N`. CHECK: tvar kódu, země, regionu a času, pracovní dny 1 až 7, začátek před koncem pracovní doby. Jednoúrovňové rozšíření a tvar pravidel hlídá aplikace |
 | accounts | firmy (ADR-55, ADR-68) | id, name, ico, dic, erp_id, legal_entity_id, owner_id, status, merged_into_id, custom, version, created_at, updated_at | id | merged_into_id do core.accounts<br>legal_entity_id do core.legal_entities | accounts_ico_active (ico), částečný: status active a ico vyplněné<br>accounts_erp_id (erp_id), částečný: erp_id vyplněné a merged_into_id prázdné | accounts_owner (owner_id)<br>accounts_list (created_at sestupně, id sestupně)<br>accounts_name_search (lower(name) s text_pattern_ops)<br>accounts_sort_name (name s kolací cs-x-icu, id)<br>accounts_ico (ico), částečný: ico vyplněné | ne | firma se nepovažuje za subjekt výmazu (ADR-59 jmenuje kontakt a lead). Název a `custom` se neanonymizují |
 | contacts | kontakty, subjekt výmazu | id, account_id, legal_entity_id, first_name, last_name, email, phone, owner_id, master_source, status, merged_into_id, anonymized_at, erasure_pending, custom, version, created_at, updated_at | id | account_id do core.accounts<br>merged_into_id do core.contacts<br>legal_entity_id do core.legal_entities | jen PK | contacts_account (account_id)<br>contacts_owner (owner_id)<br>contacts_list (created_at sestupně, id sestupně)<br>contacts_email (lower(email))<br>contacts_phone (phone)<br>contacts_name_search (lower(last_name) s text_pattern_ops)<br>contacts_sort_last_name (last_name s kolací cs-x-icu, id)<br>contacts_merged_into (merged_into_id), částečný: vyplněné | ne | ano. Fáze 4: first_name, email, phone null, last_name `anonymized`, custom prázdné, anonymized_at (`apps/api/src/modules/core/erasure.ts:9-23`) |
 
@@ -169,13 +171,13 @@ Migrace: `apps/api/migrations/leads/0001_leads.sql` až `0006_legal_entity_valid
 
 ### 2.8 processes
 
-Migrace: `apps/api/migrations/processes/0001_processes.sql` až `0006_resolver_roles.sql`.
+Migrace: `apps/api/migrations/processes/0001_processes.sql` až `0007_deadline_calendar.sql`.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | definitions | aktuální definice podprocesu, jedna na typ (ADR-54, ADR-63) | id, type, name, name_translations, attachable_to, resolver_roles (text[], ADR-175), stages (jsonb), version, updated_at, changed_by, changed_at | id | žádné | type | žádné | ne | ne |
 | definition_versions | neměnné verze definic pro běžící instance (ADR-54) | definition_id, version, name, attachable_to, resolver_roles, stages, created_at | definition_id, version | definition_id do processes.definitions | jen PK | žádné | ne | ne |
-| instances | běžící a ukončené podprocesy na leadu nebo obchodu (ADR-49) | id, definition_id, definition_version, type, parent_type, parent_id, transferred_from_lead_id, subject_attachment_id, policy_snapshot, stage_id, status, assignee_id, assignee_role, unassigned, requested_by, due_at, started_at, finished_at, version, approval_snapshot, approval_rules, required_level, sla_breached_at | id | definition_id do processes.definitions<br>definition_id a definition_version do processes.definition_versions | instances_one_active (parent_type, parent_id, type), částečný: status active | instances_parent (parent_type, parent_id)<br>instances_assignee (assignee_id), částečný: active<br>instances_role (assignee_role), částečný: active<br>instances_list (started_at sestupně, id sestupně)<br>instances_due (due_at), částečný: active a sla_breached_at prázdné | ne | ne, jen identifikátory a snapshoty čísel |
+| instances | běžící a ukončené podprocesy na leadu nebo obchodu (ADR-49) | id, definition_id, definition_version, type, parent_type, parent_id, transferred_from_lead_id, subject_attachment_id, policy_snapshot, deadline_calendar (snapshot kalendáře a pásma subjektu pro lhůty v pracovním čase, ADR-178, migrace 0007, null pro skutečný čas), stage_id, status, assignee_id, assignee_role, unassigned, requested_by, due_at, started_at, finished_at, version, approval_snapshot, approval_rules, required_level, sla_breached_at | id | definition_id do processes.definitions<br>definition_id a definition_version do processes.definition_versions | instances_one_active (parent_type, parent_id, type), částečný: status active | instances_parent (parent_type, parent_id)<br>instances_assignee (assignee_id), částečný: active<br>instances_role (assignee_role), částečný: active<br>instances_list (started_at sestupně, id sestupně)<br>instances_due (due_at), částečný: active a sla_breached_at prázdné | ne | ne, jen identifikátory a snapshoty čísel |
 | history | historie podprocesu. actor_id je null u systémových změn, například uplynutí lhůty a přeřazení kroku neaktivního uživatele s assignment_cause assignee_inactive (ADR-150) | id (bigserial), process_id, occurred_at, actor_id, change_type, from_stage_id, to_stage_id, assignee_id, assignment_cause, attachment_id, level, decision, envelope_status, from_parent, comment | id | process_id do processes.instances | jen PK | history_process (process_id, id)<br>history_from_parent (from_parent->>'parent_id'), částečný: from_parent vyplněné | ne | `comment` je volný text. Fáze 3 nejdřív zruší aktivní podprocesy leadů z výmazu se záznamem cancelled bez aktéra a s kódem erased (ADR-171) a pak maže komentáře u podprocesů leadů z výmazu, podprocesů přenesených z nich a podprocesů zasažených obchodů, kromě kódu erased (`apps/api/src/modules/processes/index.ts`, `cancelErased` v `instances.ts`) |
 | discount_rules | pravidla schválení slevy po úrovních (ADR-50, ADR-77, ADR-81) | id, level, combine, min_discount_percent, min_discount_amounts, max_margin_percent, approver (jsonb), sla_hours, active, version, updated_at, changed_by, changed_at | id | žádné | jen PK | žádné | ne | ne |
 | approval_steps | úrovně schválení jedné instance (ADR-76, ADR-86) | process_id, level, approver_kind, manager_level, approver_role, approver_id, assignment_cause, unassigned, triggered_by, sla_hours, assigned_at, due_at, decision, decided_by, decided_at, comment | process_id, level | process_id do processes.instances | jen PK | žádné | ne | `comment` je volný text, fáze 3 ho maže stejně jako historii |
@@ -286,6 +288,17 @@ Původ záznamu převedeného importem (C6, ADR-143) mají sloupce `origin_syste
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | activities.origin_keys | klíč aktivity z importu, drží jedinečnost systému, objektu a id zdroje | origin_system, origin_object, origin_id, activity_id, occurred_at, created_at | origin_system, origin_object, origin_id | žádné (activity_id do aktivit bez FK) | jen PK | žádné | ne | ne. Výmaz ho ponechává stejně jako connector_keys |
+
+### 2.18 fx
+
+Migrace: `apps/api/migrations/fx/0001_rates.sql` (G2, ADR-177). Konektor kurzů ČNB, vypínatelný kill switchem `module.fx`. Kurzy nejsou osobní údaje.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| lists | kurzovní lístky ČNB podle data vyhlášení | list_date, number (pořadové číslo z denního výstupu), source (jen cnb), fetched_at | list_date | žádné | jen PK | žádné | ne | ne |
+| rates | kurz za množství jednotek měny v CZK, všechny měny lístku | list_date, currency, amount, rate (numeric(14,4)) | list_date, currency | list_date do fx.lists | jen PK | rates_currency (currency, list_date) | ne | ne. CHECK: měna ISO 4217 mimo CZK, kladné množství a kurz |
+| days | potvrzený kalendářní den a lístek, který k němu platí. Den bez záznamu uvnitř historie je díra a přepočet k němu vrací 404 | day, list_date, confirmed_at | day | list_date do fx.lists | jen PK | žádné | ne | ne. CHECK: list_date nejpozději day |
+| fetches | ruční stažení nebo doplnění kurzů za období, zpracuje ho úloha fx.fetches | id, date_from, date_to, status (queued, running, completed, failed), lists_stored, rates_inserted, rates_updated, days_confirmed, error_code, requested_by, created_at, finished_at, version | id | žádné | jen PK | fetches_pending (created_at), částečný: queued nebo running | ne | ne, requested_by je id uživatele jako v auditu |
 
 ## 3. ER diagramy
 

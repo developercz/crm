@@ -5,7 +5,8 @@ import type { Database, Db, Tx } from '../../platform/db.js'
 import { msg, problems, type Localization, type Translate } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
-import { readUserPreferences, writeUserLocale } from '../../platform/users.js'
+import { readUserPreferences, userTimeZone, writeUserLocale, writeUserTimeZone } from '../../platform/users.js'
+import { validTimeZone } from '../../platform/business-time.js'
 import { checkMessage, type ShippedMessages } from '../../platform/messages.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { IntlMessageFormat } from 'intl-messageformat'
@@ -301,21 +302,31 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
 
       async getMyPreferences(ctx) {
         const p = await userLocale(ctx.db, ctx.principal.id, await ctx.policies.get<string>('default_locale'))
-        return { status: 200, body: { locale: p.locale, version: p.version }, headers: { ETag: etag(p.version) } }
+        const timeZone = await userTimeZone(ctx.db, ctx.principal.id)
+        return { status: 200, body: { locale: p.locale, time_zone: timeZone, version: p.version }, headers: { ETag: etag(p.version) } }
       },
 
-      // Volba jazyka se projeví v další odpovědi (ADR-96). Null znamená výchozí jazyk firmy.
+      // Volba jazyka se projeví v další odpovědi (ADR-96). Null znamená výchozí jazyk firmy. Časové pásmo (ADR-178) se mění,
+      // jen když ho tělo uvádí, null znamená pásmo právního subjektu. Pásmo mimo databázi IANA vrací 422.
       async updateMyPreferences(ctx) {
         const tx = ctx.db as Tx
         const current = await readUserPreferences(tx, ctx.principal.id, true)
         const version = current?.version ?? 1
         requireVersion(ctx.ifMatch, version)
-        const locale = (ctx.body as { locale: string | null }).locale
+        const b = ctx.body as { locale: string | null; time_zone?: string | null }
+        const locale = b.locale
         if (locale !== null && !(await enabledLocales(tx)).includes(locale)) throw problems.validation([{ field: 'locale', message: msg('api.i18n.jazyk_neni_zapnuty') }])
-        if (locale === (current?.locale ?? null)) return { status: 200, body: { locale, version }, headers: { ETag: etag(version) } }
-        await writeUserLocale(tx, ctx.principal.id, locale, version + 1)
-        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'user.preferences_changed', entityType: 'user', entityId: ctx.principal.id, changedFields: ['locale'], correlationId: ctx.correlationId })
-        return { status: 200, body: { locale, version: version + 1 }, headers: { ETag: etag(version + 1) } }
+        if (b.time_zone != null && !validTimeZone(b.time_zone)) throw problems.validation([{ field: 'time_zone', message: msg('api.i18n.pasmo_neexistuje') }])
+        const timeZone = current?.time_zone ?? null
+        const changed: string[] = []
+        if (locale !== (current?.locale ?? null)) changed.push('locale')
+        if (b.time_zone !== undefined && b.time_zone !== timeZone) changed.push('time_zone')
+        if (!changed.length) return { status: 200, body: { locale, time_zone: timeZone, version }, headers: { ETag: etag(version) } }
+        if (changed.includes('locale')) await writeUserLocale(tx, ctx.principal.id, locale, version + 1)
+        if (changed.includes('time_zone')) await writeUserTimeZone(tx, ctx.principal.id, b.time_zone!, version + 1)
+        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'user.preferences_changed', entityType: 'user', entityId: ctx.principal.id, changedFields: changed, correlationId: ctx.correlationId })
+        const next = changed.includes('time_zone') ? b.time_zone! : timeZone
+        return { status: 200, body: { locale, time_zone: next, version: version + 1 }, headers: { ETag: etag(version + 1) } }
       },
     },
   }

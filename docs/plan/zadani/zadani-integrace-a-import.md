@@ -55,6 +55,8 @@ Tyto body vycházejí přímo z kódu a ADR a zadání s nimi počítá:
 
 NetworkPolicy neumí povolit cíl podle jména domény (threat model T35). C6, C7 i C8 potřebují odchozí HTTPS k veřejným službám (HubSpot, Salesforce, DocuSign). ADR-29 vyžaduje egress allowlist. Provoz musí zvolit řešení s allowlistem podle FQDN (egress gateway, proxy nebo CNI s FQDN politikou). Zadání proto uvádí jen seznam cílů a v `deploy/base/networkpolicy.yaml` počítá s jedním pravidlem egress ke zvolenému řešení. Volba řešení není v žádném ADR [ADR].
 
+Seznam cílů egress pro allowlist (doplněno s G2): `api.hubapi.com` (C6), přihlašovací hostitel a My Domain organizace Salesforce (C7), hostitel OAuth a REST API DocuSign (C8) a `www.cnb.cz` pro kurzovní lístek ČNB (konektor fx, ADR-177, `docs/provoz/kurzy.md`).
+
 ---
 
 ## C1. Host inbound, ověřovače podpisů, inbox příchozích událostí

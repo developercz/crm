@@ -141,6 +141,25 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
+    calendar_id: Generated<string>
+  }
+  'core.work_calendars': {
+    id: string
+    code: string
+    name: string
+    name_translations: Json
+    country: string | null
+    region: string | null
+    extends_id: string | null
+    weekdays: number[]
+    work_start: string
+    work_end: string
+    holidays: Json
+    status: string
+    version: number
+    changed_by: string | null
+    created_at: Timestamp
+    updated_at: Timestamp
   }
   'core.accounts': {
     id: string
@@ -332,6 +351,8 @@ export type Database = {
     transferred_from_lead_id: string | null
     subject_attachment_id: string | null
     policy_snapshot: Json
+    // Snapshot kalendáře lhůt (ADR-178), null pro lhůty ve skutečném čase.
+    deadline_calendar: Json | null
     stage_id: string
     status: string
     assignee_id: string | null
@@ -450,6 +471,38 @@ export type Database = {
     document: Json
     changed_by: string | null
     changed_at: Timestamp
+  }
+  'fx.lists': {
+    list_date: string
+    number: number | null
+    source: Generated<string>
+    fetched_at: Timestamp
+  }
+  'fx.rates': {
+    list_date: string
+    currency: string
+    amount: number
+    rate: string
+  }
+  'fx.days': {
+    day: string
+    list_date: string
+    confirmed_at: Timestamp
+  }
+  'fx.fetches': {
+    id: string
+    date_from: string
+    date_to: string
+    status: string
+    lists_stored: Generated<number>
+    rates_inserted: Generated<number>
+    rates_updated: Generated<number>
+    days_confirmed: Generated<number>
+    error_code: string | null
+    requested_by: string
+    created_at: Timestamp
+    finished_at: Timestamp | null
+    version: Generated<number>
   }
   'import.runs': {
     id: string
@@ -623,6 +676,7 @@ export type Database = {
   'platform.user_preferences': {
     user_id: string
     locale: string | null
+    time_zone: Generated<string | null>
     version: number
     updated_at: Timestamp
   }

@@ -13,7 +13,7 @@ class DocsOnly(unittest.TestCase):
         self.assertTrue(docs.docs_only(['docs/adr/adr-register.md', 'docs/plan/zadani/README.md', 'CLAUDE.md']))
 
     def test_kontrakt_neni_dokumentace(self):
-        self.assertFalse(docs.docs_only(['docs/adr/adr-register.md', 'docs/api/crm-openapi-v1.39.yaml']))
+        self.assertFalse(docs.docs_only(['docs/adr/adr-register.md', 'docs/api/crm-openapi-v1.40.yaml']))
 
     def test_schema_udalosti_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/events/schemas/deal.created.v1.json']))

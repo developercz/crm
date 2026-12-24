@@ -6,6 +6,7 @@ import { GlobalSearch } from '../features/search/GlobalSearch'
 import { NotificationBell } from '../features/notifications/NotificationBell'
 import { LanguageDialog } from '../features/profile/LanguageDialog'
 import { DensityDialog } from '../features/profile/DensityDialog'
+import { TimeZoneDialog } from '../features/profile/TimeZoneDialog'
 import { applyDensity, storedDensity } from '../features/profile/density'
 import { ShortcutsDialog } from '../features/shortcuts/ShortcutsDialog'
 import { useShortcuts } from '../features/shortcuts/useShortcuts'
@@ -60,6 +61,7 @@ export function Shell() {
   const [language, setLanguage] = useState(false)
   const [help, setHelp] = useState(false)
   const [density, setDensity] = useState(false)
+  const [timeZone, setTimeZone] = useState(false)
   useEffect(() => applyDensity(storedDensity()), [])
   const work = useWorkCount()
   // Sbalení navigace na širokém displeji se pamatuje v prohlížeči, nabídka na úzkém se zavře výběrem oblasti.
@@ -107,9 +109,12 @@ export function Shell() {
                 {user.display_name}
               </Button>
               <Popover className={styles.popover}>
-                <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : key === 'shortcuts' ? setHelp(true) : key === 'density' ? setDensity(true) : setLanguage(true))}>
+                <Menu className={styles.menu} onAction={(key) => (key === 'logout' ? logout() : key === 'shortcuts' ? setHelp(true) : key === 'density' ? setDensity(true) : key === 'time_zone' ? setTimeZone(true) : setLanguage(true))}>
                   <MenuItem id="language" className={styles.menuItem}>
                     {t('profile.language')}
+                  </MenuItem>
+                  <MenuItem id="time_zone" className={styles.menuItem}>
+                    {t('profile.time_zone')}
                   </MenuItem>
                   <MenuItem id="density" className={styles.menuItem}>
                 {t('profile.density')}
@@ -157,6 +162,7 @@ export function Shell() {
         {language ? <LanguageDialog onClose={() => setLanguage(false)} /> : null}
         {help ? <ShortcutsDialog onClose={() => setHelp(false)} /> : null}
       {density ? <DensityDialog onClose={() => setDensity(false)} /> : null}
+        {timeZone ? <TimeZoneDialog onClose={() => setTimeZone(false)} /> : null}
         <main id="content" ref={mainRef} className={styles.content} tabIndex={-1}>
           <Outlet />
         </main>

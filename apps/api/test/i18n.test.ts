@@ -94,11 +94,11 @@ describe.skipIf(!DATABASE_URL)('jazykové verze, texty UI, nastavení uživatele
 
     // Uživatel si zvolí jazyk, projeví se v /users/me.
     const prefs = await req('GET', '/v1/users/me/preferences', 'sales')
-    expect(prefs.json()).toEqual({ locale: null, version: 1 })
+    expect(prefs.json()).toEqual({ locale: null, time_zone: null, version: 1 })
     expect((await req('PUT', '/v1/users/me/preferences', 'sales', { locale: 'fr' }, '"1"')).statusCode).toBe(422)
     const set = await req('PUT', '/v1/users/me/preferences', 'sales', { locale: 'en' }, '"1"')
     expect(set.statusCode).toBe(200)
-    expect(set.json()).toEqual({ locale: 'en', version: 2 })
+    expect(set.json()).toEqual({ locale: 'en', time_zone: null, version: 2 })
     expect((await req('GET', '/v1/users/me', 'sales')).json()).toMatchObject({ locale: 'en', effective_locale: 'en' })
 
     // Vypnutý jazyk nahradí výchozí jazyk firmy.

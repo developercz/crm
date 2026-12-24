@@ -55,6 +55,9 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: monitoring }
       ports:
         - { port: 4318, protocol: TCP }
+    # Konektory na veřejné služby (HubSpot, Salesforce, DocuSign a kurzovní lístek ČNB na www.cnb.cz:443, ADR-177) potřebují
+    # odchozí HTTPS podle jména. NetworkPolicy cíl podle jména povolit neumí, pravidlo přibude se zvoleným řešením s allowlistem
+    # podle FQDN (zadání 0.6, otevřený bod provozu v CLAUDE.md). Seznam cílů je v zadání 0.6.
     # Úložiště příloh S3 a bucket deníku výmazů (ADR-106, ADR-148). Cíl upřesní overlay podle zvoleného úložiště.
     - to:
         - namespaceSelector:

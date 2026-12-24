@@ -18,6 +18,7 @@ export function toLegalEntity(r: Row) {
     currency: r.currency,
     default_locale: r.default_locale,
     time_zone: r.time_zone,
+    calendar_id: r.calendar_id,
     is_default: r.is_default,
     status: r.status,
     version: r.version,
