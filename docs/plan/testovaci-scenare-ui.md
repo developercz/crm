@@ -231,6 +231,21 @@ Import potřebuje skutečný zdroj s tokenem, lokální prostředí ho nemá. Ob
 | 18.3 | alena.adminova | Označit vše jako přečtené. | Počet nepřečtených v názvu zvonku zmizí, upozornění zůstanou bez označení nové. |
 | 18.4 | petr.technik | Po scénáři 3.1 otevřít zvonek Upozornění. | Bez upozornění na přidělení. Upozornění „Byl vám přidělen podproces“ vzniká při změně řešitele (událost process.assignee_changed), ne při založení podprocesu s pevným řešitelem z definice. Seed lokálně žádné takové upozornění nezakládá. |
 
+## 19. Kurzy měn
+
+Obrazovky se proklikají v ukázce `pnpm --filter @crm/web demo`, otevřít `http://localhost:5173/demo.html?path=/settings/exchange-rates`. Ukázková historie kurzů končí včerejškem, kurz pro dnešek je proto předběžný. Pracovník ručních stažení v ukázce posune stažení každou sekundu.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 19.1 | ondrej.obchodnik | Lokální prostředí, Nastavení. | Nastavení nabídne jen oddíl Kurzy měn, bez ručního stažení (ADR-177). |
+| 19.2 | ukázka | Nastavení, Kurzy měn. | Stav s posledním lístkem z včerejška (nebo posledního pracovního dne) a předběžným kurzem pro dnešek. V tabulce kurzů jsou nahoře EUR, PLN, GBP a USD se štítkem Hlavní měna, JPY a HUF mají množství 100, IDR 1 000. |
+| 19.3 | ukázka | Kurzy k datu, vybrat sobotu, pak státní svátek. | Text, že platí lístek posledního pracovního dne, bez štítku předběžného kurzu. |
+| 19.4 | ukázka | Kurzy k datu, vybrat den před více než sto dny. | Hlášení Kurzy k dni chybí s tlačítkem Doplnit kurzy k tomuto dni. Tlačítko předvyplní doplnění historie a přesune na něj fokus. |
+| 19.5 | ukázka | Doplnit kurzy, potvrdit. | Stav Čeká ve frontě, pak Dokončeno s počty lístků, nových kurzů a potvrzených dnů. Den z bodu 19.4 už kurzy má. |
+| 19.6 | ukázka | Vývoj kurzu, měna JPY, období delší než rok. | Hláška u pole Do, požadavek neodejde. Kratší období ukáže graf a tabulku se změnou proti předchozímu lístku. |
+| 19.7 | ukázka | Přepočet měn: 1 000,50 EUR do CZK k dnešku. | Výsledek s kurzem jedné jednotky, dnem lístku a štítkem Předběžný kurz. |
+| 19.8 | ukázka | Moduly a funkce, vypnout Kurzy měn, vrátit se do Kurzy měn. | Správce vidí stav Vypnuté s odkazem na Moduly a funkce, kurzy ani přepočet se nenačítají. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

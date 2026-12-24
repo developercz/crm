@@ -128,7 +128,15 @@ describe('texty chyb API (ADR-96, ADR-110)', () => {
     }
     walk(join(import.meta.dirname, '../src'))
     const missing: string[] = []
-    for (const f of files) for (const m of readFileSync(f, 'utf8').matchAll(/msg\(\s*'([^']+)'/g)) if (!(m[1]! in source)) missing.push(`${f}: ${m[1]}`)
+    for (const f of files) {
+      const text = readFileSync(f, 'utf8')
+      for (const m of text.matchAll(/msg\(\s*'([^']+)'/g)) if (!(m[1]! in source)) missing.push(`${f}: ${m[1]}`)
+      // Titulek chyby je text klíče api.problem.<slug> (ProblemError.title). Bez textu by API vrátilo v titulku klíč.
+      for (const m of text.matchAll(/new ProblemError\(\s*\d+\s*,\s*'([a-z-]+)'/g)) {
+        const key = `api.problem.${m[1]!.replaceAll('-', '_')}`
+        if (!(key in source)) missing.push(`${f}: ${key}`)
+      }
+    }
     expect(missing).toEqual([])
   })
 })

@@ -9,6 +9,7 @@ import presalesPilot from '../../../docs/provoz/definice/predprodej-pilot.json'
 import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 import { fakeImport, NOT_HANDLED } from './fakeImport'
 import { CZ_CALENDAR, fakeCalendars } from './fakeCalendars'
+import { fakeFx } from './fakeFx'
 
 export { MESSAGES }
 
@@ -192,6 +193,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     core: ['org', 'platform'],
     deals: ['core', 'leads', 'org', 'platform', 'processes', 'settings'],
     dedupe: ['core', 'leads', 'platform'],
+    fx: ['core', 'platform'],
     i18n: ['platform'],
     import: ['activities', 'core', 'deals', 'dedupe', 'leads', 'platform', 'settings', 'tasks'],
     inbound: ['platform'],
@@ -248,6 +250,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   // Import dat (ADR-143): mapuje na otevřené fáze pipeline Prodej, Nabídka má bránu (ADR-147).
   const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) } })
   const calendars = fakeCalendars(OTHER, ME)
+  // Kurzy ČNB (ADR-177). Vypnutý konektor vrací 503 module-disabled jako API.
+  const fx = fakeFx({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p), enabled: () => features.find((f) => f.key === 'module.fx')?.enabled !== false, groupCurrency: () => String(policies.values.group_currency ?? 'CZK') })
   const C1 = '20000000-0000-4000-8000-000000000001'
   const C3 = '20000000-0000-4000-8000-000000000003'
   const erasures: ErasureRequest[] = [
@@ -556,6 +560,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = calendars.get(path, query)
         if (handled !== undefined) return handled as T
       }
+      if (path.startsWith('/v1/exchange-rates') || path === '/v1/currency-conversion' || path.startsWith('/v1/settings/exchange-rates/')) {
+        const handled = fx.get(path, query)
+        if (handled !== undefined) return handled as T
+      }
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') {
         // Seznam uživatelů vyžaduje crm:users:read jako v kontraktu, UI pak jména nezobrazí.
@@ -737,6 +745,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path.startsWith('/v1/settings/calendars')) {
         const handled = calendars.post(path, body as Record<string, unknown>)
+        if (handled !== undefined) return handled as T
+      }
+      if (path.startsWith('/v1/settings/exchange-rates/')) {
+        const handled = fx.post(path, body)
         if (handled !== undefined) return handled as T
       }
       const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
@@ -1296,5 +1308,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, calls, imports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, calls, imports, fx, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

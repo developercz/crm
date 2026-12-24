@@ -48,6 +48,7 @@ export const routes: RouteObject[] = [
           { path: 'mail', lazy: screen(() => import('../features/settings/MailVisibilityPage'), 'MailVisibilityPage') },
           { path: 'calendars', lazy: screen(() => import('../features/settings/CalendarsPage'), 'CalendarsPage') },
           { path: 'calendars/:id', lazy: screen(() => import('../features/settings/CalendarsPage'), 'CalendarEditorPage') },
+          { path: 'exchange-rates', lazy: screen(() => import('../features/settings/ExchangeRatesPage'), 'ExchangeRatesPage') },
           { path: 'audit', lazy: screen(() => import('../features/settings/AuditPage'), 'AuditPage') },
           { path: 'org', lazy: screen(() => import('../features/settings/OrgPage'), 'OrgPage') },
           { path: 'roles', lazy: screen(() => import('../features/settings/RolesPage'), 'RolesPage') },

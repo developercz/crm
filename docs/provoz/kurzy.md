@@ -15,6 +15,10 @@ Formát a adresy jsou ověřené 24. 12. 2026 podle stránky ČNB Kurzy devizov�
 
 Ukládá se každá měna z lístku do `fx.rates`, den vyhlášení do `fx.lists` a potvrzený kalendářní den s platným lístkem do `fx.days`. Uložení je idempotentní a opravený kurz se přepíše.
 
+## Obrazovka v aplikaci
+
+Nastavení, oddíl Kurzy měn, vidí každý přihlášený se zapnutým konektorem. Ukazuje stav (zdroj, zapnutí konektoru, den posledního lístku, předběžný kurz pro dnešek), kurzy k vybranému dni, vývoj kurzu jedné měny za období nejvýš rok s grafem a tabulkou a přepočet částky k datu s použitým kurzem. Správce s `crm:settings:admin` tam navíc vidí poslední ruční stažení, ruční stažení a doplnění historie se stavem úlohy a historii stažení. S vypnutým konektorem vidí oddíl jen správce, se stavem Vypnuté a odkazem na Moduly a funkce.
+
 ## Pravidla přepočtu
 
 - Kurz k datu: potvrzený den má svůj lístek (víkend a svátek lístek posledního pracovního dne). Den po posledním potvrzeném dni dostane poslední dostupný lístek a `provisional: true`. Nepotvrzený den uvnitř stažené historie vrací 404 `exchange-rate-missing`, starší lístek se nedosadí.
@@ -32,6 +36,8 @@ Ukládá se každá měna z lístku do `fx.rates`, den vyhlášení do `fx.lists
    { "from": "2025-01-01", "to": "2026-12-24" }
    ```
 
+   V aplikaci totéž udělá správce v Nastavení, oddíl Kurzy měn, část Ruční stažení kurzů: v Doplnění historie zadá Od a Do, klikne na Doplnit kurzy a období potvrdí v dialogu. Obrazovka ukazuje stav úlohy (čeká ve frontě, probíhá, dokončeno s počty lístků, kurzů a potvrzených dnů, nebo selhalo s příčinou) a historii posledních 20 stažení. Tlačítko Stáhnout dnešní lístek založí stažení za dnešek. Den, ke kterému kurz chybí, nabídne správci u tabulky kurzů i u přepočtu tlačítko Doplnit kurzy k tomuto dni, které období předvyplní.
+
    Stažení zpracuje úloha `fx.fetches` z ročních souborů ČNB mimo požadavek. Stav a počty ukáže `GET /v1/settings/exchange-rates/fetches/{id}` (`completed`, nebo `failed` s kódem `unavailable`, `timeout`, `http_status`, `invalid_response`). Opakování stejného období nic nezdvojí. Založení i dokončení se audituje (`fx.fetch_requested`, `fx.fetch_completed`, `fx.fetch_failed`).
 3. **Pravidla alertů.** Pravidlo `CrmFxRatesMissing` je v PrometheusRule `crm-api`. Platí jen tam, kde Prometheus PrometheusRule načítá (otevřený bod v CLAUDE.md).
 
@@ -46,5 +52,5 @@ Ukládá se každá měna z lístku do `fx.rates`, den vyhlášení do `fx.lists
 
 1. V logu podu hledat `chyba úlohy plánovače` s úlohou `fx.cnb_daily`. Chyba `ČNB: unavailable` nebo `ČNB: timeout` znamená nedostupnou síť, zkontrolovat egress na `www.cnb.cz`. `ČNB: http_status` nebo `invalid_response` znamená změnu výstupu ČNB, ověřit adresu a formát podle stránky ČNB a případně opravit parser v `apps/api/src/modules/fx/cnb.ts`.
 2. Zkontrolovat, zda ČNB lístek opravdu vyhlásila. Mimořádný den bez vyhlášení (firemní den v kalendáři `CZ` není den bez vyhlášení) ukazatel zvýší. Kalendář `CZ` má obsahovat jen státní svátky, firemní dny patří do kalendáře, který ho rozšiřuje.
-3. Po opravě úloha díru doplní sama do 40 lístků. Delší výpadek doplnit ručním stažením podle bodu 2 nasazení.
+3. Po opravě úloha díru doplní sama do 40 lístků. Delší výpadek doplnit ručním stažením podle bodu 2 nasazení, přes API nebo v Nastavení, oddíl Kurzy měn. Stav kurzů tam ukáže den posledního lístku a zda je kurz pro dnešek předběžný, výsledek denní úlohy ale API nevrací, ten je jen v logu a v metrikách.
 4. Vypnutí konektoru kill switchem alert ztiší, přepočet pak vrací 503 `module-disabled`.

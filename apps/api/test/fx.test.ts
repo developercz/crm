@@ -138,7 +138,7 @@ describe.skipIf(!DATABASE_URL)('konektor kurzů ČNB (ADR-177)', () => {
   it('chybějící den uvnitř historie vrací 404, doplnění z ročních souborů ho potvrdí a opakování nic nezmění', async () => {
     const gap = await req('GET', '/v1/exchange-rates?date=2026-01-05', 'sales')
     expect(gap.statusCode).toBe(404)
-    expect(gap.json().type).toContain('exchange-rate-missing')
+    expect(gap.json()).toMatchObject({ type: expect.stringContaining('exchange-rate-missing'), title: 'Kurz k datu chybí' })
     expect((await req('POST', '/v1/settings/exchange-rates/fetches', 'sales', { from: '2026-01-01', to: '2026-01-10' })).statusCode).toBe(403)
     expect((await req('POST', '/v1/settings/exchange-rates/fetches', 'admin', { from: '2026-01-01', to: '2026-12-29' })).statusCode).toBe(422)
     const created = await req('POST', '/v1/settings/exchange-rates/fetches', 'admin', { from: '2026-01-01', to: '2026-01-10' })

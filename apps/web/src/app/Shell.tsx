@@ -14,11 +14,13 @@ import { useWorkCount } from '../features/processes/useWorkCount'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import type { CreateRequestState } from './useCreateRequest'
 import { useRouteFocus } from './useRouteFocus'
+import { visibleSections } from '../features/settings/sections'
 import styles from './Shell.module.css'
 
 // Oblasti navigace. Položka se zobrazí jen s oprávněním ke čtení (UX 3). Přibývají s dalšími obrazovkami.
 // Položka se zobrazí s kterýmkoli z uvedených oprávnění. Oblast modulu vypnutého kill switchem se skryje (ADR-137).
 // Modul se uvádí jen u oblastí modulů, které lze vypnout. Doménové jádro vypnout nejde (ADR-155).
+// Nastavení se zobrazí, když uživatel smí otevřít aspoň jeden jeho oddíl (sections.ts), kurzy čte každý přihlášený.
 const AREAS: { path: string; key: string; permissions: string[]; module?: string }[] = [
   { path: '/work', key: 'nav.work', permissions: ['crm:processes:read'] },
   { path: '/tasks', key: 'nav.tasks', permissions: ['crm:tasks:read'], module: 'tasks' },
@@ -27,8 +29,8 @@ const AREAS: { path: string; key: string; permissions: string[]; module?: string
   { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'] },
   { path: '/deals', key: 'nav.deals', permissions: ['crm:deals:read'] },
   { path: '/duplicates', key: 'nav.duplicates', permissions: ['crm:dedupe:decide'] },
-  { path: '/settings', key: 'nav.settings', permissions: ['crm:settings:admin', 'crm:i18n:translate', 'crm:privacy:request', 'crm:privacy:approve', 'crm:audit:read'] },
 ]
+const SETTINGS_AREA = { path: '/settings', key: 'nav.settings' }
 
 // Položky tlačítka Nový v liště. Nabídnou se podle oprávnění k zápisu (UX 3). Patří doménovému jádru, které vypnout
 // nejde (ADR-155), proto flag modulu nepotřebují.
@@ -42,7 +44,8 @@ const COLLAPSED_KEY = 'crm.nav.collapsed'
 
 // Oblasti navigace, které uživatel smí otevřít.
 function visibleAreas(can: (permission: string) => boolean, moduleEnabled: (module: string) => boolean) {
-  return AREAS.filter((a) => a.permissions.some(can) && (!a.module || moduleEnabled(a.module)))
+  const areas: { path: string; key: string }[] = AREAS.filter((a) => a.permissions.some(can) && (!a.module || moduleEnabled(a.module)))
+  return visibleSections({ can, moduleEnabled }).length ? [...areas, SETTINGS_AREA] : areas
 }
 
 // Úvodní stránka. Firmy, pokud je uživatel smí číst, jinak první oblast navigace, kterou otevřít smí. Posuzovatel smluv

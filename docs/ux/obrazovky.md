@@ -52,6 +52,7 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/settings/features` | Moduly a funkce | `FeaturesPage` v `web/features/settings/FeaturesPage.tsx` | `crm:settings:admin` | chybí (ADR-137) |
 | `/settings/org` | Organizace | `OrgPage` v `web/features/settings/OrgPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/calendars`, `/settings/calendars/:id` | Pracovní kalendáře a editor kalendáře (ADR-178) | `CalendarsPage`, `CalendarEditorPage` v `web/features/settings/CalendarsPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/exchange-rates` | Kurzy měn: stav, kurzy k datu, vývoj kurzu, přepočet, ruční stažení (ADR-177) | `ExchangeRatesPage` v `web/features/settings/ExchangeRatesPage.tsx` | každý přihlášený a zapnutý modul `fx`, správce s `crm:settings:admin` oddíl vidí i s vypnutým modulem, ruční stažení jen s `crm:settings:admin` | chybí (ADR-177) |
 | `/settings/import` | Import dat, zdroje a historie běhů | `ImportPage` v `web/features/settings/ImportPage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
 | `/settings/import/sources/:source` | mapování zdroje a zkušební běh | `ImportSourcePage` v `web/features/settings/ImportSourcePage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
 | `/settings/import/runs/:id` | detail běhu, výsledek, problémy, ostrý běh | `ImportRunPage` v `web/features/settings/ImportRunPage.tsx` | `crm:settings:admin` a zapnutý modul `import` | chybí (ADR-143) |
@@ -672,10 +673,12 @@ Rozvržení nastavení:
 │  Role a oprávnění    │                                                   │
 │  Moduly a funkce     │                                                   │
 │  Organizace          │                                                   │
+│  Pracovní kalendáře  │                                                   │
 │  Import dat          │                                                   │
 │  Náhled e-mailů      │                                                   │
 │  Audit               │                                                   │
 │  Jazyky              │                                                   │
+│  Kurzy měn           │                                                   │
 └──────────────────────┴───────────────────────────────────────────────────┘
 ```
 
@@ -921,6 +924,42 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 **Stavy:** kostra při načítání, `ProblemAlert` s chybami polí 422, `ConflictAlert` při 412, 409 při archivaci používaného kalendáře v `ProblemAlert`.
 
+#### Kurzy měn (ADR-177)
+
+```text
+ Kurzy měn
+ Stav kurzů
+   Zdroj                       Česká národní banka, kurzy devizového trhu
+   Stahování kurzů             Zapnuté
+   Poslední kurzovní lístek    23. 12. 2026
+   Kurz pro dnešek             Předběžný, platí poslední vyhlášený lístek ...
+   Poslední ruční stažení      Selhalo, 10. 12. 2026, ČNB neodpověděla včas.   (jen správce)
+ Kurzy k datu      Datum [24. 12. 2026]
+   Pro tento den platí lístek ze dne 23. 12. 2026 ...   (Předběžný kurz)
+   Kód | Měna                  | Množství | Kurz v CZK
+   EUR | euro  (Hlavní měna)   |        1 |     24,310
+   JPY | japonský jen          |      100 |     13,481
+ Vývoj kurzu       Měna [EUR – euro ▾]  Od [ ]  Do [ ]
+   graf SVG s popisem, tabulka Den lístku | Množství | Kurz v CZK | Změna
+ Přepočet měn      Částka [ ]  Z měny [▾]  Do měny [▾]  Datum [ ]        [Přepočítat]
+   2 500,00 € = 60 775,00 Kč   Kurz 1 EUR = 24,3100 CZK. Podle lístku ze dne 22. 12. 2026.
+ Ruční stažení kurzů (jen správce)                         [Stáhnout dnešní lístek]
+   Doplnění historie  Od [ ]  Do [ ]                                     [Doplnit kurzy]
+   stav úlohy (čeká, probíhá, dokončeno s počty, selhalo s příčinou)
+   Historie ručních stažení: Období | Stav | Výsledek | Zadal | Dokončeno
+```
+
+- Oddíl je v navigaci nastavení pro každého přihlášeného, protože kurzy a přepočet jsou operace z `x-authenticated-only`. Položka Nastavení v hlavní navigaci se proto zobrazí všem, kdo smí otevřít aspoň jeden oddíl (`web/features/settings/sections.ts`, společný seznam pro hlavní navigaci i navigaci nastavení). Kurzy jsou poslední oddíl, aby výchozím oddílem správce, auditora a překladatele zůstal jejich vlastní.
+- S vypnutým konektorem `fx` oddíl ostatním zmizí. Správce ho vidí se stavem Vypnuté a odkazem na Moduly a funkce a obrazovka operace kurzů nevolá.
+- Stav bere poslední lístek a příznak `provisional` z `GET /v1/exchange-rates` bez data, poslední ruční stažení z `GET /v1/settings/exchange-rates/fetches`. Výsledek denní úlohy `fx.cnb_daily` API nevrací, obrazovka ho neukazuje.
+- Kurzy k datu řadí EUR, PLN, GBP a USD na začátek, za ně měnu aktivních právních subjektů, ostatní podle kódu. Zvýrazněný řádek nese textový štítek Hlavní měna nebo Měna subjektu, barva není jediný nositel informace. Názvy měn jsou z `Intl.DisplayNames` v jazyce uživatele, kurzy, množství a data z `Intl` podle jazyka. Den bez vyhlášení ukáže, ze kterého dne lístek platí, předběžný kurz štítek a vysvětlení.
+- Vývoj kurzu načte jednu měnu za období nejvýš rok, delší období hlídá formulář dřív, než požadavek odejde. Graf je SVG bez knihovny a bez atributů `style`, takže splní CSP (ADR-157). Má roli obrázku s popisem (rozsah, první, poslední, nejnižší a nejvyšší hodnota), přesné hodnoty nese tabulka. Osa x jde podle kalendářních dnů, víkend a svátek jsou vidět jako delší úsek. Při změně množství v období se kurz přepočítá na poslední množství.
+- Přepočet bere částku podle zvyklostí jazyka uživatele (v češtině 1 000,50), výchozí cílová měna je `group_currency`. Výsledek je v živé oblasti s kurzem jedné jednotky, dnem lístku a štítkem předběžného kurzu.
+- Chybějící den (404 `exchange-rate-missing`) má vlastní hlášení u tabulky i přepočtu. Správci nabídne Doplnit kurzy k tomuto dni, které předvyplní doplnění historie a přesune na ně fokus.
+- Ruční stažení i doplnění potvrzuje dialog s obdobím. Klíč idempotence patří jednomu potvrzení, opakování po 429 v dialogu nic nezdvojí. Stav úlohy se dotazuje z `GET /v1/settings/exchange-rates/fetches/{id}` po sekundě, později řidčeji, a po skončení obrazovka obnoví kurzy, stav i historii. Kódy chyb `unavailable`, `timeout`, `http_status` a `invalid_response` mají srozumitelný text a radu.
+
+**Stavy:** kostra při načítání, `ProblemAlert` s odpočtem u 429 a zakázanými akcemi, 503 `module-disabled` jako vypnutá část aplikace, 422 u polí doplnění historie s textem API, prázdná historie a prázdné období.
+
 ### 2.17 Výmaz osobních údajů
 
 ```text
@@ -1143,6 +1182,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Moduly a funkce a dialog vypnutí modulu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Pracovní kalendáře, editor kalendáře, dialog svátku a dialog časového pásma v profilu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Import dat: mapování, zkušební běh, výsledek, ostrý běh | `import.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Kurzy měn: obrazovka, přepočet, ruční stažení a doplnění historie se stavem úlohy, graf bez porušení CSP | `screens.spec.ts`, `exchangeRates.spec.ts` a `csp.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

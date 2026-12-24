@@ -167,10 +167,12 @@ test.describe('detail podprocesu (UX 7)', () => {
 
   test('posuzovatelka s rolí legal najde právní kontrolu ve frontě a projde ji ručně až do dokončení (ADR-144, ADR-174)', async ({ page }) => {
     // Lucie má jen roli legal. Úvodní stránka je Ke zpracování, protože firmy číst nesmí, a navigace nabízí jen
-    // Ke zpracování a Obchody. Vlastní obchody nemá, seznam obchodů je proto prázdný.
+    // Ke zpracování, Obchody a Nastavení s kurzy měn, které čte každý přihlášený. Vlastní obchody nemá, seznam obchodů
+    // je proto prázdný.
     await open(page, '/', 'Ke zpracování', { as: 'legal' })
     const nav = page.getByRole('navigation', { name: 'Navigace' })
-    await expect(nav.getByRole('link')).toHaveCount(2)
+    await expect(nav.getByRole('link')).toHaveCount(3)
+    await expect(nav.getByRole('link', { name: 'Nastavení' })).toBeVisible()
     await expect(nav.getByRole('link', { name: /Ke zpracování/ })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'Obchody', exact: true })).toBeVisible()
     await page.getByRole('tab', { name: 'Moje role' }).click()

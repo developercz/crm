@@ -36,9 +36,9 @@ describe('Ke zpracování (UX 7, ADR-115)', () => {
     const fake = fakeApi({ as: 'legal' })
     const { container } = renderApp(fake, '/')
     expect(await screen.findByRole('heading', { name: 'Ke zpracování', level: 1 })).toBeTruthy()
-    // Firmy, kontakty, leady ani úkoly role legal číst nesmí, navigace je nenabízí.
+    // Firmy, kontakty, leady ani úkoly role legal číst nesmí, navigace je nenabízí. Nastavení má kvůli kurzům měn každý.
     const nav = screen.getByRole('navigation', { name: 'Navigace' })
-    expect(within(nav).getAllByRole('link')).toEqual([within(nav).getByRole('link', { name: /Ke zpracování/ }), within(nav).getByRole('link', { name: 'Obchody' })])
+    expect(within(nav).getAllByRole('link')).toEqual([within(nav).getByRole('link', { name: /Ke zpracování/ }), within(nav).getByRole('link', { name: 'Obchody' }), within(nav).getByRole('link', { name: 'Nastavení' })])
     expect(await screen.findByText('Nemáte žádné přidělené úkoly.')).toBeTruthy()
     await userEvent.click(screen.getByRole('tab', { name: 'Moje role' }))
     const legal = (await screen.findByRole('rowheader', { name: 'Právní kontrola' })).closest('tr')!

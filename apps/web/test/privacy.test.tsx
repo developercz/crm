@@ -9,12 +9,12 @@ const renderApp = (fake: ReturnType<typeof fakeApi>, path: string) => render(<Ap
 const posts = (fake: ReturnType<typeof fakeApi>, part: string) => fake.calls.filter((c) => c.method === 'POST' && c.path.includes(part))
 
 describe('žádosti o výmaz (UX 12, ADR-59, ADR-89)', () => {
-  it('schvalovatel bez crm:settings:admin vidí Nastavení jen se sekcí Soukromí a rozsah před rozhodnutím', async () => {
+  it('schvalovatel bez crm:settings:admin vidí v Nastavení jen Soukromí a kurzy měn a rozsah před rozhodnutím', async () => {
     const fake = fakeApi({ permissions: ['crm:privacy:approve', 'crm:contacts:read', 'crm:leads:read', 'crm:users:read'] })
     const { container } = renderApp(fake, '/settings')
     expect(await screen.findByRole('heading', { name: 'Soukromí', level: 2 })).toBeTruthy()
     const nav = screen.getByRole('navigation', { name: 'Sekce nastavení' })
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Soukromí'])
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Soukromí', 'Kurzy měn'])
     await userEvent.click(await screen.findByRole('row', { name: /Eva Malá/ }))
     const detail = await screen.findByRole('article', { name: /Žádost o výmaz: Ke schválení/ })
     expect(within(detail).getByText(/lead, ze kterého kontakt vznikl/)).toBeTruthy()

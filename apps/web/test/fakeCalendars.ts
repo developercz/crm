@@ -70,7 +70,7 @@ function easterSunday(y: number): Date {
 }
 const iso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
 
-function ruleDate(r: HolidayRule, year: number): string | null {
+export function ruleDate(r: HolidayRule, year: number): string | null {
   if ((r.from_year && year < r.from_year) || (r.to_year && year > r.to_year)) return null
   if (r.kind === 'fixed') return `${year}-${pad(r.month ?? 1)}-${pad(r.day ?? 1)}`
   if (r.kind === 'easter') {
