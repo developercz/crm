@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.41.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.42.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -44,7 +44,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Při uzavření se zapisuje skutečná částka a datum (ADR-46). Při výhře se skutečná částka rovná částce obchodu, jinou zapíše jen oprava s `crm:deals:close_edit` (ADR-91). Důvody diskvalifikace a prohry jsou číselníky (ADR-47).
 - Pozastavení obchodu je příznak on_hold s datem obnovení, forecast omitted (ADR-48). Uzavřený obchod nelze pozastavit, konec lhůty řídí politika deal_hold_expiry_action (ADR-69). Pozastavení lze prodloužit (ADR-84).
 - **Procesy obchodu (modul D8):** předprodej, schválení slevy a právní kontrola běží vedle hlavní pipeline jako podprocesy a fáze pipeline je vynucují jako brány (ADR-49). Brána platí pro svou fázi i všechny pozdější včetně výhry a obchod vzniká jen v otevřené fázi bez bran (ADR-72). Pipeline se mění jen přes /pipeline do fáze bez bran a prohra brány nemá (ADR-87). Žádný BPMN engine. Pipeline a definice podprocesů spravuje admin přes API (ADR-54).
-- Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení synchronně zneplatní a brána snapshot ověřuje synchronně (ADR-65, ADR-72). Obchod, který schválení nevyžaduje, bránu splní. Pravidla podle marže zapíná feature flag margin_rules, až poběží nákupní ceny z ERP. Sleva se měří proti ceníkové ceně z ERP, obchod bez položek má list_amount (ADR-64). Chybějící nákupní cena podmínku marže splní (ADR-81). Prahy částek jsou po měnách, bez přepočtu kurzem (ADR-77).
+- Schválení slevy na více úrovních podle procenta, částky a marže (ADR-50). Změna částky nebo položek schválení synchronně zneplatní a brána snapshot ověřuje synchronně (ADR-65, ADR-72). Obchod, který schválení nevyžaduje, bránu splní. Pravidla podle marže zapíná feature flag margin_rules, až poběží nákupní ceny z ERP. Sleva se měří proti ceníkové ceně z ERP, obchod bez položek má list_amount (ADR-64). Chybějící nákupní cena podmínku marže splní (ADR-81). Prahy částek jsou po měnách, bez přepočtu kurzem (ADR-77). Měny nové částky obchodu určuje politika allowed_currencies (výchozí CZK a EUR) a Money.currency je kód ISO 4217. Odebraná měna nepůsobí zpětně, odmítne se jen nová hodnota v ní. Přidat do politiky jde jen CZK a měny posledního lístku ČNB. Pravidlo slev bez prahu v měně obchodu má podmínku částky splněnou pro každou kladnou slevu (ADR-181).
 - Schvalovatel se určuje při přidělení úrovně, nesmí být vlastník obchodu ani žadatel a nedostupného řeší eskalace v hierarchii podle politiky approver_unavailable_action. Přeřazení s citlivým oprávněním `crm:processes:manage` jen v hierarchii vlastníka a každá úroveň má jiného schvalovatele (ADR-76, ADR-86). Vlastník rodiče nikdy není řešitelem předprodeje ani právní kontroly (ADR-97). Přidělený řešitel vidí mimo svůj rozsah dat jen detail podprocesu, rodiče a posuzovanou přílohu, s auditem (ADR-92, ADR-99). Členem fronty role je jen držitel role s crm:processes:write i crm:processes:queue. Řešitel fáze s frontou role musí mít tuto roli, jinak roli z resolver_roles definice. Detail obchodu, leadu a podprocesu nese access a web řešiteli mimo rozsah dat ukáže jen to, co výjimka otevírá (ADR-175).
 - Obchod má položky s produkty z ERP. S položkami je částka jejich součtem (ADR-53).
 - E-podpis přes DocuSign Connect (HMAC, JSON SIM). Rozhoduje stav celé obálky. Smlouvy jsou přílohy v CRM, samostatný DMS není (ADR-51). Nová verze smlouvy vrátí právní kontrolu do první ruční fáze a odvolá obálku (ADR-80, ADR-88). Pilot používá demo prostředí DocuSign a právní kontrolu bez fáze podpisu (ADR-144).
@@ -107,7 +107,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 
 - Monorepo pnpm 12, Node.js 26 LTS. Node 26 nemá corepack, pnpm se instaluje skriptem `tools/ci/install-pnpm.sh`, který ověří otisk podle `packageManager` a lockfilu (ADR-166).
 - API v `apps/api`: Fastify, Kysely, Ajv. Trasy, validace a oprávnění se berou z kontraktu, trasa mimo kontrakt zastaví start (ADR-94).
-- Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test. Jediná výjimka je přestavba aktivit na partition podle ADR-140.
+- Modul se registruje v `apps/api/src/modules/index.ts` a migrace má v `apps/api/migrations/<modul>`. Migrace jsou jen aditivní, hlídá to test. Výjimky jsou jen přestavba aktivit na partition podle ADR-140 a uvolnění kontroly měny obchodu podle ADR-182.
 - Sondy a metriky běží na portu 9000 mimo API.
 - Ukázka UI bez backendu a přihlášení nad testovacími daty: `pnpm --filter @crm/web demo`, otevře `http://localhost:5173/demo.html`. Do produkčního buildu se nedostane.
 - Celé CRM lokálně s Keycloakem a testovacími daty pro ruční průchod UI spustí `tools/local/up.sh` (Docker Desktop), postup v `docs/provoz/lokalni-prostredi.md` a scénáře v `docs/plan/testovaci-scenare-ui.md`.
@@ -118,14 +118,14 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Výchozí rozsah dat rolí je v ADR-104. Role legal pro posuzovatele smluv má rozsah vlastní a jen oprávnění pro frontu právní kontroly včetně citlivého crm:processes:queue (ADR-174, ADR-175). Lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 - Nový text UI se přidá jako klíč do `i18n/messages/cs-CZ.json`. Ostatní jazyky překládá držitel crm:i18n:translate přes API (ADR-108).
 - Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110). Texty pro uživatele neobsahují odkazy na ADR ani interní značky, hlídá to test katalogu textů. Ukázka a testy webu skládají chyby jen z katalogu přes `apps/web/test/problem.ts`. Seznam v parametrech `msg` se předává jako pole, překlad ho vyjmenuje podle jazyka uživatele.
-- Čísla, částky, procenta, data, časy a seznamy se ve webu formátují jen přes `useI18n()` z `apps/web/src/i18n/format.ts` podle jazyka uživatele, vstup čísel a částek čte `parseDecimal` podle jazyka. Kalendářní den se neposouvá podle pásma, okamžik se zobrazuje a pole data a času se čtou v pásmu `company_timezone` (ADR-178). Ruční formátování hlídá test `apps/web/test/noManualFormat.test.ts`.
+- Čísla, částky, procenta, data, časy a seznamy se ve webu formátují jen přes `useI18n()` z `apps/web/src/i18n/format.ts` podle jazyka uživatele, vstup čísel a částek čte `parseDecimal` podle jazyka. Kalendářní den se neposouvá podle pásma, okamžik se zobrazuje a pole data a času se čtou v efektivním pásmu uživatele z `/v1/users/me` (vlastní pásmo, jinak pásmo subjektu, jinak `company_timezone`). Firemní den a denní lhůty zůstávají v `company_timezone` (ADR-180). Ruční formátování hlídá test `apps/web/test/noManualFormat.test.ts`.
 - Výmaz osobních údajů: modul s osobními údaji má v registru `erasurePhase` a idempotentní obsluhu `erase` (ADR-107).
 
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-179 a historický ADR-11
-docs/api/crm-openapi-v1.41.yaml platný kontrakt (v0.2 až v1.40 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-182 a historický ADR-11
+docs/api/crm-openapi-v1.42.yaml platný kontrakt (v0.2 až v1.41 jsou historické)
 docs/events/README.md          katalog událostí a pravidla (ADR-61, ADR-67, ADR-75, ADR-95)
 docs/events/schemas/           schémata událostí JSON Schema 2020-12
 docs/ux/ux-ui.md               popis UX a UI (ADR-71, ADR-85, ADR-96)
