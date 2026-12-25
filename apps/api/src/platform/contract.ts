@@ -78,7 +78,7 @@ const SCHEMA_KEYWORDS = new Set(['required', 'type', 'enum', 'const', 'format', 
 function schemaMessage(e: ErrorObject): Msg {
   if (!SCHEMA_KEYWORDS.has(e.keyword)) return msg('api.schema.invalid')
   const params: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(e.params as Record<string, unknown>)) params[k] = Array.isArray(v) ? v.map(String).join(', ') : v
+  for (const [k, v] of Object.entries(e.params as Record<string, unknown>)) params[k] = Array.isArray(v) ? v.map(String) : v
   if (e.keyword === 'const') params.allowedValue = String(params.allowedValue)
   return msg(`api.schema.${e.keyword.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`, params)
 }

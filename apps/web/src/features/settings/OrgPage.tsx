@@ -9,7 +9,6 @@ import { useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
-import { today } from '../deals/stages'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -142,7 +141,7 @@ function People() {
   const api = useApi()
   const { users, nameOf } = useUsers()
   const teams = useTeams()
-  const day = today(i18n.timeZone)
+  const day = i18n.today()
   const current = useQuery({ queryKey: ['org-assignments', 'at', day], queryFn: () => api.get<Page<OrgAssignment>>('/v1/org/assignments', { at: day, limit: 200 }) })
   const [assigning, setAssigning] = useState<User | null>(null)
   const [history, setHistory] = useState<User | null>(null)
@@ -205,7 +204,7 @@ function AssignDialog({ user, current, onClose }: { user: User; current?: OrgAss
   const queryClient = useQueryClient()
   const { users } = useUsers()
   const teams = useTeams()
-  const day = today(i18n.timeZone)
+  const day = i18n.today()
   const [team, setTeam] = useState(current?.team_id ?? NONE)
   const [manager, setManager] = useState(current?.manager_id ?? NONE)
   const [from, setFrom] = useState(day)
@@ -348,7 +347,7 @@ function HistoryDialog({ user, onClose }: { user: User; onClose(): void }) {
                         end.mutate({ a, body: { valid_to: String(data.get('valid_to')), reason: String(data.get('reason')).trim() } })
                       }}
                     >
-                      <TextField name="valid_to" type="date" isRequired defaultValue={today(i18n.timeZone)} className={ui.field}>
+                      <TextField name="valid_to" type="date" isRequired defaultValue={i18n.today()} className={ui.field}>
                         <Label>{t('org.valid_to')}</Label>
                         <Input />
                       </TextField>

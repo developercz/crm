@@ -43,7 +43,7 @@ export function PoliciesPage() {
   const changed = Object.keys(draft).filter((k) => draft[k] !== values[k])
   const conflict = save.error instanceof ApiError && save.error.status === 412
   const show = (p: PolicyMeta, v: unknown) =>
-    p.type === 'boolean' ? t('policies.bool', { value: String(v) }) : p.enum ? t(`policies.value.${p.key}.${String(v)}`) : String(v ?? '')
+    p.type === 'boolean' ? t('policies.bool', { value: String(v) }) : p.enum ? t(`policies.value.${p.key}.${String(v)}`) : typeof v === 'number' ? i18n.number(v) : String(v ?? '')
 
   return (
     <section aria-labelledby="policies-title">
@@ -82,7 +82,7 @@ export function PoliciesPage() {
               <p className={ui.hint}>{t(`policies.${p.key}.help`)}</p>
               <span className={styles.tag}>
                 {p.evaluation.mode === 'snapshot'
-                  ? t('policies.snapshot', { types: (p.evaluation.process_types ?? []).map((x) => t('processes.type', { type: x })).join(', ') })
+                  ? t('policies.snapshot', { types: i18n.list((p.evaluation.process_types ?? []).map((x) => t('processes.type', { type: x }))) })
                   : t('policies.current')}
               </span>
             </div>
@@ -128,7 +128,11 @@ export function PoliciesPage() {
 }
 
 function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unknown; onChange(v: unknown): void }) {
-  const t = useT()
+  const i18n = useI18n()
+  const { t } = i18n
+  // Rozepsaný text celého čísla podle zvyklostí jazyka (1 000 v češtině, 1.000 v němčině, 1,000 v angličtině).
+  const [text, setText] = useState<string | null>(null)
+  const parseInteger = (v: string) => i18n.parseDecimal(v, { maxFraction: 0, negative: (meta.minimum ?? 0) < 0 })
   const labelledBy = `policy-${meta.key}`
   if (meta.type === 'boolean') {
     return (
@@ -160,9 +164,16 @@ function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unk
     return (
       <TextField
         aria-labelledby={labelledBy}
-        value={String(value ?? '')}
-        onChange={(v) => onChange(/^\d+$/.test(v) ? Number(v) : v)}
-        validate={(v) => (!/^\d+$/.test(v) || (meta.minimum !== undefined && Number(v) < meta.minimum) || (meta.maximum !== undefined && Number(v) > meta.maximum) ? t('policies.range', { min: meta.minimum ?? 0, max: meta.maximum ?? 0 }) : null)}
+        value={text !== null && (parseInteger(text) === null ? value === text : Number(parseInteger(text)) === value) ? text : typeof value === 'number' ? i18n.decimalInput(value) : String(value ?? '')}
+        onChange={(v) => {
+          setText(v)
+          const n = parseInteger(v)
+          onChange(n === null ? v : Number(n))
+        }}
+        validate={(v) => {
+          const n = parseInteger(v)
+          return n === null || (meta.minimum !== undefined && Number(n) < meta.minimum) || (meta.maximum !== undefined && Number(n) > meta.maximum) ? t('policies.range', { min: meta.minimum ?? 0, max: meta.maximum ?? 0 }) : null
+        }}
         className={ui.field}
       >
         <Input inputMode="numeric" />

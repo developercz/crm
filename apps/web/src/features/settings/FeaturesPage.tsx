@@ -4,7 +4,7 @@ import { Button, Cell, Column, Dialog, FieldError, Form, Heading, Label, Modal, 
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { FeatureFlag, FeatureFlagUpdate } from '../../api/types'
-import { useT } from '../../i18n/I18n'
+import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { ConflictAlert } from '../../components/ConflictAlert'
@@ -80,12 +80,13 @@ export function FeaturesPage() {
 // modul zapnutý, nebo je při zapnutí vypnutá některá závislost, dialog změnu nedovolí a řekne, co udělat dřív (ADR-155).
 function FeatureDialog({ flag, all, name, onClose }: { flag: FeatureFlag; all: FeatureFlag[]; name: string; onClose(): void }) {
   const t = useT()
+  const i18n = useI18n()
   const api = useApi()
   const session = useSession()
   const queryClient = useQueryClient()
   const enabling = !flag.enabled
   const moduleOn = (id: string) => all.find((f) => f.key === `module.${id}`)?.enabled ?? true
-  const moduleNames = (ids: string[]) => ids.map((id) => t('features.module_name', { module: id })).join(', ')
+  const moduleNames = (ids: string[]) => i18n.list(ids.map((id) => t('features.module_name', { module: id })))
   // Moduly, které změnu blokují: při vypnutí zapnuté závislé moduly, při zapnutí vypnuté závislosti.
   const blocking = flag.kind !== 'module' ? [] : enabling ? flag.depends_on.filter((id) => !moduleOn(id)) : flag.dependents.filter(moduleOn)
   const save = useMutation({

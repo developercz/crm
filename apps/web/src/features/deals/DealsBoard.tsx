@@ -119,8 +119,8 @@ function StageColumn({ stage, stages, deals, writable, onMove }: { stage: Stage;
         <h2 id={id} className={styles.columnTitle}>
           {name}
           {(stage.gates ?? []).length ? (
-            <span className={styles.gate} title={t('deals.gate_title', { gates: (stage.gates ?? []).map((g) => t('deals.gate_type', { type: g.process_type })).join(', ') })}>
-              {' '}◆<span className="visually-hidden">{t('deals.gate_title', { gates: (stage.gates ?? []).map((g) => t('deals.gate_type', { type: g.process_type })).join(', ') })}</span>
+            <span className={styles.gate} title={t('deals.gate_title', { gates: i18n.list((stage.gates ?? []).map((g) => t('deals.gate_type', { type: g.process_type }))) })}>
+              {' '}◆<span className="visually-hidden">{t('deals.gate_title', { gates: i18n.list((stage.gates ?? []).map((g) => t('deals.gate_type', { type: g.process_type }))) })}</span>
             </span>
           ) : null}
         </h2>

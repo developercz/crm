@@ -97,7 +97,7 @@ function ImportRuns() {
                     <Cell>{t('import.source_name', { source: r.source })}</Cell>
                     <Cell>{t('import.mode_value', { mode: r.mode })}</Cell>
                     <Cell>{t('import.status_value', { status: r.status })}</Cell>
-                    <Cell>{r.issue_count}</Cell>
+                    <Cell>{i18n.number(r.issue_count)}</Cell>
                     <Cell>
                       <Link className={ui.button} to={`/settings/import/runs/${r.id}`} aria-label={t('import.run_detail_named', { mode: r.mode, date: i18n.dateTime(r.created_at) })}>
                         {t('import.run_detail')}

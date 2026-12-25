@@ -160,9 +160,10 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
                         {m.error_code ? ` · ${m.error_code}` : ''}
                       </td>
                       <td>
-                        {Object.entries(m.counts ?? {})
-                          .map(([k, v]) => `${k} ${v}`)
-                          .join(', ') || '—'}
+                        {i18n.list(
+                          Object.entries(m.counts ?? {}).map(([k, v]) => t('privacy.module_count', { table: k, count: v })),
+                          'unit',
+                        ) || '—'}
                       </td>
                     </tr>
                   ))}

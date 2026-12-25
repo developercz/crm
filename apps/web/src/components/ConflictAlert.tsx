@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Button } from 'react-aria-components'
-import { useT } from '../i18n/I18n'
+import { useI18n, type I18n } from '../i18n/I18n'
 import ui from './ui.module.css'
 
 type Values = Record<string, unknown>
@@ -34,20 +34,26 @@ const FIELD_LABELS: Record<string, string> = {
   primary_contact_id: 'leads.field_contact',
 }
 
-const show = (v: unknown): string => {
+// Hodnota pole podle jazyka uživatele: částka s měnou, kalendářní den, okamžik a číslo přes formáty i18n.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+const show = (i18n: I18n, v: unknown): string => {
   if (v === null || v === undefined || v === '') return '—'
-  if (typeof v === 'object' && v !== null && 'amount' in v && 'currency' in v) return `${(v as { amount: string }).amount} ${(v as { currency: string }).currency}`
+  if (typeof v === 'object' && 'amount' in v && 'currency' in v) return i18n.money((v as { amount: string }).amount, (v as { currency: string }).currency)
+  if (typeof v === 'number') return i18n.number(v)
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return i18n.date(v)
+  if (typeof v === 'string' && ISO_INSTANT.test(v)) return i18n.dateTime(v)
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 // Záznam mezitím změnil jiný uživatel (UX 9). Přepsání nabídne jen formulář s rozepsanými hodnotami.
 export function ConflictAlert({ onReload, onOverwrite, compare }: { onReload(): void; onOverwrite?: () => void; compare?: ConflictCompare }) {
-  const t = useT()
+  const i18n = useI18n()
+  const { t } = i18n
   const latest = useQuery({ queryKey: [...(compare?.queryKey ?? ['conflict']), 'latest'], enabled: !!compare, queryFn: () => compare!.load(), staleTime: Infinity })
   const fields = compare ? Object.keys(compare.mine) : []
   const label = (f: string) => (FIELD_LABELS[f] ? t(FIELD_LABELS[f]) : f)
-  const value = (f: string, v: unknown) => compare?.format?.(f, v) ?? show(v)
+  const value = (f: string, v: unknown) => compare?.format?.(f, v) ?? show(i18n, v)
   return (
     <div role="alert" className={ui.alert}>
       <strong>{t('error.conflict')}</strong>

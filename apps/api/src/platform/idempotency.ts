@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Tx } from './db.js'
 import type { Contract } from './contract.js'
 import type { ModuleDefinition, ReplayRef, ReplayValue } from './modules.js'
-import { msg, ProblemError, problems } from './problem.js'
+import { msg, ProblemError, problems, type MsgParam } from './problem.js'
 
 // Klíč idempotence bez osobních údajů (ADR-142). Ukládá se stavový kód, hlavičky deklarované kontraktem kromě ETag
 // a odkaz na záznam, u chybové odpovědi bez výjimky typ problému a klíč textu. Tělo odpovědi se neukládá,
@@ -14,8 +14,8 @@ export type StoredOutcome =
   // po 24 hodinách nesmaže. Vydání 2 tuto větev odstraní (docs/provoz/technicka-uloziste.md).
   | { kind: 'legacy'; status: number; headers: Record<string, string>; body: unknown }
 
-// Parametry textu problému a chyby polí jako klíče textů s parametry. Hodnoty parametrů jsou jen kódy a čísla.
-type Params = Record<string, string | number>
+// Parametry textu problému a chyby polí jako klíče textů s parametry. Hodnoty parametrů jsou jen kódy, čísla a seznamy kódů.
+type Params = Record<string, MsgParam>
 export type ProblemArgs = { params?: Params; errors?: { field: string; key: string; params?: Params }[] }
 
 export type OutcomeToStore = { status: number; headers: Record<string, string> } & ({ ref: ReplayRef } | { problem: ProblemError })
@@ -26,8 +26,8 @@ const CODE = /^[A-Za-z0-9._:-]{1,100}$/
 const isCode = (v: unknown): v is string => typeof v === 'string' && CODE.test(v)
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 
-function checkParams(params: Record<string, string | number> | undefined): boolean {
-  return Object.entries(params ?? {}).every(([k, v]) => isCode(k) && (isCode(v) || (typeof v === 'number' && Number.isFinite(v))))
+function checkParams(params: Params | undefined): boolean {
+  return Object.entries(params ?? {}).every(([k, v]) => isCode(k) && (isCode(v) || (typeof v === 'number' && Number.isFinite(v)) || (Array.isArray(v) && v.every(isCode))))
 }
 
 function checkValue(v: ReplayValue): boolean {

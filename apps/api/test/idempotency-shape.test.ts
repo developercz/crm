@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkOutcome, IdempotencyShapeError, storedHeaders, storedProblem } from '../src/platform/idempotency.js'
-import { msg, ProblemError } from '../src/platform/problem.js'
+import { icuParams, msg, ProblemError } from '../src/platform/problem.js'
 
 const ok = (ref: { resourceId: string | null; resultIds: Record<string, any> | null }) => () => checkOutcome({ status: 201, headers: {}, ref })
 
@@ -28,6 +28,29 @@ describe('ověření odkazu v klíči idempotence', () => {
     expect(() => checkOutcome({ status: 422, headers: {}, problem: free })).toThrow(IdempotencyShapeError)
     const field = new ProblemError(422, 'validation', undefined, [{ field: '(tělo)', message: msg('api.x.y') }])
     expect(() => checkOutcome({ status: 422, headers: {}, problem: field })).toThrow(IdempotencyShapeError)
+  })
+
+  it('seznam kódů v parametru projde a uloží se jako pole, seznam s volným textem ne (G6)', () => {
+    const deps = new ProblemError(409, 'module-dependency', msg('api.settings.modul_ma_zapnute_zavisle', { module: 'activities', modules: ['attachments', 'import'] }))
+    expect(deps.detail?.params).toEqual({ module: 'activities', modules: ['attachments', 'import'] })
+    expect(() => checkOutcome({ status: 409, headers: {}, problem: deps })).not.toThrow()
+    const free = new ProblemError(422, 'validation', undefined, [{ field: 'name', message: msg('api.x.y', { values: ['ok', 'Jana Malá'] }) }])
+    expect(() => checkOutcome({ status: 422, headers: {}, problem: free })).toThrow(IdempotencyShapeError)
+    const p = storedProblem({ kind: 'problem', status: 409, headers: {}, slug: 'module-dependency', key: 'api.settings.modul_ma_zapnute_zavisle', args: { params: { module: 'activities', modules: ['attachments', 'import'] } } })
+    expect(p.detail?.params).toEqual({ module: 'activities', modules: ['attachments', 'import'] })
+  })
+
+  it('seznam se v překladu vyjmenuje podle jazyka, čísla zůstanou čísly (G6)', () => {
+    const params = { modules: ['attachments', 'import', 'tasks'], seconds: 1500, module: 'activities' }
+    // Čeština dává za spojku jednopísmennou pevnou mezeru.
+    expect(icuParams(params, 'cs-CZ')).toEqual({ modules: 'attachments, import a\u00a0tasks', seconds: 1500, module: 'activities' })
+    expect(icuParams(params, 'de-DE').modules).toBe('attachments, import und tasks')
+    expect(icuParams(params, 'pl-PL').modules).toBe('attachments, import i tasks')
+    expect(icuParams(params, 'es-ES').modules).toBe('attachments, import y tasks')
+    expect(icuParams(params, 'it-IT').modules).toBe('attachments, import e tasks')
+    expect(icuParams(params, 'en-GB').modules).toBe('attachments, import and tasks')
+    expect(icuParams(params, 'en-US').modules).toBe('attachments, import, and tasks')
+    expect(icuParams(undefined, 'cs-CZ')).toEqual({})
   })
 
   it('uložený problém se sestaví se stejným typem, klíčem a parametry', () => {

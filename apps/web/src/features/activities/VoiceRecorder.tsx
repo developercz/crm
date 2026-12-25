@@ -15,12 +15,6 @@ export function voiceType(): string | null {
   return VOICE_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) ?? null
 }
 
-// Délka ve tvaru m:ss.
-export function duration(seconds: number) {
-  const s = Math.max(0, Math.floor(seconds))
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-}
-
 type State =
   | { step: 'idle' }
   | { step: 'starting' }
@@ -148,9 +142,9 @@ export function VoiceRecorder({ onUse, onPendingChange, disabled = false }: { on
   const elapsed = state.step === 'recording' ? (now - state.started) / 1000 : 0
   const announcement =
     state.step === 'recording'
-      ? t('voice.recording_started', { max: duration(maxSeconds) })
+      ? t('voice.recording_started', { max: i18n.duration(maxSeconds) })
       : state.step === 'recorded'
-        ? t(state.limited ? 'voice.recorded_limit' : 'voice.recorded', { length: duration(state.seconds) })
+        ? t(state.limited ? 'voice.recorded_limit' : 'voice.recorded', { length: i18n.duration(state.seconds) })
         : ''
   return (
     <div className={styles.voice}>
@@ -162,7 +156,7 @@ export function VoiceRecorder({ onUse, onPendingChange, disabled = false }: { on
           <Button ref={recordButton} className={ui.button} onPress={() => void start()} isDisabled={disabled || state.step === 'starting' || !maxSeconds}>
             <span aria-hidden="true">●</span> {t('voice.record')}
           </Button>
-          <span className={ui.hint}>{t('voice.hint', { max: duration(maxSeconds) })}</span>
+          <span className={ui.hint}>{t('voice.hint', { max: i18n.duration(maxSeconds) })}</span>
         </>
       ) : null}
       {state.step === 'recording' ? (
@@ -170,8 +164,8 @@ export function VoiceRecorder({ onUse, onPendingChange, disabled = false }: { on
           <span className={styles.recording}>
             <span aria-hidden="true" className={styles.dot} />
             {t('voice.recording')}{' '}
-            <span role="timer" aria-label={t('voice.elapsed', { length: duration(elapsed), max: duration(maxSeconds) })}>
-              {duration(elapsed)} / {duration(maxSeconds)}
+            <span role="timer" aria-label={t('voice.elapsed', { length: i18n.duration(elapsed), max: i18n.duration(maxSeconds) })}>
+              {i18n.duration(elapsed)} / {i18n.duration(maxSeconds)}
             </span>
           </span>
           <Button ref={stopButton} className={`${ui.button} ${ui.primary}`} onPress={stop}>
@@ -181,8 +175,8 @@ export function VoiceRecorder({ onUse, onPendingChange, disabled = false }: { on
       ) : null}
       {state.step === 'recorded' ? (
         <>
-          <audio className={styles.player} controls src={state.url} aria-label={t('voice.preview', { length: duration(state.seconds) })} />
-          {state.limited ? <p className={ui.hint}>{t('voice.limit_reached', { max: duration(maxSeconds) })}</p> : null}
+          <audio className={styles.player} controls src={state.url} aria-label={t('voice.preview', { length: i18n.duration(state.seconds) })} />
+          {state.limited ? <p className={ui.hint}>{t('voice.limit_reached', { max: i18n.duration(maxSeconds) })}</p> : null}
           <div className={ui.rowActions}>
             <Button className={`${ui.button} ${ui.primary}`} onPress={use} isDisabled={disabled}>
               {t('voice.use')}

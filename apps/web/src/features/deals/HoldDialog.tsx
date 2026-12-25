@@ -3,16 +3,15 @@ import { ApiError } from '../../api/client'
 import type { Deal, DealHold } from '../../api/types'
 import { useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
-import { today } from './stages'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
 // Pozastavení nebo prodloužení pozastavení s datem obnovení v budoucnosti a důvodem (ADR-48, ADR-84).
 export function HoldDialog({ deal, isOpen, onOpenChange, pending, error, onSubmit }: { deal: Deal; isOpen: boolean; onOpenChange(open: boolean): void; pending: boolean; error: unknown; onSubmit(body: DealHold): void }) {
   const t = useT()
-  const { timeZone } = useI18n()
+  const i18n = useI18n()
   const extending = deal.on_hold === true
-  const min = today(timeZone)
+  const min = i18n.today()
   const fieldErrors = error instanceof ApiError && error.status === 422 ? error.fieldErrors() : {}
   return (
     <ModalOverlay className={ui.overlay} isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>

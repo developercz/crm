@@ -58,7 +58,7 @@ function RunDetail({ run, refreshing, onRefresh }: { run: ImportRun; refreshing:
   const i18n = useI18n()
   const { nameOf } = useUsers()
   const active = isActive(run)
-  const objects = (run.scope.objects ?? IMPORT_OBJECTS).map((o) => t('import.object_value', { object: o })).join(', ')
+  const objects = i18n.list((run.scope.objects ?? IMPORT_OBJECTS).map((o) => t('import.object_value', { object: o })))
   return (
     <>
       <div className={styles.runStatus}>

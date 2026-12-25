@@ -6,7 +6,7 @@ import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { Locale, LocaleCreate, LocaleUpdate, MessageBundle } from '../../api/types'
 import { usePolicies } from '../../api/hooks'
-import { useT } from '../../i18n/I18n'
+import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
@@ -223,6 +223,7 @@ export function TranslationEditorPage() {
 
 function TranslationEditor({ code, source, target, saved, onSaved }: { code: string; source: MessageBundle; target: MessageBundle; saved: boolean; onSaved(version: number): void }) {
   const t = useT()
+  const i18n = useI18n()
   const api = useApi()
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<Record<string, string>>(() => ({ ...target.messages }))
@@ -256,7 +257,7 @@ function TranslationEditor({ code, source, target, saved, onSaved }: { code: str
     const p = problems[k]
     if (apiErrors[k]) return apiErrors[k]
     if (!p) return null
-    return p.kind === 'syntax' ? t('languages.icu_syntax') : t('languages.icu_variables', { missing: p.missing.join(', ') || '—', extra: p.extra.join(', ') || '—' })
+    return p.kind === 'syntax' ? t('languages.icu_syntax') : t('languages.icu_variables', { missing: i18n.list(p.missing, 'unit') || '—', extra: i18n.list(p.extra, 'unit') || '—' })
   }
   return (
     <section aria-labelledby="translate-title">

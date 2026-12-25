@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import { refById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { msg, problems, type Localization, type Translate } from '../../platform/problem.js'
+import { icuParams, msg, problems, type Localization, type Translate } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { readUserPreferences, userTimeZone, writeUserLocale, writeUserTimeZone } from '../../platform/users.js'
@@ -102,7 +102,7 @@ export function createLocalization(db: Db, shipped: ShippedMessages, policies: P
           f = new IntlMessageFormat(text, locale)
           compiled.set(m.key, f)
         }
-        return String(f.format(m.params ?? {}))
+        return String(f.format(icuParams(m.params, locale)))
       }
       cache.set(locale, { at: Date.now(), translate })
       return translate

@@ -1,28 +1,18 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { I18nProvider as AriaI18nProvider } from 'react-aria-components'
 import { IntlMessageFormat } from 'intl-messageformat'
+import { createFormats, type Formats } from './format'
 
 // Texty UI z /v1/i18n/messages/{locale} s doplněním z fallbacků (ADR-96, ADR-108). Klíč se nikdy nezobrazí,
-// výsledný balíček obsahuje všechny klíče zdrojového jazyka.
-export type I18n = {
-  locale: string
-  timeZone: string
+// výsledný balíček obsahuje všechny klíče zdrojového jazyka. Formátování čísel, částek, dat a časů je v format.ts.
+export type I18n = Formats & {
   t(key: string, params?: Record<string, string | number>): string
-  date(value: string | Date): string
-  dateTime(value: string | Date): string
-  money(amount: string, currency: string): string
 }
 
 export function createI18n(locale: string, timeZone: string, messages: Record<string, string>): I18n {
   const cache = new Map<string, IntlMessageFormat>()
-  const dateFmt = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone })
-  // Kalendářní den bez času (RRRR-MM-DD) je týž den v každém pásmu. new Date ho čte jako půlnoc UTC, a v pásmu
-  // západně od Greenwiche by se tak ukázal předchozí den. Proto se formátuje v UTC.
-  const dayFmt = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
-  const dateTimeFmt = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone })
   return {
-    locale,
-    timeZone,
+    ...createFormats(locale, timeZone),
     t(key, params) {
       const text = messages[key]
       if (text === undefined) {
@@ -37,10 +27,6 @@ export function createI18n(locale: string, timeZone: string, messages: Record<st
       }
       return String(f.format(params ?? {}))
     },
-    date: (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? dayFmt : dateFmt).format(new Date(v)),
-    dateTime: (v) => dateTimeFmt.format(new Date(v)),
-    // Částky jsou v API řetězce, aby se neztratila přesnost. Na zobrazení stačí Number.
-    money: (amount, currency) => new Intl.NumberFormat(locale, { style: 'currency', currency }).format(Number(amount)),
   }
 }
 

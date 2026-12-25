@@ -241,8 +241,8 @@ describe('založení, úprava a pozastavení obchodu', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
     const alert = await screen.findByRole('alert')
     const row = (await within(alert).findByRole('rowheader', { name: 'Částka' })).closest('tr')!
-    expect(within(row).getByText('130000.00 CZK')).toBeTruthy()
-    expect(within(row).getByText('140000.00 CZK')).toBeTruthy()
+    expect(within(row).getByText(/^130\s000,00\sKč$/)).toBeTruthy()
+    expect(within(row).getByText(/^140\s000,00\sKč$/)).toBeTruthy()
     expect(within(row).getByText(/změnil někdo jiný/)).toBeTruthy()
     await userEvent.click(within(alert).getByRole('button', { name: /Přepsat/ }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())

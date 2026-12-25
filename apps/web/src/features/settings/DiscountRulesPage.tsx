@@ -9,7 +9,7 @@ import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
-import { CURRENCIES, parseAmount, amountForInput } from '../deals/money'
+import { CURRENCIES } from '../deals/money'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -33,7 +33,7 @@ export function DiscountRulesPage() {
   const conditions = (r: DiscountRule) => {
     const parts: string[] = []
     if (r.min_discount_percent !== null && r.min_discount_percent !== undefined) parts.push(t('discounts.cond_percent', { value: r.min_discount_percent / 100 }))
-    if (r.min_discount_amounts?.length) parts.push(t('discounts.cond_amount', { amounts: r.min_discount_amounts.map((m) => i18n.money(m.amount, m.currency)).join(' / ') }))
+    if (r.min_discount_amounts?.length) parts.push(t('discounts.cond_amount', { amounts: i18n.list(r.min_discount_amounts.map((m) => i18n.money(m.amount, m.currency)), 'disjunction') }))
     if (r.margin_condition_hidden) parts.push(t('discounts.cond_margin_hidden'))
     else if (r.max_margin_percent !== null && r.max_margin_percent !== undefined) parts.push(t('discounts.cond_margin', { value: r.max_margin_percent / 100 }))
     return parts.join(r.combine === 'all' ? t('discounts.and') : t('discounts.or'))
@@ -97,17 +97,10 @@ export function DiscountRulesPage() {
   )
 }
 
-const percentText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v))
-const parsePercent = (v: string): number | null | 'invalid' => {
-  const s = v.trim().replace(',', '.')
-  if (!s) return null
-  const n = Number(s)
-  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : 'invalid'
-}
 
 function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): void }) {
   const t = useT()
-  const { locale } = useI18n()
+  const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
   const queryClient = useQueryClient()
@@ -127,6 +120,13 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
       onClose()
     },
   })
+  // Procento v zápisu jazyka uživatele (12,5 v češtině, 12.5 v angličtině), nejvýš na dvě desetinná místa.
+  const percentText = (v: number | null | undefined) => (v === null || v === undefined ? '' : i18n.decimalInput(v))
+  const parsePercent = (v: string): number | null | 'invalid' => {
+    if (!v.trim()) return null
+    const s = i18n.parseDecimal(v, { maxFraction: 2 })
+    return s !== null && Number(s) <= 100 ? Number(s) : 'invalid'
+  }
   const amountOf = (currency: string) => rule?.min_discount_amounts?.find((m) => m.currency === currency)
   const submit = (data: FormData) => {
     setFormError(null)
@@ -137,7 +137,7 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
     if (percent === 'invalid' || margin === 'invalid') return setFormError(t('discounts.percent_invalid'))
     // Práh částky musí pokrýt všechny měny, jinak by obchod v jiné měně podmínku obešel (ADR-77).
     if (filled.length && filled.length !== amounts.length) return setFormError(t('discounts.amounts_all_currencies'))
-    const parsed = filled.map((a) => ({ amount: parseAmount(a.raw), currency: a.currency }))
+    const parsed = filled.map((a) => ({ amount: i18n.parseAmount(a.raw), currency: a.currency }))
     if (parsed.some((a) => a.amount === null)) return setFormError(t('deals.amount_invalid'))
     const hasMargin = canMargin ? margin !== null : !!rule?.margin_condition_hidden
     if (percent === null && !parsed.length && !hasMargin) return setFormError(t('discounts.need_condition'))
@@ -183,7 +183,7 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
               <Input inputMode="decimal" />
             </TextField>
             {CURRENCIES.map((c) => (
-              <TextField key={c} name={`amount_${c}`} defaultValue={amountOf(c) ? amountForInput(amountOf(c)!.amount, locale) : ''} className={ui.field}>
+              <TextField key={c} name={`amount_${c}`} defaultValue={amountOf(c) ? i18n.decimalInput(amountOf(c)!.amount) : ''} className={ui.field}>
                 <Label>{t('discounts.field_amount', { currency: c })}</Label>
                 <Input inputMode="decimal" />
               </TextField>
