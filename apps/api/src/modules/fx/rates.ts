@@ -56,13 +56,15 @@ export async function storeList(tx: Tx, list: CnbList): Promise<StoreResult> {
   return { inserted, updated }
 }
 
-// Potvrdí dny from až to včetně s lístkem listDate. Idempotentní, den s jiným lístkem se opraví.
-export async function confirmDays(tx: Tx, listDate: string, from: string, to: string): Promise<number> {
+// Potvrdí dny from až to včetně s lístkem listDate. Idempotentní, den s jiným lístkem se opraví. calendarVersion nese
+// verzi kalendáře CZ u dne potvrzeného bez vyhlášení (ADR-179), lístek vyhlášený k tomu dni ho později přepíše na null.
+export async function confirmDays(tx: Tx, listDate: string, from: string, to: string, calendarVersion: number | null = null): Promise<number> {
   if (to < from) return 0
   const r = await sql`
-    INSERT INTO fx.days (day, list_date)
-    SELECT d::date, ${listDate}::date FROM generate_series(${from}::date, ${to}::date, interval '1 day') AS d
-    ON CONFLICT (day) DO UPDATE SET list_date = excluded.list_date, confirmed_at = now() WHERE fx.days.list_date <> excluded.list_date`.execute(tx)
+    INSERT INTO fx.days (day, list_date, calendar_version)
+    SELECT d::date, ${listDate}::date, ${calendarVersion}::integer FROM generate_series(${from}::date, ${to}::date, interval '1 day') AS d
+    ON CONFLICT (day) DO UPDATE SET list_date = excluded.list_date, calendar_version = excluded.calendar_version, confirmed_at = now()
+      WHERE fx.days.list_date <> excluded.list_date`.execute(tx)
   return Number(r.numAffectedRows ?? 0n)
 }
 

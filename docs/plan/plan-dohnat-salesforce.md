@@ -184,6 +184,8 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **G3 hotovo (24. 12. 2026, ADR-178, kontrakt v1.40):** pracovní kalendáře v `core.work_calendars` jako data spravovaná adminem (pracovní dny, pracovní doba, pravidla svátků včetně Velikonoc, n-tého dne v týdnu, náhradních dnů a roků platnosti), kalendáře Česka, Německa, Polska, Španělska, Itálie, USA a tří částí Spojeného království z migrace, regionální a firemní dny rozšiřujícím kalendářem. Výchozí subjekt má český kalendář, uživatel časové pásmo v nastavení. Lhůty podprocesů (`process_sla_time_basis`, snapshot s kalendářem) a první reakce na lead (`lead_first_response_time_basis`) umí pracovní dny nebo pracovní hodiny v pásmu řešitele, výchozí skutečný čas nic nemění. Obrazovka Pracovní kalendáře a volba pásma v profilu, postup v `docs/provoz/kalendare.md`. Zbývá pro G1: kalendář a pásmo po subjektu ve správě subjektů, subjekty uživatelů, sjednocení `company_timezone` s pásmem subjektu a zobrazení času ve webu v pásmu uživatele.
 
+**G2 doplněno (25. 12. 2026, ADR-179, kontrakt v1.41):** běhy denní úlohy `fx.cnb_daily` v `fx.daily_runs` s uchováním 30 dní a v `GET /v1/exchange-rate-runs` (kód chyby jen správci), obrazovka Kurzy měn ukazuje poslední automatický běh. Dnešní víkend nebo svátek se od 15:30 potvrdí podle kalendáře CZ lístkem posledního pracovního dne, ukazatel alertu i potvrzení čtou kalendář jednou funkcí a potvrzený den nemění pozdější úprava kalendáře.
+
 ## 10. Provoz a certifikace (O)
 
 **Cíl:** spolehlivý provoz a doložitelná bezpečnost. Upřímně: 24/7 pohotovost tři lidé dlouhodobě neunesou.

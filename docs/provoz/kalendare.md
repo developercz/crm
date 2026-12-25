@@ -16,7 +16,7 @@ Migrace zakládá kalendáře `CZ`, `DE`, `PL`, `ES`, `IT`, `US` (federální sv
 
 Výchozí právní subjekt má kalendář `CZ`. Kalendář subjektu ani rozšiřovaný kalendář nejde archivovat. Změnu kalendáře subjektu přinese správa subjektů (G1).
 
-Kalendář `CZ` používá i konektor kurzů pro dny vyhlášení ČNB (`docs/provoz/kurzy.md`). Proto má obsahovat jen státní svátky a firemní dny patří do kalendáře, který ho rozšiřuje.
+Kalendář `CZ` používá i konektor kurzů pro dny vyhlášení ČNB (`docs/provoz/kurzy.md`): podle něj od 15:30 potvrdí dnešní víkend nebo svátek bez vyhlášení a počítá chybějící lístky pro alert (ADR-179). Proto má obsahovat jen státní svátky a firemní dny patří do kalendáře, který ho rozšiřuje. Den přidaný do `CZ` omylem by konektor potvrdil starším lístkem, pokud ČNB do 15:30 nic nevyhlásí. Už potvrzené dny úprava kalendáře nemění.
 
 Po úpravě pravidel zkontrolovat výsledek v náhledu Svátky v roce (`GET /v1/settings/calendars/{id}/days?year=RRRR`), hlavně náhradní dny. Změna platí pro lhůty spočítané po ní. Uložené lhůty se nepřepočítají a běžící podproces počítá dál podle snapshotu kalendáře ze spuštění.
 
