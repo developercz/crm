@@ -14,6 +14,7 @@ import { dealInfo, heldDealsDue } from '../deals/index.js'
 import { erasureDealIds, leadForWrite } from '../leads/index.js'
 import { ANONYMIZED } from '../core/index.js'
 import { clearAuditReasons } from '../../platform/audit.js'
+import { taskReport } from './report.js'
 
 type Row = Selectable<Database['tasks.tasks']>
 
@@ -167,6 +168,7 @@ export const tasksModule: ModuleDefinition = {
   category: 'domain',
   dependsOn: ['platform', 'core', 'deals', 'leads'],
   migrations: 'tasks',
+  reportSources: [taskReport],
   // Název úkolu je volný text a může nést osobní údaje subjektu. Anonymizuje se ve fázi před vlastníkem subjektu (ADR-89, ADR-128).
   personalData: true,
   erasurePhase: 2,

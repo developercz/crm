@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Vygeneruje z kontraktu typy a katalog: crm-api-types <kontrakt.yaml> <výstup.d.ts> [katalog.json]
 // Katalog nese politiky s typem, povolenými hodnotami, mezemi, výchozí hodnotou a způsobem vyhodnocení (ADR-62, ADR-74)
-// a oprávnění s výchozími rolemi a příznakem citlivosti (ADR-56, ADR-78), aby je UI neopisovalo z kontraktu ručně.
+// a oprávnění s výchozími rolemi a příznakem citlivosti (ADR-56, ADR-78), aby je UI neopisovalo z kontraktu ručně,
+// a katalog reportů z x-report-catalog pro ukázku (ADR-183).
 // Texty politik a oprávnění jsou v katalogu textů UI, ne v kontraktu (ADR-96).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -36,5 +37,9 @@ if (catalogPath) {
   const perms = doc['x-permission-catalog']?.permissions
   if (!perms) throw new Error('Kontrakt nemá x-permission-catalog')
   const permissions = Object.entries(perms).map(([name, p]) => ({ name, roles: p.roles ?? [], sensitive: p.sensitive === true }))
-  writeFileSync(resolve(catalogPath), JSON.stringify({ policies, permissions }, null, 2) + '\n')
+  // Sémantická vrstva reportů (ADR-183) pro ukázku a testy webu. Obrazovky berou katalog z GET /v1/reports/catalog,
+  // který je zúžený podle oprávnění uživatele, tento výpis slouží jen ukázce bez backendu.
+  const reports = doc['x-report-catalog']
+  if (!reports?.entities || !reports?.types) throw new Error('Kontrakt nemá x-report-catalog')
+  writeFileSync(resolve(catalogPath), JSON.stringify({ policies, permissions, reports: { types: reports.types, entities: reports.entities } }, null, 2) + '\n')
 }

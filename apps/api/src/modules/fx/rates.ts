@@ -2,6 +2,7 @@ import { sql } from 'kysely'
 import type { Db, Tx } from '../../platform/db.js'
 import { fromCents, toCents, type Money } from '../../platform/money.js'
 import type { CnbList } from './cnb.js'
+import { factorKey, type ConversionFactor, type ConversionPair } from '../../platform/reports.js'
 
 // Uložení kurzů a přepočet (ADR-177). Kurz ČNB je cena množství jednotek měny v CZK. Přepočet z měny A do měny B jde
 // vždy přes CZK: částka × kurz A / množství A × množství B / kurz B, zaokrouhlená na setiny matematicky (polovina od nuly).
@@ -136,3 +137,49 @@ export async function seriesOf(db: Db | Tx, currency: string, from: string, to: 
   return db.selectFrom('fx.rates').select(['list_date', 'amount', 'rate']).where('currency', '=', currency).where('list_date', '>=', from).where('list_date', '<=', to).orderBy('list_date').execute()
 }
 
+
+// Činitel přepočtu z měny do cílové měny k datu (ADR-186). Setiny cílové měny = divRound(setiny × num, den), tedy stejný
+// výpočet jako convertCents, jen rozložený na čitatele a jmenovatele, aby ho report mohl použít v dotazu nad každým řádkem.
+export type { ConversionFactor, ConversionPair } from '../../platform/reports.js'
+
+// Činitele pro dvojice měna a datum přepočtu jedním průchodem. Díra v historii a měna mimo lístek jsou v missing, report
+// je odmítne místo tichého dosazení jiného kurzu (ADR-177 bod 4).
+export async function conversionFactors(db: Db | Tx, pairs: ConversionPair[], target: string): Promise<{ factors: Map<string, ConversionFactor>; missing: ConversionPair[] }> {
+  const factors = new Map<string, ConversionFactor>()
+  const missing: ConversionPair[] = []
+  if (!pairs.length) return { factors, missing }
+  const dates = [...new Set(pairs.map((p) => p.date))]
+  const days = new Map((await db.selectFrom('fx.days').select(['day', 'list_date']).where('day', 'in', dates).execute()).map((r) => [r.day as string, r.list_date as string]))
+  const last = await lastConfirmedDay(db)
+  const lists = new Map<string, { listDate: string; provisional: boolean }>()
+  for (const d of dates) {
+    const confirmed = days.get(d)
+    if (confirmed) lists.set(d, { listDate: confirmed, provisional: false })
+    else if (last && d > last) {
+      const listDate = await latestListDate(db, d)
+      if (listDate) lists.set(d, { listDate, provisional: true })
+    }
+  }
+  const listDates = [...new Set([...lists.values()].map((l) => l.listDate))]
+  const rates = new Map<string, Map<string, Rate>>()
+  if (listDates.length) {
+    const rows = await db.selectFrom('fx.rates').select(['list_date', 'currency', 'amount', 'rate']).where('list_date', 'in', listDates).execute()
+    for (const r of rows) {
+      const list = rates.get(r.list_date as string) ?? new Map<string, Rate>()
+      list.set(r.currency, { amount: r.amount, rate: normalizeRate(r.rate) })
+      rates.set(r.list_date as string, list)
+    }
+  }
+  for (const p of pairs) {
+    const list = lists.get(p.date)
+    const r = list ? rates.get(list.listDate) : undefined
+    const from = p.currency === BASE_CURRENCY ? CZK : r?.get(p.currency)
+    const to = target === BASE_CURRENCY ? CZK : r?.get(target)
+    if (!list || !from || !to) {
+      missing.push(p)
+      continue
+    }
+    factors.set(factorKey(p), { num: String(scaled(from.rate) * BigInt(to.amount)), den: String(BigInt(from.amount) * scaled(to.rate)), rateDate: list.listDate, provisional: list.provisional })
+  }
+  return { factors, missing }
+}

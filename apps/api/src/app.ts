@@ -6,7 +6,8 @@ import { TokenLifetimeRejected, type Authenticator } from './platform/auth.js'
 import { teamMembershipPort, visibleOwners, type PermissionService } from './platform/permissions.js'
 import type { EventWriter } from './platform/events.js'
 import type { HandlerResult, ModuleDefinition, PortResolver, ReplayRef, RequestContext } from './platform/modules.js'
-import { checkRegistry } from './platform/modules.js'
+import { checkRegistry, type AnalyticsDb } from './platform/modules.js'
+import { checkReportSources } from './platform/reports.js'
 import { msg, ProblemError, problems, type Localization } from './platform/problem.js'
 import { parseIfMatch } from './platform/http.js'
 import { checkReplays, requestHash, reserve, store, storedHeaders, storedProblem, type StoredOutcome } from './platform/idempotency.js'
@@ -44,6 +45,8 @@ export type AppDeps = {
   quota: InboundQuota
   // Cíl JSON logu místo standardního výstupu, jen pro testy.
   logStream?: { write(line: string): void }
+  // Pool pro dotazy reportů (ADR-185). Bez něj reporty čtou z primární databáze přes db.
+  analytics?: AnalyticsDb
 }
 
 // Nejdelší validationToken, který se odrazí zpět (Graph). Návrh 1024 znaků čeká na ověření v dokumentaci Graph.
@@ -77,6 +80,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     ...checkInbound(deps.contract, deps.modules, deps.inbound),
     ...checkFeatures(deps.modules, deps.contract.featureCatalog, deps.contract.capabilities),
     ...checkReplays(deps.contract, deps.modules),
+    ...checkReportSources(deps.contract.reportCatalog, deps.modules),
   ]
   const flagModules = deps.features.definitions.filter((d) => d.kind === 'module').map((d) => d.moduleId).sort().join()
   if (flagModules !== deps.modules.map((m) => m.id).sort().join()) registryErrors.push('služba feature flagů nemá kill switch právě pro moduly registru')
@@ -435,8 +439,9 @@ async function handle(
   }
   errors.push(...deps.contract.validateParams(op.operationId, 'header', headers))
   if (op.bodySchema) {
-    if (req.body === undefined) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
-    else errors.push(...deps.contract.validateBody(op.operationId, req.body))
+    if (req.body === undefined) {
+      if (op.bodyRequired) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
+    } else errors.push(...deps.contract.validateBody(op.operationId, req.body))
   }
   if (errors.length) throw problems.validation(errors)
 
@@ -455,6 +460,8 @@ async function handle(
     roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
     snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
     dailyQuota,
+    reportCatalog: deps.contract.reportCatalog,
+    analytics: deps.analytics ?? { db: deps.db, replica: false },
     policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
     permissionCatalog: deps.contract.permissions,
     queryParams: {

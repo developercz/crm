@@ -35,6 +35,8 @@ const erasureJournal = {
   validate: journalValidator(config.erasureJournal.schemaPath),
 }
 const { db } = createDb(config.databaseUrl)
+// Pool reportů (ADR-185): čtecí replika z REPORTS_DATABASE_URL, jinak primární databáze přes samostatný malý pool.
+const analytics = { db: createDb(config.reports.databaseUrl ?? config.databaseUrl, { max: config.reports.poolMax }).db, replica: config.reports.databaseUrl !== null }
 const metrics = new Metrics()
 metrics.docusignEnvironment(config.docusign.environment, config.docusign.enabled)
 // Redis kvót (ADR-163). Start na Redis nečeká, nedostupný Redis kvóty přepne na lokální bucket. Hlášení z doby
@@ -83,6 +85,7 @@ const app = await buildApp({
   logLevel: config.logLevel,
   inbound: config.inbound,
   quota,
+  analytics,
 })
 quotaLog = (message, err) => app.log.warn({ err }, message)
 for (const p of pendingQuotaLog.splice(0)) quotaLog(p.message, p.err)
@@ -147,6 +150,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     await outbound.close().catch((e) => app.log.warn({ err: e }, 'zápis denní spotřeby odchozích volání selhal'))
     await quotaStore?.close()
     await management.close()
+    await analytics.db.destroy()
     await db.destroy()
     // Odeslání zbylých spanů sběrači, export má vlastní časový limit z OTEL_EXPORTER_OTLP_TIMEOUT.
     await tracing.shutdown().catch((e) => app.log.warn({ err: e }, 'odeslání zbylých spanů selhalo'))

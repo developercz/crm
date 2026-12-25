@@ -397,6 +397,18 @@ export async function currentTeam(db: Db | Tx, userId: string, today: string): P
   return row?.team_id ?? null
 }
 
+// Uživatelé s platným přiřazením k týmu k danému dni (ADR-58), například pro filtr reportu podle týmu (ADR-183).
+export async function teamMemberIds(db: Db | Tx, teamId: string, date: string): Promise<string[]> {
+  const rows = await db
+    .selectFrom('org.assignments')
+    .select('user_id')
+    .where('team_id', '=', teamId)
+    .where('valid_from', '<=', date)
+    .where((eb) => eb.or([eb('valid_to', 'is', null), eb('valid_to', '>=', date)]))
+    .execute()
+  return [...new Set(rows.map((r) => r.user_id))]
+}
+
 // Nadřízení uživatele od přímého nahoru podle přiřazení platných k danému dni (ADR-58, ADR-76).
 export async function managerChain(db: Db | Tx, userId: string, date: string, depth = 20): Promise<string[]> {
   const chain: string[] = []

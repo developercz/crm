@@ -755,6 +755,21 @@ export type Database = {
     finished_at: Timestamp | null
     run_id: string | null
   }
+  'reports.reports': {
+    id: string
+    entity: string
+    name: string
+    name_translations: Json
+    description: string | null
+    visibility: 'private' | 'team' | 'company'
+    team_id: string | null
+    definition: Json
+    created_by: string
+    status: 'active' | 'archived'
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'org.assignments': {
     id: string
     user_id: string
@@ -783,8 +798,8 @@ export type Tx = Transaction<Database>
 // Typ DATE zůstává řetězcem RRRR-MM-DD. Převod na Date by posouval den podle časového pásma.
 pg.types.setTypeParser(1082, (value) => value)
 
-export function createDb(connectionString: string): { db: Db; pool: pg.Pool } {
-  const pool = new pg.Pool({ connectionString, max: 10 })
+export function createDb(connectionString: string, opts: { max?: number } = {}): { db: Db; pool: pg.Pool } {
+  const pool = new pg.Pool({ connectionString, max: opts.max ?? 10 })
   // Každé nové spojení poolu dostane spany dotazů (docs/provoz/observabilita-slo.md). Bez aktivního spanu projde beze změny.
   const server = serverOf(connectionString)
   pool.on('connect', (client) => instrumentPgClient(client as never, server))

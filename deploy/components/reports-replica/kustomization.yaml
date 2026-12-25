@@ -1,0 +1,16 @@
+# Čtecí replika Postgresu pro reporty (ADR-185). Overlay ji přidá do components, až bude replika a ve správci klíčů
+# adresa pod klíčem crm/api, vlastnost reports_database_url (stejná role API, host repliky). Bez komponenty reporty čtou
+# z primární databáze přes samostatný pool. Replika je ve stejném namespace crm-database jako primární databáze, egress
+# na port 5432 proto už povoluje NetworkPolicy z base. Postup a nastavení repliky jsou v docs/provoz/reporty.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+patches:
+  - target: { kind: Deployment, name: crm-api }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: crm-api-reports-replica
