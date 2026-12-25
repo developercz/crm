@@ -10,7 +10,6 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { Skeleton } from '../../components/Skeleton'
-import { today } from '../deals/stages'
 import { Changed } from './ChangedCell'
 import { sourceState, useImportSources } from './ImportPage'
 import { activitiesDefault, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type LeadStatus, type MappingDraft } from './importRules'
@@ -242,7 +241,7 @@ function MappingEditor(props: {
                         {stageLabel(s.label)}
                         {s.archived ? <span className={ui.badge}> {t('import.archived')}</span> : null}
                       </th>
-                      <td>{s.probability === null ? '—' : `${Math.round(s.probability * 100)} %`}</td>
+                      <td>{s.probability === null ? '—' : i18n.percent(s.probability)}</td>
                       <td>
                         {s.closed === true ? (
                           <span className={ui.hint}>{t('import.closed_stage')}</span>
@@ -367,7 +366,7 @@ function DryRunSection({ source, ready, dirty }: { source: string; ready: boolea
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { users } = useUsers()
-  const defaultSince = activitiesDefault(today(i18n.timeZone))
+  const defaultSince = activitiesDefault(i18n.today())
   const [objects, setObjects] = useState<ImportObject[]>(IMPORT_OBJECTS)
   const [since, setSince] = useState(defaultSince)
   const [owner, setOwner] = useState(NONE)

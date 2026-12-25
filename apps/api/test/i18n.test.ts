@@ -11,10 +11,10 @@ describe('ICU zprávy (ADR-96)', () => {
   it('kontrola syntaxe a proměnných', () => {
     const src = '{count, plural, one {# záznam} other {# záznamů}} pro {name}'
     expect(checkMessage(src, '{count, plural, one {# record} other {# records}} for {name}')).toEqual([])
-    expect(checkMessage(src, '{count} records')).toEqual([{ key: 'api.i18n.missing_variables', params: { variables: 'name' } }])
+    expect(checkMessage(src, '{count} records')).toEqual([{ key: 'api.i18n.missing_variables', params: { variables: ['name'] } }])
     expect(checkMessage('Ahoj {name}', 'Hi {user}').map((m) => m.key)).toEqual(['api.i18n.missing_variables', 'api.i18n.unknown_variables'])
     expect(checkMessage('Ahoj', 'Hi {')[0]!.key).toBe('api.i18n.icu_syntax')
-    expect(checkMessage('<b>Pozor</b>', 'Warning')).toEqual([{ key: 'api.i18n.missing_variables', params: { variables: '<b>' } }])
+    expect(checkMessage('<b>Pozor</b>', 'Warning')).toEqual([{ key: 'api.i18n.missing_variables', params: { variables: ['<b>'] } }])
   })
 })
 

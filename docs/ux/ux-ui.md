@@ -278,6 +278,16 @@ Nastavení je samostatná oblast s vlastní navigací. Každá sekce ukazuje, kd
 - **Jazyk uživatele** se volí v profilu. Výchozí je jazyk firmy z politiky `default_locale` (ADR-96).
 - **Změna jazyka** se projeví bez odhlášení.
 - **Formát dat, čísel a měn** se řídí jazykem uživatele přes Intl. Časové údaje se zobrazují v pásmu `company_timezone` a pásmo je uvedené u lhůt.
+
+### 13.1 Formátování podle jazyka (G6)
+
+- **Jediné místo.** Čísla, částky, procenta, data, časy, seznamy, velikosti souborů a délky nahrávek formátuje jen `apps/web/src/i18n/format.ts` přes Intl podle jazyka uživatele. Komponenty berou funkce z `useI18n()` (`number`, `percent`, `money`, `date`, `dateTime`, `time`, `weekday`, `month`, `list`, `fileSize`, `duration`). Architektonický test `apps/web/test/noManualFormat.test.ts` zakazuje ve zdrojích webu ruční formátování (`toFixed`, `toLocaleString`, formátovače Intl mimo modul, místní gettery data, ruční skládání data, `toISOString().slice(0, 10)`, `join(', ')`, ruční procento, `replace(',', '.')`, pevný jazyk jako trik na formát). Výjimka platí jen pro jmenovaný soubor a vzor s důvodem a test hlídá, že se ještě používá.
+- **Částky** jsou v API řetězce a formátují se jako řetězec bez převodu na Number, takže se neztratí přesnost. Symbol a pořadí měny určuje jazyk (1 234,50 Kč, 1.234,50 €, £1,234.50, $1,234.50).
+- **Procenta** v textech ICU mají tvar `{value, number, ::percent .##}`, aby se sleva 12,5 % nezaokrouhlila na 13 %. Mezeru před znakem % dává jazyk (cs, de, es ano, pl, it, en ne).
+- **Seznamy** se vyjmenují podle jazyka (cs „a, b a c“, en-US „a, b, and c“). Totéž platí pro seznamy v chybách API, které parametr předávají jako pole a překlad ho vyjmenuje v jazyce uživatele.
+- **Kalendářní den** bez času (RRRR-MM-DD) se nikdy neposouvá podle pásma, formátuje se jako týž den všude. **Okamžik** (datum s časem) se zobrazuje v pásmu zobrazení, dnes `company_timezone` podle ADR-178 bod 4. Pole `time_zone` uživatele zatím řídí jen lhůty.
+- **Vstup data a času.** Pole `datetime-local` se čte i plní ve stejném pásmu, ve kterém web časy zobrazuje, ne v pásmu prohlížeče. Neexistující čas při přechodu na letní čas se posune dopředu (02:30 je 03:30), dvojznačný čas při návratu na zimní čas je první výskyt. Dnešek (výchozí datum uzavření, filtr auditu, rok kalendáře) se bere v pásmu zobrazení.
+- **Vstup čísel a částek** čte jedna funkce `parseDecimal` (a `parseAmount` pro tvar Money) podle jazyka. Desetinný oddělovač je jediný podle jazyka (čárka v cs, de, pl, es, it, tečka v en), takže 12.5 v češtině neprojde místo tiché záměny. Oddělovač tisíců jazyka a mezery jsou volitelné, skupiny za nimi musí mít tři číslice (1.5 v němčině není 15). Hodnota se do pole vrací bez oddělovačů tisíců (`decimalInput`).
 - **Rozvržení** musí unést o 40 % delší texty, než mají české. Texty se nezkracují ořezem bez tooltipu.
 - **Chybějící překlad** se zobrazí ve fallback jazyce, nikdy jako klíč.
 - Jazyky psané zprava doleva F1 nepodporuje. Rozvržení se ale staví na logických vlastnostech CSS, aby se daly doplnit.

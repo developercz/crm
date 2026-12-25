@@ -27,17 +27,15 @@ function useCalendars() {
 }
 
 // Názvy dnů a měsíců podle jazyka uživatele přes Intl, 1. 1. 2024 je pondělí.
-const weekdayName = (locale: string, d: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, d)))
-const monthName = (locale: string, m: number) => new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, m - 1, 1)))
 
 // Popis pravidla svátku pro tabulku.
 function useRuleText() {
   const t = useT()
   const i18n = useI18n()
   return (r: HolidayRule) => {
-    if (r.kind === 'fixed') return t('calendars.rule_fixed', { day: r.day ?? 0, month: monthName(i18n.locale, r.month ?? 1) })
+    if (r.kind === 'fixed') return t('calendars.rule_fixed', { day: r.day ?? 0, month: i18n.month(r.month ?? 1) })
     if (r.kind === 'easter') return t('calendars.rule_easter', { offset: r.offset ?? 0 })
-    if (r.kind === 'nth_weekday') return t('calendars.rule_nth', { n: r.n === -1 ? 'last' : (r.n ?? 1), weekday: weekdayName(i18n.locale, r.weekday ?? 1), month: monthName(i18n.locale, r.month ?? 1) })
+    if (r.kind === 'nth_weekday') return t('calendars.rule_nth', { n: r.n === -1 ? 'last' : (r.n ?? 1), weekday: i18n.weekday(r.weekday ?? 1), month: i18n.month(r.month ?? 1) })
     return r.date ? i18n.date(r.date) : ''
   }
 }
@@ -45,7 +43,8 @@ function useRuleText() {
 // Pracovní kalendáře (UX 12, ADR-178). Kalendář subjektu určuje pracovní dny, svátky a pracovní dobu lhůt.
 export function CalendarsPage() {
   const t = useT()
-  const { locale } = useI18n()
+  const i18n = useI18n()
+  const { locale } = i18n
   const api = useApi()
   const calendars = useCalendars()
   const entities = useQuery({ queryKey: ['legal-entities'], queryFn: () => api.get<{ items: LegalEntity[] }>('/v1/legal-entities') })
@@ -89,7 +88,7 @@ export function CalendarsPage() {
                     <code>{c.code}</code>
                   </Cell>
                   <Cell>{c.extends_id ? nameOf(c.extends_id) : t('calendars.extends_none')}</Cell>
-                  <Cell>{c.holidays.length}</Cell>
+                  <Cell>{i18n.number(c.holidays.length)}</Cell>
                   <Cell>{t('calendars.status', { status: c.status, used: String(used.has(c.id)) })}</Cell>
                   <Cell>
                     <Changed by={c.changed_by} at={c.changed_at} />
@@ -252,7 +251,7 @@ function CalendarEditor({ calendar, all }: { calendar?: WorkCalendar; all: WorkC
           <div className={styles.weekdays}>
             {WEEKDAYS.map((d) => (
               <Checkbox key={d} value={String(d)} className={ui.checkbox}>
-                {weekdayName(i18n.locale, d)}
+                {i18n.weekday(d)}
               </Checkbox>
             ))}
           </div>
@@ -342,7 +341,7 @@ function YearPreview({ calendar }: { calendar: WorkCalendar }) {
   const t = useT()
   const i18n = useI18n()
   const api = useApi()
-  const [year, setYear] = useState(() => new Date().getFullYear())
+  const [year, setYear] = useState(() => Number(i18n.today().slice(0, 4)))
   const days = useQuery({ queryKey: ['calendar-days', calendar.id, year, calendar.version], queryFn: () => api.get<WorkCalendarDays>(`/v1/settings/calendars/${calendar.id}/days`, { year }) })
   return (
     <section aria-labelledby="calendar-days-title" className={styles.preview}>
@@ -435,7 +434,7 @@ function HolidayDialog({ rule, isNew, onClose, onSave }: { rule: HolidayRule; is
               <FieldError className={ui.fieldError} />
             </TextField>
             {select('kind', t('calendars.holiday_kind'), kind, (v) => setKind(v as HolidayRule['kind']), KINDS.map((k) => ({ id: k, label: t('calendars.kind', { kind: k }) })))}
-            {kind === 'fixed' || kind === 'nth_weekday' ? select('month', t('calendars.holiday_month'), month, setMonth, months.map((m) => ({ id: String(m), label: monthName(i18n.locale, m) }))) : null}
+            {kind === 'fixed' || kind === 'nth_weekday' ? select('month', t('calendars.holiday_month'), month, setMonth, months.map((m) => ({ id: String(m), label: i18n.month(m) }))) : null}
             {kind === 'fixed' ? (
               <TextField name="day" defaultValue={String(rule.day ?? 1)} isRequired className={ui.field} validate={(v) => (/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 31 ? null : t('calendars.day_invalid'))}>
                 <Label>{t('calendars.holiday_day')}</Label>
@@ -454,7 +453,7 @@ function HolidayDialog({ rule, isNew, onClose, onSave }: { rule: HolidayRule; is
             {kind === 'nth_weekday' ? (
               <>
                 {select('n', t('calendars.holiday_n'), n, setN, ['1', '2', '3', '4', '5', '-1'].map((x) => ({ id: x, label: t('calendars.nth', { n: x === '-1' ? 'last' : x }) })))}
-                {select('weekday', t('calendars.holiday_weekday'), weekday, setWeekday, WEEKDAYS.map((d) => ({ id: String(d), label: weekdayName(i18n.locale, d) })))}
+                {select('weekday', t('calendars.holiday_weekday'), weekday, setWeekday, WEEKDAYS.map((d) => ({ id: String(d), label: i18n.weekday(d) })))}
               </>
             ) : null}
             {kind === 'date' ? (

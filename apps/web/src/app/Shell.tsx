@@ -153,7 +153,7 @@ export function Shell() {
                   <span className={styles.label}>{t(a.key)}</span>
                   {a.path === '/work' && work && work.count > 0 ? (
                     <span className={styles.count}>
-                      <span aria-hidden="true">{work.more ? `${work.count}+` : work.count}</span>
+                      <span aria-hidden="true">{t('work.badge', { count: work.count, more: String(work.more) })}</span>
                       <span className="visually-hidden">, {t('work.count', { count: work.count, more: String(work.more) })}</span>
                     </span>
                   ) : null}

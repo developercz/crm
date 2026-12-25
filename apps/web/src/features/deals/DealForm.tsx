@@ -5,7 +5,6 @@ import { useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { AmountField } from './fields'
 import { OwnerField } from '../../components/fields'
-import { amountForInput, parseAmount } from './money'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
@@ -13,7 +12,7 @@ import { SubmitButton } from '../../components/SubmitButton'
 // Částku lze měnit jen u otevřeného obchodu bez položek, s položkami je jejich součtem (ADR-53).
 export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; onCancel(): void; onSave(changes: DealUpdate): void }) {
   const t = useT()
-  const { locale } = useI18n()
+  const i18n = useI18n()
   const { deal } = props
   const amountLocked = deal.has_line_items === true || deal.status !== 'open'
   const fieldErrors = props.error instanceof ApiError ? props.error.fieldErrors() : {}
@@ -27,7 +26,7 @@ export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; 
         const name = String(data.get('name')).trim()
         if (name !== deal.name) changes.name = name
         if (!amountLocked) {
-          const amount = parseAmount(String(data.get('amount')))
+          const amount = i18n.parseAmount(String(data.get('amount')))
           const currency = String(data.get('currency')) as Deal['amount']['currency']
           if (amount && (amount !== deal.amount.amount || currency !== deal.amount.currency)) changes.amount = { amount, currency }
         }
@@ -45,7 +44,7 @@ export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; 
         <FieldError className={ui.fieldError} />
       </TextField>
       <AmountField
-        defaultAmount={amountForInput(deal.amount.amount, locale)}
+        defaultAmount={i18n.decimalInput(deal.amount.amount)}
         defaultCurrency={deal.amount.currency}
         isDisabled={amountLocked}
         {...(amountLocked ? { description: deal.has_line_items ? t('deals.amount_from_items') : t('deals.amount_closed') } : {})}

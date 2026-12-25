@@ -68,5 +68,5 @@ export function checkMessage(sourceText: string, text: string): Msg[] {
   const actual = variables(translated)
   const missing = [...expected].filter((v) => !actual.has(v))
   const extra = [...actual].filter((v) => !expected.has(v))
-  return [...(missing.length ? [msg('api.i18n.missing_variables', { variables: missing.join(', ') })] : []), ...(extra.length ? [msg('api.i18n.unknown_variables', { variables: extra.join(', ') })] : [])]
+  return [...(missing.length ? [msg('api.i18n.missing_variables', { variables: missing })] : []), ...(extra.length ? [msg('api.i18n.unknown_variables', { variables: extra })] : [])]
 }

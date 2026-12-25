@@ -11,7 +11,6 @@ import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { AmountField } from './fields'
 import { AccountPicker, OwnerField } from '../../components/fields'
-import { parseAmount } from './money'
 import { openStages } from './stages'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -27,7 +26,8 @@ export function creationStages(p: Pipeline) {
 // Založení obchodu (UX 6.4). Z pohledu Obchody s výběrem firmy, ze stránky firmy s firmou předvyplněnou.
 export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: boolean; onOpenChange(open: boolean): void; accountId?: string }) {
   const t = useT()
-  const { locale } = useI18n()
+  const i18n = useI18n()
+  const { locale } = i18n
   const api = useApi()
   const { user } = useSession()
   const navigate = useNavigate()
@@ -50,7 +50,7 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
   })
   const fieldErrors = create.error instanceof ApiError ? create.error.fieldErrors() : {}
   const submit = (data: FormData) => {
-    const amount = parseAmount(String(data.get('amount')))
+    const amount = i18n.parseAmount(String(data.get('amount')))
     if (!pipeline || !account || !amount) return
     const close = String(data.get('expected_close_date') ?? '')
     create.mutate({

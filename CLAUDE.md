@@ -117,7 +117,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Oddíly nastavení a jejich oprávnění jsou v `apps/web/src/features/settings/sections.ts`, podle nich se řídí navigace nastavení i položka Nastavení v hlavní navigaci.
 - Výchozí rozsah dat rolí je v ADR-104. Role legal pro posuzovatele smluv má rozsah vlastní a jen oprávnění pro frontu právní kontroly včetně citlivého crm:processes:queue (ADR-174, ADR-175). Lhůta první reakce na lead v politice lead_first_response_hours (ADR-105).
 - Nový text UI se přidá jako klíč do `i18n/messages/cs-CZ.json`. Ostatní jazyky překládá držitel crm:i18n:translate přes API (ADR-108).
-- Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110). Texty pro uživatele neobsahují odkazy na ADR ani interní značky, hlídá to test katalogu textů. Ukázka a testy webu skládají chyby jen z katalogu přes `apps/web/test/problem.ts`.
+- Chybové texty API se v kódu nepíšou. Chyba nese `msg('api.<modul>.<klíč>', parametry)` a text je v `i18n/messages/cs-CZ.json`, přeloží se podle jazyka uživatele (ADR-110). Texty pro uživatele neobsahují odkazy na ADR ani interní značky, hlídá to test katalogu textů. Ukázka a testy webu skládají chyby jen z katalogu přes `apps/web/test/problem.ts`. Seznam v parametrech `msg` se předává jako pole, překlad ho vyjmenuje podle jazyka uživatele.
+- Čísla, částky, procenta, data, časy a seznamy se ve webu formátují jen přes `useI18n()` z `apps/web/src/i18n/format.ts` podle jazyka uživatele, vstup čísel a částek čte `parseDecimal` podle jazyka. Kalendářní den se neposouvá podle pásma, okamžik se zobrazuje a pole data a času se čtou v pásmu `company_timezone` (ADR-178). Ruční formátování hlídá test `apps/web/test/noManualFormat.test.ts`.
 - Výmaz osobních údajů: modul s osobními údaji má v registru `erasurePhase` a idempotentní obsluhu `erase` (ADR-107).
 
 ## Struktura

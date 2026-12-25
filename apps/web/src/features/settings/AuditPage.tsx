@@ -27,6 +27,7 @@ export function AuditPage() {
 
 function AuditView({ initial }: { initial: Query }) {
   const t = useT()
+  const i18n = useI18n()
   const { users } = useUsers()
   const [filter, setFilter] = useState<Query>(initial)
   const [actor, setActor] = useState(ANYONE)
@@ -40,7 +41,7 @@ function AuditView({ initial }: { initial: Query }) {
           e.preventDefault()
           const data = new FormData(e.currentTarget)
           const v = (k: string) => String(data.get(k) ?? '').trim()
-          const day = (k: string, end: boolean) => (v(k) ? new Date(`${v(k)}T${end ? '23:59:59' : '00:00:00'}`).toISOString() : undefined)
+          const day = (k: string, end: boolean) => (v(k) ? i18n.instant(`${v(k)}T${end ? '23:59:59' : '00:00:00'}`) : undefined)
           setFilter({
             entity_type: v('entity_type') || undefined,
             entity_id: v('entity_id') || undefined,
@@ -154,7 +155,7 @@ function AuditTable({ query }: { query: Query }) {
                     </>
                   ) : null}
                 </Cell>
-                <Cell>{(e.changed_fields ?? []).join(', ') || '—'}</Cell>
+                <Cell>{i18n.list(e.changed_fields ?? [], 'unit') || '—'}</Cell>
                 <Cell>{e.reason ?? '—'}</Cell>
               </Row>
             )}

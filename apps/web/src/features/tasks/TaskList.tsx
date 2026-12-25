@@ -14,7 +14,7 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
 import { OwnerField } from '../../components/fields'
-import { localDateTime, toInstant } from '../../components/time'
+import { addDays } from '../../i18n/format'
 import ui from '../../components/ui.module.css'
 import styles from './Tasks.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -107,6 +107,7 @@ function RelatedLink({ task }: { task: Task }) {
 
 function CreateTaskDialog({ parent, onClose }: { parent?: TaskParent; onClose(): void }) {
   const t = useT()
+  const i18n = useI18n()
   const api = useApi()
   const { user } = useSession()
   const queryClient = useQueryClient()
@@ -120,8 +121,8 @@ function CreateTaskDialog({ parent, onClose }: { parent?: TaskParent; onClose():
     },
   })
   const fieldErrors = create.error instanceof ApiError ? create.error.fieldErrors() : {}
-  const tomorrow = new Date(Date.now() + 24 * 3_600_000)
-  tomorrow.setHours(9, 0, 0, 0)
+  // Výchozí termín je zítra v 9:00 v pásmu, ve kterém web zobrazuje časy.
+  const tomorrow = `${addDays(i18n.today(), 1)}T09:00`
   return (
     <ModalOverlay className={ui.overlay} isOpen onOpenChange={(o) => !o && onClose()} isDismissable>
       <Modal className={ui.modal}>
@@ -135,7 +136,7 @@ function CreateTaskDialog({ parent, onClose }: { parent?: TaskParent; onClose():
               const assignee = String(data.get('owner_id'))
               create.mutate({
                 title: String(data.get('title')).trim(),
-                due_at: toInstant(String(data.get('due_at'))),
+                due_at: i18n.instant(String(data.get('due_at'))),
                 ...(assignee && assignee !== user.id ? { assignee_id: assignee } : {}),
                 ...(parent ? { related: parent } : {}),
               })
@@ -147,7 +148,7 @@ function CreateTaskDialog({ parent, onClose }: { parent?: TaskParent; onClose():
               <Input />
               <FieldError className={ui.fieldError} />
             </TextField>
-            <TextField name="due_at" type="datetime-local" isRequired defaultValue={localDateTime(tomorrow)} className={ui.field}>
+            <TextField name="due_at" type="datetime-local" isRequired defaultValue={tomorrow} className={ui.field}>
               <Label>{t('tasks.field_due')}</Label>
               <Input />
               <FieldError className={ui.fieldError} />

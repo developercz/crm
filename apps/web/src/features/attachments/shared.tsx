@@ -31,9 +31,7 @@ export function useAttachmentDownload() {
 
 // Velikost souboru v kB nebo MB podle jazyka uživatele.
 export function useFileSize() {
-  const i18n = useI18n()
-  return (bytes: number) =>
-    new Intl.NumberFormat(i18n.locale, { style: 'unit', unit: bytes >= 1_048_576 ? 'megabyte' : 'kilobyte', maximumFractionDigits: 1 }).format(bytes >= 1_048_576 ? bytes / 1_048_576 : Math.max(1, bytes / 1024))
+  return useI18n().fileSize
 }
 
 // Chyba nahrání. Odmítnutí úložištěm má vlastní text, chyby API (409 zámek, 412, 422 neshoda obsahu, 429, 503)

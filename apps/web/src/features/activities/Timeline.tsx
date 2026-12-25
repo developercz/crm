@@ -10,7 +10,6 @@ import { useSession } from '../../app/Session'
 import { EmptyState } from '../../components/EmptyState'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
-import { localDateTime, toInstant } from '../../components/time'
 import ui from '../../components/ui.module.css'
 import styles from './Timeline.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -94,6 +93,7 @@ export function Timeline({ record, writable = true }: { record: RecordRef; writa
 // znovu ke stejné aktivitě, aby nevznikla druhá aktivita.
 function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: RecordRef; canAttach: boolean; onClose(): void }) {
   const t = useT()
+  const i18n = useI18n()
   const api = useApi()
   const queryClient = useQueryClient()
   const size = useFileSize()
@@ -162,11 +162,11 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
               const data = new FormData(e.currentTarget)
               const subject = String(data.get('subject') ?? '').trim()
               const body = String(data.get('body_snippet') ?? '').trim()
-              log.mutate({ kind, occurred_at: toInstant(String(data.get('occurred_at'))), ...record, ...(subject ? { subject } : {}), ...(body ? { body_snippet: body } : {}) })
+              log.mutate({ kind, occurred_at: i18n.instant(String(data.get('occurred_at'))), ...record, ...(subject ? { subject } : {}), ...(body ? { body_snippet: body } : {}) })
             }}
           >
             {log.error && !Object.keys(fieldErrors).length ? <ProblemAlert error={log.error} /> : null}
-            <TextField isReadOnly={!!saved} name="occurred_at" type="datetime-local" isRequired defaultValue={localDateTime()} className={ui.field}>
+            <TextField isReadOnly={!!saved} name="occurred_at" type="datetime-local" isRequired defaultValue={i18n.zonedInput(new Date())} className={ui.field}>
               <Label>{t('activities.field_when')}</Label>
               <Input />
               <FieldError className={ui.fieldError} />
@@ -207,7 +207,7 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
                 )}
                 {tooLarge.length ? (
                   <p role="alert" className={ui.alert}>
-                    {t('activities.files_too_large', { names: tooLarge.join(', ') })}
+                    {t('activities.files_too_large', { names: i18n.list(tooLarge) })}
                   </p>
                 ) : null}
               </section>

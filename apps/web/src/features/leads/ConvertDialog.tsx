@@ -9,7 +9,7 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { AccountPicker, ContactPicker } from '../../components/fields'
-import { CURRENCIES, parseAmount } from '../deals/money'
+import { CURRENCIES } from '../deals/money'
 import ui from '../../components/ui.module.css'
 import styles from './Lead.module.css'
 
@@ -20,7 +20,8 @@ const TEAM_PIPELINE = 'team'
 // nabídnou jen existující záznam. Poslední krok ukáže, které podprocesy se přenesou a které se zruší (ADR-66, ADR-73).
 export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: string; onClose(): void }) {
   const t = useT()
-  const { locale } = useI18n()
+  const i18n = useI18n()
+  const { locale } = i18n
   const api = useApi()
   const { can } = useSession()
   const navigate = useNavigate()
@@ -56,7 +57,7 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
       navigate(r.deal_id ? `/deals/${r.deal_id}` : `/accounts/${r.account_id}`)
     },
   })
-  const parsedAmount = amount.trim() ? parseAmount(amount) : null
+  const parsedAmount = amount.trim() ? i18n.parseAmount(amount) : null
   const stepValid = step === 1 ? accountChoice === 'new' || !!accountId : step === 2 ? contactChoice === 'new' || !!contactId : !createDeal || !amount.trim() || parsedAmount !== null
   const submit = () =>
     convert.mutate({

@@ -5,7 +5,7 @@ import type { Deal, DealStageChange, Pipeline } from '../../api/types'
 import { useReasonCodes } from '../../api/hooks'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
-import { lostStage, today, wonStage } from './stages'
+import { lostStage, wonStage } from './stages'
 import ui from '../../components/ui.module.css'
 import styles from './Deal.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -70,7 +70,7 @@ export function CloseDialog({ deal, pipeline, isOpen, onOpenChange, pending, err
                 </Radio>
               </div>
             </RadioGroup>
-            <TextField name="closed_at" type="date" isRequired defaultValue={today(i18n.timeZone)} className={ui.field}>
+            <TextField name="closed_at" type="date" isRequired defaultValue={i18n.today()} className={ui.field}>
               <Label>{t('deals.field_closed_at')}</Label>
               <Input />
               <FieldError className={ui.fieldError} />

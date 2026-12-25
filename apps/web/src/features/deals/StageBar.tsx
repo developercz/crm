@@ -12,7 +12,8 @@ const ICON = { done: '✓', current: '●', future: '○' } as const
 // podle konfigurace pipeline (ADR-49, ADR-72). Výběr fáze jen označí cíl, přechod spustí akce pod pruhem.
 export function StageBar({ deal, pipeline, selected, onSelect, interactive, gateStatus }: { deal: Deal; pipeline: Pipeline; selected: StageTarget | null; onSelect(t: StageTarget): void; interactive: boolean; gateStatus?: Map<string, GateStatus[]> }) {
   const t = useT()
-  const { locale } = useI18n()
+  const i18n = useI18n()
+  const { locale } = i18n
   const stages = openStages(pipeline)
   const closeLabel = deal.status === 'won' ? t('deals.closed_won') : deal.status === 'lost' ? t('deals.closed_lost') : t('deals.stage_close')
   const closeState = deal.status === 'open' ? 'future' : 'current'
@@ -29,14 +30,14 @@ export function StageBar({ deal, pipeline, selected, onSelect, interactive, gate
         aria-pressed={interactive ? isSelected(target) : undefined}
         disabled={!interactive}
         onClick={() => onSelect(target)}
-        title={unmet.length ? t('deals.gate_missing', { gates: unmet.join(', ') }) : gates.length ? t('deals.gate_title', { gates: gates.join(', ') }) : undefined}
+        title={unmet.length ? t('deals.gate_missing', { gates: i18n.list(unmet) }) : gates.length ? t('deals.gate_title', { gates: i18n.list(gates) }) : undefined}
       >
         <span aria-hidden="true">{ICON[state]}</span> {label}
         {unmet.length ? <span className={styles.gate} aria-hidden="true">🔒</span> : gates.length ? <span className={styles.gate} aria-hidden="true">◆</span> : null}
         <span className="visually-hidden">
           {', '}
           {t(`deals.stage_state_${state}`)}
-          {unmet.length ? `, ${t('deals.gate_missing', { gates: unmet.join(', ') })}` : gates.length ? `, ${t('deals.gate_title', { gates: gates.join(', ') })}` : ''}
+          {unmet.length ? `, ${t('deals.gate_missing', { gates: i18n.list(unmet) })}` : gates.length ? `, ${t('deals.gate_title', { gates: i18n.list(gates) })}` : ''}
         </span>
       </button>
     </li>

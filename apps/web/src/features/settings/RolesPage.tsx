@@ -202,7 +202,7 @@ function PendingChange({ change }: { change: RolePermissionChange }) {
     },
   })
   const mine = change.requested_by === user.id
-  const list = (names: string[]) => names.map((n) => t(permKey(n))).join(', ')
+  const list = (names: string[]) => i18n.list(names.map((n) => t(permKey(n))))
   return (
     <article className={styles.pending} aria-label={t('roles.pending_title', { role: change.role })}>
       <h3>{t('roles.pending_title', { role: change.role })}</h3>

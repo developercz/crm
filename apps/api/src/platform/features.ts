@@ -225,7 +225,7 @@ function dependencyProblem(d: FeatureDefinition, enabling: boolean, definitions:
     // Vypíná se od závislých modulů: zapnutý závislý modul vypnutí blokuje.
     const blocking = d.dependents.filter((id) => state.moduleOn(id))
     if (blocking.length) {
-      return new ProblemError(409, 'module-dependency', msg('api.settings.modul_ma_zapnute_zavisle', { module: d.moduleId, modules: blocking.join(', ') }), moduleErrors(blocking, 'api.settings.zavisly_modul_zapnuty'))
+      return new ProblemError(409, 'module-dependency', msg('api.settings.modul_ma_zapnute_zavisle', { module: d.moduleId, modules: blocking }), moduleErrors(blocking, 'api.settings.zavisly_modul_zapnuty'))
     }
     // Schopnost, kterou modul dodává, nesmí zmizet zapnutému flagu, který ji vyžaduje.
     const features = definitions.filter(
@@ -235,7 +235,7 @@ function dependencyProblem(d: FeatureDefinition, enabling: boolean, definitions:
       return new ProblemError(
         409,
         'capability-in-use',
-        msg('api.settings.schopnost_pouziva_funkce', { module: d.moduleId, features: features.map((f) => f.key).join(', ') }),
+        msg('api.settings.schopnost_pouziva_funkce', { module: d.moduleId, features: features.map((f) => f.key) }),
         features.map((f) => ({ field: f.key, message: msg('api.settings.funkce_vyzaduje_schopnost', { feature: f.key, capability: f.requiresCapability! }) })),
       )
     }
@@ -244,7 +244,7 @@ function dependencyProblem(d: FeatureDefinition, enabling: boolean, definitions:
     // Zapíná se od závislostí: vypnutá závislost zapnutí blokuje.
     const missing = d.requires.filter((id) => !state.moduleOn(id))
     if (missing.length) {
-      return new ProblemError(409, 'module-dependency', msg('api.settings.modul_ma_vypnute_zavislosti', { module: d.moduleId, modules: missing.join(', ') }), moduleErrors(missing, 'api.settings.zavislost_vypnuta'))
+      return new ProblemError(409, 'module-dependency', msg('api.settings.modul_ma_vypnute_zavislosti', { module: d.moduleId, modules: missing }), moduleErrors(missing, 'api.settings.zavislost_vypnuta'))
     }
   }
   if (d.kind === 'feature' && enabling && d.requiresCapability !== null && !state.capabilityAvailable(d.requiresCapability)) {
