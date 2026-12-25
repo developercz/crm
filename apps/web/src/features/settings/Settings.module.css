@@ -252,3 +252,72 @@
   border-block-end: 1px solid var(--color-surface-sunken);
   overflow-wrap: anywhere;
 }
+
+/* Kurzy měn (ADR-177). Filtry vedle sebe, bez místa pod sebou (WCAG 1.4.10). Zvýrazněný řádek nese i textový štítek,
+   barva tedy není jediný nositel informace (WCAG 1.4.1). Graf je SVG bez atributů style kvůli CSP. */
+.fxFilters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 16rem));
+  gap: var(--space-3);
+  align-items: start;
+}
+.fxInfo p {
+  margin: var(--space-2) 0;
+}
+.fxHighlight td {
+  background: var(--color-surface-sunken);
+}
+.fxTag {
+  margin-inline-start: var(--space-2);
+}
+.fxNumber,
+[role='columnheader'].fxNumber {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+.fxProvisional {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-full);
+  color: var(--color-warning);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+}
+.fxChart {
+  margin: var(--space-3) 0;
+}
+.fxChartSvg {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 48rem;
+  block-size: auto;
+}
+.fxGrid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+.fxAxis {
+  fill: var(--color-text-muted);
+  font-size: 12px;
+}
+.fxLine {
+  fill: none;
+  stroke: var(--color-brand);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.fxDot {
+  fill: var(--color-brand);
+}
+.fxResult {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-start: var(--space-3);
+}
+.fxResultValue {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  overflow-wrap: anywhere;
+}

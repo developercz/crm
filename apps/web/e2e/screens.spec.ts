@@ -45,6 +45,7 @@ const SETTINGS: [string, string | RegExp][] = [
   ['/settings/calendars', 'Pracovní kalendáře'],
   ['/settings/calendars/c0000000-0000-4000-8000-000000000101', /Kalendář Německo, Bavorsko/],
   ['/settings/calendars/new', /Nový kalendář/],
+  ['/settings/exchange-rates', 'Kurzy měn'],
   ['/settings/import', 'Import dat'],
   ['/settings/import/sources/hubspot', /HubSpot/],
   ['/settings/mail', 'Náhled e-mailů'],

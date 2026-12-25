@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
@@ -9,8 +9,14 @@ const ADMIN = ['crm:settings:admin', 'crm:users:read', 'crm:accounts:read']
 const renderApp = (fake: ReturnType<typeof fakeApi>, path: string) => render(<App api={fake.api} logout={() => {}} initialPath={path} />)
 
 describe('nastavení (UX 12)', () => {
-  it('oblast Nastavení vidí jen držitel crm:settings:admin', async () => {
+  it('bez oprávnění ke správě nabídne Nastavení jen kurzy měn a s vypnutým konektorem kurzů nic', async () => {
     renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'] }), '/accounts')
+    await userEvent.click(await screen.findByRole('link', { name: 'Nastavení' }))
+    expect(await screen.findByRole('heading', { name: 'Kurzy měn', level: 2 })).toBeTruthy()
+    const nav = screen.getByRole('navigation', { name: 'Sekce nastavení' })
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Kurzy měn'])
+    cleanup()
+    renderApp(fakeApi({ permissions: ['crm:accounts:read', 'crm:users:read'], disabledModules: ['fx'] }), '/accounts')
     await screen.findByRole('navigation', { name: 'Navigace' })
     expect(screen.queryByRole('link', { name: 'Nastavení' })).toBeNull()
   })

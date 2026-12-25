@@ -95,6 +95,16 @@ test.describe('produkční CSP nad buildem (CSP-K1, ADR-116)', () => {
     await expect.poll(() => preview.evaluate((a: HTMLAudioElement) => a.readyState >= 1)).toBe(true)
     expect(await violations()).toEqual([])
   })
+
+  test('graf vývoje kurzu je SVG bez knihovny a bez porušení CSP (ADR-177)', async ({ page }) => {
+    const violations = await recordViolations(page)
+    await open(page, '/settings/exchange-rates', 'Nastavení')
+    const chart = page.getByRole('img', { name: /Vývoj kurzu 1 EUR v CZK/ })
+    await expect(chart).toBeVisible()
+    // Barva čáry jde ze stylu modulu, ne z atributu style, který by CSP zablokovala.
+    expect(await chart.locator('path').evaluate((e) => getComputedStyle(e).stroke)).not.toBe('none')
+    expect(await violations()).toEqual([])
+  })
 })
 
 // Overlay prostředí a lokální prostředí dodávají vlastní security.conf s adresami Keycloaku a úložiště. Otisky stylů

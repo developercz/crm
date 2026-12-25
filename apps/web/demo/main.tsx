@@ -23,7 +23,7 @@ const NOTIFICATIONS = [
 // Parametr as=legal přihlásí posuzovatelku smluv Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
 // Úkol právní kontroly najde ve frontě role legal a obchod i smlouvu vidí jen po dobu kontroly (ADR-99, ADR-174).
 const legal = params.get('as') === 'legal'
-const { api, imports, failNext } = legal
+const { api, imports, fx, failNext } = legal
   ? fakeApi({ as: 'legal', blobDownloads: true })
   : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
@@ -35,6 +35,8 @@ if (limited) {
 }
 // Pracovník běhů importu jako na serveru: každou sekundu posune čekající a běžící běhy (ADR-143).
 setInterval(imports.advance, 1000)
+// Pracovník ručních stažení kurzů jako úloha fx.fetches na serveru (ADR-177).
+setInterval(fx.advance, 1000)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
