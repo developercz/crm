@@ -182,8 +182,8 @@ spec:
           annotations:
             summary: Akce uživatelů v {{ $labels.namespace }} čekají na volání systému {{ $labels.system }} déle než 1 s (p95)
             runbook: docs/provoz/kvoty.md
-    # Kurzy ČNB (ADR-177). Ukazatel počítá české pracovní dny od posledního uloženého lístku podle kalendáře CZ, dnešek až po
-    # 15:30, takže víkend ani svátek alert nespustí. Denní úloha běží každých 30 minut, dvě hodiny jsou čtyři neúspěšné běhy.
+    # Kurzy ČNB (ADR-177, ADR-179). Ukazatel počítá české pracovní dny od posledního lístku nebo potvrzeného dne podle kalendáře
+    # CZ, stejnou funkcí, jakou úloha potvrzuje dnešek bez vyhlášení, dnešek až po 15:30, takže víkend ani svátek alert nespustí. Denní úloha běží každých 30 minut, dvě hodiny jsou čtyři neúspěšné běhy.
     # Vypnutý konektor záměrně nic nestahuje, proto alert jen se zapnutým modulem fx podle crm_module_enabled (ADR-137).
     - name: crm-fx
       rules:

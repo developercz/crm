@@ -1,15 +1,17 @@
-import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, ExchangeRateList, ExchangeRateSeries } from '../src/api/types'
+import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, ExchangeRateList, ExchangeRateRun, ExchangeRateSeries, WorkCalendar } from '../src/api/types'
 import type { Query } from '../src/api/client'
 import { apiProblem, forbidden, moduleDisabled } from './problem'
-import { CZ_CALENDAR, fakeCalendarSeed, ruleDate } from './fakeCalendars'
+import { ruleDate } from './fakeCalendars'
 
-// Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.40 a pravidla kurzu k datu
+// Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.41 a pravidla kurzu k datu
 // pravidlům API (apps/api/src/modules/fx/rates.ts): potvrzený den má svůj lístek, víkend a svátek lístek posledního
 // pracovního dne, den po posledním potvrzeném dni dostane poslední lístek s provisional a nepotvrzený den uvnitř nebo
 // před historií vrací 404 exchange-rate-missing. Historie začíná sto dní před dneškem a končí včerejškem, dnešní
-// lístek ještě není, takže kurz pro dnešek je předběžný. Kurzy kolísají kolem hodnot podobných lístku ČNB z prosince
-// 2026 včetně kurzů za 100 a 1000 jednotek. Pracovník ručních stažení je funkce advance, kterou test volá ručně
-// a ukázka v intervalu.
+// lístek ještě není, takže kurz pro dnešek v pracovní den je předběžný. Dnešek bez vyhlášení (víkend, svátek podle
+// živého kalendáře CZ ukázky) se od 15:30 potvrdí lístkem posledního pracovního dne jako v denní úloze API (ADR-179)
+// a zapíše se běh. Potvrzený den pozdější změna kalendáře nezmění. Kurzy kolísají kolem hodnot podobných lístku ČNB
+// z prosince 2026 včetně kurzů za 100 a 1000 jednotek. Pracovník ručních stažení je funkce advance, kterou test volá
+// ručně a ukázka v intervalu.
 const BASE: [string, number, number][] = [
   ['AUD', 1, 13.712], ['BRL', 1, 3.794], ['CAD', 1, 15.018], ['CHF', 1, 26.071], ['CNY', 1, 2.893], ['DKK', 1, 3.255],
   ['EUR', 1, 24.31], ['GBP', 1, 27.954], ['HKD', 1, 2.687], ['HUF', 100, 6.214], ['IDR', 1000, 1.262], ['ILS', 1, 6.312],
@@ -20,6 +22,8 @@ const BASE: [string, number, number][] = [
 const CNB_TIME_ZONE = 'Europe/Prague'
 const FIRST_DATE = '1991-01-01'
 const PUBLISHED_AT = 14 * 60 + 30
+// Od této doby se dnešek bez vyhlášení potvrdí podle kalendáře CZ, stejně jako v API.
+const EXPECTED_BY = 15 * 60 + 30
 
 type Rate = { amount: number; rate: string }
 
@@ -33,15 +37,16 @@ const pragueNow = () => {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: Number(parts.hour) * 60 + Number(parts.minute) }
 }
 
-// České státní svátky podle kalendáře CZ ukázky, stejně jako dny vyhlášení v API.
-const CZ_RULES = fakeCalendarSeed('').find((c) => c.id === CZ_CALENDAR)!.holidays
-const holidays = new Map<number, Set<string>>()
-function isWorkingDay(date: string): boolean {
-  const day = new Date(`${date}T00:00:00Z`).getUTCDay()
-  if (day === 0 || day === 6) return false
+// Pracovní den podle živého kalendáře CZ ukázky, stejně jako dny vyhlášení v API. Svátky roku se počítají pro každou
+// verzi kalendáře zvlášť, takže úprava kalendáře na obrazovce kalendářů platí hned.
+const holidays = new Map<string, Set<string>>()
+function workingDay(cal: WorkCalendar, date: string): boolean {
+  const iso = new Date(`${date}T00:00:00Z`).getUTCDay() || 7
+  if (!cal.weekdays.includes(iso)) return false
   const year = Number(date.slice(0, 4))
-  if (!holidays.has(year)) holidays.set(year, new Set(CZ_RULES.map((r) => ruleDate(r, year)).filter((d): d is string => !!d)))
-  return !holidays.get(year)!.has(date)
+  const key = `${cal.version}:${year}`
+  if (!holidays.has(key)) holidays.set(key, new Set(cal.holidays.map((r) => ruleDate(r, year)).filter((d): d is string => !!d)))
+  return !holidays.get(key)!.has(date)
 }
 
 // Kurz bez nadbytečných nul jako normalizeRate v API.
@@ -78,7 +83,8 @@ const fromCents = (c: bigint) => {
   return `${negative ? '-' : ''}${a / 100n}.${(a % 100n).toString().padStart(2, '0')}`
 }
 
-export function fakeFx(deps: { me: string; other: string; can(permission: string): boolean; enabled(): boolean; groupCurrency(): string }) {
+export function fakeFx(deps: { me: string; other: string; can(permission: string): boolean; enabled(): boolean; groupCurrency(): string; czCalendar(): WorkCalendar }) {
+  const isWorkingDay = (date: string) => workingDay(deps.czCalendar(), date)
   const lists = new Map<string, Map<string, Rate>>()
   const days = new Map<string, string>()
   const { date: today } = pragueNow()
@@ -95,6 +101,31 @@ export function fakeFx(deps: { me: string; other: string; can(permission: string
   ]
   // Kód chyby, kterým skončí další zpracované stažení, například timeout při nedostupné ČNB.
   let failNext: ExchangeRateFetch['error_code'] = null
+  // Běhy denní úlohy od nejnovějšího: dnešní běh bez práce a včerejší stažení lístku. Časy jsou v UTC pro zimní čas.
+  const lastList = [...lists.keys()].sort().at(-1)!
+  const runs: ExchangeRateRun[] = [
+    { id: '9b000000-0000-4000-8000-000000000002', started_at: new Date(Date.now() - 600_000).toISOString(), finished_at: new Date(Date.now() - 599_000).toISOString(), result: 'up_to_date', rate_date: null, currencies: null, lists_stored: 0, days_confirmed: 0, error_code: null },
+    { id: '9b000000-0000-4000-8000-000000000001', started_at: `${lastList}T13:35:00Z`, finished_at: `${lastList}T13:35:01Z`, result: 'completed', rate_date: lastList, currencies: BASE.length, lists_stored: 1, days_confirmed: 1, error_code: null },
+  ]
+
+  // Denní úloha: dnešek bez vyhlášení se od 15:30 potvrdí lístkem posledního pracovního dne, když od něj podle kalendáře CZ
+  // nechybí žádný pracovní den. Pracovní den bez dnešního lístku zůstane předběžný.
+  function confirmableWithoutList(now: { date: string; minutes: number }): boolean {
+    const last = lastConfirmed()
+    if (!last || now.minutes < EXPECTED_BY || isWorkingDay(now.date)) return false
+    for (let d = addDays(last, 1); d < now.date; d = addDays(d, 1)) if (isWorkingDay(d)) return false
+    return true
+  }
+  function daily() {
+    const now = pragueNow()
+    const last = lastConfirmed()
+    if (!last || days.has(now.date) || !confirmableWithoutList(now)) return
+    const listDate = [...lists.keys()].sort().at(-1)!
+    let confirmed = 0
+    for (let d = addDays(last, 1); d <= now.date; d = addDays(d, 1), confirmed++) days.set(d, listDate)
+    const at = new Date().toISOString()
+    runs.unshift({ id: crypto.randomUUID(), started_at: at, finished_at: at, result: 'completed', rate_date: listDate, currencies: BASE.length, lists_stored: 1, days_confirmed: confirmed, error_code: null })
+  }
 
   const lastConfirmed = () => [...days.keys()].sort().at(-1) ?? null
   // Lístek platný k datu podle listFor v API.
@@ -123,7 +154,8 @@ export function fakeFx(deps: { me: string; other: string; can(permission: string
     }
     const now = pragueNow()
     const publishedToday = now.date === f.to && isWorkingDay(now.date) && now.minutes >= PUBLISHED_AT
-    const until = f.to < now.date ? f.to : publishedToday ? now.date : addDays(now.date, -1)
+    // Dnešek potvrdí stejné pravidlo jako denní úloha: dnešní lístek, nebo od 15:30 den bez vyhlášení podle kalendáře CZ.
+    const until = f.to < now.date ? f.to : publishedToday || days.has(now.date) || confirmableWithoutList(now) ? now.date : addDays(now.date, -1)
     let start = f.from
     while (start > FIRST_DATE && !isWorkingDay(start)) start = addDays(start, -1)
     let stored = 0
@@ -158,9 +190,17 @@ export function fakeFx(deps: { me: string; other: string; can(permission: string
       failNext = code
     },
     fetches,
+    runs,
     get(path: string, query?: Query): unknown {
+      if (path === '/v1/exchange-rate-runs') {
+        guard(false)
+        daily()
+        const admin = deps.can('crm:settings:admin')
+        return { items: runs.slice(0, 20).map((r) => ({ ...r, error_code: admin ? r.error_code : null })) }
+      }
       if (path === '/v1/exchange-rates') {
         guard(false)
+        daily()
         const date = query?.date ? String(query.date) : pragueNow().date
         const list = listFor(date)
         if (!list) throw missing()
@@ -179,6 +219,7 @@ export function fakeFx(deps: { me: string; other: string; can(permission: string
       }
       if (path === '/v1/currency-conversion') {
         guard(false)
+        daily()
         const q = query as { amount: string; from: string; to?: string; date?: string }
         const target = q.to ?? deps.groupCurrency()
         const date = q.date ?? pragueNow().date

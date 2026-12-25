@@ -9,7 +9,7 @@ import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { etag } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { fromCents, toCents } from '../../platform/money.js'
-import { addDays, localDate, localMinutes, workingDaysBetween, zonedToUtc } from '../../platform/business-time.js'
+import { addDays, localDate, localMinutes, workingDaysBetween, zonedToUtc, type CalendarSpec } from '../../platform/business-time.js'
 import { calendarSpec, CZECH_CALENDAR_ID } from '../core/index.js'
 import { cnbClient, CnbError, type CnbClient, type CnbList } from './cnb.js'
 import { confirmDays, convertMoney, lastConfirmedDay, latestListDate, listFor, normalizeRate, ratesOf, seriesOf, storeList } from './rates.js'
@@ -23,7 +23,8 @@ export { convertMoney, conversionDate, convertCents, crossRate, type Conversion,
 // ČNB vyhlašuje kurzy v pracovní dny kolem 14:30 pražského času. Jsou to fakta o zdroji, ne pravidla firmy.
 export const CNB_TIME_ZONE = 'Europe/Prague'
 const PUBLISHED_AT = 14 * 60 + 30
-// Do této doby se dnešní lístek ještě nepovažuje za chybějící, ČNB vyhlášení občas o desítky minut posune.
+// Do této doby se dnešní lístek ještě nepovažuje za chybějící, ČNB vyhlášení občas o desítky minut posune. Od této doby
+// se také potvrdí dnešek bez vyhlášení (ADR-179), takže ukazatel alertu i potvrzení dne rozhodují ve stejný okamžik.
 const EXPECTED_BY = 15 * 60 + 30
 // Nejvíc lístků za jeden běh denní úlohy. Delší výpadek doplní admin přes /v1/settings/exchange-rates/fetches.
 const MAX_DAILY_REQUESTS = 40
@@ -31,8 +32,27 @@ const MAX_DAILY_REQUESTS = 40
 const MAX_FETCH_DAYS = 3660
 const FIRST_YEAR = 1991
 const MISSING_CAP = 30
+// Jak dlouho se uchovávají běhy denní úlohy (ADR-179). Stejně dlouho jako zpracované události (ADR-61).
+const RUN_RETENTION_DAYS = 30
 
 type FetchRow = Selectable<Database['fx.fetches']>
+type RunRow = Selectable<Database['fx.daily_runs']>
+type RunResult = 'completed' | 'up_to_date' | 'deferred' | 'failed'
+
+// Běh denní úlohy pro API. Kód chyby vidí jen správce, ostatním vrací null (ADR-179).
+function toRun(r: RunRow, admin: boolean) {
+  return {
+    id: r.id,
+    started_at: new Date(r.started_at).toISOString(),
+    finished_at: new Date(r.finished_at).toISOString(),
+    result: r.result,
+    rate_date: r.rate_date,
+    currencies: r.currencies,
+    lists_stored: r.lists_stored,
+    days_confirmed: r.days_confirmed,
+    error_code: admin ? r.error_code : null,
+  }
+}
 
 function toFetch(r: FetchRow) {
   return {
@@ -54,12 +74,79 @@ function toFetch(r: FetchRow) {
 
 const missingRates = () => new ProblemError(404, 'exchange-rate-missing', msg('api.fx.kurz_k_datu_chybi'))
 
-// Poslední den, který lze potvrdit: dnešek jen s dnešním lístkem, jinak včerejšek, protože ČNB dnešní lístek může ještě vyhlásit.
-const confirmableUntil = (today: string, list: CnbList | undefined) => (list?.date === today ? today : addDays(today, -1))
+// Kalendář dnů vyhlášení ČNB (ADR-179). ČNB vyhlašuje podle českých pracovních dnů bez ohledu na právní subjekt, proto je
+// to vždy kalendář CZ z jádra, ne kalendář subjektu. Čte ho denní úloha, ruční stažení i ukazatel alertu, aby měly jeden
+// zdroj pravdy o svátcích.
+export const publicationCalendar = (db: Db | Tx): Promise<CalendarSpec> => calendarSpec(db, CZECH_CALENDAR_ID)
+
+// Počet českých pracovních dnů po posledním lístku lastList a po posledním potvrzeném dni lastConfirmed, za které už měl
+// být vyhlášený nový lístek: dnešek se počítá od 15:30, jinak jen dny do včerejška. Potvrzený den je rozhodnutý, takže
+// pozdější změna kalendáře CZ ho znovu nevyhodnotí. Bez lístku strop. Z této hodnoty vychází ukazatel alertu
+// i potvrzení dneška bez vyhlášení.
+export function missingWorkingDays(spec: CalendarSpec, lastList: string | null, lastConfirmed: string | null, at: number): number {
+  if (!lastList) return MISSING_CAP
+  const today = localDate(at, CNB_TIME_ZONE)
+  const expected = localMinutes(at, CNB_TIME_ZONE) >= EXPECTED_BY ? today : addDays(today, -1)
+  const from = lastConfirmed && lastConfirmed > lastList ? lastConfirmed : lastList
+  return workingDaysBetween(spec, from, expected, MISSING_CAP)
+}
+
+// Poslední den, který lze potvrdit lístkem lastList (ADR-177, ADR-179). Dnešek s dnešním lístkem, nebo od 15:30 bez
+// vyhlášení, když od lístku nechybí žádný český pracovní den (dnešek je víkend nebo svátek). Jinak včerejšek, protože
+// ČNB dnešní lístek může ještě vyhlásit.
+export function confirmableUntil(spec: CalendarSpec, lastList: string | undefined, lastConfirmed: string | null, at: number): string {
+  const today = localDate(at, CNB_TIME_ZONE)
+  if (lastList === today) return today
+  if (lastList && localMinutes(at, CNB_TIME_ZONE) >= EXPECTED_BY && missingWorkingDays(spec, lastList, lastConfirmed, at) === 0) return today
+  return addDays(today, -1)
+}
+
+// Potvrdí dny from až to lístkem listDate. Dnešek potvrzený bez vyhlášení dostane verzi kalendáře CZ, podle které se
+// rozhodl, ostatní dny null.
+async function confirmThrough(tx: Tx, listDate: string, from: string, to: string, today: string, spec: CalendarSpec): Promise<number> {
+  if (to < today || listDate === today) return confirmDays(tx, listDate, from, to)
+  return (await confirmDays(tx, listDate, from, addDays(today, -1))) + (from <= today ? await confirmDays(tx, listDate, today, today, spec.version) : 0)
+}
+
+type DailyRun = { lists: number; days: number; rateDate: string | null; currencies: number | null }
 
 // Denní úloha (ADR-177): od dnešního dne zpět po poslední potvrzený den stáhne lístky, které chybí. Jeden požadavek
 // na den D vrátí lístek L <= D a potvrdí všechny dny L až D, takže víkend a svátek stojí jediný požadavek. Před 14:30
-// se dnešek nestahuje. Prázdná databáze začne jen posledním lístkem, historii doplní admin.
+// se dnešek nestahuje. Prázdná databáze začne jen posledním lístkem, historii doplní admin. Dnešek bez vyhlášení
+// potvrdí od 15:30 podle kalendáře CZ (ADR-179).
+async function fetchDaily(client: CnbClient, ctx: Parameters<OwnTransactionJob['run']>[0], at: number, run: DailyRun): Promise<RunResult> {
+  const today = localDate(at, CNB_TIME_ZONE)
+  const last = await lastConfirmedDay(ctx.db)
+  let upper = localMinutes(at, CNB_TIME_ZONE) < PUBLISHED_AT ? addDays(today, -1) : today
+  const deadline = Date.now() + 300_000
+  for (let i = 0; i < MAX_DAILY_REQUESTS && !(last && upper <= last); i++) {
+    let list: CnbList
+    try {
+      list = await client.daily(upper, { pool: 'bulk', signal: ctx.signal, deadline })
+    } catch (e) {
+      if (e instanceof OutboundDeferred) return 'deferred'
+      throw e
+    }
+    if (list.date > upper) throw new CnbError('invalid_response')
+    if (run.rateDate === null) Object.assign(run, { rateDate: list.date, currencies: list.rates.length })
+    const day = upper
+    await ctx.transaction(async (jc) => {
+      await storeList(jc.tx, list)
+      // Kalendář se čte ve stejné transakci jako potvrzení, takže potvrzený den odpovídá jedné verzi kalendáře.
+      const spec = await publicationCalendar(jc.tx)
+      const until = day === today ? confirmableUntil(spec, list.date, last, at) : day
+      run.days += await confirmThrough(jc.tx, list.date, list.date, until, today, spec)
+    })
+    run.lists++
+    if (!last) break
+    upper = addDays(list.date, -1)
+  }
+  return run.lists ? 'completed' : 'up_to_date'
+}
+
+// Úloha zapíše každý dokončený běh do fx.daily_runs pro obrazovku Kurzy měn (ADR-179): výsledek, den a počet měn lístku
+// a kód chyby bez textu odpovědi. Chybu po zápisu znovu vyhodí, aby ji plánovač zalogoval a provoz ji našel podle
+// postupu v docs/provoz/kurzy.md. Běh přerušený ukončením podu se nezapisuje, dokončí ho další běh. Starší běhy maže.
 export function cnbDailyJob(client: CnbClient | null, now: () => number = Date.now): OwnTransactionJob {
   return {
     name: 'fx.cnb_daily',
@@ -69,30 +156,29 @@ export function cnbDailyJob(client: CnbClient | null, now: () => number = Date.n
     async run(ctx) {
       if (!client) throw new Error('Konektor kurzů nemá bránu odchozích volání')
       const at = now()
-      const today = localDate(at, CNB_TIME_ZONE)
-      const last = await lastConfirmedDay(ctx.db)
-      let upper = localMinutes(at, CNB_TIME_ZONE) < PUBLISHED_AT ? addDays(today, -1) : today
-      const deadline = Date.now() + 300_000
-      let lists = 0
-      for (let i = 0; i < MAX_DAILY_REQUESTS && !(last && upper <= last); i++) {
-        let list: CnbList
-        try {
-          list = await client.daily(upper, { pool: 'bulk', signal: ctx.signal, deadline })
-        } catch (e) {
-          if (e instanceof OutboundDeferred) return lists
-          throw e
-        }
-        if (list.date > upper) throw new CnbError('invalid_response')
-        const until = upper === today ? confirmableUntil(today, list) : upper
-        await ctx.transaction(async (jc) => {
-          await storeList(jc.tx, list)
-          await confirmDays(jc.tx, list.date, list.date, until)
-        })
-        lists++
-        if (!last) break
-        upper = addDays(list.date, -1)
+      const run: DailyRun = { lists: 0, days: 0, rateDate: null, currencies: null }
+      let result: RunResult
+      let errorCode: string | null = null
+      let failure: unknown = null
+      try {
+        result = await fetchDaily(client, ctx, at, run)
+      } catch (e) {
+        if (ctx.signal.aborted) throw e
+        failure = e
+        result = 'failed'
+        errorCode = e instanceof CnbError ? e.code : 'internal'
       }
-      return lists
+      try {
+        await ctx.transaction(async (jc) => {
+          await jc.tx.insertInto('fx.daily_runs').values({ id: randomUUID(), started_at: new Date(at), finished_at: new Date(now()), result, rate_date: run.rateDate, currencies: run.currencies, lists_stored: run.lists, days_confirmed: run.days, error_code: errorCode }).execute()
+          await jc.tx.deleteFrom('fx.daily_runs').where('started_at', '<', new Date(at - RUN_RETENTION_DAYS * 86_400_000)).execute()
+        })
+      } catch (e) {
+        // Zápis běhu, který sám selhal (například ztrátou lease), nesmí zakrýt původní chybu.
+        if (!failure) throw e
+      }
+      if (failure) throw failure
+      return run.lists
     },
   }
 }
@@ -101,6 +187,8 @@ export function cnbDailyJob(client: CnbClient | null, now: () => number = Date.n
 // dnům období (1. ledna je vždy svátek). Každý rok se ukládá ve vlastní transakci, opakování nic nezdvojí.
 async function processFetch(client: CnbClient, ctx: Parameters<OwnTransactionJob['run']>[0], f: FetchRow, at: number): Promise<void> {
   const today = localDate(at, CNB_TIME_ZONE)
+  const spec = await publicationCalendar(ctx.db)
+  const lastConfirmed = await lastConfirmedDay(ctx.db)
   const fromYear = Number(f.date_from.slice(0, 4))
   const toYear = Number(f.date_to.slice(0, 4))
   const totals = { lists_stored: 0, rates_inserted: 0, rates_updated: 0, days_confirmed: 0 }
@@ -111,8 +199,9 @@ async function processFetch(client: CnbClient, ctx: Parameters<OwnTransactionJob
   if (fromYear > FIRST_YEAR) previous = (await client.year(fromYear - 1, call)).at(-1)
   for (let year = fromYear; year <= toYear; year++) {
     const lists = await client.year(year, call)
-    const todayList = year === Number(today.slice(0, 4)) ? lists.find((l) => l.date === today) : undefined
-    const until = [f.date_to, `${year}-12-31`, confirmableUntil(today, todayList)].sort()[0]!
+    // Dnešek potvrdí stejné pravidlo jako denní úloha: dnešní lístek, nebo od 15:30 den bez vyhlášení podle kalendáře CZ.
+    const lastList = [...(previous ? [previous] : []), ...lists].filter((l) => l.date <= today).at(-1)?.date
+    const until = [f.date_to, `${year}-12-31`, confirmableUntil(spec, lastList, lastConfirmed, at)].sort()[0]!
     const start = [f.date_from, `${year}-01-01`].sort()[1]!
     await ctx.transaction(async (jc) => {
       const all = previous ? [previous, ...lists] : lists
@@ -132,7 +221,7 @@ async function processFetch(client: CnbClient, ctx: Parameters<OwnTransactionJob
         const next = all[i + 1]
         const from = [l.date, start].sort()[1]!
         const to = [next ? addDays(next.date, -1) : until, until].sort()[0]!
-        totals.days_confirmed += await confirmDays(jc.tx, l.date, from, to)
+        totals.days_confirmed += await confirmThrough(jc.tx, l.date, from, to, today, spec)
       }
     })
     previous = lists.at(-1) ?? previous
@@ -172,18 +261,15 @@ export function fetchesJob(client: CnbClient | null, now: () => number = Date.no
 }
 
 // Počet českých pracovních dnů, za které chybí lístek (ADR-177). Dnešek se počítá až po 15:30 pražského času. Svátky
-// a víkendy bere z českého kalendáře, takže po víkendu nebo svátku ukazatel nevzroste. Bez lístků vrací strop 30.
+// a víkendy bere z kalendáře CZ stejnou funkcí jako potvrzení dneška (ADR-179), takže po víkendu nebo svátku ukazatel
+// nevzroste a nula po 15:30 znamená, že úloha dnešek potvrdila nebo potvrdí. Bez lístků vrací strop 30.
 export function missingWorkingDaysGauge(now: () => number = Date.now): Gauge {
   return {
     name: 'crm_fx_rates_missing_working_days',
     help: 'Počet českých pracovních dnů od posledního uloženého kurzovního lístku ČNB, za které lístek chybí',
     async read(db: Db) {
       const at = now()
-      const today = localDate(at, CNB_TIME_ZONE)
-      const expected = localMinutes(at, CNB_TIME_ZONE) >= EXPECTED_BY ? today : addDays(today, -1)
-      const last = await latestListDate(db)
-      if (!last) return MISSING_CAP
-      return workingDaysBetween(await calendarSpec(db, CZECH_CALENDAR_ID), last, expected, MISSING_CAP)
+      return missingWorkingDays(await publicationCalendar(db), await latestListDate(db), await lastConfirmedDay(db), at)
     },
   }
 }
@@ -243,6 +329,13 @@ export function createFxModule(deps: FxDeps = {}): ModuleDefinition {
         if (r === 'no_rates') throw missingRates()
         if (r === 'unknown_from' || r === 'unknown_to') throw problems.validation([{ field: r === 'unknown_from' ? 'from' : 'to', message: msg('api.fx.mena_neni_v_listku') }])
         return { status: 200, body: { amount: { amount: fromCents(toCents(q.amount)), currency: q.from }, result: { amount: r.amount, currency: r.currency }, rate: r.rate, date, rate_date: r.rate_date, provisional: r.provisional, source: 'cnb' } }
+      },
+
+      // Poslední běhy denní úlohy (ADR-179). Výsledek a čas vidí každý přihlášený, kód chyby jen správce.
+      async listExchangeRateRuns(ctx) {
+        const admin = ctx.principal.has('crm:settings:admin')
+        const rows = await ctx.db.selectFrom('fx.daily_runs').selectAll().orderBy('started_at', 'desc').orderBy('id', 'desc').limit(20).execute()
+        return { status: 200, body: { items: rows.map((r) => toRun(r, admin)) } }
       },
 
       async listExchangeRateFetches(ctx) {

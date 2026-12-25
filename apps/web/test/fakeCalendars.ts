@@ -95,6 +95,10 @@ export function ruleDate(r: HolidayRule, year: number): string | null {
 export function fakeCalendars(changedBy: string, me: string) {
   const calendars = fakeCalendarSeed(changedBy)
   return {
+    // Aktuální stav kalendáře bez kopie, aby ukázka kurzů četla stejný kalendář CZ jako obrazovka kalendářů (ADR-179).
+    current(id: string): WorkCalendar | undefined {
+      return calendars.find((c) => c.id === id)
+    },
     get(path: string, query?: Record<string, unknown>): unknown {
       if (path === '/v1/settings/calendars') return { items: calendars.filter((c) => c.status === 'active' || query?.include_archived).map((c) => structuredClone(c)) }
       const m = path.match(/^\/v1\/settings\/calendars\/([^/]+)(\/days)?$/)

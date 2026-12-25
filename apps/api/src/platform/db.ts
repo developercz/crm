@@ -488,6 +488,18 @@ export type Database = {
     day: string
     list_date: string
     confirmed_at: Timestamp
+    calendar_version: number | null
+  }
+  'fx.daily_runs': {
+    id: string
+    started_at: ColumnType<Date, Date | string, Date | string>
+    finished_at: Timestamp
+    result: string
+    rate_date: string | null
+    currencies: number | null
+    lists_stored: Generated<number>
+    days_confirmed: Generated<number>
+    error_code: string | null
   }
   'fx.fetches': {
     id: string

@@ -68,3 +68,28 @@ test('ruční stažení dnešního lístku a doplnění chybějící historie se
   await expectReflow(page)
   await expectAccessible(page)
 })
+
+// Štědrý den po 15:30 (ADR-179): den bez vyhlášení je podle kalendáře CZ potvrzený lístkem z 23. 12., předběžný kurz
+// zmizí a stav ukáže poslední automatický běh, který den potvrdil.
+test('svátek po 15:30 je potvrzený a stav ukáže poslední automatický běh', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-24T16:00:00+01:00'))
+  await open(page, '/settings/exchange-rates', 'Nastavení')
+  const status = page.getByRole('region', { name: 'Stav kurzů' })
+  await expect(status.getByText('Potvrzený', { exact: true })).toBeVisible()
+  await expect(status.getByText('Poslední automatický běh')).toBeVisible()
+  await expect(status).toContainText(/Dokončeno, 24\. 12\. 2026 16:00/)
+  await expect(status).toContainText('Lístek ze dne 23. 12. 2026, 30 měn')
+  const rates = page.getByRole('region', { name: 'Kurzy k datu' })
+  await expect(rates.getByRole('rowheader', { name: 'EUR' })).toBeVisible()
+  await expect(rates).toContainText('Pro tento den platí lístek ze dne 23. 12. 2026')
+  await expect(rates.getByText('Předběžný kurz')).toHaveCount(0)
+  const form = page.getByRole('region', { name: 'Přepočet měn' })
+  await form.getByRole('textbox', { name: 'Částka' }).fill('100')
+  await form.getByRole('button', { name: 'Přepočítat' }).click()
+  await expect(form.locator('output')).toContainText('Podle lístku ze dne 23. 12. 2026.')
+  await expect(form.locator('output')).not.toContainText('Předběžný kurz')
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+})

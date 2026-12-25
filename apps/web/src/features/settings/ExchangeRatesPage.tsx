@@ -5,7 +5,7 @@ import { Button, Cell, Column, FieldError, Form, Input, Label, ListBox, ListBoxI
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import { usePolicies, useUsers } from '../../api/hooks'
-import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, ExchangeRateList, ExchangeRateSeries, LegalEntity } from '../../api/types'
+import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, ExchangeRateList, ExchangeRateRun, ExchangeRateSeries, LegalEntity } from '../../api/types'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
@@ -83,7 +83,10 @@ function FxStatus({ enabled, admin }: { enabled: boolean; admin: boolean }) {
   // nový lístek ještě vyhlásit může.
   const latest = useQuery({ queryKey: ['fx', 'rates', 'latest'], enabled, queryFn: () => api.get<ExchangeRateList>('/v1/exchange-rates') })
   const fetches = useQuery({ queryKey: ['fx', 'fetches'], enabled: enabled && admin, queryFn: () => api.get<{ items: ExchangeRateFetch[] }>('/v1/settings/exchange-rates/fetches') })
+  // Poslední běh denní úlohy vidí každý přihlášený, kód chyby API vrací jen správci (ADR-179).
+  const runs = useQuery({ queryKey: ['fx', 'runs'], enabled, queryFn: () => api.get<{ items: ExchangeRateRun[] }>('/v1/exchange-rate-runs') })
   const last = fetches.data?.items[0]
+  const lastRun = runs.data?.items[0]
   return (
     <section aria-labelledby="fx-status-title" className={styles.preview}>
       <h3 id="fx-status-title">{t('fx.status_title')}</h3>
@@ -111,6 +114,8 @@ function FxStatus({ enabled, admin }: { enabled: boolean; admin: boolean }) {
             <dd>{latest.isPending ? t('common.loading') : latest.data ? <time dateTime={latest.data.rate_date}>{i18n.date(latest.data.rate_date)}</time> : isMissing(latest.error) ? t('fx.no_lists') : t('fx.status_unknown')}</dd>
             <dt>{t('fx.today_rate')}</dt>
             <dd>{latest.data ? (latest.data.provisional ? t('fx.today_provisional') : t('fx.today_confirmed')) : latest.isPending ? t('common.loading') : t('fx.status_unknown')}</dd>
+            <dt>{t('fx.last_run')}</dt>
+            <dd>{runs.isPending ? t('common.loading') : lastRun ? <RunSummary run={lastRun} admin={admin} /> : runs.error ? t('fx.status_unknown') : t('fx.no_runs')}</dd>
           </>
         ) : null}
         {enabled && admin ? (
@@ -122,7 +127,25 @@ function FxStatus({ enabled, admin }: { enabled: boolean; admin: boolean }) {
       </dl>
       {latest.error && !isMissing(latest.error) ? <ProblemAlert error={latest.error} onRetry={() => void latest.refetch()} /> : null}
       {fetches.error ? <ProblemAlert error={fetches.error} onRetry={() => void fetches.refetch()} /> : null}
+      {runs.error ? <ProblemAlert error={runs.error} onRetry={() => void runs.refetch()} /> : null}
     </section>
+  )
+}
+
+// Výsledek a čas posledního automatického běhu, den lístku a počet měn. Chybu s radou vidí jen správce.
+function RunSummary({ run, admin }: { run: ExchangeRateRun; admin: boolean }) {
+  const t = useT()
+  const i18n = useI18n()
+  return (
+    <>
+      {t('fx.run_result', { result: run.result })}, <time dateTime={run.finished_at}>{i18n.dateTime(run.finished_at)}</time>
+      {run.rate_date ? <span className={styles.block}>{t('fx.run_list', { date: i18n.date(run.rate_date), currencies: run.currencies ?? 0 })}</span> : null}
+      {run.result === 'failed' ? (
+        <span className={styles.block}>
+          {admin && run.error_code ? `${t('fx.fetch_error', { code: run.error_code })} ${t('fx.run_error_hint')}` : t('fx.run_failed_hint')}
+        </span>
+      ) : null}
+    </>
   )
 }
 
