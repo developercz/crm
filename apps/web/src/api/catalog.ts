@@ -3,7 +3,7 @@ import catalog from './contract-catalog.json'
 // Katalog z kontraktu, generuje ho gen:api spolu s typy (ADR-62, ADR-74, ADR-56, ADR-78).
 export type PolicyMeta = {
   key: string
-  type: 'boolean' | 'string' | 'integer'
+  type: 'boolean' | 'string' | 'integer' | 'array'
   enum?: string[]
   minimum?: number
   maximum?: number

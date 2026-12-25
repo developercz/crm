@@ -1,20 +1,24 @@
 import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Switch, TextArea, TextField } from 'react-aria-components'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Checkbox, CheckboxGroup, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Switch, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { Policies, PoliciesUpdate } from '../../api/types'
+import type { ExchangeRateList, Policies, PoliciesUpdate } from '../../api/types'
 import { usePolicies, useUsers } from '../../api/hooks'
 import { POLICIES, type PolicyMeta } from '../../api/catalog'
 import { useI18n, useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { ConflictAlert } from '../../components/ConflictAlert'
+import { useSession } from '../../app/Session'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
 type Values = Record<string, unknown>
+
+// Hodnoty politik se porovnávají podle obsahu, seznam měn je pole (ADR-181).
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 // Politiky (UX 12, ADR-62, ADR-74): aktuální a výchozí hodnota, popis a způsob vyhodnocení. Změna se ukládá s důvodem
 // do auditu a posílá jen změněné politiky s If-Match. Platí pro akce po změně, nepůsobí zpětně.
@@ -40,10 +44,10 @@ export function PoliciesPage() {
   const data = policies.data
   const values = data.values as Values
   const current = (key: string) => (key in draft ? draft[key] : values[key])
-  const changed = Object.keys(draft).filter((k) => draft[k] !== values[k])
+  const changed = Object.keys(draft).filter((k) => !same(draft[k], values[k]))
   const conflict = save.error instanceof ApiError && save.error.status === 412
   const show = (p: PolicyMeta, v: unknown) =>
-    p.type === 'boolean' ? t('policies.bool', { value: String(v) }) : p.enum ? t(`policies.value.${p.key}.${String(v)}`) : typeof v === 'number' ? i18n.number(v) : String(v ?? '')
+    p.type === 'boolean' ? t('policies.bool', { value: String(v) }) : p.enum ? t(`policies.value.${p.key}.${String(v)}`) : Array.isArray(v) ? i18n.list(v.map(String)) : typeof v === 'number' ? i18n.number(v) : String(v ?? '')
 
   return (
     <section aria-labelledby="policies-title">
@@ -90,7 +94,7 @@ export function PoliciesPage() {
               {editing ? (
                 <PolicyControl meta={p} value={current(p.key)} onChange={(v) => setDraft((d) => ({ ...d, [p.key]: v }))} />
               ) : (
-                <span className={values[p.key] !== p.default ? styles.modified : undefined}>{show(p, values[p.key])}</span>
+                <span className={!same(values[p.key], p.default) ? styles.modified : undefined}>{show(p, values[p.key])}</span>
               )}
             </div>
             <div className={styles.default}>{t('policies.default', { value: show(p, p.default) })}</div>
@@ -160,6 +164,7 @@ function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unk
       </Select>
     )
   }
+  if (meta.type === 'array') return <CurrencyListControl labelledBy={labelledBy} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />
   if (meta.type === 'integer') {
     return (
       <TextField
@@ -186,5 +191,35 @@ function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unk
       <Input />
       <FieldError className={ui.fieldError} />
     </TextField>
+  )
+}
+
+// Seznam měn obchodu (ADR-181). Nabízí CZK, měny posledního kurzovního lístku ČNB a měny, které politika už má, i kdyby
+// z lístku zmizely. Zaškrtnutá měna se přidá na konec, pořadí ostatních zůstane. Ověření proti lístku dělá API.
+function CurrencyListControl({ labelledBy, value, onChange }: { labelledBy: string; value: string[]; onChange(v: string[]): void }) {
+  const i18n = useI18n()
+  const { t } = i18n
+  const api = useApi()
+  const fxEnabled = useSession().moduleEnabled('fx')
+  const latest = useQuery({ queryKey: ['fx', 'rates', 'latest'], enabled: fxEnabled, queryFn: () => api.get<ExchangeRateList>('/v1/exchange-rates'), retry: false })
+  const listed = (latest.data?.items ?? []).map((r) => r.currency)
+  const candidates = [...value, ...['CZK', ...listed.sort()].filter((c) => !value.includes(c))]
+  return (
+    <CheckboxGroup
+      aria-labelledby={labelledBy}
+      value={value}
+      onChange={(next) => onChange([...value.filter((c) => next.includes(c)), ...next.filter((c) => !value.includes(c))])}
+      isInvalid={!value.length}
+      className={ui.field}
+    >
+      <div className={styles.currencyGrid}>
+        {candidates.map((c) => (
+          <Checkbox key={c} value={c} className={ui.checkbox}>
+            {c} – {i18n.currencyName(c)}
+          </Checkbox>
+        ))}
+      </div>
+      <FieldError className={ui.fieldError}>{t('policies.currencies_empty')}</FieldError>
+    </CheckboxGroup>
   )
 }

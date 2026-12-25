@@ -1,8 +1,9 @@
-import { replayById, type ModuleDefinition } from '../../platform/modules.js'
+import { implement, replayById, type ModuleDefinition } from '../../platform/modules.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { accountOperations } from './accounts.js'
 import { contactOperations } from './contacts.js'
-import { legalEntityOperations } from './legal-entities.js'
+import { legalEntityOperations, userEntityTimeZone } from './legal-entities.js'
+import { userEntityTimeZonePort } from '../org/ports.js'
 import { calendarOperations } from './calendars.js'
 import { eraseContacts } from './erasure.js'
 import { accountSearch, contactSearch } from './search.js'
@@ -16,6 +17,7 @@ export const coreModule: ModuleDefinition = {
   category: 'domain',
   dependsOn: ['platform', 'i18n', 'org'],
   migrations: 'core',
+  implements: [implement(userEntityTimeZonePort, userEntityTimeZone)],
   personalData: true,
   erasurePhase: CORE_ERASURE_PHASE,
   erase: eraseContacts,

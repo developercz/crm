@@ -38,7 +38,8 @@ function sourceData(): Record<string, FakeObject[]> {
       obj('d1', { dealname: 'Dodávka', amount: '1500.555', deal_currency_code: null, closedate: '2027-03-31T00:00:00Z', pipeline: 'default', dealstage: 'qualified', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }], contacts: [{ id: 'k1' }] }),
       obj('d2', { dealname: 'Pokročilý', amount: '90000', deal_currency_code: 'EUR', closedate: null, pipeline: 'default', dealstage: 'proposal', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] }),
       obj('d3', { dealname: 'Vyhraný', amount: '10', deal_currency_code: null, closedate: null, pipeline: 'default', dealstage: 'closedwon', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] }),
-      obj('d4', { dealname: 'Dolarový', amount: '10', deal_currency_code: 'USD', closedate: null, pipeline: 'default', dealstage: 'qualified', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] }),
+      // CHF není ve výchozí politice allowed_currencies, USD už ano (ADR-181).
+      obj('d4', { dealname: 'Frankový', amount: '10', deal_currency_code: 'CHF', closedate: null, pipeline: 'default', dealstage: 'qualified', hubspot_owner_id: '501' }, { companies: [{ id: 'c1' }] }),
       obj('d5', { dealname: 'Bez firmy', amount: '10', deal_currency_code: null, closedate: null, pipeline: 'default', dealstage: 'qualified', hubspot_owner_id: '501' }),
     ],
     calls: [

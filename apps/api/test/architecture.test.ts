@@ -225,14 +225,23 @@ describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
     }
   })
 
-  it('seznam výjimek má právě přestavbu aktivit podle ADR-140 s kontrolním součtem souboru', () => {
-    expect(DESTRUCTIVE_EXCEPTIONS.length).toBe(1)
-    const [e] = DESTRUCTIVE_EXCEPTIONS
-    expect(e).toMatchObject({ module: 'activities', name: '0002_partition_activities.sql', adr: 'ADR-140' })
-    const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === e!.module && f.name === e!.name)
-    expect(file?.checksum).toBe(e!.checksum)
-    // Výjimka je skutečně potřeba, jinak by v seznamu neměla být.
-    expect(findDestructive(file!.sql)).not.toEqual([])
+  it('seznam výjimek má právě přestavbu aktivit podle ADR-140 a uvolnění kontroly měny podle ADR-182 s kontrolním součtem souboru', () => {
+    expect(DESTRUCTIVE_EXCEPTIONS.map((e) => `${e.module}/${e.name} ${e.adr}`)).toEqual(['activities/0002_partition_activities.sql ADR-140', 'deals/0007_currency_format.sql ADR-182'])
+    for (const e of DESTRUCTIVE_EXCEPTIONS) {
+      const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === e.module && f.name === e.name)
+      expect(file?.checksum).toBe(e.checksum)
+      // Výjimka je skutečně potřeba, jinak by v seznamu neměla být.
+      expect(findDestructive(file!.sql)).not.toEqual([])
+    }
+  })
+
+  it('výjimka ADR-182 jen uvolňuje kontrolu měny: nová kontrola formátu NOT VALID před zrušením staré a s lock_timeout', () => {
+    const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === 'deals' && f.name === '0007_currency_format.sql')!
+    const code = file.sql.replace(/--.*$/gm, '')
+    expect(findDestructive(code.replace(/ALTER TABLE deals\.deals DROP CONSTRAINT deals_currency_check;/, ''))).toEqual([])
+    expect(code.indexOf('ADD CONSTRAINT deals_currency_format')).toBeLessThan(code.indexOf('DROP CONSTRAINT deals_currency_check'))
+    expect(code).toMatch(/NOT VALID;/)
+    expect(code).toContain("SET LOCAL lock_timeout")
   })
 
   it('výjimka neplatí pro změněný obsah ani pro jiný soubor', () => {

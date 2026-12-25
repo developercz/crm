@@ -12,9 +12,10 @@ export type ListType = 'conjunction' | 'disjunction' | 'unit'
 export type Formats = {
   locale: string
   timeZone: string
-  number(value: number | string, options?: { minFraction?: number; maxFraction?: number }): string
+  number(value: number | string, options?: { minFraction?: number; maxFraction?: number; sign?: boolean }): string
   percent(fraction: number, maxFraction?: number): string
   money(amount: string, currency: string): string
+  currencyName(code: string): string
   date(value: string | Date): string
   dateTime(value: string | Date): string
   time(value: string | Date): string
@@ -102,6 +103,16 @@ function offset(ms: number, timeZone: string): number {
   return Date.UTC(Number(w.year), Number(w.month) - 1, Number(w.day), Number(w.hour), Number(w.minute), Number(w.second)) - Math.floor(ms / 1000) * 1000
 }
 
+// Pásmo IANA, které prohlížeč zná. Pásmo z API ověřila databáze IANA serveru, starší prohlížeč ho znát nemusí.
+export function isSupportedTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Kalendářní den posunutý o počet dní, bez ohledu na pásmo a letní čas.
 export function addDays(day: string, days: number): string {
   const [y, m, d] = day.split('-').map(Number) as [number, number, number]
@@ -156,15 +167,20 @@ export function createFormats(locale: string, timeZone: string): Formats {
   const lists = new Map<ListType, Intl.ListFormat>()
   const unit = (u: string) => nf(`unit-${u}`, { style: 'unit', unit: u, maximumFractionDigits: 1 })
   const twoDigits = nf('two-digits', { minimumIntegerDigits: 2, useGrouping: false })
+  // Názvy měn podle jazyka uživatele. Kód, který Intl nezná, zůstane kódem.
+  let currencyNames: Intl.DisplayNames | undefined
   const plain = nf('plain', { useGrouping: false })
   return {
     locale,
     timeZone,
     // Řetězec se formátuje přesně bez převodu na Number, Intl.NumberFormat ho čte jako desetinné číslo.
-    number: (value, o = {}) => nf(`n-${o.minFraction ?? ''}-${o.maxFraction ?? ''}`, { minimumFractionDigits: o.minFraction, maximumFractionDigits: o.maxFraction ?? Math.max(3, o.minFraction ?? 0) }).format(value as Intl.StringNumericLiteral),
+    // sign ukáže znaménko i u kladné změny (+0,125), nulu nechá bez znaménka.
+    number: (value, o = {}) =>
+      nf(`n-${o.minFraction ?? ''}-${o.maxFraction ?? ''}-${o.sign ? 's' : ''}`, { minimumFractionDigits: o.minFraction, maximumFractionDigits: o.maxFraction ?? Math.max(3, o.minFraction ?? 0), ...(o.sign ? { signDisplay: 'exceptZero' as const } : {}) }).format(value as Intl.StringNumericLiteral),
     percent: (fraction, maxFraction = 0) => nf(`p-${maxFraction}`, { style: 'percent', maximumFractionDigits: maxFraction }).format(fraction),
     // Částky jsou v API řetězce, aby se neztratila přesnost. Formátují se jako řetězec, ne přes Number.
     money: (amount, currency) => nf(`c-${currency}`, { style: 'currency', currency }).format(amount as Intl.StringNumericLiteral),
+    currencyName: (code) => (currencyNames ??= new Intl.DisplayNames([locale], { type: 'currency' })).of(code) ?? code,
     date: (v) => (typeof v === 'string' && DAY.test(v) ? dayFmt : dateFmt).format(new Date(v)),
     dateTime: (v) => dateTimeFmt.format(new Date(v)),
     time: (v) => timeFmt.format(new Date(v)),

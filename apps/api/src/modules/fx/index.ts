@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
-import { replayById, type Gauge, type ModuleDefinition } from '../../platform/modules.js'
+import { implement, replayById, type Gauge, type ModuleDefinition } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { FxConfig } from '../../platform/config.js'
 import { OutboundDeferred, type OutboundGateway } from '../../platform/outbound.js'
@@ -12,7 +12,8 @@ import { fromCents, toCents } from '../../platform/money.js'
 import { addDays, localDate, localMinutes, workingDaysBetween, zonedToUtc, type CalendarSpec } from '../../platform/business-time.js'
 import { calendarSpec, CZECH_CALENDAR_ID } from '../core/index.js'
 import { cnbClient, CnbError, type CnbClient, type CnbList } from './cnb.js'
-import { confirmDays, convertMoney, lastConfirmedDay, latestListDate, listFor, normalizeRate, ratesOf, seriesOf, storeList } from './rates.js'
+import { confirmDays, convertMoney, lastConfirmedDay, latestListCurrencies, latestListDate, listFor, normalizeRate, ratesOf, seriesOf, storeList } from './rates.js'
+import { currencyCatalogPort } from '../settings/ports.js'
 
 export { convertMoney, conversionDate, convertCents, crossRate, type Conversion, type ConversionFailure } from './rates.js'
 
@@ -293,8 +294,9 @@ export function createFxModule(deps: FxDeps = {}): ModuleDefinition {
   return {
     id: 'fx',
     category: 'connector',
-    dependsOn: ['platform', 'core'],
+    dependsOn: ['platform', 'core', 'settings'],
     migrations: 'fx',
+    implements: [implement(currencyCatalogPort, latestListCurrencies)],
     personalData: false,
     erasurePhase: null,
     jobs: [cnbDailyJob(client, now), fetchesJob(client, now)],

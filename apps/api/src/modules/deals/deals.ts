@@ -9,7 +9,7 @@ import { sortedPage, type SortSpec } from '../../platform/sort.js'
 import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
-import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
+import { discountPercent, fromCents, requireAllowedCurrency, toCents, type Money } from '../../platform/money.js'
 import type { EventEnvelope } from '../../platform/events.js'
 import { accountForWrite, accountNames, contactForWrite, resolveLegalEntity, type RecordState } from '../core/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
@@ -206,10 +206,12 @@ function stageEventData(d: DealRow, from: StageRow | null, to: StageRow | null, 
 
 const sameMoney = (a: Money, cents: bigint, currency: string) => a.currency === currency && toCents(a.amount) === cents
 
-// Založení obchodu, volá ho i konverze leadu (ADR-66, ADR-72).
+// Založení obchodu, volá ho i konverze leadu (ADR-66, ADR-72). amountField je název pole částky v těle požadavku pro chybu
+// nepovolené měny, u konverze deal_amount.
 export async function insertDeal(
   ctx: RequestContext,
   b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string; legal_entity_id?: string },
+  amountField = 'amount',
 ): Promise<{ deal: DealRow; stage: StageRow }> {
   const tx = ctx.db as Tx
   // Vlastník musí být známý aktivní uživatel (ADR-138).
@@ -233,6 +235,8 @@ export async function insertDeal(
     assertContactWritable(c)
     if (!c.active) throw problems.validation([{ field: 'primary_contact_id', message: msg('api.deals.kontakt_neexistuje_nebo_neni') }])
   }
+  // Nový obchod jen v měně z politiky allowed_currencies (ADR-181).
+  await requireAllowedCurrency(ctx.policies, amountField, b.amount.currency)
   if (b.list_amount) {
     if ((await ctx.policies.get<string>('deal_level_discount')) !== 'allowed') {
       throw problems.validation([{ field: 'list_amount', message: msg('api.deals.politika_deal_level_discount') }])
@@ -507,6 +511,10 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         }
         if (b.amount) set('amount', fromCents(toCents(b.amount.amount)), 'amount')
         if (b.list_amount !== undefined) set('list_amount', b.list_amount === null ? null : fromCents(toCents(b.list_amount.amount)), 'list_amount')
+        // Nová částka jen v povolené měně. Hodnota shodná s uloženou novou není, takže obchod v měně odebrané z politiky
+        // mění dál ostatní pole a formulář může poslat částku beze změny (ADR-181).
+        if ('amount' in changes || 'currency' in changes) await requireAllowedCurrency(ctx.policies, 'amount', currency)
+        if ('list_amount' in changes && changes.list_amount !== null) await requireAllowedCurrency(ctx.policies, 'list_amount', currency)
       }
 
       // Oprava uzavíracích údajů jen u uzavřeného obchodu s crm:deals:close_edit a důvodem (ADR-69).
@@ -520,6 +528,7 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
           if (b.actual_amount.currency !== deal.currency) throw problems.validation([{ field: 'actual_amount', message: msg('api.deals.mena_musi_odpovidat_obchodu') }])
           if (toCents(b.actual_amount.amount) <= 0n) throw problems.validation([{ field: 'actual_amount', message: msg('api.deals.skutecna_castka_musi_byt') }])
           set('actual_amount', fromCents(toCents(b.actual_amount.amount)))
+          if ('actual_amount' in changes) await requireAllowedCurrency(ctx.policies, 'actual_amount', deal.currency)
         }
         if (b.closed_at !== undefined) set('closed_at', b.closed_at)
         if (b.loss_reason_code !== undefined) {

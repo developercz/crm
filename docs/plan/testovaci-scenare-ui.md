@@ -238,13 +238,26 @@ Obrazovky se proklikají v ukázce `pnpm --filter @crm/web demo`, otevřít `htt
 | # | Uživatel | Kroky | Očekávaný výsledek |
 |---|---|---|---|
 | 19.1 | ondrej.obchodnik | Lokální prostředí, Nastavení. | Nastavení nabídne jen oddíl Kurzy měn, bez ručního stažení (ADR-177). |
-| 19.2 | ukázka | Nastavení, Kurzy měn. | Stav s posledním lístkem z včerejška (nebo posledního pracovního dne) a předběžným kurzem pro dnešek. V tabulce kurzů jsou nahoře EUR, PLN, GBP a USD se štítkem Hlavní měna, JPY a HUF mají množství 100, IDR 1 000. |
+| 19.2 | ukázka | Nastavení, Kurzy měn. | Stav s posledním lístkem z včerejška (nebo posledního pracovního dne) a předběžným kurzem pro dnešek. V tabulce kurzů jsou nahoře EUR, PLN, GBP a USD se štítkem Měna obchodu, JPY a HUF mají množství 100, IDR 1 000. |
 | 19.3 | ukázka | Kurzy k datu, vybrat sobotu, pak státní svátek. | Text, že platí lístek posledního pracovního dne, bez štítku předběžného kurzu. |
 | 19.4 | ukázka | Kurzy k datu, vybrat den před více než sto dny. | Hlášení Kurzy k dni chybí s tlačítkem Doplnit kurzy k tomuto dni. Tlačítko předvyplní doplnění historie a přesune na něj fokus. |
 | 19.5 | ukázka | Doplnit kurzy, potvrdit. | Stav Čeká ve frontě, pak Dokončeno s počty lístků, nových kurzů a potvrzených dnů. Den z bodu 19.4 už kurzy má. |
 | 19.6 | ukázka | Vývoj kurzu, měna JPY, období delší než rok. | Hláška u pole Do, požadavek neodejde. Kratší období ukáže graf a tabulku se změnou proti předchozímu lístku. |
 | 19.7 | ukázka | Přepočet měn: 1 000,50 EUR do CZK k dnešku. | Výsledek s kurzem jedné jednotky, dnem lístku a štítkem Předběžný kurz. |
 | 19.8 | ukázka | Moduly a funkce, vypnout Kurzy měn, vrátit se do Kurzy měn. | Správce vidí stav Vypnuté s odkazem na Moduly a funkce, kurzy ani přepočet se nenačítají. |
+
+## 20. Měny obchodu a čas v pásmu uživatele
+
+Měny obchodu podle politiky `allowed_currencies` (ADR-181) a zobrazení času v pásmu uživatele (ADR-180). Seed lokálního prostředí i ukázka mají obchody v PLN, GBP a USD.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 20.1 | ondrej.obchodnik | Obchody, filtr Stav Všechny. | Podpora pobočky v Londýně v librách (12 500,00 £), Podpora zákazníků v USA v dolarech (64 000,00 US$), u Simony Sledování zásilek do Polska v zlotých (85 000,00 PLN). |
+| 20.2 | ondrej.obchodnik | Nový obchod, rozbalit Měna. | Nabídka CZK, EUR, PLN, GBP a USD v pořadí politiky, předvybraná CZK. Obchod v GBP se založí a částka se ukáže v librách. |
+| 20.3 | alena.adminova | Nastavení, Politiky, Upravit, Měny obchodů: zaškrtnout CHF, odškrtnout PLN, uložit s důvodem. | Uloží se CZK, EUR, GBP, USD a CHF. Bez staženého lístku ČNB nebo s vypnutými kurzy uložení odmítne CHF s hláškou u pole. |
+| 20.4 | simona.obchodnice | Po 20.3 otevřít Sledování zásilek do Polska, Upravit. | Měna PLN (už není povolená) s upozorněním. Změna názvu projde, nová částka v PLN skončí hláškou u pole Částka. |
+| 20.5 | alena.adminova | Po 20.3 Nastavení, Pravidla slev. | Úroveň 2 má štítek Bez prahu pro CHF. Uložení pravidla si práh v CHF vyžádá, práh v PLN zůstane jako nepovinné pole. |
+| 20.6 | ondrej.obchodnik | Profil, Časové pásmo America/New_York, uložit. Otevřít aktivitu nebo historii obchodu. | Časy jsou o šest hodin dřív než v pražském čase, kalendářní dny (předpokládané uzavření) se neposunou. Návrat na pásmo subjektu vrátí pražský čas. |
 
 ## Záznam výsledků
 

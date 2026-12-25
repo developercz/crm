@@ -167,7 +167,7 @@ describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
     const fake = fakeApi({ permissions: ADMIN })
     const { container } = renderApp(fake, '/settings/discount-rules')
     const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
-    expect(within(row).getByText(/sleva aspoň 15\s?% nebo sleva aspoň 50\s000,00\sKč nebo 2\s000,00\s€ nebo Podmínka marže, skryto/)).toBeTruthy()
+    expect(within(row).getByText(/sleva aspoň 15\s?% nebo sleva aspoň 50\s000,00\sKč, 2\s000,00\s€, 8\s500,00\sPLN, 1\s700,00\s£ nebo 2\s200,00\sUS\$ nebo Podmínka marže, skryto/)).toBeTruthy()
     expect(within(row).getByText('fronta role Admin')).toBeTruthy()
     expect(await axeViolations(container)).toEqual([])
     await userEvent.click(within(row).getByRole('button', { name: 'Upravit pravidlo úrovně 2' }))
@@ -178,7 +178,27 @@ describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const put = fake.calls.find((c) => c.method === 'PUT')!
     expect(put.body).not.toHaveProperty('max_margin_percent')
-    expect(put.body).toMatchObject({ level: 2, min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }], approver: { kind: 'role', role: 'admin' } })
+    expect(put.body).toMatchObject({ level: 2, min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }, { amount: '8500.00', currency: 'PLN' }, { amount: '1700.00', currency: 'GBP' }, { amount: '2200.00', currency: 'USD' }], approver: { kind: 'role', role: 'admin' } })
+  })
+
+  it('měna přidaná do politiky bez prahu má u pravidla štítek a uložení si práh vyžádá (ADR-181)', async () => {
+    const fake = fakeApi({ permissions: ADMIN })
+    const current = await fake.api.get<{ version: number }>('/v1/settings/policies')
+    await fake.api.patch('/v1/settings/policies', { values: { allowed_currencies: ['CZK', 'EUR', 'PLN', 'GBP', 'USD', 'CHF'] }, reason: 'Švýcarsko' }, { ifMatch: current.version })
+    renderApp(fake, '/settings/discount-rules')
+    const row = (await screen.findByRole('rowheader', { name: 'Úroveň 2' })).closest('tr')!
+    expect(within(row).getByText(/Bez prahu pro CHF, sleva v této měně vždy vyžaduje schválení/)).toBeTruthy()
+    // Pravidlo jen s procentem práh nepotřebuje.
+    const first = (await screen.findByRole('rowheader', { name: 'Úroveň 1' })).closest('tr')!
+    expect(within(first).queryByText(/Bez prahu/)).toBeNull()
+    await userEvent.click(within(row).getByRole('button', { name: 'Upravit pravidlo úrovně 2' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Pravidlo úrovně 2' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(await within(dialog).findByText('Práh částky zadejte pro všechny povolené měny, chybí CHF.')).toBeTruthy()
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v CHF' }), '1800')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fake.calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ min_discount_amounts: expect.arrayContaining([{ amount: '1800.00', currency: 'CHF' }]) })
   })
 
   it('nové pravidlo: práh částky pro všechny měny a aspoň jedna podmínka', async () => {
@@ -190,8 +210,11 @@ describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
     expect(await within(dialog).findByText('Pravidlo potřebuje aspoň jednu podmínku.')).toBeTruthy()
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v CZK' }), '100 000')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
-    expect(await within(dialog).findByText(/Práh částky zadejte pro všechny měny/)).toBeTruthy()
+    expect(await within(dialog).findByText('Práh částky zadejte pro všechny povolené měny, chybí EUR, PLN, GBP a USD.')).toBeTruthy()
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v EUR' }), '4000')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v PLN' }), '17 000')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v GBP' }), '3400')
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v USD' }), '4500')
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Marže nejvýš/ }), '12,5')
     await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Úroveň' }))
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Úroveň' }), '3')
@@ -201,7 +224,13 @@ describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
       level: 3,
       combine: 'any',
       min_discount_percent: null,
-      min_discount_amounts: [{ amount: '100000.00', currency: 'CZK' }, { amount: '4000.00', currency: 'EUR' }],
+      min_discount_amounts: [
+        { amount: '100000.00', currency: 'CZK' },
+        { amount: '4000.00', currency: 'EUR' },
+        { amount: '17000.00', currency: 'PLN' },
+        { amount: '3400.00', currency: 'GBP' },
+        { amount: '4500.00', currency: 'USD' },
+      ],
       max_margin_percent: 12.5,
       approver: { kind: 'manager_level', manager_level: 1 },
       sla_hours: null,

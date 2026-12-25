@@ -58,7 +58,7 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
       account_id: account,
       pipeline_id: pipeline.id,
       stage_id: String(data.get('stage_id')),
-      amount: { amount, currency: String(data.get('currency')) as DealCreate['amount']['currency'] },
+      amount: { amount, currency: String(data.get('currency')) },
       owner_id: String(data.get('owner_id')),
       ...(close ? { expected_close_date: close } : {}),
     })
@@ -113,7 +113,7 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
                 </ListBox>
               </Popover>
             </Select>
-            <AmountField defaultCurrency="CZK" />
+            <AmountField />
             <TextField name="expected_close_date" type="date" className={ui.field}>
               <Label>{t('deals.field_expected_close')}</Label>
               <Input />

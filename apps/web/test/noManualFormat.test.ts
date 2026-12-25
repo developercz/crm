@@ -27,11 +27,6 @@ const EXCEPTIONS: { file: string; rule: string; why: string }[] = [
   { file: 'features/deals/money.ts', rule: 'pad-date', why: 'součet ve tvaru Money.amount pro API, ne zobrazení' },
   { file: 'attachments/upload.ts', rule: 'pad-date', why: 'šestnáctkový zápis otisku SHA-256, ne datum' },
   { file: 'features/settings/importRules.ts', rule: 'iso-day', why: 'posun kalendářního dne počítaný v UTC z Date.UTC, ne dnešek' },
-  // Obrazovka kurzů patří souběžné větvi feat/kurzy-beh-a-svatky. Po jejím sloučení se převede na useI18n a výjimky zmizí.
-  { file: 'features/settings/ExchangeRatesPage.tsx', rule: 'intl', why: 'obrazovka kurzů, převod po sloučení větve kurzů' },
-  { file: 'features/settings/ExchangeRatesPage.tsx', rule: 'list-join', why: 'obrazovka kurzů, převod po sloučení větve kurzů' },
-  { file: 'features/settings/fxRules.ts', rule: 'intl', why: 'čtení částky obrazovky kurzů, převod na i18n.parseAmount po sloučení větve kurzů' },
-  { file: 'features/settings/fxRules.ts', rule: 'iso-day', why: 'posun kalendářního dne v UTC, převod na addDays po sloučení větve kurzů' },
 ]
 
 function sources(dir: string): string[] {

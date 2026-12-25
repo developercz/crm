@@ -1,6 +1,6 @@
 # Katalog událostí – CRM
 
-Verze katalogu 0.16. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143, ADR-158 a ADR-176.
+Verze katalogu 0.17. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143, ADR-158, ADR-176 a ADR-181.
 
 Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v1 ještě měnit bez nové verze (ADR-75). Schémata jsou v `schemas/` ve formátu JSON Schema 2020-12.
 
@@ -41,6 +41,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.17:** `Money.currency` ve `common.v1.json` je kód ISO 4217 (vzor `^[A-Z]{3}$`) místo výčtu CZK a EUR, protože povolené měny obchodu určuje politika `allowed_currencies` (ADR-181). Událost může nést i měnu, kterou admin z politiky později odebral. Žádný producent není nasazený, proto se v1 mění bez nové verze (ADR-75). Příjemci se nemění.
 - **0.16:** `account.created`, `contact.created`, `lead.created` a `deal.created` nesou povinné `legal_entity_id`, právní subjekt záznamu (ADR-176). Subjekt není osobní údaj. Ostatní události subjekt nenesou, protože se subjekt záznamu zatím nemění. Převod mezi subjekty přinese s G1 nová událost. Žádný producent není nasazený, proto se v1 mění bez nové verze (ADR-75). Odběratel `dedupe.detect` pole ignoruje.
 - **0.15:** výchozí role `legal` jako fronta právní kontroly (ADR-174). Výčty rolí v `settings.role_permissions_changed`, `settings.role_change_requested`, `settings.role_change_decided` a `discount_approval.step_assigned` mají hodnotu `legal` a agregát role_permissions legal má pevné id `6f1c2a00-0000-4000-8000-000000000016`. Změna jen přidává hodnotu výčtu, producenti ani příjemci se nemění (ADR-75).
 - **0.14:** `user.sensitive_access_changed` publikuje platforma i při schválené změně oprávnění role, a to za každého známého uživatele s touto rolí, kterému se změnila citlivá oprávnění, s aktérem schvalovatelem a id korelace schválení (A6, ADR-90). Dosud jen při změně rolí v tokenu s aktérem system. Struktura schématu se nemění. Odebírá ji `notifications.notify` a při získání oprávnění upozorní ostatní držitele `crm:settings:admin` upozorněním `sensitive_access_granted` jen s id uživatele (ADR-165, doplňuje ADR-122). Alerting místo odběru čte metriku `crm_sensitive_access_grants_total` (`docs/provoz/citliva-opravneni.md`).

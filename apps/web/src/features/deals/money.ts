@@ -1,5 +1,5 @@
 // Čtení a zápis částek ve formulářích podle jazyka je v src/i18n/format.ts (parseAmount, decimalInput).
-export const CURRENCIES = ['CZK', 'EUR'] as const
+// Měny obchodu určuje politika allowed_currencies (currencies.ts, ADR-181).
 
 // Součet částek Money.amount v setinách jako celé číslo, bez chyb zaokrouhlení plovoucí čárky. Výsledek je zase ve tvaru Money.amount.
 export function sumAmounts(amounts: string[]): string {

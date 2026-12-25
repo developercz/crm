@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, createFormats, parseAmount, parseDecimal, todayIn, zonedInput, zonedInstant } from '../src/i18n/format'
+import { addDays, createFormats, isSupportedTimeZone, parseAmount, parseDecimal, todayIn, zonedInput, zonedInstant } from '../src/i18n/format'
 import { createI18n } from '../src/i18n/I18n'
 
 // Formáty prvních zemí (Česko, Německo, Polsko, Španělsko, Itálie, Spojené království, USA). Mezery v očekávaných
@@ -36,6 +36,16 @@ describe('čísla, částky a procenta podle jazyka', () => {
     expect(plain(f('it-IT').money('1234.5', 'USD'))).toBe('1234,50 USD')
     expect(plain(f('it-IT').money('12345.5', 'USD'))).toBe('12.345,50 USD')
     expect(plain(f('es-ES').money('-12.30', 'EUR'))).toBe('-12,30 €')
+  })
+
+  it('název měny podle jazyka a kurz se znaménkem změny (obrazovka kurzů)', () => {
+    expect(f('cs-CZ').currencyName('PLN')).toBe('polský zlotý')
+    expect(f('en-GB').currencyName('GBP')).toBe('British Pound')
+    expect(f('cs-CZ').currencyName('XYZ')).toBe('XYZ')
+    expect(plain(f('cs-CZ').number('24.31', { minFraction: 3, maxFraction: 4 }))).toBe('24,310')
+    expect(plain(f('en-US').number(0.125, { minFraction: 3, maxFraction: 4, sign: true }))).toBe('+0.125')
+    expect(plain(f('cs-CZ').number(-0.05, { minFraction: 3, maxFraction: 4, sign: true }))).toBe('-0,050')
+    expect(plain(f('cs-CZ').number(0, { minFraction: 3, maxFraction: 4, sign: true }))).toBe('0,000')
   })
 
   it('částka se formátuje přesně jako řetězec, bez ztráty přesnosti přes Number', () => {
@@ -151,6 +161,11 @@ describe('přechod letního času a pásma uživatele', () => {
     expect(zonedInput('2026-03-29T01:30:00Z', 'Europe/Prague')).toBe('2026-03-29T03:30')
     expect(zonedInput('2026-03-29T01:30:00Z', 'America/Los_Angeles')).toBe('2026-03-28T18:30')
     expect(() => zonedInstant('29. 3. 2026', 'Europe/Prague')).toThrow(RangeError)
+  })
+
+  it('pásmo, které prohlížeč nezná, se pozná dřív, než by formátování selhalo', () => {
+    expect(isSupportedTimeZone('America/New_York')).toBe(true)
+    expect(isSupportedTimeZone('Mars/Olympus')).toBe(false)
   })
 
   it('dnešek v pásmu a posun kalendářního dne', () => {

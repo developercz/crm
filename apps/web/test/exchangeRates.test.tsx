@@ -38,11 +38,11 @@ describe('kurzy měn (ADR-177)', () => {
 
     const rates = region('Kurzy k datu')
     const rows = await within(rates).findAllByRole('row')
-    // Hlavička, potom EUR, PLN, GBP a USD se štítkem, ostatní podle kódu.
+    // Hlavička, potom měny obchodu z politiky allowed_currencies se štítkem (EUR, PLN, GBP, USD), ostatní podle kódu.
     expect(rows.slice(1, 6).map((r) => within(r).getAllByRole('rowheader')[0]!.textContent)).toEqual(['EUR', 'PLN', 'GBP', 'USD', 'AUD'])
-    expect(within(rows[1]!).getByText('Hlavní měna')).toBeTruthy()
+    expect(within(rows[1]!).getByText('Měna obchodu')).toBeTruthy()
     expect(within(rows[1]!).getByText('euro')).toBeTruthy()
-    expect(within(rows[5]!).queryByText('Hlavní měna')).toBeNull()
+    expect(within(rows[5]!).queryByText('Měna obchodu')).toBeNull()
     // Kurz japonského jenu platí za 100 jednotek.
     const jpy = within(rates).getByRole('rowheader', { name: 'JPY' }).closest('tr')!
     expect(within(jpy).getByText('100')).toBeTruthy()

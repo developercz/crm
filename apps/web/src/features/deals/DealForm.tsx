@@ -27,7 +27,7 @@ export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; 
         if (name !== deal.name) changes.name = name
         if (!amountLocked) {
           const amount = i18n.parseAmount(String(data.get('amount')))
-          const currency = String(data.get('currency')) as Deal['amount']['currency']
+          const currency = String(data.get('currency'))
           if (amount && (amount !== deal.amount.amount || currency !== deal.amount.currency)) changes.amount = { amount, currency }
         }
         const close = String(data.get('expected_close_date') ?? '')

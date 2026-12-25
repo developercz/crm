@@ -25,7 +25,7 @@ const NOTIFICATIONS = [
 const legal = params.get('as') === 'legal'
 const { api, imports, fx, failNext } = legal
   ? fakeApi({ as: 'legal', blobDownloads: true })
-  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true })
+  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true, currencyDeals: true })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
 // například POST /v1/tasks, a retry_after počet sekund. Další požadavek na stejnou cestu už projde.
 const limited = params.get('limit429')

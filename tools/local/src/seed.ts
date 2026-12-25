@@ -3,7 +3,7 @@
 // a historie odpovídaly běžnému provozu. Spuštění: tools/local/up.sh, nebo ručně viz docs/provoz/lokalni-prostredi.md.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { Api, ApiError, Keycloak, czk, dateFromNow, daysFromNow, env, log, sha256, type LocalUser, type S } from './lib.ts'
+import { Api, ApiError, Keycloak, czk, dateFromNow, money, daysFromNow, env, log, sha256, type LocalUser, type S } from './lib.ts'
 import {
   ACCOUNTS,
   ACTIVITIES,
@@ -356,8 +356,8 @@ async function dealScenario(spec: DealSpec) {
       account_id: state.accounts.get(spec.account)!.id,
       pipeline_id: state.pipelines.get(pipeline)!.id,
       stage_id: state.pipelines.get(pipeline)!.stages[0]!.id,
-      amount: czk(spec.amount),
-      ...(spec.list ? { list_amount: czk(spec.list) } : {}),
+      amount: money(spec.amount, spec.currency ?? 'CZK'),
+      ...(spec.list ? { list_amount: money(spec.list, spec.currency ?? 'CZK') } : {}),
       ...(contact ? { primary_contact_id: contact.id } : {}),
       expected_close_date: dateFromNow(spec.closeInDays),
       owner_id: owner.id,

@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useApi } from './ApiContext'
 import type { Query } from './client'
-import type { Page, Pipeline, Policies, ReasonCode, User } from './types'
+import type { LegalEntity, Page, Pipeline, Policies, ReasonCode, User } from './types'
 
 // Kurzorové stránkování podle API, další stránka na vyžádání (UX 5).
 export function usePaged<T>(key: unknown[], path: string, query: Query = {}, enabled = true) {
@@ -48,4 +48,10 @@ export function useReasonCodes(list: ReasonCode['list'], enabled = true) {
 export function usePolicies() {
   const api = useApi()
   return useQuery({ queryKey: ['policies'], queryFn: () => api.get<Policies>('/v1/settings/policies'), staleTime: 60_000 })
+}
+
+// Právní subjekty jen ke čtení pro každého přihlášeného (ADR-176). Mění se zřídka.
+export function useLegalEntities() {
+  const api = useApi()
+  return useQuery({ queryKey: ['legal-entities'], queryFn: () => api.get<{ items: LegalEntity[] }>('/v1/legal-entities'), staleTime: 300_000 })
 }

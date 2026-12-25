@@ -59,7 +59,7 @@ export const REASON_CODES = [
 // Úrovně schválení slevy (ADR-50, ADR-76): přímý nadřízený, nadřízený nadřízeného, fronta role admin.
 export const DISCOUNT_RULES = [
   { level: 1, combine: 'any', min_discount_percent: 10, approver: { kind: 'manager_level', manager_level: 1 }, sla_hours: 24 },
-  { level: 2, combine: 'any', min_discount_percent: 20, min_discount_amounts: [{ amount: '200000.00', currency: 'CZK' }, { amount: '8000.00', currency: 'EUR' }], approver: { kind: 'manager_level', manager_level: 2 }, sla_hours: 48 },
+  { level: 2, combine: 'any', min_discount_percent: 20, min_discount_amounts: [{ amount: '200000.00', currency: 'CZK' }, { amount: '8000.00', currency: 'EUR' }, { amount: '34000.00', currency: 'PLN' }, { amount: '7000.00', currency: 'GBP' }, { amount: '9000.00', currency: 'USD' }], approver: { kind: 'manager_level', manager_level: 2 }, sla_hours: 48 },
   { level: 3, combine: 'any', min_discount_percent: 30, approver: { kind: 'role', role: 'admin' }, sla_hours: 48 },
 ] as const
 
@@ -143,6 +143,8 @@ export type DealSpec = {
   account: string
   owner: UserKey
   amount: number
+  // Měna z politiky allowed_currencies, bez ní CZK (ADR-181).
+  currency?: string
   list?: number
   pipeline?: 'sales' | 'service'
   closeInDays: number
@@ -176,6 +178,10 @@ export const DEALS: DealSpec[] = [
   { name: 'Servisní podpora na rok 2027', account: 'Dřevostavby Javor s.r.o.', owner: 'simona', amount: 60000, closeInDays: 20, stage: 'Návrh', pipeline: 'service' },
   { name: 'Výrobní linka a sledování šarží', account: 'Mlékárna Údolí a.s.', owner: 'ondrej', amount: 650000, list: 1000000, closeInDays: 35, stage: 'Nabídka', presales: 'completed', discount: 'partly' },
   { name: 'Objednávky pro restaurace', account: 'Chladírny Sever s.r.o.', owner: 'simona', amount: 230000, closeInDays: 55, stage: 'Kvalifikace' },
+  // Obchody v dalších měnách prvních zemí (ADR-181): zloté, libry a dolary bez přepočtu kurzem.
+  { name: 'Sledování zásilek do Polska', account: 'Zelená Louka Logistik s.r.o.', owner: 'simona', amount: 85000, currency: 'PLN', closeInDays: 40, stage: 'Kvalifikace' },
+  { name: 'Podpora pobočky v Londýně', account: 'Strojírny Bystřice a.s.', owner: 'ondrej', amount: 12500, currency: 'GBP', closeInDays: 30, stage: 'Analýza potřeb' },
+  { name: 'Podpora zákazníků v USA', account: 'Moravská sklárna s.r.o.', owner: 'ondrej', amount: 64000, currency: 'USD', closeInDays: 65, stage: 'Kvalifikace' },
 ]
 
 // Úkoly: přiřazení, termín relativně k dnešku, vazba na obchod, firmu nebo lead a cílový stav.

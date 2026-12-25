@@ -6,15 +6,16 @@ import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import { usePolicies, useUsers } from '../../api/hooks'
 import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, ExchangeRateList, ExchangeRateRun, ExchangeRateSeries, LegalEntity } from '../../api/types'
-import { useI18n, useT } from '../../i18n/I18n'
+import { useI18n, useT, type I18n } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { SubmitButton } from '../../components/SubmitButton'
-import { today } from '../deals/stages'
-import { addDays, chartGeometry, CNB_TIME_ZONE, daysBetween, fetchPollInterval, FIRST_DATE, isActiveFetch, isDate, MAX_FETCH_DAYS, MAX_SERIES_DAYS, orderRates, parseAmount, perUnit, PRIMARY_CURRENCIES } from './fxRules'
+import { addDays, todayIn } from '../../i18n/format'
+import { useDealCurrencies } from '../deals/currencies'
+import { chartGeometry, CNB_TIME_ZONE, daysBetween, fetchPollInterval, FIRST_DATE, isActiveFetch, isDate, MAX_FETCH_DAYS, MAX_SERIES_DAYS, orderRates, perUnit } from './fxRules'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 
@@ -25,24 +26,24 @@ import styles from './Settings.module.css'
 const BASE = 'CZK'
 const isMissing = (e: unknown) => e instanceof ApiError && e.status === 404 && e.slug === 'exchange-rate-missing'
 
-// Číselné formáty podle jazyka uživatele. Kurz ČNB má tři desetinná místa, kontrakt dovoluje čtyři.
+// Číselné formáty obrazovky přes společné formátování podle jazyka uživatele (format.ts). Kurz ČNB má tři desetinná
+// místa, kontrakt dovoluje čtyři. Kurz z API je řetězec a formátuje se přesně bez převodu na číslo.
 function useFormats() {
-  const { locale } = useI18n()
-  return useMemo(() => {
-    const names = new Intl.DisplayNames([locale], { type: 'currency' })
-    const rate = new Intl.NumberFormat(locale, { minimumFractionDigits: 3, maximumFractionDigits: 4 })
-    const change = new Intl.NumberFormat(locale, { minimumFractionDigits: 3, maximumFractionDigits: 4, signDisplay: 'exceptZero' })
-    const cross = new Intl.NumberFormat(locale, { minimumFractionDigits: 4, maximumFractionDigits: 6 })
-    const integer = new Intl.NumberFormat(locale)
-    return {
-      currencyName: (code: string) => names.of(code) ?? code,
-      rate: (v: string | number) => rate.format(Number(v)),
-      change: (v: number) => change.format(v),
-      cross: (v: string) => cross.format(Number(v)),
-      integer: (v: number) => integer.format(v),
-    }
-  }, [locale])
+  const i18n = useI18n()
+  return useMemo(
+    () => ({
+      currencyName: i18n.currencyName,
+      rate: (v: string | number) => i18n.number(v, { minFraction: 3, maxFraction: 4 }),
+      change: (v: number) => i18n.number(v, { minFraction: 3, maxFraction: 4, sign: true }),
+      cross: (v: string) => i18n.number(v, { minFraction: 4, maxFraction: 6 }),
+      integer: (v: number) => i18n.number(v, { maxFraction: 0 }),
+    }),
+    [i18n],
+  )
 }
+
+// Částka přepočtu podle zvyklostí jazyka ve tvaru parametru API, i záporná, s nejvýš dvěma desetinnými místy.
+const conversionAmount = (i18n: I18n, v: string) => i18n.parseDecimal(v, { maxFraction: 2, negative: true })
 
 function useLegalEntityCurrencies() {
   const api = useApi()
@@ -217,17 +218,18 @@ function RatesAtDate({ onBackfill }: { onBackfill?: (date: string) => void }) {
   const api = useApi()
   const f = useFormats()
   const entity = useLegalEntityCurrencies()
-  const [date, setDate] = useState(() => today(i18n.timeZone))
+  const primary = useDealCurrencies().allowed.filter((c) => c !== BASE)
+  const [date, setDate] = useState(() => i18n.today())
   const valid = isDate(date)
   const rates = useQuery({ queryKey: ['fx', 'rates', date], enabled: valid, queryFn: () => api.get<ExchangeRateList>('/v1/exchange-rates', { date }) })
-  const items = rates.data ? orderRates(rates.data.items, entity) : []
+  const items = rates.data ? orderRates(rates.data.items, primary, entity) : []
   return (
     <section aria-labelledby="fx-rates-title" className={styles.preview}>
       <h3 id="fx-rates-title">{t('fx.rates_title')}</h3>
       <div className={styles.fxFilters}>
         <DateField name="rates_date" label={t('fx.date')} value={date} onChange={setDate} />
       </div>
-      {entity.length ? <p className={ui.hint}>{t('fx.entity_currencies', { currencies: entity.join(', ') })}</p> : null}
+      {entity.length ? <p className={ui.hint}>{t('fx.entity_currencies', { currencies: i18n.list(entity) })}</p> : null}
       {!valid ? null : rates.isPending ? (
         <Skeleton lines={6} label={t('common.loading')} />
       ) : isMissing(rates.error) ? (
@@ -255,18 +257,18 @@ function RatesAtDate({ onBackfill }: { onBackfill?: (date: string) => void }) {
                   <Column>{t('fx.amount')}</Column>
                   <Column className={styles.fxNumber}>{t('fx.rate_czk')}</Column>
                 </TableHeader>
-                <TableBody items={items.map((r) => ({ ...r, id: r.currency }))} dependencies={[i18n.locale, entity.join()]}>
+                <TableBody items={items.map((r) => ({ ...r, id: r.currency }))} dependencies={[i18n.locale, entity, primary]}>
                   {(r) => {
-                    const primary = PRIMARY_CURRENCIES.includes(r.currency)
+                    const deal = primary.includes(r.currency)
                     const own = entity.includes(r.currency)
                     return (
-                      <Row id={r.id} className={primary || own ? styles.fxHighlight : undefined}>
+                      <Row id={r.id} className={deal || own ? styles.fxHighlight : undefined}>
                         <Cell>
                           <strong>{r.currency}</strong>
                         </Cell>
                         <Cell>
                           {f.currencyName(r.currency)}
-                          {primary ? <span className={`${styles.tag} ${styles.fxTag}`}>{t('fx.tag_primary')}</span> : null}
+                          {deal ? <span className={`${styles.tag} ${styles.fxTag}`}>{t('fx.tag_deal_currency')}</span> : null}
                           {own ? <span className={`${styles.tag} ${styles.fxTag}`}>{t('fx.tag_entity')}</span> : null}
                         </Cell>
                         <Cell>{f.integer(r.amount)}</Cell>
@@ -297,8 +299,8 @@ function RateSeries() {
   const f = useFormats()
   const codes = useCurrencies()
   const [currency, setCurrency] = useState('EUR')
-  const [to, setTo] = useState(() => today(i18n.timeZone))
-  const [from, setFrom] = useState(() => addDays(today(i18n.timeZone), -30))
+  const [to, setTo] = useState(() => i18n.today())
+  const [from, setFrom] = useState(() => addDays(i18n.today(), -30))
   const selected = codes.includes(currency) ? currency : (codes[0] ?? currency)
   const rangeError = !isDate(from) || !isDate(to) ? null : from > to ? t('fx.validation_order') : daysBetween(from, to) > MAX_SERIES_DAYS ? t('fx.validation_series_year') : null
   const valid = isDate(from) && isDate(to) && !rangeError && codes.length > 0
@@ -416,7 +418,7 @@ function Conversion({ onBackfill }: { onBackfill?: (date: string) => void }) {
   const [amount, setAmount] = useState('')
   const [from, setFrom] = useState('EUR')
   const [to, setTo] = useState<string | null>(null)
-  const [date, setDate] = useState(() => today(i18n.timeZone))
+  const [date, setDate] = useState(() => i18n.today())
   // Výchozí cílová měna je měna skupiny z politiky group_currency, stejně jako bez parametru to v API.
   const target = to ?? String(policies.data?.values.group_currency ?? BASE)
   const convert = useMutation({
@@ -432,13 +434,13 @@ function Conversion({ onBackfill }: { onBackfill?: (date: string) => void }) {
         aria-labelledby="fx-convert-title"
         onSubmit={(e) => {
           e.preventDefault()
-          const value = parseAmount(amount, i18n.locale)
+          const value = conversionAmount(i18n, amount)
           if (value === null || !isDate(date)) return
           convert.mutate({ amount: value, from, to: target, date })
         }}
       >
         <div className={styles.fxFilters}>
-          <TextField name="amount" value={amount} onChange={setAmount} isRequired className={ui.field} validate={(v) => (!v || parseAmount(v, i18n.locale) !== null ? null : t('fx.amount_invalid'))}>
+          <TextField name="amount" value={amount} onChange={setAmount} isRequired className={ui.field} validate={(v) => (!v || conversionAmount(i18n, v) !== null ? null : t('fx.amount_invalid'))}>
             <Label>{t('fx.convert_amount')}</Label>
             <Input inputMode="decimal" autoComplete="off" />
             <FieldError className={ui.fieldError} />
@@ -484,7 +486,8 @@ function Fetches({ prefill }: { prefill: { from: string; to: string } | null }) 
   const api = useApi()
   const queryClient = useQueryClient()
   const { nameOf } = useUsers()
-  const cnbToday = today(CNB_TIME_ZONE)
+  // Den stažení je den ČNB v pražském čase, ne den v pásmu uživatele (ADR-177).
+  const cnbToday = todayIn(CNB_TIME_ZONE)
   const [from, setFrom] = useState(prefill?.from ?? addDays(cnbToday, -30))
   const [to, setTo] = useState(prefill?.to ?? cnbToday)
   const [pending, setPending] = useState<Pending | null>(null)
