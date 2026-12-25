@@ -12,7 +12,10 @@ export type FieldText = { field: string } & Text
 export function text(key: string, params: Record<string, unknown> = {}): string {
   const source = MESSAGES[key]
   if (source === undefined) throw new Error(`Klíč ${key} chybí v i18n/messages/cs-CZ.json`)
-  return String(new IntlMessageFormat(source, 'cs-CZ').format(params as never))
+  // Seznam vyjmenuje jako API (icuParams v apps/api/src/platform/problem.ts), ne pevným oddělovačem.
+  const list = new Intl.ListFormat('cs-CZ', { type: 'conjunction' })
+  const values = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, Array.isArray(v) ? list.format(v.map(String)) : v]))
+  return String(new IntlMessageFormat(source, 'cs-CZ').format(values as never))
 }
 
 // Chyba jako z API (apps/api/src/platform/problem.ts, ADR-110): titulek z api.problem.<slug>, detail a texty polí

@@ -17,10 +17,8 @@
         },
         "currency": {
           "type": "string",
-          "enum": [
-            "CZK",
-            "EUR"
-          ]
+          "pattern": "^[A-Z]{3}$",
+          "description": "Kód měny ISO 4217. Povolené měny nových částek určuje politika allowed_currencies (ADR-181), událost může nést i měnu, která v politice už není."
         }
       }
     }

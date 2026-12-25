@@ -4,6 +4,7 @@ import type { ImportConfig } from '../../platform/config.js'
 import type { JobContext, OwnTransactionContext, OwnTransactionJob } from '../../platform/scheduler.js'
 import type { ImportWriter, RecordOrigin } from '../../platform/origin.js'
 import { ProblemError } from '../../platform/problem.js'
+import { allowedCurrencies } from '../../platform/money.js'
 import { OutboundDeferred } from '../../platform/outbound.js'
 import { accountNames, accountsByOrigin, contactsByOrigin, defaultLegalEntityId, importAccount, importContact, type ImportedContactState } from '../core/index.js'
 import { importLead, leadsByOrigin } from '../leads/index.js'
@@ -198,7 +199,8 @@ async function processDeal(ctx: PageContext, r: Extract<SourceRecord, { kind: 'd
   const amount = toAmount(r.amount)
   if (amount === null) return issue(ctx, r, 'error', 'amount', 'api.import.neplatna_castka'), 'failed'
   const currency = r.currency ?? ctx.catalog.currency
-  if (currency !== 'CZK' && currency !== 'EUR') return issue(ctx, r, 'error', 'currency', 'api.import.nepodporovana_mena'), 'failed'
+  // Jen měna z politiky allowed_currencies v okamžiku zpracování stránky (ADR-181).
+  if (!currency || !(await allowedCurrencies(ctx.w.policies)).includes(currency)) return issue(ctx, r, 'error', 'currency', 'api.import.nepodporovana_mena'), 'failed'
   const account = firstAccount(ctx, r.links.accounts)
   const ownerId = owner(ctx, r)
   if (!ownerId) return 'failed'

@@ -28,6 +28,7 @@ Nastavení, oddíl Kurzy měn, vidí každý přihlášený se zapnutým konekto
 - Kurz k datu: potvrzený den má svůj lístek (víkend a svátek lístek posledního pracovního dne). Den po posledním potvrzeném dni dostane poslední dostupný lístek a `provisional: true`. Dnešní víkend nebo svátek je předběžný do 15:30, potom ho úloha potvrdí. Nepotvrzený den uvnitř stažené historie vrací 404 `exchange-rate-missing`, starší lístek se nedosadí.
 - Přepočet z měny A do B jde vždy přes CZK a zaokrouhluje se na setiny matematicky.
 - Reporty a forecast přepočítají obchod do měny jeho právního subjektu, uzavřený kurzem k datu uzavření, otevřený kurzem posledního dostupného dne. Souhrn za skupinu je v měně z politiky `group_currency`. Prahy slev se nepřepočítávají (ADR-77).
+- Měny obchodů určuje politika `allowed_currencies` (výchozí CZK a EUR). Další měnu přidejte až po doplnění jejích prahů v pravidlech slev, jinak každá sleva v ní vyžaduje schválení. Přidat do ní nebo nastavit jako `group_currency` jde jen CZK a měny posledního staženého lístku, s vypnutým konektorem nebo bez staženého lístku jen CZK (ADR-181). Po prvním nasazení proto nejdřív stáhněte lístek, teprve potom přidávejte měny. Měna, která z lístku ČNB později zmizí, v politice zůstane a nové kurzy k ní nebudou, přepočet pak vrátí 404.
 
 ## Nasazení
 

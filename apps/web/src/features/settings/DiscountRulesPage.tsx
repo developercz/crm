@@ -9,7 +9,7 @@ import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
-import { CURRENCIES } from '../deals/money'
+import { useDealCurrencies } from '../deals/currencies'
 import { Changed } from './ChangedCell'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -20,12 +20,16 @@ const ROLES: Role[] = ['admin', 'manager', 'sales', 'service', 'readonly', 'bi',
 // Pravidla schvalování slev (UX 12, ADR-50, ADR-77, ADR-81). Úroveň s podmínkami a schvalovatelem. Prahy částek jsou po měnách
 // bez přepočtu kurzem. Podmínku marže vidí a mění jen držitel crm:products:cost, jinak se ukáže jako skrytá a neodešle se.
 // Pravidlo s podmínkou marže je neaktivní, dokud není zapnutá funkce margin_rules, a štítek to řekne (ADR-137, threat model T13).
+// Prahy musí pokrýt měny politiky allowed_currencies. Pravidlu bez prahu v měně přidané později štítek řekne, že sleva v ní
+// vždy vyžaduje schválení úrovně (ADR-181).
 export function DiscountRulesPage() {
   const t = useT()
   const i18n = useI18n()
   const api = useApi()
   const { featureEnabled } = useSession()
   const marginOn = featureEnabled('margin_rules')
+  const { allowed } = useDealCurrencies()
+  const missingAmounts = (r: DiscountRule) => (r.min_discount_amounts ? allowed.filter((c) => !r.min_discount_amounts!.some((m) => m.currency === c)) : [])
   const hasMargin = (r: DiscountRule) => r.margin_condition_hidden || (r.max_margin_percent !== null && r.max_margin_percent !== undefined)
   const rules = useQuery({ queryKey: ['discount-rules'], queryFn: () => api.get<{ items: DiscountRule[] }>('/v1/settings/discount-rules') })
   const [edited, setEdited] = useState<DiscountRule | 'new' | null>(null)
@@ -67,13 +71,14 @@ export function DiscountRulesPage() {
               <Column>{t('mail.changed')}</Column>
               <Column>{t('attachments.field_actions')}</Column>
             </TableHeader>
-            <TableBody items={items} dependencies={[i18n.locale, marginOn]}>
+            <TableBody items={items} dependencies={[i18n.locale, marginOn, allowed]}>
               {(r) => (
                 <Row id={r.id}>
                   <Cell>{t('discounts.level_n', { level: r.level })}</Cell>
                   <Cell>
                     {conditions(r)}
                     {hasMargin(r) && !marginOn ? <span className={ui.badge}> {t('discounts.margin_inactive')}</span> : null}
+                    {missingAmounts(r).length ? <span className={ui.badge}> {t('discounts.amount_missing', { currencies: i18n.list(missingAmounts(r)) })}</span> : null}
                   </Cell>
                   <Cell>{approver(r)}</Cell>
                   <Cell>{r.sla_hours ? t('discounts.sla_hours', { hours: r.sla_hours }) : '—'}</Cell>
@@ -105,6 +110,11 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
   const { can } = useSession()
   const queryClient = useQueryClient()
   const canMargin = can('crm:products:cost')
+  // Měny politiky v jejím pořadí a za nimi měny, pro které pravidlo práh už má, i když v politice nejsou. Ty platí
+  // pro obchody v odebrané měně a vyplňovat je není povinné.
+  const { allowed } = useDealCurrencies()
+  const kept = (rule?.min_discount_amounts ?? []).map((m) => m.currency).filter((c) => !allowed.includes(c))
+  const currencies = [...allowed, ...kept]
   const [kind, setKind] = useState<'manager_level' | 'role'>(rule?.approver.kind ?? 'manager_level')
   const [role, setRole] = useState<Role>(rule?.approver.role ?? 'manager')
   const [combine, setCombine] = useState<'any' | 'all'>(rule?.combine ?? 'any')
@@ -132,11 +142,12 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
     setFormError(null)
     const percent = parsePercent(String(data.get('percent') ?? ''))
     const margin = canMargin ? parsePercent(String(data.get('margin') ?? '')) : null
-    const amounts = CURRENCIES.map((c) => ({ currency: c, raw: String(data.get(`amount_${c}`) ?? '').trim() }))
+    const amounts = currencies.map((c) => ({ currency: c, raw: String(data.get(`amount_${c}`) ?? '').trim() }))
     const filled = amounts.filter((a) => a.raw)
     if (percent === 'invalid' || margin === 'invalid') return setFormError(t('discounts.percent_invalid'))
-    // Práh částky musí pokrýt všechny měny, jinak by obchod v jiné měně podmínku obešel (ADR-77).
-    if (filled.length && filled.length !== amounts.length) return setFormError(t('discounts.amounts_all_currencies'))
+    // Práh částky musí pokrýt všechny měny politiky, jinak by sleva v měně bez prahu vždy vyžadovala schválení (ADR-77, ADR-181).
+    const missing = allowed.filter((c) => !filled.some((a) => a.currency === c))
+    if (filled.length && missing.length) return setFormError(t('discounts.amounts_all_currencies', { currencies: i18n.list(missing) }))
     const parsed = filled.map((a) => ({ amount: i18n.parseAmount(a.raw), currency: a.currency }))
     if (parsed.some((a) => a.amount === null)) return setFormError(t('deals.amount_invalid'))
     const hasMargin = canMargin ? margin !== null : !!rule?.margin_condition_hidden
@@ -182,9 +193,9 @@ function RuleDialog({ rule, onClose }: { rule: DiscountRule | null; onClose(): v
               <Label>{t('discounts.field_percent')}</Label>
               <Input inputMode="decimal" />
             </TextField>
-            {CURRENCIES.map((c) => (
+            {currencies.map((c) => (
               <TextField key={c} name={`amount_${c}`} defaultValue={amountOf(c) ? i18n.decimalInput(amountOf(c)!.amount) : ''} className={ui.field}>
-                <Label>{t('discounts.field_amount', { currency: c })}</Label>
+                <Label>{kept.includes(c) ? t('discounts.field_amount_removed', { currency: c }) : t('discounts.field_amount', { currency: c })}</Label>
                 <Input inputMode="decimal" />
               </TextField>
             ))}

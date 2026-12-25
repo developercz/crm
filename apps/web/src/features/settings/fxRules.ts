@@ -9,43 +9,20 @@ export const FIRST_DATE = '1991-01-01'
 export const MAX_FETCH_DAYS = 3660
 // Kurzy jedné měny jde načíst nejvýš za rok.
 export const MAX_SERIES_DAYS = 366
-// Měny prvních zemí rozšíření se zobrazují na začátku tabulky.
-export const PRIMARY_CURRENCIES = ['EUR', 'PLN', 'GBP', 'USD']
 
 export const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
 
-export function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().slice(0, 10)
-}
-
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
 
-// Pořadí měn v tabulce: měny prvních zemí, potom měny právních subjektů, potom ostatní podle kódu.
-export function orderRates(items: ExchangeRate[], entityCurrencies: string[]): ExchangeRate[] {
+// Pořadí měn v tabulce: měny obchodu z politiky allowed_currencies v jejím pořadí (ADR-181), potom měny právních subjektů,
+// potom ostatní podle kódu.
+export function orderRates(items: ExchangeRate[], primary: string[], entityCurrencies: string[]): ExchangeRate[] {
   const rank = (c: string) => {
-    const primary = PRIMARY_CURRENCIES.indexOf(c)
-    if (primary >= 0) return primary
-    return entityCurrencies.includes(c) ? PRIMARY_CURRENCIES.length : PRIMARY_CURRENCIES.length + 1
+    const i = primary.indexOf(c)
+    if (i >= 0) return i
+    return entityCurrencies.includes(c) ? primary.length : primary.length + 1
   }
   return [...items].sort((a, b) => rank(a.currency) - rank(b.currency) || (a.currency < b.currency ? -1 : a.currency > b.currency ? 1 : 0))
-}
-
-// Částka zadaná uživatelem podle zvyklostí jeho jazyka (1 234,5 v češtině, 1,234.5 v angličtině) ve tvaru API
-// s tečkou a nejvýš dvěma desetinnými místy. Neplatný zápis vrací null.
-export function parseAmount(input: string, locale: string): string | null {
-  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6)
-  const group = parts.find((p) => p.type === 'group')?.value ?? ''
-  const decimal = parts.find((p) => p.type === 'decimal')?.value ?? '.'
-  let s = input.trim().replace(/[\s\u00a0\u202f]/g, '')
-  if (group && group.trim()) s = s.split(group).join('')
-  if (decimal !== '.') {
-    if (s.includes('.')) return null
-    s = s.replace(decimal, '.')
-  }
-  s = s.replace(/^\u2212/, '-')
-  return /^-?\d+(\.\d{1,2})?$/.test(s) ? s : null
 }
 
 // Cena jedné jednotky měny v CZK. Kurz platí za množství jednotek, například za 100 JPY.

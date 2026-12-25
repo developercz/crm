@@ -397,6 +397,7 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 - Konvertovaný lead ukáže odkazy na vzniklou firmu, kontakt a obchod.
 - Upozornění na duplicity se ukáže jen hned po založení leadu z odpovědi API (stav routy `duplicateIds`).
 - Diskvalifikace má povinný důvod z číselníku `lead_disqualification` (`web/features/leads/DisqualifyDialog.tsx`).
+- Měna obchodu z konverze nabízí měny politiky `allowed_currencies`, výchozí je měna výchozího subjektu (ADR-181).
 - Krok 3 konverze ukáže u každého podprocesu, zda se přenese, zůstane, zruší nebo konverzi zablokuje, podle politiky (ADR-66, ADR-73).
 
 **Stavy:** načítání kostra. 404 `NotFound`. 409 a jiné chyby změny stavu `ProblemAlert`. 412 `ConflictAlert`. Zámek výmazu pruh 🔒 „Na lead běží žádost o výmaz osobních údajů. Záznam nelze měnit.“ a žádné akce. Sloučený nebo anonymizovaný lead je také jen pro čtení.
@@ -697,7 +698,7 @@ Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a sk
  při úpravě: Důvod změny [               ]  [Zrušit] [Uložit]
 ```
 
-Štítek říká, zda se hodnota čte aktuálně, nebo ze snapshotu podprocesu (ADR-74). Uloží se jen změněné politiky s If-Match. 412 `ConflictAlert`.
+Štítek říká, zda se hodnota čte aktuálně, nebo ze snapshotu podprocesu (ADR-74). Uloží se jen změněné politiky s If-Match. 412 `ConflictAlert`. Měny obchodů (`allowed_currencies`) jsou skupina zaškrtávacích polí s kódem a názvem měny: měny politiky v jejím pořadí, CZK a měny posledního kurzovního lístku. Zaškrtnutá měna se přidá na konec, prázdný výběr formulář odmítne a měnu mimo lístek odmítne API s 422 u pole (ADR-181).
 
 **Soukromí** viz 2.17.
 
@@ -735,11 +736,12 @@ Pořadí mění šipky, ne tažení. Pravidla hlídá `pipelineRules.ts` při ú
 ```text
  Pravidla slev                                       [Nové pravidlo]
  Úroveň | Podmínky | Schvalovatel | Lhůta | Stav | Změněno | Akce
-   1    | sleva od 10 %, částka od ... CZK, EUR | Manažer | 24 h ...
+   1    | sleva od 10 %, částka od ... CZK, EUR, PLN, GBP nebo USD | Manažer | 24 h ...
    2    | Podmínka marže, skryto | ...
+   3    | sleva od ... CZK nebo EUR  [Bez prahu pro PLN, GBP a USD, sleva v této měně vždy vyžaduje schválení]
 ```
 
-Prahy částek se zadávají pro každou měnu. Bez `crm:products:cost` se maržová podmínka ukáže jako „Podmínka marže, skryto“ a při uložení se neposílá. Důvod změny se nevyžaduje.
+Prahy částek se zadávají pro každou měnu politiky `allowed_currencies`, prahy měn, které admin z politiky odebral, zůstávají jako nepovinná pole. Pravidlo bez prahu v později přidané měně má štítek a uložení si práh vyžádá, protože bez prahu splní podmínku částky každá kladná sleva (ADR-181). Bez `crm:products:cost` se maržová podmínka ukáže jako „Podmínka marže, skryto“ a při uložení se neposílá. Důvod změny se nevyžaduje.
 
 **Definice podprocesů** (`DefinitionsPage.tsx`)
 
@@ -940,7 +942,7 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
  Kurzy k datu      Datum [24. 12. 2026]
    Pro tento den platí lístek ze dne 23. 12. 2026 ...   (Předběžný kurz)
    Kód | Měna                  | Množství | Kurz v CZK
-   EUR | euro  (Hlavní měna)   |        1 |     24,310
+   EUR | euro  (Měna obchodu)  |        1 |     24,310
    JPY | japonský jen          |      100 |     13,481
  Vývoj kurzu       Měna [EUR – euro ▾]  Od [ ]  Do [ ]
    graf SVG s popisem, tabulka Den lístku | Množství | Kurz v CZK | Změna
@@ -956,7 +958,7 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 - S vypnutým konektorem `fx` oddíl ostatním zmizí. Správce ho vidí se stavem Vypnuté a odkazem na Moduly a funkce a obrazovka operace kurzů nevolá.
 - Stav bere poslední lístek a příznak `provisional` z `GET /v1/exchange-rates` bez data, poslední automatický běh denní úlohy `fx.cnb_daily` z `GET /v1/exchange-rate-runs` a poslední ruční stažení z `GET /v1/settings/exchange-rates/fetches`. Běh ukazuje výsledek (Dokončeno, Bez změny, Odloženo, Selhalo), čas dokončení a den a počet měn lístku. U selhaného běhu správce vidí příčinu podle kódu chyby a radu předat trvající chybu provozu, ostatní jen to, že se stahování zopakuje samo, protože API jim kód chyby nevrací (ADR-179).
 - Ve svátek a o víkendu je kurz pro dnešek do 15:30 předběžný. Potom ho denní úloha potvrdí podle kalendáře CZ lístkem posledního pracovního dne, štítek Předběžný kurz zmizí a stav ukáže Potvrzený. V pracovní den zůstane kurz předběžný, dokud ČNB dnešní lístek nevyhlásí (ADR-179).
-- Kurzy k datu řadí EUR, PLN, GBP a USD na začátek, za ně měnu aktivních právních subjektů, ostatní podle kódu. Zvýrazněný řádek nese textový štítek Hlavní měna nebo Měna subjektu, barva není jediný nositel informace. Názvy měn jsou z `Intl.DisplayNames` v jazyce uživatele, kurzy, množství a data z `Intl` podle jazyka. Den bez vyhlášení ukáže, ze kterého dne lístek platí, předběžný kurz štítek a vysvětlení.
+- Kurzy k datu řadí na začátek měny obchodu z politiky `allowed_currencies` v jejím pořadí (ADR-181), za ně měnu aktivních právních subjektů, ostatní podle kódu. Zvýrazněný řádek nese textový štítek Měna obchodu nebo Měna subjektu, barva není jediný nositel informace. Názvy měn, kurzy, množství a data formátuje společné `useI18n()` podle jazyka uživatele (`currencyName`, `number`, `date`), dnešek pro datum je dnešek v pásmu uživatele a den ručního stažení den ČNB v pražském čase. Den bez vyhlášení ukáže, ze kterého dne lístek platí, předběžný kurz štítek a vysvětlení.
 - Vývoj kurzu načte jednu měnu za období nejvýš rok, delší období hlídá formulář dřív, než požadavek odejde. Graf je SVG bez knihovny a bez atributů `style`, takže splní CSP (ADR-157). Má roli obrázku s popisem (rozsah, první, poslední, nejnižší a nejvyšší hodnota), přesné hodnoty nese tabulka. Osa x jde podle kalendářních dnů, víkend a svátek jsou vidět jako delší úsek. Při změně množství v období se kurz přepočítá na poslední množství.
 - Přepočet bere částku podle zvyklostí jazyka uživatele (v češtině 1 000,50), výchozí cílová měna je `group_currency`. Výsledek je v živé oblasti s kurzem jedné jednotky, dnem lístku a štítkem předběžného kurzu.
 - Chybějící den (404 `exchange-rate-missing`) má vlastní hlášení u tabulky i přepočtu. Správci nabídne Doplnit kurzy k tomuto dni, které předvyplní doplnění historie a přesune na ně fokus.
@@ -1020,7 +1022,7 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 - Jazyk nabízí jen zapnuté jazyky a ukládá se do nastavení uživatele. Po uložení se znovu načtou texty a formáty bez nového přihlášení (`Session.refresh`).
 - Hustota se projeví hned a pamatuje si ji `localStorage`, ne nastavení uživatele na serveru.
-- Časové pásmo (ADR-178) nabízí pásmo firmy (pásmo výchozího právního subjektu) a pásma IANA z prohlížeče s hledáním. Uloží se do nastavení uživatele spolu s nezměněným jazykem a určuje pracovní den a pracovní dobu lhůt, které uživatel řeší. Zobrazení času ve webu dál určuje politika company_timezone.
+- Časové pásmo (ADR-178) nabízí pásmo firmy (pásmo výchozího právního subjektu) a pásma IANA z prohlížeče s hledáním. Uloží se do nastavení uživatele spolu s nezměněným jazykem a určuje pracovní den a pracovní dobu lhůt, které uživatel řeší, a zobrazení času ve webu (ADR-180). Po uložení se relace načte znovu (`Session.refresh`) a časy se hned ukážou v novém efektivním pásmu z `/v1/users/me`.
 - Samostatná stránka profilu není.
 
 **Stavy:** dialog Jazyk má kostru a `ProblemAlert`. 412 při uložení jazyka hlásí `ProblemAlert`.

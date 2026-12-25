@@ -1,27 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, chartGeometry, daysBetween, fetchPollInterval, isDate, orderRates, parseAmount, perUnit } from '../src/features/settings/fxRules'
+import { chartGeometry, daysBetween, fetchPollInterval, isDate, orderRates, perUnit } from '../src/features/settings/fxRules'
 import { createI18n } from '../src/i18n/I18n'
 
 // Pravidla obrazovky kurzů (ADR-177).
 describe('pravidla obrazovky kurzů', () => {
-  it('částka podle zvyklostí jazyka ve tvaru API', () => {
-    expect(parseAmount('1 000,50', 'cs-CZ')).toBe('1000.50')
-    expect(parseAmount('1\u00a0000,5', 'cs-CZ')).toBe('1000.5')
-    expect(parseAmount('-12', 'cs-CZ')).toBe('-12')
-    expect(parseAmount('12.5', 'cs-CZ')).toBeNull()
-    expect(parseAmount('12,345', 'cs-CZ')).toBeNull()
-    expect(parseAmount('1,234.56', 'en-US')).toBe('1234.56')
-    expect(parseAmount('abc', 'en-US')).toBeNull()
-  })
-
-  it('měny prvních zemí, měna subjektu a potom ostatní podle kódu', () => {
+  it('měny obchodu v pořadí politiky, měna subjektu a potom ostatní podle kódu', () => {
     const r = (currency: string) => ({ currency, amount: 1, rate: '1' })
-    expect(orderRates([r('AUD'), r('USD'), r('CHF'), r('EUR'), r('GBP'), r('PLN')], ['CHF']).map((x) => x.currency)).toEqual(['EUR', 'PLN', 'GBP', 'USD', 'CHF', 'AUD'])
+    expect(orderRates([r('AUD'), r('USD'), r('CHF'), r('EUR'), r('GBP'), r('PLN')], ['EUR', 'PLN', 'GBP', 'USD'], ['CHF']).map((x) => x.currency)).toEqual(['EUR', 'PLN', 'GBP', 'USD', 'CHF', 'AUD'])
+    expect(orderRates([r('AUD'), r('USD'), r('EUR')], ['USD'], []).map((x) => x.currency)).toEqual(['USD', 'AUD', 'EUR'])
   })
 
   it('kurz za množství jednotek a kalendářní dny', () => {
     expect(perUnit({ amount: 100, rate: '13.481' })).toBeCloseTo(0.13481)
-    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
     expect(daysBetween('2026-03-28', '2026-03-30')).toBe(2)
     expect(isDate('2026-12-24')).toBe(true)
     expect(isDate('26-12-01')).toBe(false)

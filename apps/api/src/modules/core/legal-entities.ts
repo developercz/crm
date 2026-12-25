@@ -28,6 +28,13 @@ export function toLegalEntity(r: Row) {
 }
 
 // Id výchozího subjektu. Migrace ho zakládá vždy a databáze nedovolí výchozí subjekt archivovat ani mít dva výchozí.
+// Pásmo právního subjektu uživatele (port org.user_entity_time_zone, ADR-180). Uživatelé subjekt zatím nemají (G1), proto
+// pásmo výchozího subjektu. userId zůstává v signatuře, aby G1 doplnil subjekt z organizačního přiřazení bez změny volajících.
+export async function userEntityTimeZone(db: Db | Tx, _userId: string): Promise<string | null> {
+  const row = await db.selectFrom('core.legal_entities').select('time_zone').where('is_default', '=', true).executeTakeFirst()
+  return row?.time_zone ?? null
+}
+
 export async function defaultLegalEntityId(db: Db | Tx): Promise<string> {
   const row = await db.selectFrom('core.legal_entities').select('id').where('is_default', '=', true).executeTakeFirst()
   if (!row) throw new Error('Chybí výchozí právní subjekt, migrace jádra nedoběhla (ADR-176)')

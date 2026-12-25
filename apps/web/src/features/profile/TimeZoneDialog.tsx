@@ -5,6 +5,7 @@ import { useApi } from '../../api/ApiContext'
 import type { LegalEntity, UserPreferences } from '../../api/types'
 import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
+import { useSession } from '../../app/Session'
 import { Skeleton } from '../../components/Skeleton'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -17,12 +18,14 @@ function zones(current: string | null): string[] {
   return current && !all.includes(current) ? [current, ...all] : all
 }
 
-// Časové pásmo uživatele (ADR-178). Pásmo určuje pracovní den a pracovní dobu lhůt, které uživatel řeší. Bez volby platí
-// pásmo právního subjektu, dnes výchozího subjektu. Uloží se s verzí nastavení a jazyk se nemění.
+// Časové pásmo uživatele (ADR-178, ADR-180). Pásmo určuje pracovní den a pracovní dobu lhůt, které uživatel řeší, a zobrazení
+// času v aplikaci. Bez volby platí pásmo právního subjektu, dnes výchozího subjektu. Uloží se s verzí nastavení a jazyk se
+// nemění. Po uložení se relace načte znovu, aby se časy hned ukázaly v novém efektivním pásmu z /v1/users/me.
 export function TimeZoneDialog({ onClose }: { onClose(): void }) {
   const t = useT()
   const api = useApi()
   const queryClient = useQueryClient()
+  const session = useSession()
   const prefs = useQuery({ queryKey: ['preferences'], queryFn: () => api.get<UserPreferences>('/v1/users/me/preferences') })
   const entities = useQuery({ queryKey: ['legal-entities'], queryFn: () => api.get<{ items: LegalEntity[] }>('/v1/legal-entities') })
   const [choice, setChoice] = useState<string | null>(null)
@@ -34,6 +37,7 @@ export function TimeZoneDialog({ onClose }: { onClose(): void }) {
     onSuccess: (saved) => {
       queryClient.setQueryData(['preferences'], saved)
       onClose()
+      if (saved.time_zone !== prefs.data?.time_zone) session.refresh()
     },
   })
   return (

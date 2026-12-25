@@ -56,7 +56,7 @@ const VOICE_SAMPLE = toneWav()
 // as: 'legal' přihlásí místo Jany posuzovatelku Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
 // U ní ukázka hlídá rozsah vlastních záznamů jako API: seznam obchodů je prázdný a obchod i posuzovanou smlouvu
 // vidí jen přes výjimku člena fronty po dobu kontroly (ADR-99, ADR-174). Ostatní testy rozsah dat nepotřebují.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal' } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean; allowedCurrencies?: string[] } = {}) {
   const calls: Call[] = []
   const legal = opts.as === 'legal'
   // Přihlášený uživatel. Data ukázky vlastní a řeší Jana (ME), posuzovatelka Lucie nic nevlastní.
@@ -68,6 +68,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     permissions: opts.permissions ?? (legal ? PERMISSIONS.filter((p) => p.roles.includes('legal')).map((p) => p.name) : ['crm:accounts:read', 'crm:accounts:write', 'crm:contacts:read', 'crm:deals:read', 'crm:users:read']),
     locale: null,
     effective_locale: 'cs-CZ',
+    // Efektivní pásmo jako v API (ADR-180): vlastní volba, jinak pásmo výchozího právního subjektu.
+    time_zone: null,
+    effective_time_zone: 'Europe/Prague',
   }
   // Fronta role legal má držitelku, podproces právní kontroly proto nezůstane bez řešitele (roleQueueAvailable).
   const users: User[] = [user, ...(legal ? [jana] : []), { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }, { id: LEAD_MANAGER, display_name: 'Marie Horáková', roles: ['manager'] }, ...(legal ? [] : [lucie])]
@@ -125,6 +128,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     deal('30000000-0000-4000-8000-000000000004', 'Rozšíření úložiště', { account_id: accounts[6]!.id, account_name: 'Firma 06', stage_id: S(3), amount: { amount: '9800.00', currency: 'EUR' }, expected_close_date: '2027-02-10' }),
     deal('30000000-0000-4000-8000-000000000005', 'Servisní smlouva 2027', { account_id: accounts[7]!.id, account_name: 'Firma 07', stage_id: S(3), amount: { amount: '210000.00', currency: 'CZK' }, expected_close_date: '2027-01-31', on_hold: true, on_hold_until: '2027-01-15' }),
   ]
+  // Obchody v dalších měnách politiky allowed_currencies pro ukázku (ADR-181). Testy obrazovek počítají s kratším seznamem.
+  if (opts.currencyDeals) {
+    deals.push(
+      deal('30000000-0000-4000-8000-000000000006', 'Distribuce Polsko', { account_id: accounts[1]!.id, account_name: 'Firma 01', amount: { amount: '85000.00', currency: 'PLN' }, expected_close_date: '2027-03-31' }),
+      deal('30000000-0000-4000-8000-000000000007', 'Podpora pobočky v Londýně', { account_id: accounts[2]!.id, account_name: 'Firma 02', stage_id: S(3), amount: { amount: '12500.00', currency: 'GBP' }, probability: 0.7, forecast_category: 'commit', expected_close_date: '2027-02-28' }),
+      deal('30000000-0000-4000-8000-000000000008', 'Podpora v USA', { account_id: accounts[3]!.id, account_name: 'Firma 03', stage_id: S(4), status: 'won', amount: { amount: '64000.00', currency: 'USD' }, closed_at: '2026-12-10', actual_amount: { amount: '64000.00', currency: 'USD' }, forecast_category: 'closed', probability: 1, expected_close_date: '2026-12-10' }),
+    )
+  }
   const history = new Map<string, DealHistoryEntry[]>()
   const L = (n: number) => `60000000-0000-4000-8000-00000000000${n}`
   const lead = (id: string, extra: Partial<Lead>): Lead => ({
@@ -175,8 +186,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     proc(P(4), definitions[0]!, { assignee_id: null, unassigned: true, parent_name: 'Servis', parent_id: '30000000-0000-4000-8000-000000000002', due_at: null }),
   ]
   const processHistory = new Map<string, ProcessHistoryEntry[]>()
+  // Nová částka jen v měně politiky allowed_currencies jako v API (ADR-181). Hodnota shodná s uloženou novou není.
+  const allowedCurrencies = () => (policies.values.allowed_currencies as string[] | undefined) ?? []
+  const requireCurrency = (field: string, currency: string) => {
+    if (!allowedCurrencies().includes(currency)) throw apiProblem(422, 'validation', undefined, [{ field, key: 'api.deals.mena_neni_povolena', params: { currency, allowed: allowedCurrencies() } }])
+  }
   const policies = {
-    values: { ...Object.fromEntries(POLICIES.map((p) => [p.key, p.default])), company_timezone: 'Europe/Prague' } as Record<string, unknown>,
+    // Ukázka nastaví měny obchodu explicitně, výchozí politika má jen CZK a EUR (ADR-181).
+    values: { ...Object.fromEntries(POLICIES.map((p) => [p.key, p.default])), company_timezone: 'Europe/Prague', ...(opts.allowedCurrencies ? { allowed_currencies: [...opts.allowedCurrencies] } : {}) } as Record<string, unknown>,
     defaults: Object.fromEntries(POLICIES.map((p) => [p.key, p.default])),
     changed_by: OTHER as string | null,
     changed_at: '2026-11-20T08:00:00Z' as string | null,
@@ -236,7 +253,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   ]
   const discountRules: DiscountRule[] = [
     { id: '93000000-0000-4000-8000-000000000001', level: 1, combine: 'any', min_discount_percent: 5, min_discount_amounts: null, max_margin_percent: null, margin_condition_hidden: false, approver: { kind: 'manager_level', manager_level: 1 }, sla_hours: 24, active: true, version: 1 },
-    { id: '93000000-0000-4000-8000-000000000002', level: 2, combine: 'any', min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }], margin_condition_hidden: true, approver: { kind: 'role', role: 'admin' }, sla_hours: null, active: true, version: 1 },
+    { id: '93000000-0000-4000-8000-000000000002', level: 2, combine: 'any', min_discount_percent: 15, min_discount_amounts: [{ amount: '50000.00', currency: 'CZK' }, { amount: '2000.00', currency: 'EUR' }, { amount: '8500.00', currency: 'PLN' }, { amount: '1700.00', currency: 'GBP' }, { amount: '2200.00', currency: 'USD' }], margin_condition_hidden: true, approver: { kind: 'role', role: 'admin' }, sla_hours: null, active: true, version: 1 },
   ]
   const teams: Team[] = [
     { id: '94000000-0000-4000-8000-000000000001', name: 'Prodej Praha', status: 'active', version: 1 },
@@ -375,6 +392,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   }
   // Úrovně schválení slevy podle pravidel slev (ADR-50, ADR-77). Prahy částek jen ve stejné měně, bez přepočtu kurzem.
   // Maržová podmínka se neuplatní, protože funkce margin_rules v ukázce nemá nákupní ceny (ADR-81, ADR-155).
+  const thresholdMet = (thresholds: { amount: string; currency: string }[], currency: string, discount: number) => {
+    const threshold = thresholds.find((m) => m.currency === currency)
+    return threshold ? discount >= Number(threshold.amount) : discount > 0
+  }
   const approvalRules = (d: Deal) => {
     if (!d.list_amount || !d.amount || d.list_amount.currency !== d.amount.currency) return []
     const list = Number(d.list_amount.amount)
@@ -385,7 +406,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       .filter((r) => {
         const conditions = [
           r.min_discount_percent === null || r.min_discount_percent === undefined ? null : percent >= r.min_discount_percent - 1e-9,
-          !r.min_discount_amounts?.length ? null : r.min_discount_amounts.some((m) => m.currency === d.amount!.currency && discount >= Number(m.amount)),
+          // Bez prahu v měně obchodu je podmínka částky splněná pro každou kladnou slevu jako v API (ADR-181).
+          !r.min_discount_amounts?.length ? null : thresholdMet(r.min_discount_amounts, d.amount.currency, discount),
         ].filter((c): c is boolean => c !== null)
         return conditions.length > 0 && (r.combine === 'all' ? conditions.every(Boolean) : conditions.some(Boolean))
       })
@@ -852,6 +874,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return { ...a } as T
       }
       if (path === '/v1/settings/discount-rules') {
+        const missing = (b: DiscountRule) => (b.min_discount_amounts ? allowedCurrencies().filter((c) => !b.min_discount_amounts!.some((m) => m.currency === c)) : [])
+        if (missing(body as DiscountRule).length) throw apiProblem(422, 'validation', undefined, [{ field: 'min_discount_amounts', key: 'api.processes.prah_chybi_pro_meny', params: { currencies: missing(body as DiscountRule) } }])
         const r = { ...(body as DiscountRule), id: '93000000-0000-4000-8000-000000000099', margin_condition_hidden: false, version: 1 }
         discountRules.push(r)
         return structuredClone(r) as T
@@ -1043,7 +1067,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const l = leads.find((x) => x.id === ls[1])!
         if ((o as { ifMatch: number }).ifMatch !== l.version) throw apiProblem(412, 'precondition-failed')
         if (ls[2] === 'convert') {
-          const b = body as { account_id?: string; contact_id?: string; create_deal?: boolean }
+          const b = body as { account_id?: string; contact_id?: string; create_deal?: boolean; deal_amount?: Deal['amount'] }
+          if (b.create_deal && b.deal_amount) requireCurrency('deal_amount', b.deal_amount.currency)
           Object.assign(l, { status: 'converted', converted_account_id: b.account_id ?? accounts[0]!.id, converted_contact_id: b.contact_id ?? contacts[0]!.id, converted_deal_id: b.create_deal ? deals[0]!.id : null, version: l.version + 1 })
           return { lead: { ...l }, account_id: l.converted_account_id, contact_id: l.converted_contact_id, deal_id: l.converted_deal_id } as T
         }
@@ -1070,6 +1095,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path === '/v1/deals') {
         const b = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string }
+        requireCurrency('amount', b.amount.currency)
         const account = accounts.find((a) => a.id === b.account_id)
         const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: account?.name ?? null, legal_entity_id: account?.legal_entity_id ?? LEGAL_ENTITY })
         deals.unshift(created)
@@ -1119,6 +1145,15 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path === '/v1/settings/policies') {
         if (o.ifMatch !== policies.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { values: Record<string, unknown>; reason: string }
+        // Přidaná měna musí být CZK nebo v posledním lístku ČNB jako v API (ADR-181).
+        const listed = fx.latestCurrencies()
+        const added = (key: string, v: unknown) => (Array.isArray(v) ? v : [v]).map(String).filter((c) => c !== 'CZK' && !(Array.isArray(policies.values[key]) ? (policies.values[key] as string[]) : [policies.values[key]]).includes(c))
+        const errors = ['allowed_currencies', 'group_currency'].flatMap((key) => {
+          if (!(key in b.values)) return []
+          const unknown = added(key, b.values[key]).filter((c) => !listed?.includes(c))
+          return unknown.length ? [{ field: `values.${key}`, key: listed === null ? 'api.settings.kurzy_vypnute_jen_czk' : 'api.settings.mena_neni_v_listku', params: { currencies: unknown } }] : []
+        })
+        if (errors.length) throw apiProblem(422, 'validation', undefined, errors)
         Object.assign(policies.values, b.values)
         Object.assign(policies, { changed_by: SELF, changed_at: '2026-12-03T12:00:00Z', version: policies.version + 1 })
         return structuredClone(policies) as T
@@ -1151,6 +1186,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const d = deals.find((x) => `/v1/deals/${x.id}` === path)
       if (d) {
         if (o.ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
+        const b = body as Partial<Deal>
+        if (b.amount && (b.amount.currency !== d.amount.currency || b.amount.amount !== d.amount.amount)) requireCurrency('amount', b.amount.currency)
         Object.assign(d, body, { version: d.version + 1 })
         return { ...d } as T
       }
@@ -1251,6 +1288,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const dr = discountRules.find((x) => `/v1/settings/discount-rules/${x.id}` === path)
       if (dr) {
         if (o.ifMatch !== dr.version) throw apiProblem(412, 'precondition-failed')
+        const missing = (b: DiscountRule) => (b.min_discount_amounts ? allowedCurrencies().filter((c) => !b.min_discount_amounts!.some((m) => m.currency === c)) : [])
+        if (missing(body as DiscountRule).length) throw apiProblem(422, 'validation', undefined, [{ field: 'min_discount_amounts', key: 'api.processes.prah_chybi_pro_meny', params: { currencies: missing(body as DiscountRule) } }])
         Object.assign(dr, body, { version: (dr.version ?? 1) + 1 })
         return structuredClone(dr) as T
       }
@@ -1273,6 +1312,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (o.ifMatch !== preferences.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { locale: string | null; time_zone?: string | null }
         Object.assign(preferences, { locale: b.locale, ...(b.time_zone !== undefined ? { time_zone: b.time_zone } : {}), version: preferences.version + 1 })
+        Object.assign(user, { time_zone: preferences.time_zone, effective_time_zone: preferences.time_zone ?? legalEntities.find((e) => e.is_default)!.time_zone })
         return { ...preferences } as T
       }
       const bm = path.match(/^\/v1\/i18n\/messages\/(.+)$/)

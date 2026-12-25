@@ -92,6 +92,13 @@ export async function listFor(db: Db | Tx, date: string): Promise<{ listDate: st
   return listDate ? { listDate, provisional: true } : null
 }
 
+// Měny posledního staženého lístku bez CZK (port settings.currency_catalog, ADR-181). Bez lístku prázdný seznam.
+export async function latestListCurrencies(db: Db | Tx): Promise<string[]> {
+  const listDate = await latestListDate(db)
+  if (!listDate) return []
+  return [...(await ratesOf(db, listDate)).keys()].sort()
+}
+
 export async function ratesOf(db: Db | Tx, listDate: string): Promise<Map<string, Rate>> {
   const rows = await db.selectFrom('fx.rates').select(['currency', 'amount', 'rate']).where('list_date', '=', listDate).execute()
   return new Map(rows.map((r) => [r.currency, { amount: r.amount, rate: normalizeRate(r.rate) }]))

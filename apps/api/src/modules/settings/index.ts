@@ -1,5 +1,5 @@
 import type { Selectable } from 'kysely'
-import { implement, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
+import { implement, type ModuleDefinition, type PortResolver, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import { policyStorePort, type PolicyStore } from '../../platform/policies.js'
 import { QUOTA_BURST_POLICIES } from '../../platform/contract.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
@@ -10,6 +10,7 @@ import { isActiveTeam } from '../org/index.js'
 import { writeAudit } from '../../platform/audit.js'
 import { settingsChanged } from '../../platform/settings-version.js'
 import { listFeatureFlags, writeFeatureFlag } from '../../platform/features.js'
+import { allSettingsPorts, currencyCatalogPort } from './ports.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
 export type ReasonList = 'lead_disqualification' | 'deal_loss'
@@ -124,219 +125,241 @@ async function readMailVisibility(ctx: RequestContext, ref: ReplayRef) {
   return { status: 200, body: toMailVisibility(row), headers: { ETag: etag(row.version) } }
 }
 
-export const settingsModule: ModuleDefinition = {
-  id: 'settings',
-  category: 'platform',
-  dependsOn: ['platform', 'i18n', 'org'],
-  migrations: 'settings',
-  implements: [implement(policyStorePort, policyStore)],
-  personalData: false,
-  erasurePhase: null,
-  replays: {
-    createReasonCode: { ref: (body) => ({ resourceId: body.code, resultIds: { list: body.list } }), read: readReasonCode },
-    setMailVisibility: {
-      ref: (body) => ({ resourceId: body.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : body.scope_id, resultIds: { scope_type: body.scope_type } }),
-      read: readMailVisibility,
-    },
-  },
-  operations: {
-    async getPolicies(ctx) {
-      const { body } = await policiesBody(ctx)
-      return { status: 200, body, headers: { ETag: etag(body.version) } }
-    },
+// Měny politik musí jít přepočítat kurzem ČNB (ADR-177, ADR-181): CZK nebo měna posledního lístku z konektoru fx přes volitelný
+// port. Ověřují se jen nově přidané kódy, takže měna, která z lístku mezitím zmizela, nezablokuje změnu ostatních politik
+// a odebrání měny projde vždy. Vypnutý konektor nebo nestažený lístek dovolí přidat jen CZK.
+const CURRENCY_POLICIES = ['allowed_currencies', 'group_currency'] as const
 
-    // Změna nepůsobí zpětně a projeví se do 60 sekund (ADR-62), běžně do několika sekund (ADR-136). Audituje se s důvodem.
-    async updatePolicies(ctx) {
-      const tx = ctx.db as Tx
-      const row = await tx.selectFrom('settings.policies').selectAll().where('id', '=', 1).forUpdate().executeTakeFirstOrThrow()
-      requireVersion(ctx.ifMatch, row.version)
-      const incoming = ctx.body.values as Record<string, unknown>
-      const errors = []
-      if ('company_timezone' in incoming && !isTimeZone(String(incoming.company_timezone))) {
-        errors.push({ field: 'values.company_timezone', message: msg('api.settings.pasmo_neni_v_databazi') })
-      }
-      if ('default_locale' in incoming && !(await enabledLocales(ctx.db)).includes(String(incoming.default_locale))) {
-        errors.push({ field: 'values.default_locale', message: msg('api.settings.jazyk_neni_zapnuty') })
-      }
-      // Kapacita bucketu poolu musí pojmout nejdražší operaci, jinak by ji uživatel nikdy neprovedl (ADR-163).
-      for (const key of QUOTA_BURST_POLICIES) {
-        if (key in incoming && Number(incoming[key]) < ctx.policyCatalog.maxQuotaCost) {
-          errors.push({ field: `values.${key}`, message: msg('api.settings.kapacita_pod_cenou_operace', { cost: ctx.policyCatalog.maxQuotaCost }) })
+async function currencyErrors(ctx: RequestContext, ports: PortResolver, incoming: Record<string, unknown>, effective: (k: string) => unknown) {
+  const codes = (v: unknown) => (Array.isArray(v) ? v.map(String) : [String(v)])
+  const added = CURRENCY_POLICIES.filter((k) => k in incoming).map((k) => ({ key: k, codes: codes(incoming[k]).filter((c) => c !== 'CZK' && !codes(effective(k)).includes(c)) }))
+  if (!added.some((a) => a.codes.length)) return []
+  const enabled = await ctx.features.moduleEnabled(ports.implementer(currencyCatalogPort))
+  const known = enabled ? await ports.get(currencyCatalogPort)(ctx.db) : null
+  return added.flatMap(({ key, codes: list }) => {
+    const unknown = list.filter((c) => !known?.includes(c))
+    if (!unknown.length) return []
+    return [{ field: `values.${key}`, message: msg(known === null ? 'api.settings.kurzy_vypnute_jen_czk' : 'api.settings.mena_neni_v_listku', { currencies: unknown }) }]
+  })
+}
+
+export function createSettingsModule(ports: PortResolver): ModuleDefinition {
+  return {
+    id: 'settings',
+    category: 'platform',
+    dependsOn: ['platform', 'i18n', 'org'],
+    migrations: 'settings',
+    ports: allSettingsPorts,
+    implements: [implement(policyStorePort, policyStore)],
+    personalData: false,
+    erasurePhase: null,
+    replays: {
+      createReasonCode: { ref: (body) => ({ resourceId: body.code, resultIds: { list: body.list } }), read: readReasonCode },
+      setMailVisibility: {
+        ref: (body) => ({ resourceId: body.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : body.scope_id, resultIds: { scope_type: body.scope_type } }),
+        read: readMailVisibility,
+      },
+    },
+    operations: {
+      async getPolicies(ctx) {
+        const { body } = await policiesBody(ctx)
+        return { status: 200, body, headers: { ETag: etag(body.version) } }
+      },
+
+      // Změna nepůsobí zpětně a projeví se do 60 sekund (ADR-62), běžně do několika sekund (ADR-136). Audituje se s důvodem.
+      async updatePolicies(ctx) {
+        const tx = ctx.db as Tx
+        const row = await tx.selectFrom('settings.policies').selectAll().where('id', '=', 1).forUpdate().executeTakeFirstOrThrow()
+        requireVersion(ctx.ifMatch, row.version)
+        const incoming = ctx.body.values as Record<string, unknown>
+        const current = row.values as Record<string, unknown>
+        const effective = (k: string) => (k in current ? current[k] : ctx.policyCatalog.defaultOf(k))
+        const errors = []
+        if ('company_timezone' in incoming && !isTimeZone(String(incoming.company_timezone))) {
+          errors.push({ field: 'values.company_timezone', message: msg('api.settings.pasmo_neni_v_databazi') })
         }
-      }
-      if (errors.length) throw problems.validation(errors)
-      const current = row.values as Record<string, unknown>
-      const effective = (k: string) => (k in current ? current[k] : ctx.policyCatalog.defaultOf(k))
-      const changed = Object.keys(incoming).filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(effective(k)))
-      if (!changed.length) return { status: 200, body: (await policiesBody(ctx)).body, headers: { ETag: etag(row.version) } }
-      const version = row.version + 1
-      await tx
-        .updateTable('settings.policies')
-        .set({ values: JSON.stringify({ ...current, ...incoming }), version, changed_by: ctx.principal.id, changed_at: new Date() })
-        .where('id', '=', 1)
-        .execute()
-      await ctx.events.write(tx, {
-        type: 'settings.policies_changed',
-        aggregateType: 'policies',
-        aggregateId: POLICIES_AGGREGATE,
-        aggregateVersion: version,
-        actor: { type: 'user', id: ctx.principal.id },
-        correlationId: ctx.correlationId,
-        data: { version, changed_keys: changed },
-      })
-      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.policies_changed', entityType: 'policies', entityId: POLICIES_AGGREGATE, changedFields: changed, reason: ctx.body.reason, correlationId: ctx.correlationId })
-      // Zneplatnění cache ve všech podech až po commitu přes pg_notify, i ve vlastním podu (ADR-136).
-      await settingsChanged(tx, 'policies')
-      const { body } = await policiesBody(ctx)
-      return { status: 200, body, headers: { ETag: etag(version) } }
-    },
-
-    // Kill switch každého modulu a funkční flagy (ADR-137). Čte každý přihlášený, podle flagů se chová UI.
-    async listFeatureFlags(ctx) {
-      return { status: 200, body: { items: await listFeatureFlags(ctx.db, ctx.features.definitions) } }
-    },
-
-    // Zapnutí nebo vypnutí modulu nebo funkce s důvodem a auditem (ADR-137). Zápis, verzi nastavení a pg_notify
-    // dělá platforma (ADR-136, ADR-139), modul nastavení publikuje událost a zapíše audit s důvodem.
-    async setFeatureFlag(ctx) {
-      const tx = ctx.db as Tx
-      const b = ctx.body as { enabled: boolean; reason: string }
-      const r = await writeFeatureFlag(tx, ctx.features.definitions, { key: ctx.params.key, enabled: b.enabled, ifMatch: ctx.ifMatch, actorId: ctx.principal.id })
-      if (r.changed) {
+        if ('default_locale' in incoming && !(await enabledLocales(ctx.db)).includes(String(incoming.default_locale))) {
+          errors.push({ field: 'values.default_locale', message: msg('api.settings.jazyk_neni_zapnuty') })
+        }
+        // Kapacita bucketu poolu musí pojmout nejdražší operaci, jinak by ji uživatel nikdy neprovedl (ADR-163).
+        for (const key of QUOTA_BURST_POLICIES) {
+          if (key in incoming && Number(incoming[key]) < ctx.policyCatalog.maxQuotaCost) {
+            errors.push({ field: `values.${key}`, message: msg('api.settings.kapacita_pod_cenou_operace', { cost: ctx.policyCatalog.maxQuotaCost }) })
+          }
+        }
+        errors.push(...(await currencyErrors(ctx, ports, incoming, effective)))
+        if (errors.length) throw problems.validation(errors)
+        const changed = Object.keys(incoming).filter((k) => JSON.stringify(incoming[k]) !== JSON.stringify(effective(k)))
+        if (!changed.length) return { status: 200, body: (await policiesBody(ctx)).body, headers: { ETag: etag(row.version) } }
+        const version = row.version + 1
+        await tx
+          .updateTable('settings.policies')
+          .set({ values: JSON.stringify({ ...current, ...incoming }), version, changed_by: ctx.principal.id, changed_at: new Date() })
+          .where('id', '=', 1)
+          .execute()
         await ctx.events.write(tx, {
-          type: 'settings.feature_flag_changed',
-          aggregateType: 'feature_flags',
-          aggregateId: FEATURE_FLAGS_AGGREGATE,
-          aggregateVersion: r.settingsVersion!,
+          type: 'settings.policies_changed',
+          aggregateType: 'policies',
+          aggregateId: POLICIES_AGGREGATE,
+          aggregateVersion: version,
           actor: { type: 'user', id: ctx.principal.id },
           correlationId: ctx.correlationId,
-          data: { key: r.flag.key, kind: r.flag.kind, enabled: r.flag.enabled, settings_version: r.settingsVersion! },
+          data: { version, changed_keys: changed },
         })
-        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.feature_flag_changed', entityType: 'feature_flag', entityId: r.flag.key, changedFields: ['enabled'], reason: b.reason, correlationId: ctx.correlationId })
-      }
-      return { status: 200, body: r.flag, headers: { ETag: etag(r.flag.version) } }
-    },
+        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.policies_changed', entityType: 'policies', entityId: POLICIES_AGGREGATE, changedFields: changed, reason: ctx.body.reason, correlationId: ctx.correlationId })
+        // Zneplatnění cache ve všech podech až po commitu přes pg_notify, i ve vlastním podu (ADR-136).
+        await settingsChanged(tx, 'policies')
+        const { body } = await policiesBody(ctx)
+        return { status: 200, body, headers: { ETag: etag(version) } }
+      },
 
-    async listMailVisibilitySettings(ctx) {
-      const rows = await ctx.db.selectFrom('settings.mail_visibility').selectAll().orderBy('scope_type').orderBy('changed_at').execute()
-      return { status: 200, body: { items: rows.map(toMailVisibility) } }
-    },
+      // Kill switch každého modulu a funkční flagy (ADR-137). Čte každý přihlášený, podle flagů se chová UI.
+      async listFeatureFlags(ctx) {
+        return { status: 200, body: { items: await listFeatureFlags(ctx.db, ctx.features.definitions) } }
+      },
 
-    // První nastavení scope bez If-Match, změna existujícího s If-Match (ADR-42). Každá změna se audituje.
-    async setMailVisibility(ctx) {
-      const tx = ctx.db as Tx
-      const b = ctx.body as { scope_type: 'company' | 'team'; scope_id: string | null; manager_metadata_visible: boolean; reason?: string }
-      if (b.scope_type === 'company' && b.scope_id !== null) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.scope_company_nema_scope') }])
-      if (b.scope_type === 'team' && (b.scope_id === null || !(await isActiveTeam(tx, b.scope_id)))) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.tym_neexistuje_nebo_neni') }])
-      const key = b.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : b.scope_id!
-      const current = await tx.selectFrom('settings.mail_visibility').selectAll().where('scope_type', '=', b.scope_type).where('scope_key', '=', key).forUpdate().executeTakeFirst()
-      if (current) {
-        if (ctx.ifMatch === null) throw problems.preconditionRequired()
-        requireVersion(ctx.ifMatch, current.version)
-        if (current.manager_metadata_visible === b.manager_metadata_visible) return { status: 200, body: toMailVisibility(current), headers: { ETag: etag(current.version) } }
-      }
-      const version = (current?.version ?? 0) + 1
-      const values = { manager_metadata_visible: b.manager_metadata_visible, reason: b.reason ?? null, changed_by: ctx.principal.id, changed_at: new Date(), version }
-      const row = await tx
-        .insertInto('settings.mail_visibility')
-        .values({ scope_type: b.scope_type, scope_key: key, scope_id: b.scope_id, ...values })
-        .onConflict((oc) => oc.columns(['scope_type', 'scope_key']).doUpdateSet(values))
-        .returningAll()
-        .executeTakeFirstOrThrow()
-      await ctx.events.write(tx, {
-        type: 'settings.mail_visibility_changed',
-        aggregateType: 'mail_visibility',
-        aggregateId: key,
-        aggregateVersion: version,
-        actor: { type: 'user', id: ctx.principal.id },
-        correlationId: ctx.correlationId,
-        data: { scope_type: b.scope_type, scope_id: b.scope_id, manager_metadata_visible: b.manager_metadata_visible },
-      })
-      await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.mail_visibility_changed', entityType: 'mail_visibility', entityId: key, changedFields: ['manager_metadata_visible'], reason: b.reason ?? null, correlationId: ctx.correlationId })
-      return { status: 200, body: toMailVisibility(row), headers: { ETag: etag(version) } }
-    },
+      // Zapnutí nebo vypnutí modulu nebo funkce s důvodem a auditem (ADR-137). Zápis, verzi nastavení a pg_notify
+      // dělá platforma (ADR-136, ADR-139), modul nastavení publikuje událost a zapíše audit s důvodem.
+      async setFeatureFlag(ctx) {
+        const tx = ctx.db as Tx
+        const b = ctx.body as { enabled: boolean; reason: string }
+        const r = await writeFeatureFlag(tx, ctx.features.definitions, { key: ctx.params.key, enabled: b.enabled, ifMatch: ctx.ifMatch, actorId: ctx.principal.id })
+        if (r.changed) {
+          await ctx.events.write(tx, {
+            type: 'settings.feature_flag_changed',
+            aggregateType: 'feature_flags',
+            aggregateId: FEATURE_FLAGS_AGGREGATE,
+            aggregateVersion: r.settingsVersion!,
+            actor: { type: 'user', id: ctx.principal.id },
+            correlationId: ctx.correlationId,
+            data: { key: r.flag.key, kind: r.flag.kind, enabled: r.flag.enabled, settings_version: r.settingsVersion! },
+          })
+          await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.feature_flag_changed', entityType: 'feature_flag', entityId: r.flag.key, changedFields: ['enabled'], reason: b.reason, correlationId: ctx.correlationId })
+        }
+        return { status: 200, body: r.flag, headers: { ETag: etag(r.flag.version) } }
+      },
 
-    async listReasonCodes(ctx) {
-      let q = ctx.db.selectFrom('settings.reason_codes').selectAll()
-      if (ctx.query.list) q = q.where('list', '=', ctx.query.list)
-      if (!ctx.query.include_inactive) q = q.where('active', '=', true)
-      const rows = await q.orderBy('list').orderBy('order').orderBy('code').execute()
-      return { status: 200, body: { items: rows.map(toReasonCode) } }
-    },
+      async listMailVisibilitySettings(ctx) {
+        const rows = await ctx.db.selectFrom('settings.mail_visibility').selectAll().orderBy('scope_type').orderBy('changed_at').execute()
+        return { status: 200, body: { items: rows.map(toMailVisibility) } }
+      },
 
-    async createReasonCode(ctx) {
-      const tx = ctx.db as Tx
-      const b = ctx.body
-      await checkTranslations(ctx, 'label_translations', b.label_translations)
-      const row = await tx
-        .insertInto('settings.reason_codes')
-        .values({
-          list: b.list,
-          code: b.code,
-          label: b.label,
-          label_translations: JSON.stringify(b.label_translations ?? {}),
-          active: b.active ?? true,
-          order: b.order ?? 0,
-          version: 1,
-          changed_by: ctx.principal.id,
-          changed_at: new Date(),
+      // První nastavení scope bez If-Match, změna existujícího s If-Match (ADR-42). Každá změna se audituje.
+      async setMailVisibility(ctx) {
+        const tx = ctx.db as Tx
+        const b = ctx.body as { scope_type: 'company' | 'team'; scope_id: string | null; manager_metadata_visible: boolean; reason?: string }
+        if (b.scope_type === 'company' && b.scope_id !== null) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.scope_company_nema_scope') }])
+        if (b.scope_type === 'team' && (b.scope_id === null || !(await isActiveTeam(tx, b.scope_id)))) throw problems.validation([{ field: 'scope_id', message: msg('api.settings.tym_neexistuje_nebo_neni') }])
+        const key = b.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : b.scope_id!
+        const current = await tx.selectFrom('settings.mail_visibility').selectAll().where('scope_type', '=', b.scope_type).where('scope_key', '=', key).forUpdate().executeTakeFirst()
+        if (current) {
+          if (ctx.ifMatch === null) throw problems.preconditionRequired()
+          requireVersion(ctx.ifMatch, current.version)
+          if (current.manager_metadata_visible === b.manager_metadata_visible) return { status: 200, body: toMailVisibility(current), headers: { ETag: etag(current.version) } }
+        }
+        const version = (current?.version ?? 0) + 1
+        const values = { manager_metadata_visible: b.manager_metadata_visible, reason: b.reason ?? null, changed_by: ctx.principal.id, changed_at: new Date(), version }
+        const row = await tx
+          .insertInto('settings.mail_visibility')
+          .values({ scope_type: b.scope_type, scope_key: key, scope_id: b.scope_id, ...values })
+          .onConflict((oc) => oc.columns(['scope_type', 'scope_key']).doUpdateSet(values))
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await ctx.events.write(tx, {
+          type: 'settings.mail_visibility_changed',
+          aggregateType: 'mail_visibility',
+          aggregateId: key,
+          aggregateVersion: version,
+          actor: { type: 'user', id: ctx.principal.id },
+          correlationId: ctx.correlationId,
+          data: { scope_type: b.scope_type, scope_id: b.scope_id, manager_metadata_visible: b.manager_metadata_visible },
         })
-        .returningAll()
-        .executeTakeFirstOrThrow()
-        .catch((e) => {
-          // Kód je neměnný a nelze ho znovu použít ani po deaktivaci (ADR-47).
-          if (e?.code === '23505') throw problems.conflict(msg('api.settings.kod_v_ciselniku_uz'))
-          throw e
-        })
-      await writeAudit(tx, {
-        actorType: 'user',
-        actorId: ctx.principal.id,
-        action: 'settings.reason_code_created',
-        entityType: 'reason_code',
-        entityId: `${row.list}/${row.code}`,
-        changedFields: Object.keys(b),
-        correlationId: ctx.correlationId,
-      })
-      return { status: 201, body: toReasonCode(row), headers: { ETag: etag(1) } }
-    },
+        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.mail_visibility_changed', entityType: 'mail_visibility', entityId: key, changedFields: ['manager_metadata_visible'], reason: b.reason ?? null, correlationId: ctx.correlationId })
+        return { status: 200, body: toMailVisibility(row), headers: { ETag: etag(version) } }
+      },
 
-    async updateReasonCode(ctx) {
-      const tx = ctx.db as Tx
-      const row = await tx
-        .selectFrom('settings.reason_codes')
-        .selectAll()
-        .where('list', '=', ctx.params.list)
-        .where('code', '=', ctx.params.code)
-        .forUpdate()
-        .executeTakeFirst()
-      if (!row) throw problems.notFound()
-      requireVersion(ctx.ifMatch, row.version)
-      const b = ctx.body
-      await checkTranslations(ctx, 'label_translations', b.label_translations)
-      const changes: Record<string, unknown> = {}
-      if (b.label !== undefined && b.label !== row.label) changes.label = b.label
-      if (b.active !== undefined && b.active !== row.active) changes.active = b.active
-      if (b.order !== undefined && b.order !== row.order) changes.order = b.order
-      if (b.label_translations !== undefined) changes.label_translations = JSON.stringify(b.label_translations)
-      const changed = Object.keys(changes)
-      if (!changed.length) return { status: 200, body: toReasonCode(row), headers: { ETag: etag(row.version) } }
-      const updated = await tx
-        .updateTable('settings.reason_codes')
-        .set({ ...changes, version: row.version + 1, changed_by: ctx.principal.id, changed_at: new Date() })
-        .where('list', '=', row.list)
-        .where('code', '=', row.code)
-        .returningAll()
-        .executeTakeFirstOrThrow()
-      await writeAudit(tx, {
-        actorType: 'user',
-        actorId: ctx.principal.id,
-        action: 'settings.reason_code_updated',
-        entityType: 'reason_code',
-        entityId: `${row.list}/${row.code}`,
-        changedFields: changed,
-        correlationId: ctx.correlationId,
-      })
-      return { status: 200, body: toReasonCode(updated), headers: { ETag: etag(updated.version) } }
+      async listReasonCodes(ctx) {
+        let q = ctx.db.selectFrom('settings.reason_codes').selectAll()
+        if (ctx.query.list) q = q.where('list', '=', ctx.query.list)
+        if (!ctx.query.include_inactive) q = q.where('active', '=', true)
+        const rows = await q.orderBy('list').orderBy('order').orderBy('code').execute()
+        return { status: 200, body: { items: rows.map(toReasonCode) } }
+      },
+
+      async createReasonCode(ctx) {
+        const tx = ctx.db as Tx
+        const b = ctx.body
+        await checkTranslations(ctx, 'label_translations', b.label_translations)
+        const row = await tx
+          .insertInto('settings.reason_codes')
+          .values({
+            list: b.list,
+            code: b.code,
+            label: b.label,
+            label_translations: JSON.stringify(b.label_translations ?? {}),
+            active: b.active ?? true,
+            order: b.order ?? 0,
+            version: 1,
+            changed_by: ctx.principal.id,
+            changed_at: new Date(),
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow()
+          .catch((e) => {
+            // Kód je neměnný a nelze ho znovu použít ani po deaktivaci (ADR-47).
+            if (e?.code === '23505') throw problems.conflict(msg('api.settings.kod_v_ciselniku_uz'))
+            throw e
+          })
+        await writeAudit(tx, {
+          actorType: 'user',
+          actorId: ctx.principal.id,
+          action: 'settings.reason_code_created',
+          entityType: 'reason_code',
+          entityId: `${row.list}/${row.code}`,
+          changedFields: Object.keys(b),
+          correlationId: ctx.correlationId,
+        })
+        return { status: 201, body: toReasonCode(row), headers: { ETag: etag(1) } }
+      },
+
+      async updateReasonCode(ctx) {
+        const tx = ctx.db as Tx
+        const row = await tx
+          .selectFrom('settings.reason_codes')
+          .selectAll()
+          .where('list', '=', ctx.params.list)
+          .where('code', '=', ctx.params.code)
+          .forUpdate()
+          .executeTakeFirst()
+        if (!row) throw problems.notFound()
+        requireVersion(ctx.ifMatch, row.version)
+        const b = ctx.body
+        await checkTranslations(ctx, 'label_translations', b.label_translations)
+        const changes: Record<string, unknown> = {}
+        if (b.label !== undefined && b.label !== row.label) changes.label = b.label
+        if (b.active !== undefined && b.active !== row.active) changes.active = b.active
+        if (b.order !== undefined && b.order !== row.order) changes.order = b.order
+        if (b.label_translations !== undefined) changes.label_translations = JSON.stringify(b.label_translations)
+        const changed = Object.keys(changes)
+        if (!changed.length) return { status: 200, body: toReasonCode(row), headers: { ETag: etag(row.version) } }
+        const updated = await tx
+          .updateTable('settings.reason_codes')
+          .set({ ...changes, version: row.version + 1, changed_by: ctx.principal.id, changed_at: new Date() })
+          .where('list', '=', row.list)
+          .where('code', '=', row.code)
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await writeAudit(tx, {
+          actorType: 'user',
+          actorId: ctx.principal.id,
+          action: 'settings.reason_code_updated',
+          entityType: 'reason_code',
+          entityId: `${row.list}/${row.code}`,
+          changedFields: changed,
+          correlationId: ctx.correlationId,
+        })
+        return { status: 200, body: toReasonCode(updated), headers: { ETag: etag(updated.version) } }
+      },
     },
-  },
+  }
 }

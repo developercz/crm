@@ -126,7 +126,8 @@ export class Api {
 
 export const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-export const czk = (amount: number): S['Money'] => ({ amount: amount.toFixed(2), currency: 'CZK' })
+export const money = (amount: number, currency: string): S['Money'] => ({ amount: amount.toFixed(2), currency })
+export const czk = (amount: number): S['Money'] => money(amount, 'CZK')
 
 // Datum a čas relativně k dnešku, aby data působila živě při každém novém prostředí.
 export function daysFromNow(days: number, hour = 10): string {

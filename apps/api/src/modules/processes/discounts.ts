@@ -7,7 +7,7 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { FeatureReader } from '../../platform/features.js'
 import { usersWithRole } from '../../platform/users.js'
-import { discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
+import { allowedCurrencies, discountPercent, fromCents, toCents, type Money } from '../../platform/money.js'
 import { dealForApproval, type DealForApproval } from '../deals/index.js'
 import { deadlineCalendarFor, stageDue } from './deadlines.js'
 import type { DealApprovals, GateReason, InvalidationCause } from '../deals/ports.js'
@@ -19,7 +19,6 @@ import { QUEUE_PERMISSIONS } from './definitions.js'
 type RuleRow = Selectable<Database['processes.discount_rules']>
 type StepRow = Selectable<Database['processes.approval_steps']>
 type Approver = { kind: 'manager_level' | 'role'; manager_level?: number; role?: string }
-const CURRENCIES = ['CZK', 'EUR']
 
 // ---------- pravidla slev ----------
 
@@ -50,11 +49,14 @@ async function validateRule(ctx: RequestContext, b: Record<string, any>, existin
   if (b.min_discount_percent == null && b.min_discount_amounts == null && margin == null) {
     errors.push({ field: '(tělo)', message: msg('api.processes.pravidlo_musi_mit_aspon') })
   }
+  // Prahy musí pokrýt všechny měny politiky allowed_currencies a smí mít i měny mimo ni, které platí pro obchody
+  // v odebrané měně (ADR-77, ADR-181).
   if (b.min_discount_amounts != null) {
     const currencies = (b.min_discount_amounts as Money[]).map((m) => m.currency)
-    if (new Set(currencies).size !== currencies.length || CURRENCIES.some((c) => !currencies.includes(c))) {
-      errors.push({ field: 'min_discount_amounts', message: msg('api.processes.prah_musi_byt_prave') })
-    }
+    const allowed = await allowedCurrencies(ctx.policies)
+    const missing = allowed.filter((c) => !currencies.includes(c))
+    if (new Set(currencies).size !== currencies.length) errors.push({ field: 'min_discount_amounts', message: msg('api.processes.prah_jen_jednou_na_menu') })
+    if (missing.length) errors.push({ field: 'min_discount_amounts', message: msg('api.processes.prah_chybi_pro_meny', { currencies: missing }) })
   }
   const a = b.approver as Approver
   if (a.kind === 'manager_level' && !a.manager_level) errors.push({ field: 'approver.manager_level', message: msg('api.processes.povinne_pro_manager_level') })
@@ -159,7 +161,9 @@ const sameSnapshot = (a: Snapshot, b: Snapshot) => JSON.stringify([a.amount, a.l
 // Výsledná úroveň je nejvyšší úroveň, jejíž pravidlo je splněno (ADR-50). Sleva se měří proti list_amount (ADR-64).
 // Pravidla s maržovou podmínkou jsou aktivní jen se zapnutým funkčním flagem margin_rules (ADR-50, ADR-137).
 // Maržová podmínka je splněná, když je marže nižší nebo rovna prahu, nebo když marži nelze spočítat (ADR-81).
-// Podmínka částky platí jen v měně obchodu (ADR-77). Obchod bez slevy schválení nevyžaduje (ADR-72).
+// Podmínka částky platí jen v měně obchodu (ADR-77). Pravidlo s podmínkou částky bez prahu v měně obchodu (měna přidaná
+// do politiky po uložení pravidla) má podmínku splněnou pro každou kladnou slevu, chybějící práh tak schválení neobejde
+// stejně jako chybějící nákupní cena (ADR-81, ADR-181). Obchod bez slevy schválení nevyžaduje (ADR-72).
 function evaluate(rules: RuleRow[], d: DealForApproval, marginRules: boolean): Evaluation {
   const snapshot = snapshotOf(d)
   const levels: Evaluation['levels'] = new Map()
@@ -174,8 +178,10 @@ function evaluate(rules: RuleRow[], d: DealForApproval, marginRules: boolean): E
     if (discount <= 0n) continue
     const checks: [string, boolean][] = []
     if (r.min_discount_percent !== null) checks.push(['discount_percent', snapshot.discount_percent >= Number(r.min_discount_percent)])
-    const threshold = ((r.min_discount_amounts ?? []) as Money[]).find((m) => m.currency === d.currency)
-    if (threshold) checks.push(['discount_amount', discount >= toCents(threshold.amount)])
+    if (r.min_discount_amounts !== null) {
+      const threshold = (r.min_discount_amounts as Money[]).find((m) => m.currency === d.currency)
+      checks.push(['discount_amount', threshold ? discount >= toCents(threshold.amount) : true])
+    }
     if (hasMargin) checks.push(['margin', snapshot.margin_percent === null || snapshot.margin_percent <= Number(r.max_margin_percent)])
     if (!checks.length) continue
     const hit = r.combine === 'all' ? checks.every(([, ok]) => ok) : checks.some(([, ok]) => ok)

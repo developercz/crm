@@ -5,8 +5,8 @@ import { createI18nModule } from './i18n/index.js'
 import { auditModule } from './audit/index.js'
 import { createAttachmentsModule } from './attachments/index.js'
 import { coreModule } from './core/index.js'
-import { orgModule } from './org/index.js'
-import { settingsModule } from './settings/index.js'
+import { createOrgModule } from './org/index.js'
+import { createSettingsModule } from './settings/index.js'
 import { createLeadsModule } from './leads/index.js'
 import { createDealsModule } from './deals/index.js'
 import { createProcessesModule } from './processes/index.js'
@@ -65,8 +65,8 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     platformModule,
     auditModule,
     createI18nModule(deps.messages),
-    settingsModule,
-    orgModule,
+    createSettingsModule(ports),
+    createOrgModule(ports),
     coreModule,
     createDealsModule(ports),
     createLeadsModule(ports),

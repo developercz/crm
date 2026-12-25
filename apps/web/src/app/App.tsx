@@ -5,6 +5,7 @@ import { ApiProvider, useApi } from '../api/ApiContext'
 import { ApiError, type Api } from '../api/client'
 import { RateLimitProvider, RateLimitState, noteRateLimit } from '../api/rateLimit'
 import type { FeatureFlag, MessageBundle, User } from '../api/types'
+import { isSupportedTimeZone } from '../i18n/format'
 import { I18nProvider, createI18n, type I18n } from '../i18n/I18n'
 import { SessionProvider, type Session } from './Session'
 import { Home, Shell } from './Shell'
@@ -119,7 +120,11 @@ function Bootstrap({ logout, children }: { logout(): void; children: (s: { sessi
           setGeneration((g) => g + 1)
         },
       }
-      const i18n = createI18n(locale, String(policies.values.company_timezone ?? 'Europe/Prague'), bundle.messages)
+      // Okamžiky a pole data a času v efektivním pásmu uživatele z API (ADR-180). Pásmo, které prohlížeč nezná, nahradí
+      // pásmo firmy, aby aplikace naběhla.
+      const companyZone = String(policies.values.company_timezone ?? 'Europe/Prague')
+      const zone = user.effective_time_zone && isSupportedTimeZone(user.effective_time_zone) ? user.effective_time_zone : companyZone
+      const i18n = createI18n(locale, zone, bundle.messages)
       document.documentElement.lang = locale
       if (alive) setState({ session, i18n })
     })().catch((error: unknown) => alive && setState({ error }))

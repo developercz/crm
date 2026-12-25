@@ -2,8 +2,9 @@ import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, Ex
 import type { Query } from '../src/api/client'
 import { apiProblem, forbidden, moduleDisabled } from './problem'
 import { ruleDate } from './fakeCalendars'
+import { addDays, zonedInput } from '../src/i18n/format'
 
-// Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.41 a pravidla kurzu k datu
+// Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.42 a pravidla kurzu k datu
 // pravidlům API (apps/api/src/modules/fx/rates.ts): potvrzený den má svůj lístek, víkend a svátek lístek posledního
 // pracovního dne, den po posledním potvrzeném dni dostane poslední lístek s provisional a nepotvrzený den uvnitř nebo
 // před historií vrací 404 exchange-rate-missing. Historie začíná sto dní před dneškem a končí včerejškem, dnešní
@@ -27,14 +28,10 @@ const EXPECTED_BY = 15 * 60 + 30
 
 type Rate = { amount: number; rate: string }
 
-const addDays = (date: string, days: number) => {
-  const d = new Date(`${date}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().slice(0, 10)
-}
+// Den a minuta pražského času přes společné formátování (RRRR-MM-DDTHH:MM v pásmu ČNB).
 const pragueNow = () => {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: CNB_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((p) => [p.type, p.value]))
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: Number(parts.hour) * 60 + Number(parts.minute) }
+  const local = zonedInput(new Date(), CNB_TIME_ZONE)
+  return { date: local.slice(0, 10), minutes: Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16)) }
 }
 
 // Pracovní den podle živého kalendáře CZ ukázky, stejně jako dny vyhlášení v API. Svátky roku se počítají pro každou
@@ -49,8 +46,8 @@ function workingDay(cal: WorkCalendar, date: string): boolean {
   return !holidays.get(key)!.has(date)
 }
 
-// Kurz bez nadbytečných nul jako normalizeRate v API.
-const normalize = (n: number) => String(Number(n.toFixed(3)))
+// Kurz na tři desetinná místa bez nadbytečných nul jako normalizeRate v API. Tvar dat API, ne zobrazení.
+const normalize = (n: number) => String(Math.round(n * 1000) / 1000)
 function rateOn(currency: string, base: number, date: string): string {
   const i = Date.parse(`${date}T00:00:00Z`) / 86_400_000
   const h = [...currency].reduce((a, c) => a + c.charCodeAt(0), 0)
@@ -186,6 +183,12 @@ export function fakeFx(deps: { me: string; other: string; can(permission: string
 
   return {
     advance,
+    // Měny posledního lístku pro ověření politik měn (port settings.currency_catalog v API, ADR-181). Vypnutý konektor null.
+    latestCurrencies(): string[] | null {
+      if (!deps.enabled()) return null
+      const last = [...lists.keys()].sort().at(-1)
+      return last ? [...lists.get(last)!.keys()] : []
+    },
     failNextFetch(code: NonNullable<ExchangeRateFetch['error_code']>) {
       failNext = code
     },

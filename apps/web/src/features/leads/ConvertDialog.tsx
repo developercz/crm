@@ -9,7 +9,7 @@ import { localized, useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { AccountPicker, ContactPicker } from '../../components/fields'
-import { CURRENCIES } from '../deals/money'
+import { useDealCurrencies } from '../deals/currencies'
 import ui from '../../components/ui.module.css'
 import styles from './Lead.module.css'
 
@@ -39,7 +39,10 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
   const [pipelineId, setPipelineId] = useState<string>(TEAM_PIPELINE)
   const [dealName, setDealName] = useState(lead.company_name ?? lead.last_name ?? '')
   const [amount, setAmount] = useState('')
-  const [currency, setCurrency] = useState<(typeof CURRENCIES)[number]>('CZK')
+  // Měny z politiky allowed_currencies, bez volby výchozí měna nového obchodu (ADR-181).
+  const currencies = useDealCurrencies()
+  const [chosenCurrency, setCurrency] = useState<string | null>(null)
+  const currency = chosenCurrency ?? currencies.defaultCurrency
   const processes = useQuery({
     queryKey: ['processes', 'lead', lead.id],
     enabled: can('crm:processes:read'),
@@ -138,15 +141,15 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
                     <Label>{t('leads.convert_amount')}</Label>
                     <Input inputMode="decimal" />
                   </TextField>
-                  <Select className={ui.field} selectedKey={currency} onSelectionChange={(k) => setCurrency(k as (typeof CURRENCIES)[number])}>
+                  <Select className={ui.field} selectedKey={currency} onSelectionChange={(k) => setCurrency(String(k))}>
                     <Label>{t('deals.field_currency')}</Label>
                     <Button>
                       <SelectValue />
                     </Button>
                     <Popover className={ui.popover}>
                       <ListBox className={ui.listBox}>
-                        {CURRENCIES.map((c) => (
-                          <ListBoxItem key={c} id={c} className={ui.option}>
+                        {currencies.allowed.map((c) => (
+                          <ListBoxItem key={c} id={c} textValue={`${c} ${i18n.currencyName(c)}`} className={ui.option}>
                             {c}
                           </ListBoxItem>
                         ))}

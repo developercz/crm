@@ -14,6 +14,7 @@ import { isActiveReasonCode } from '../settings/index.js'
 import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, insertAccount, insertContact, legalEntityCalendar, resolveLegalEntity } from '../core/index.js'
 import { deadlineAt, type TimeBasis } from '../../platform/business-time.js'
 import type { PolicyReader } from '../../platform/policies.js'
+import { requireAllowedCurrency } from '../../platform/money.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -509,6 +510,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         let stageId: string | null = null
         if (createDeal) {
           if (!b.deal_amount) throw problems.validation([{ field: 'deal_amount', message: msg('api.leads.povinne_pri_create_deal') }])
+          // Měnu ověří i založení obchodu, tady dřív, než konverze založí firmu a kontakt (ADR-181).
+          await requireAllowedCurrency(ctx.policies, 'deal_amount', b.deal_amount.currency)
           pipelineId = b.pipeline_id ?? (await teamPipeline(tx, await currentTeam(tx, lead.owner_id!, today)))
           if (!pipelineId) throw problems.validation([{ field: 'pipeline_id', message: msg('api.leads.zadejte_pipeline_tym_vlastnika') }])
           stageId = await firstOpenStage(tx, pipelineId)
@@ -555,7 +558,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             amount: b.deal_amount,
             owner_id: lead.owner_id!,
             legal_entity_id: lead.legal_entity_id,
-          })
+          }, 'deal_amount')
           dealId = deal.id
           // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).
           transferred = await ports.get(leadProcessesPort).transfer(ctx, lead.id, deal.id)
