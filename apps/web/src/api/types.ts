@@ -79,6 +79,8 @@ export type ExchangeRateSeries = S['ExchangeRateSeries']
 export type CurrencyConversion = S['CurrencyConversion']
 export type ExchangeRateFetch = S['ExchangeRateFetch']
 export type ExchangeRateFetchCreate = S['ExchangeRateFetchCreate']
+// Běh denního stahování kurzů (ADR-179). error_code je null bez crm:settings:admin.
+export type ExchangeRateRun = S['ExchangeRateRun']
 export type WorkCalendarCreate = S['WorkCalendarCreate']
 export type WorkCalendarReplace = S['WorkCalendarReplace']
 export type WorkCalendarDays = S['WorkCalendarDays']

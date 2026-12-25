@@ -243,10 +243,65 @@ describe('kurzy měn (ADR-177)', () => {
     expect(screen.getByText('Vypnuté')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Přejít na Moduly a funkce' }).getAttribute('href')).toBe('/settings/features')
     expect(screen.queryByRole('region', { name: 'Kurzy k datu' })).toBeNull()
-    expect(fake.calls.filter((c) => c.path.includes('exchange-rates') || c.path === '/v1/currency-conversion')).toEqual([])
+    expect(fake.calls.filter((c) => c.path.includes('exchange-rate') || c.path === '/v1/currency-conversion')).toEqual([])
     expect(await axeViolations(container)).toEqual([])
     // Moduly a funkce pojmenují konektor česky a nabídnou jeho zapnutí.
     await userEvent.click(screen.getByRole('link', { name: 'Přejít na Moduly a funkce' }))
     expect(await screen.findByRole('button', { name: 'Zapnout: Kurzy měn' })).toBeTruthy()
   })
 })
+
+// Potvrzení dneška bez vyhlášení podle kalendáře CZ a poslední automatický běh (ADR-179).
+describe('kurzy měn ve svátek a běhy denní úlohy (ADR-179)', () => {
+  // Text položky Poslední automatický běh v přehledu stavu, až se načte.
+  const lastRun = (status: HTMLElement) =>
+    waitFor(() => {
+      const text = within(status).getByText('Poslední automatický běh').nextElementSibling!.textContent!
+      expect(text).not.toBe('Načítám')
+      return text
+    })
+  const failed = { id: '9b000000-0000-4000-8000-0000000000ff', started_at: '2026-12-24T08:30:00Z', finished_at: '2026-12-24T08:30:15Z', result: 'failed' as const, rate_date: null, currencies: null, lists_stored: 0, days_confirmed: 0, error_code: 'timeout' as const }
+
+  it('Štědrý den po 15:30 je potvrzený, předběžný kurz zmizí a stav ukáže poslední automatický běh', async () => {
+    vi.setSystemTime(new Date('2026-12-24T15:00:00Z'))
+    const { container } = renderApp(fakeApi())
+    const status = await screen.findByRole('region', { name: 'Stav kurzů' })
+    expect(await within(status).findByText('Potvrzený')).toBeTruthy()
+    const run = await lastRun(status)
+    expect(run).toMatch(/^Dokončeno, 24\. 12\. 2026 16:00/)
+    expect(run).toContain('Lístek ze dne 23. 12. 2026, 30 měn')
+    const rates = region('Kurzy k datu')
+    await within(rates).findByRole('rowheader', { name: 'EUR' })
+    expect(within(rates).getByText(/Pro tento den platí lístek ze dne 23. 12. 2026/)).toBeTruthy()
+    expect(within(rates).queryByText('Předběžný kurz')).toBeNull()
+    expect(await axeViolations(container)).toEqual([])
+  })
+
+  it('pracovní den bez dnešního lístku zůstane po 15:30 předběžný', async () => {
+    vi.setSystemTime(new Date('2026-12-22T15:00:00Z'))
+    renderApp(fakeApi())
+    const status = await screen.findByRole('region', { name: 'Stav kurzů' })
+    expect(await within(status).findByText('Předběžný, platí poslední vyhlášený lístek a nový ještě může přijít')).toBeTruthy()
+    expect(await lastRun(status)).toMatch(/^Bez změny, nebylo co stahovat, 22\. 12\. 2026 15:50/)
+    const rates = region('Kurzy k datu')
+    expect(await within(rates).findByText('Předběžný kurz')).toBeTruthy()
+  })
+
+  it('chybu posledního běhu vidí správce s kódem a radou, ostatní jen výsledek', async () => {
+    const admin = fakeApi({ permissions: ADMIN })
+    admin.fx.runs.unshift({ ...failed })
+    const view = renderApp(admin)
+    const status = await screen.findByRole('region', { name: 'Stav kurzů' })
+    expect(await lastRun(status)).toBe('Selhalo, 24. 12. 2026 9:30ČNB neodpověděla včas. Stahování se zopakuje samo za 30 minut. Pokud chyba trvá, předejte ji provozu.')
+    view.unmount()
+
+    const sales = fakeApi()
+    sales.fx.runs.unshift({ ...failed })
+    renderApp(sales)
+    const plain = await screen.findByRole('region', { name: 'Stav kurzů' })
+    expect(await lastRun(plain)).toBe('Selhalo, 24. 12. 2026 9:30Stahování se zopakuje samo za 30 minut.')
+    const call = sales.calls.find((c) => c.path === '/v1/exchange-rate-runs')
+    expect(call).toBeTruthy()
+  })
+})
+

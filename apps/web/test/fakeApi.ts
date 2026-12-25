@@ -251,7 +251,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) } })
   const calendars = fakeCalendars(OTHER, ME)
   // Kurzy ČNB (ADR-177). Vypnutý konektor vrací 503 module-disabled jako API.
-  const fx = fakeFx({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p), enabled: () => features.find((f) => f.key === 'module.fx')?.enabled !== false, groupCurrency: () => String(policies.values.group_currency ?? 'CZK') })
+  const fx = fakeFx({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p), enabled: () => features.find((f) => f.key === 'module.fx')?.enabled !== false, groupCurrency: () => String(policies.values.group_currency ?? 'CZK'), czCalendar: () => calendars.current(CZ_CALENDAR)! })
   const C1 = '20000000-0000-4000-8000-000000000001'
   const C3 = '20000000-0000-4000-8000-000000000003'
   const erasures: ErasureRequest[] = [
@@ -560,7 +560,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = calendars.get(path, query)
         if (handled !== undefined) return handled as T
       }
-      if (path.startsWith('/v1/exchange-rates') || path === '/v1/currency-conversion' || path.startsWith('/v1/settings/exchange-rates/')) {
+      if (path.startsWith('/v1/exchange-rates') || path === '/v1/exchange-rate-runs' || path === '/v1/currency-conversion' || path.startsWith('/v1/settings/exchange-rates/')) {
         const handled = fx.get(path, query)
         if (handled !== undefined) return handled as T
       }

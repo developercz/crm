@@ -228,5 +228,8 @@ describe.skipIf(!DATABASE_URL)('konektor kurzů a limit brány odchozích volán
     // Bucket se doplní za hodinu, úloha s rozpočtem 5 minut další volání odloží.
     expect(await t.scheduler.run('fx.cnb_daily')).toBe(0)
     expect(requests).toEqual(['?date=21.12.2026'])
+    // Odložený běh se zapíše jako deferred bez chyby (ADR-179).
+    const runs = await t.db.selectFrom('fx.daily_runs').select(['result', 'error_code', 'rate_date']).orderBy('started_at', 'desc').execute()
+    expect(runs).toEqual([{ result: 'deferred', error_code: null, rate_date: null }, { result: 'completed', error_code: null, rate_date: '2026-12-21' }])
   })
 })

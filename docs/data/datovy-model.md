@@ -291,14 +291,15 @@ Původ záznamu převedeného importem (C6, ADR-143) mají sloupce `origin_syste
 
 ### 2.18 fx
 
-Migrace: `apps/api/migrations/fx/0001_rates.sql` (G2, ADR-177). Konektor kurzů ČNB, vypínatelný kill switchem `module.fx`. Kurzy nejsou osobní údaje.
+Migrace: `apps/api/migrations/fx/0001_rates.sql` (G2, ADR-177) a `0002_daily_runs.sql` (ADR-179). Konektor kurzů ČNB, vypínatelný kill switchem `module.fx`. Kurzy nejsou osobní údaje.
 
 | Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
 |---|---|---|---|---|---|---|---|---|
 | lists | kurzovní lístky ČNB podle data vyhlášení | list_date, number (pořadové číslo z denního výstupu), source (jen cnb), fetched_at | list_date | žádné | jen PK | žádné | ne | ne |
 | rates | kurz za množství jednotek měny v CZK, všechny měny lístku | list_date, currency, amount, rate (numeric(14,4)) | list_date, currency | list_date do fx.lists | jen PK | rates_currency (currency, list_date) | ne | ne. CHECK: měna ISO 4217 mimo CZK, kladné množství a kurz |
-| days | potvrzený kalendářní den a lístek, který k němu platí. Den bez záznamu uvnitř historie je díra a přepočet k němu vrací 404 | day, list_date, confirmed_at | day | list_date do fx.lists | jen PK | žádné | ne | ne. CHECK: list_date nejpozději day |
+| days | potvrzený kalendářní den a lístek, který k němu platí. Den bez záznamu uvnitř historie je díra a přepočet k němu vrací 404. Dnešek bez vyhlášení se potvrdí od 15:30 podle kalendáře CZ (ADR-179) | day, list_date, confirmed_at, calendar_version (verze kalendáře CZ u dne potvrzeného bez vyhlášení, jinak null) | day | list_date do fx.lists | jen PK | žádné | ne | ne. CHECK: list_date nejpozději day |
 | fetches | ruční stažení nebo doplnění kurzů za období, zpracuje ho úloha fx.fetches | id, date_from, date_to, status (queued, running, completed, failed), lists_stored, rates_inserted, rates_updated, days_confirmed, error_code, requested_by, created_at, finished_at, version | id | žádné | jen PK | fetches_pending (created_at), částečný: queued nebo running | ne | ne, requested_by je id uživatele jako v auditu |
+| daily_runs | běhy denní úlohy fx.cnb_daily pro obrazovku Kurzy měn, uchování 30 dní, starší maže úloha (ADR-179) | id, started_at, finished_at, result (completed, up_to_date, deferred, failed), rate_date, currencies, lists_stored, days_confirmed, error_code (unavailable, timeout, http_status, invalid_response, internal) | id | žádné | jen PK | daily_runs_started (started_at) | ne | ne, kód chyby bez textu odpovědi. CHECK: error_code právě u failed |
 
 ## 3. ER diagramy
 
