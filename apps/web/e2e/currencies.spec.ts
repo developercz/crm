@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { expectAccessible, open } from './support'
 
-// Měny obchodu podle politiky allowed_currencies nad ukázkou (ADR-181). Ukázka má obchody v PLN, GBP a USD.
+// Měny obchodu podle politiky allowed_currencies nad ukázkou (ADR-181). Výchozí politika má jen CZK a EUR, ukázka ji nastaví
+// na CZK, EUR, PLN, GBP a USD a má obchody v PLN, GBP a USD.
 test('seznam obchodů ukáže částky v PLN, GBP a USD podle jazyka a obchod v librách má částku v detailu', async ({ page }) => {
   await open(page, '/deals', 'Obchody')
   // Vyhraný obchod v dolarech je vidět jen bez filtru otevřených.

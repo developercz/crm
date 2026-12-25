@@ -2476,14 +2476,15 @@ components:
           maxItems: 40
           uniqueItems: true
           items: { type: string, pattern: '^[A-Z]{3}$' }
-          x-default: [CZK, EUR, PLN, GBP, USD]
+          x-default: [CZK, EUR]
           x-policy-evaluation: { mode: current }
           description: |
             Měny, ve kterých lze zadat novou částku obchodu, konverze leadu, položky a importu (ADR-181). Pořadí určuje pořadí nabídky
             ve webu. Každá přidaná měna musí být CZK nebo měna posledního kurzovního lístku ČNB, jinak 422, aby šly obchody přepočítat
             pro reporty (ADR-177). Bez staženého lístku nebo s vypnutým konektorem fx jde přidat jen CZK. Odebrání měny nepůsobí zpětně:
             obchody v ní zůstávají čitelné, posouvají se, uzavírají a mění v ostatních polích, odmítne se jen nová hodnota v ní.
-            Pravidla slev musí při dalším uložení pokrýt všechny měny politiky. Čte se při každém zápisu částky.
+            Pravidla slev musí při dalším uložení pokrýt všechny měny politiky. Výchozí jsou jen CZK a EUR, další měnu má admin přidat
+            až po doplnění prahů slev, jinak sleva v ní vyžaduje schválení. Čte se při každém zápisu částky.
         api_quota_realtime_per_minute:
           type: integer
           minimum: 60

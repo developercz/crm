@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { Api, ApiError, Keycloak, czk, dateFromNow, money, daysFromNow, env, log, sha256, type LocalUser, type S } from './lib.ts'
 import {
   ACCOUNTS,
+  ALLOWED_CURRENCIES,
   ACTIVITIES,
   DEALS,
   DISCOUNT_RULES,
@@ -173,6 +174,54 @@ async function discountRules() {
     await api.post(admin, '/v1/settings/discount-rules', { ...r, active: true })
     log(`pravidlo slevy úrovně ${r.level}`)
   }
+}
+
+// 6b. Měny obchodů (ADR-181). Pravidla slev už mají prahy pro všechny měny, teprve potom se měny povolí. Přidat do politiky
+// jde jen CZK a měnu posledního staženého lístku ČNB, proto se bez lístku kurzy nejdřív stáhnou ručním stažením za posledních
+// 14 dní (ADR-177). Lokální prostředí k tomu potřebuje přístup na www.cnb.cz.
+async function currencies() {
+  const policies = await api.get<S['Policies']>(admin, '/v1/settings/policies')
+  const current = policies.values.allowed_currencies ?? []
+  const missing = ALLOWED_CURRENCIES.filter((c) => !current.includes(c))
+  if (!missing.length) return
+  await ensureRates(missing.filter((c) => c !== 'CZK'))
+  await api.call(admin, '/v1/settings/policies', {
+    method: 'PATCH',
+    ifMatch: policies.version,
+    body: { values: { allowed_currencies: [...current, ...missing] }, reason: 'Měny obchodů lokálního prostředí' },
+  })
+  log(`měny obchodů: ${[...current, ...missing].join(', ')}`)
+}
+
+// Měny lístku ČNB platného dnes. Bez staženého lístku vrací API 404 a seznam je prázdný.
+async function listedCurrencies(): Promise<string[]> {
+  const r = await api.raw(admin, '/v1/exchange-rates')
+  if (r.status === 404) return []
+  if (r.status !== 200) throw new ApiError(r.status, r.body, `GET /v1/exchange-rates jako ${admin.username}`)
+  return (r.body as S['ExchangeRateList']).items.map((i) => i.currency)
+}
+
+async function ensureRates(needed: string[]) {
+  const absent = async () => {
+    const listed = await listedCurrencies()
+    return needed.filter((c) => !listed.includes(c))
+  }
+  if (!(await absent()).length) return
+  // Den ČNB je pražský, stažení smí skončit nejpozději dnešním dnem v tomto pásmu.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague' }).format(new Date())
+  const from = new Date(`${today}T00:00:00Z`)
+  from.setUTCDate(from.getUTCDate() - 14)
+  let job = await api.post<S['ExchangeRateFetch']>(admin, '/v1/settings/exchange-rates/fetches', { from: from.toISOString().slice(0, 10), to: today })
+  log(`kurzy ČNB: ruční stažení ${job.from} až ${job.to}`)
+  const deadline = Date.now() + 120_000
+  while (job.status === 'queued' || job.status === 'running') {
+    if (Date.now() > deadline) throw new Error('Ruční stažení kurzů ČNB nedoběhlo do 2 minut. Ověřte, že API běží a dosáhne na www.cnb.cz.')
+    await new Promise((r) => setTimeout(r, 2000))
+    job = await api.get<S['ExchangeRateFetch']>(admin, `/v1/settings/exchange-rates/fetches/${job.id}`)
+  }
+  if (job.status === 'failed') throw new Error(`Ruční stažení kurzů ČNB selhalo (${job.error_code}). Seed potřebuje lístek kvůli měnám obchodů, ověřte přístup API na www.cnb.cz.`)
+  const still = await absent()
+  if (still.length) throw new Error(`Lístek ČNB neobsahuje měny ${still.join(', ')}, politiku měn obchodů nejde nastavit.`)
 }
 
 // 7. Firmy a kontakty. Duplicitní firma a kontakt založí kandidáty deduplikace (ADR-68).
@@ -559,6 +608,7 @@ async function main() {
   await pipelines()
   await definitions()
   await discountRules()
+  await currencies()
   await accountsAndContacts()
   await deals()
   await leads()

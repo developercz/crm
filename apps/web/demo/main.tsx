@@ -23,9 +23,12 @@ const NOTIFICATIONS = [
 // Parametr as=legal přihlásí posuzovatelku smluv Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
 // Úkol právní kontroly najde ve frontě role legal a obchod i smlouvu vidí jen po dobu kontroly (ADR-99, ADR-174).
 const legal = params.get('as') === 'legal'
+// Výchozí politika allowed_currencies má jen CZK a EUR. Ukázka má obchody v PLN, GBP a USD a pravidlo slevy s prahy pro všech
+// pět měn, proto politiku nastaví explicitně (ADR-181).
+const DEMO_CURRENCIES = ['CZK', 'EUR', 'PLN', 'GBP', 'USD']
 const { api, imports, fx, failNext } = legal
   ? fakeApi({ as: 'legal', blobDownloads: true })
-  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true, currencyDeals: true })
+  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true, currencyDeals: true, allowedCurrencies: DEMO_CURRENCIES })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
 // například POST /v1/tasks, a retry_after počet sekund. Další požadavek na stejnou cestu už projde.
 const limited = params.get('limit429')

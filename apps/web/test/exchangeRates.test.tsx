@@ -38,11 +38,12 @@ describe('kurzy měn (ADR-177)', () => {
 
     const rates = region('Kurzy k datu')
     const rows = await within(rates).findAllByRole('row')
-    // Hlavička, potom měny obchodu z politiky allowed_currencies se štítkem (EUR, PLN, GBP, USD), ostatní podle kódu.
-    expect(rows.slice(1, 6).map((r) => within(r).getAllByRole('rowheader')[0]!.textContent)).toEqual(['EUR', 'PLN', 'GBP', 'USD', 'AUD'])
+    // Hlavička, potom měny obchodu z výchozí politiky allowed_currencies se štítkem (EUR, CZK lístek nemá), ostatní podle kódu.
+    expect(rows.slice(1, 3).map((r) => within(r).getAllByRole('rowheader')[0]!.textContent)).toEqual(['EUR', 'AUD'])
     expect(within(rows[1]!).getByText('Měna obchodu')).toBeTruthy()
     expect(within(rows[1]!).getByText('euro')).toBeTruthy()
-    expect(within(rows[5]!).queryByText('Měna obchodu')).toBeNull()
+    expect(within(rows[2]!).queryByText('Měna obchodu')).toBeNull()
+    expect(within(within(rates).getByRole('rowheader', { name: 'PLN' }).closest('tr')!).queryByText('Měna obchodu')).toBeNull()
     // Kurz japonského jenu platí za 100 jednotek.
     const jpy = within(rates).getByRole('rowheader', { name: 'JPY' }).closest('tr')!
     expect(within(jpy).getByText('100')).toBeTruthy()
@@ -50,6 +51,16 @@ describe('kurzy měn (ADR-177)', () => {
     expect(within(rates).getByText('Předběžný kurz')).toBeTruthy()
     expect(await axeViolations(container)).toEqual([])
 
+  })
+
+  it('rozšířená politika měn řadí na začátek všechny měny obchodu v jejím pořadí (ADR-181)', async () => {
+    renderApp(fakeApi({ allowedCurrencies: ['CZK', 'EUR', 'PLN', 'GBP', 'USD'] }))
+    const rates = await screen.findByRole('region', { name: 'Kurzy k datu' })
+    await within(rates).findByRole('rowheader', { name: 'EUR' })
+    const rows = within(rates).getAllByRole('row')
+    expect(rows.slice(1, 6).map((r) => within(r).getAllByRole('rowheader')[0]!.textContent)).toEqual(['EUR', 'PLN', 'GBP', 'USD', 'AUD'])
+    for (const row of rows.slice(1, 5)) expect(within(row).getByText('Měna obchodu')).toBeTruthy()
+    expect(within(rows[5]!).queryByText('Měna obchodu')).toBeNull()
   })
 
   it('kurzy k datu: víkend, svátek a díra v historii bez akce správce', async () => {

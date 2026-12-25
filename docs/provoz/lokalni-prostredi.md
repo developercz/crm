@@ -75,7 +75,8 @@ Seed zakládá data výhradně přes API kontraktu, každý záznam jménem jeho
 - Týmy Prodej Praha, Podpora prodeje a Vedení obchodu, hierarchie s platností od 1. 1. aktuálního roku.
 - Pipeline Prodej (tým Prodej Praha): Kvalifikace, Analýza potřeb, Nabídka (brána předprodej), Vyjednávání (brána schválení slevy), Smlouva (brána právní kontrola), Vyhráno, Prohráno. Pipeline z dřívějšího běhu seedu dostane brány podle současných dat. Pipeline Servisní smlouvy bez bran pro změnu pipeline.
 - Definice podprocesů: předprodej s řešitelem Petr Technik a lhůtou 72 h, právní kontrola podle pilotní definice `docs/provoz/definice/pravni-kontrola-pilot.json` (Posouzení, Podpis mimo CRM, Dokončeno) s frontou role legal ve fázi Posouzení i Podpis mimo CRM bez pevného řešitele. Seed definici ukládá beze změny a obě fáze posune Lucie jako členka fronty legal, která obchod nevlastní (ADR-144, `docs/provoz/docusign-pilot.md`). Kontejner seedu má adresář s definicí připojený jen pro čtení.
-- Pravidla slev: úroveň 1 od 10 % (přímý nadřízený), úroveň 2 od 20 % nebo od 200 000 CZK či 8 000 EUR (nadřízený nadřízeného), úroveň 3 od 30 % (fronta role admin).
+- Pravidla slev: úroveň 1 od 10 % (přímý nadřízený), úroveň 2 od 20 % nebo od 200 000 CZK, 8 000 EUR, 34 000 PLN, 7 000 GBP či 9 000 USD (nadřízený nadřízeného), úroveň 3 od 30 % (fronta role admin).
+- Měny obchodů: výchozí politika `allowed_currencies` má jen CZK a EUR, seed ji po uložení pravidel slev nastaví na CZK, EUR, PLN, GBP a USD, protože má obchody v PLN, GBP a USD (ADR-181). Přidat jde jen měnu staženého lístku ČNB, proto seed bez lístku nejdřív spustí ruční stažení kurzů za posledních 14 dní a počká na jeho dokončení. API k tomu potřebuje přístup na www.cnb.cz.
 - Číselníky: výchozí položky a navíc důvod prohry „Nedostatek rozpočtu“ a důvod diskvalifikace „Mimo cílový segment“.
 - 25 firem a 32 kontaktů ze seedu a další 3 firmy a kontakty z konverze leadů. Mezi nimi jedna duplicitní firma (stejný název po normalizaci) a jeden duplicitní kontakt (stejný e-mail), které čekají ve frontě Duplicity.
 - 20 leadů: 6 nových (2 bez vlastníka), 5 kontaktovaných (jeden s běžícím předprodejem), 3 kvalifikované (jeden s dokončeným předprodejem), 3 diskvalifikované, 3 konvertované (jeden s přeneseným předprodejem).
@@ -148,6 +149,7 @@ Image jsou připnuté přes digest: Postgres a S3Mock stejně jako testovací sl
 | `local-api` není zdravý | `tools/local/compose.sh logs local-api`. Chybějící proměnná znamená spuštění bez `.env.local`, chyba Keycloaku znamená, že realm nebyl importován (`reset.sh`). |
 | Přihlášení skončí chybou „Invalid parameter: redirect_uri“ | CRM není otevřené na `http://localhost:8080`. Adresa `127.0.0.1:8080` v realmu není. |
 | Seed selže | Výpis uvádí volání API a odpověď. Po opravě stačí `up.sh` znovu, hotové kroky se přeskočí. |
+| Seed skončí chybou ručního stažení kurzů ČNB | API nedosáhne na www.cnb.cz, bez lístku nejde politika měn rozšířit o PLN, GBP a USD. Po obnovení připojení stačí `up.sh` znovu. Stav stažení ukáže Nastavení › Kurzy měn. |
 | Seed skončí `HTTP 412 Verze neodpovídá If-Match` u `/v1/leads/…/status` | Starší seed soupeřil s handlerem prvního kontaktu (ADR-44). Po `git pull` stačí `tools/local/up.sh`, data se nezdvojí. |
 | Po odpovědi 429 je místo aplikace jen hlášení „Překročen limit požadavků“ | Aplikace se sama načte po uplynutí Retry-After. Pokud ne, jde o starší build webu, pomůže `tools/local/up.sh` (sestaví web znovu). |
 | Po změně šablony realmu se nic nezměnilo | Keycloak importuje realm jen při prvním startu. Pomůže `reset.sh`. |

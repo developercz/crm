@@ -56,7 +56,7 @@ const VOICE_SAMPLE = toneWav()
 // as: 'legal' přihlásí místo Jany posuzovatelku Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
 // U ní ukázka hlídá rozsah vlastních záznamů jako API: seznam obchodů je prázdný a obchod i posuzovanou smlouvu
 // vidí jen přes výjimku člena fronty po dobu kontroly (ADR-99, ADR-174). Ostatní testy rozsah dat nepotřebují.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean; allowedCurrencies?: string[] } = {}) {
   const calls: Call[] = []
   const legal = opts.as === 'legal'
   // Přihlášený uživatel. Data ukázky vlastní a řeší Jana (ME), posuzovatelka Lucie nic nevlastní.
@@ -192,7 +192,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     if (!allowedCurrencies().includes(currency)) throw apiProblem(422, 'validation', undefined, [{ field, key: 'api.deals.mena_neni_povolena', params: { currency, allowed: allowedCurrencies() } }])
   }
   const policies = {
-    values: { ...Object.fromEntries(POLICIES.map((p) => [p.key, p.default])), company_timezone: 'Europe/Prague' } as Record<string, unknown>,
+    // Ukázka nastaví měny obchodu explicitně, výchozí politika má jen CZK a EUR (ADR-181).
+    values: { ...Object.fromEntries(POLICIES.map((p) => [p.key, p.default])), company_timezone: 'Europe/Prague', ...(opts.allowedCurrencies ? { allowed_currencies: [...opts.allowedCurrencies] } : {}) } as Record<string, unknown>,
     defaults: Object.fromEntries(POLICIES.map((p) => [p.key, p.default])),
     changed_by: OTHER as string | null,
     changed_at: '2026-11-20T08:00:00Z' as string | null,
@@ -391,6 +392,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   }
   // Úrovně schválení slevy podle pravidel slev (ADR-50, ADR-77). Prahy částek jen ve stejné měně, bez přepočtu kurzem.
   // Maržová podmínka se neuplatní, protože funkce margin_rules v ukázce nemá nákupní ceny (ADR-81, ADR-155).
+  const thresholdMet = (thresholds: { amount: string; currency: string }[], currency: string, discount: number) => {
+    const threshold = thresholds.find((m) => m.currency === currency)
+    return threshold ? discount >= Number(threshold.amount) : discount > 0
+  }
   const approvalRules = (d: Deal) => {
     if (!d.list_amount || !d.amount || d.list_amount.currency !== d.amount.currency) return []
     const list = Number(d.list_amount.amount)
@@ -401,7 +406,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       .filter((r) => {
         const conditions = [
           r.min_discount_percent === null || r.min_discount_percent === undefined ? null : percent >= r.min_discount_percent - 1e-9,
-          !r.min_discount_amounts?.length ? null : r.min_discount_amounts.some((m) => m.currency === d.amount!.currency && discount >= Number(m.amount)),
+          // Bez prahu v měně obchodu je podmínka částky splněná pro každou kladnou slevu jako v API (ADR-181).
+          !r.min_discount_amounts?.length ? null : thresholdMet(r.min_discount_amounts, d.amount.currency, discount),
         ].filter((c): c is boolean => c !== null)
         return conditions.length > 0 && (r.combine === 'all' ? conditions.every(Boolean) : conditions.some(Boolean))
       })

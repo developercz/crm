@@ -16,8 +16,19 @@ const setPolicies = async (fake: ReturnType<typeof fakeApi>, values: Record<stri
 
 // Měny obchodu podle politiky allowed_currencies (ADR-181).
 describe('měny obchodu podle politiky (ADR-181)', () => {
-  it('nový obchod nabízí měny politiky v jejím pořadí s názvem a pošle zvolenou měnu', async () => {
+  it('nový obchod nabízí z výchozí politiky jen CZK a EUR', async () => {
     const fake = fakeApi({ permissions: WRITER })
+    renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Nový obchod' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nový obchod' })
+    await userEvent.click(within(dialog).getByRole('button', { name: /Měna/ }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['CZK', 'EUR'])
+  })
+
+  it('po rozšíření politiky nabízí nový obchod její měny v jejím pořadí s názvem a pošle zvolenou měnu', async () => {
+    const fake = fakeApi({ permissions: WRITER })
+    await setPolicies(fake, { allowed_currencies: ['CZK', 'EUR', 'PLN', 'GBP', 'USD'] })
     const { container } = renderApp(fake, `/accounts/${fake.accounts[0]!.id}`)
     await userEvent.click(await screen.findByRole('tab', { name: 'Související' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Nový obchod' }))
@@ -65,7 +76,7 @@ describe('měny obchodu podle politiky (ADR-181)', () => {
     const fake = fakeApi({ permissions: ADMIN })
     const { container } = renderApp(fake, '/settings')
     expect(await screen.findByRole('heading', { name: 'Měny obchodů' })).toBeTruthy()
-    expect(screen.getByText('CZK, EUR, PLN, GBP a USD')).toBeTruthy()
+    expect(screen.getByText('CZK a EUR')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Upravit' }))
     const group = screen.getByRole('group', { name: 'Měny obchodů' })
     await userEvent.click(await within(group).findByRole('checkbox', { name: /^CHF/ }))
@@ -75,7 +86,7 @@ describe('měny obchodu podle politiky (ADR-181)', () => {
     await userEvent.type(screen.getByRole('textbox', { name: /Důvod změny/ }), 'Pobočka ve Švýcarsku')
     await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Uložit' })).toBeNull())
-    expect(fake.calls.find((c) => c.method === 'PATCH' && c.path === '/v1/settings/policies')!.body).toEqual({ values: { allowed_currencies: ['CZK', 'PLN', 'GBP', 'USD', 'CHF'] }, reason: 'Pobočka ve Švýcarsku' })
+    expect(fake.calls.find((c) => c.method === 'PATCH' && c.path === '/v1/settings/policies')!.body).toEqual({ values: { allowed_currencies: ['CZK', 'CHF'] }, reason: 'Pobočka ve Švýcarsku' })
   })
 })
 

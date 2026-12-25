@@ -210,11 +210,10 @@ describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
     expect(await within(dialog).findByText('Pravidlo potřebuje aspoň jednu podmínku.')).toBeTruthy()
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v CZK' }), '100 000')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Uložit' }))
-    expect(await within(dialog).findByText('Práh částky zadejte pro všechny povolené měny, chybí EUR, PLN, GBP a USD.')).toBeTruthy()
+    // Výchozí politika allowed_currencies má jen CZK a EUR (ADR-181).
+    expect(await within(dialog).findByText('Práh částky zadejte pro všechny povolené měny, chybí EUR.')).toBeTruthy()
+    expect(within(dialog).queryByRole('textbox', { name: 'Sleva aspoň v PLN' })).toBeNull()
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v EUR' }), '4000')
-    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v PLN' }), '17 000')
-    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v GBP' }), '3400')
-    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Sleva aspoň v USD' }), '4500')
     await userEvent.type(within(dialog).getByRole('textbox', { name: /Marže nejvýš/ }), '12,5')
     await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Úroveň' }))
     await userEvent.type(within(dialog).getByRole('textbox', { name: 'Úroveň' }), '3')
@@ -227,9 +226,6 @@ describe('pravidla slev (UX 12, ADR-50, ADR-77, ADR-81)', () => {
       min_discount_amounts: [
         { amount: '100000.00', currency: 'CZK' },
         { amount: '4000.00', currency: 'EUR' },
-        { amount: '17000.00', currency: 'PLN' },
-        { amount: '3400.00', currency: 'GBP' },
-        { amount: '4500.00', currency: 'USD' },
       ],
       max_margin_percent: 12.5,
       approver: { kind: 'manager_level', manager_level: 1 },

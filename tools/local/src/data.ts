@@ -56,7 +56,12 @@ export const REASON_CODES = [
   { list: 'lead_disqualification', code: 'wrong_segment', label: 'Mimo cílový segment', order: 50 },
 ] as const
 
-// Úrovně schválení slevy (ADR-50, ADR-76): přímý nadřízený, nadřízený nadřízeného, fronta role admin.
+// Měny obchodů lokálního prostředí. Výchozí politika allowed_currencies má jen CZK a EUR, seed má obchody v PLN, GBP a USD
+// a pravidlo slevy úrovně 2 s prahy pro všech pět měn, proto politiku nastaví explicitně (ADR-181).
+export const ALLOWED_CURRENCIES = ['CZK', 'EUR', 'PLN', 'GBP', 'USD'] as const
+
+// Úrovně schválení slevy (ADR-50, ADR-76): přímý nadřízený, nadřízený nadřízeného, fronta role admin. Prahy částky pokrývají
+// všechny měny z ALLOWED_CURRENCIES, aby sleva v žádné z nich nevyžadovala schválení jen kvůli chybějícímu prahu (ADR-181).
 export const DISCOUNT_RULES = [
   { level: 1, combine: 'any', min_discount_percent: 10, approver: { kind: 'manager_level', manager_level: 1 }, sla_hours: 24 },
   { level: 2, combine: 'any', min_discount_percent: 20, min_discount_amounts: [{ amount: '200000.00', currency: 'CZK' }, { amount: '8000.00', currency: 'EUR' }, { amount: '34000.00', currency: 'PLN' }, { amount: '7000.00', currency: 'GBP' }, { amount: '9000.00', currency: 'USD' }], approver: { kind: 'manager_level', manager_level: 2 }, sla_hours: 48 },

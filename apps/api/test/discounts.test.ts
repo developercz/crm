@@ -79,10 +79,10 @@ describe.skipIf(!DATABASE_URL)('schvalování slev (ADR-50, ADR-65, ADR-72, ADR-
     expect((await rule({})).statusCode).toBe(422)
     expect((await rule({ min_discount_amounts: [czk('50000.00')] })).statusCode).toBe(422)
     expect((await rule({ min_discount_percent: 5, approver: { kind: 'role', role: 'readonly' } })).statusCode).toBe(422)
-    // Prahy musí pokrýt všechny měny politiky allowed_currencies, ne jen CZK a EUR (ADR-181).
-    expect((await rule({ min_discount_amounts: [czk('50000.00'), { amount: '2000.00', currency: 'EUR' }] })).statusCode).toBe(422)
-    const all = ['EUR', 'PLN', 'GBP', 'USD'].map((currency) => ({ amount: '2000.00', currency }))
-    expect((await rule({ min_discount_amounts: [czk('50000.00'), ...all] })).statusCode).toBe(201)
+    // Prahy musí pokrýt všechny měny politiky allowed_currencies, výchozí CZK a EUR, a smí mít i měny mimo ni (ADR-181).
+    expect((await rule({ min_discount_amounts: [czk('50000.00'), { amount: '2000.00', currency: 'PLN' }] })).statusCode).toBe(422)
+    const more = ['EUR', 'PLN'].map((currency) => ({ amount: '2000.00', currency }))
+    expect((await rule({ min_discount_amounts: [czk('50000.00'), ...more] })).statusCode).toBe(201)
     const hidden = (await s.req('GET', '/v1/settings/discount-rules', 'ro')).json().items.find((r: { level: number }) => r.level === 3)
     expect(hidden).toMatchObject({ margin_condition_hidden: true })
     expect('max_margin_percent' in hidden).toBe(false)

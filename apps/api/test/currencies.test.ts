@@ -61,20 +61,36 @@ describe.skipIf(!DATABASE_URL)('měny obchodu podle politiky a pásmo uživatele
     await t?.close()
   })
 
-  it('výchozí politika povoluje CZK, EUR, PLN, GBP a USD a měnu mimo ni založení odmítne u pole částky', async () => {
+  it('výchozí politika povoluje jen CZK a EUR a měnu mimo ni založení odmítne u pole částky', async () => {
     const policies = (await req('GET', '/v1/settings/policies', 'admin')).json()
-    expect(policies.values.allowed_currencies).toEqual(['CZK', 'EUR', 'PLN', 'GBP', 'USD'])
+    expect(policies.values.allowed_currencies).toEqual(['CZK', 'EUR'])
+    expect(policies.defaults.allowed_currencies).toEqual(['CZK', 'EUR'])
+    for (const currency of ['CZK', 'EUR']) expect((await newDeal(money('1000.00', currency))).statusCode).toBe(201)
+    for (const currency of ['PLN', 'CHF']) {
+      const res = await newDeal(money('1000.00', currency))
+      expect(res.statusCode).toBe(422)
+      expect(res.json().errors).toEqual([{ field: 'amount', message: expect.stringContaining(currency) }])
+    }
+    // Kód mimo formát ISO 4217 odmítne už kontrakt.
+    expect((await newDeal(money('1000.00', 'chf'))).statusCode).toBe(422)
+  })
+
+  it('admin rozšíří politiku o měny lístku ČNB a obchody v nich pak založení přijme', async () => {
+    const without = await setPolicies({ allowed_currencies: ['CZK', 'EUR', 'PLN', 'GBP', 'USD'] })
+    expect(without.statusCode).toBe(422)
+    expect(without.json().errors).toEqual([{ field: 'values.allowed_currencies', message: expect.stringContaining('PLN') }])
+    await storeList('2026-12-21', ['EUR', 'PLN', 'GBP', 'USD'])
+    const extended = await setPolicies({ allowed_currencies: ['CZK', 'EUR', 'PLN', 'GBP', 'USD'] })
+    expect(extended.statusCode).toBe(200)
+    expect(extended.json().values.allowed_currencies).toEqual(['CZK', 'EUR', 'PLN', 'GBP', 'USD'])
+    expect(extended.json().defaults.allowed_currencies).toEqual(['CZK', 'EUR'])
     for (const currency of ['PLN', 'GBP', 'USD']) {
       const res = await newDeal(money('1000.00', currency))
       expect(res.statusCode).toBe(201)
       expect(contract.validateSchema('Deal', res.json())).toEqual([])
       expect(res.json().amount).toEqual(money('1000.00', currency))
     }
-    const chf = await newDeal(money('1000.00', 'CHF'))
-    expect(chf.statusCode).toBe(422)
-    expect(chf.json().errors).toEqual([{ field: 'amount', message: expect.stringContaining('CHF') }])
-    // Kód mimo formát ISO 4217 odmítne už kontrakt.
-    expect((await newDeal(money('1000.00', 'chf'))).statusCode).toBe(422)
+    expect((await newDeal(money('1000.00', 'CHF'))).statusCode).toBe(422)
   })
 
   it('přidat do politik jde jen CZK nebo měnu posledního lístku ČNB, odebrání projde vždy, stejně u group_currency', async () => {

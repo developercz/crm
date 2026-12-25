@@ -248,7 +248,7 @@ Obrazovky se proklikají v ukázce `pnpm --filter @crm/web demo`, otevřít `htt
 
 ## 20. Měny obchodu a čas v pásmu uživatele
 
-Měny obchodu podle politiky `allowed_currencies` (ADR-181) a zobrazení času v pásmu uživatele (ADR-180). Seed lokálního prostředí i ukázka mají obchody v PLN, GBP a USD.
+Měny obchodu podle politiky `allowed_currencies` (ADR-181) a zobrazení času v pásmu uživatele (ADR-180). Výchozí politika má jen CZK a EUR. Seed lokálního prostředí i ukázka ji nastaví na CZK, EUR, PLN, GBP a USD s prahy slev pro všech pět měn a mají obchody v PLN, GBP a USD.
 
 | # | Uživatel | Kroky | Očekávaný výsledek |
 |---|---|---|---|
