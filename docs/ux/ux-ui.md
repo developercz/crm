@@ -20,7 +20,7 @@ Názvy prvků jsou vlastní české (ADR-85). Ostatní jazyky je přebírají z 
 | Prvek | Název v UI | Popis |
 |---|---|---|
 | Horní lišta s hledáním a profilem | Lišta | Globální hledání, rychlé vytvoření, upozornění, profil |
-| Přepínání oblastí | Navigace | Firmy, Kontakty, Leady, Obchody, Úkoly, Schvalování, Reporty, Nastavení |
+| Přepínání oblastí | Navigace | Firmy, Kontakty, Leady, Obchody, Úkoly, Schvalování, Reporty, Nástěnky, Nastavení |
 | Seznam záznamů s uloženým filtrem | Pohled | Například Moje otevřené obchody |
 | Záhlaví záznamu s klíčovými údaji | Souhrn | Název, stav, vlastník, částka a hlavní akce |
 | Pruh s fázemi obchodu | Pruh fází | Fáze pipeline, aktuální fáze, brány |
@@ -31,6 +31,8 @@ Názvy prvků jsou vlastní české (ADR-85). Ostatní jazyky je přebírají z 
 | Fronta úkolů z podprocesů | Ke zpracování | Schválení, posouzení smluv, předprodej |
 | Sestava nad záznamy s výpočty | Report | Souhrn se seskupením nebo seznam záznamů, uložený s viditelností |
 | Podmínka podle souvisejícího záznamu | Filtr přes odkaz | Například obchody aktivních firem, Firma › Stav |
+| Přehled složený z uložených reportů | Nástěnka | Díly s grafy, čísly a tabulkami a společný filtr |
+| Jeden report na nástěnce | Díl | Report v podobě grafu, čísla s trendem nebo tabulky |
 
 ## 3. Rozvržení aplikace
 
@@ -203,14 +205,17 @@ Společná šablona pro firmu, kontakt, lead a obchod.
   - **Nahrát novou verzi:** vrátí proces do posouzení a odvolá obálku podle politiky (ADR-80, ADR-88).
 - Stav obálky se aktualizuje bez obnovení stránky.
 
-## 7a. Reporty (ADR-183 až ADR-188)
+## 7a. Reporty a nástěnky (ADR-183 až ADR-192)
 
 - **Seznam reportů** je pohled s výchozími pohledy Všechny, Moje, Týmu a Firmy a filtrem druhu záznamů. Nový report zakládá držitel `crm:reports:write`, role jen pro čtení uložené reporty spouští.
 - **Editor** má definici vlevo a náhled vpravo: druh záznamů a podoba (souhrn se seskupením, seznam záznamů), sloupce, nejvýš dvě úrovně seskupení s obdobím, výpočty, filtry včetně filtru přes odkaz, relativní období, řazení, limit řádků a měna výpočtů. Chyby se ukazují u polí stejně jako odpověď 422 z API.
 - **Filtr přes odkaz** nabízí pole souvisejícího záznamu ve skupině Přes odkaz, například Firma › Stav. Počítá jen se souvisejícími záznamy, které uživatel smí vidět (ADR-187). Osobní údaj souvisejícího záznamu jde filtrovat jen jako prázdný nebo vyplněný.
 - **Náhled** se spouští tlačítkem, protože spuštění stojí kvótu. Uložený report se spustí při otevření a znovu tlačítkem, vždy s rozsahem dat a oprávněními přihlášeného.
 - **Uložení** volí viditelnost podle oprávnění (Jen já, Můj tým, Celá firma). Uložený report viditelnost nemění, jinou dostane uložením jako nový. Konflikt verzí řeší dialog 412 (sekce 9).
-- **Výsledek** je tabulka se souhrny a mezisoučty, s informací o měně a přepočtu, předběžném kurzu, stropu řádků a času výpočtu. Grafy a dashboardy (R4) a export (R5) přibudou do lišty výsledku.
+- **Výsledek** je tabulka se souhrny a mezisoučty, s informací o měně a přepočtu, předběžném kurzu, stropu řádků a času výpočtu. Export (R5) přibude do lišty výsledku.
+- **Zobrazení** je součást uloženého reportu (ADR-189): tabulka, sloupcový graf (i skládaný), čárový graf v čase, koláč, prstenec nebo číslo s trendem proti předchozímu období. Editor nabízí jen podoby, které tvar souhrnu dovolí. Lišta výsledku má přepínač Graf a Tabulka. Graf je přístupný obrázek s popisem, prochází se šipkami a informaci nenese jen barva (legenda, vzory, značky, hodnoty). Koláč s více než osmi skupinami ukáže hlášku a tabulku.
+- **Výběr záznamu ve filtru** nabízí u odkazu na firmu, kontakt, lead a obchod hledání v rozsahu dat (ADR-192). Uloží se jen záznam, ne jeho název, a záznam, který uživatel už nevidí, se ukáže jako Nedostupný záznam.
+- **Nástěnka** skládá díly z uložených reportů v mřížce, se stejnou viditelností jako report (ADR-190). Filtr nástěnky (období, tým, vlastník, subjekt, záznam) zúží každý díl, kde to dává smysl, a platí až tlačítkem. Díly se počítají při otevření a tlačítkem Obnovit, každý s rozsahem dat čtenáře. Nedostupný report je stav dílu, ne chyba stránky.
 
 ## 8. Formuláře a dialogy
 

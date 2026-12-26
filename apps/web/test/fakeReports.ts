@@ -1,4 +1,4 @@
-import type { Report, ReportCatalog, ReportCell, ReportColumn, ReportCreate, ReportDefinition, ReportFilter, ReportPreviewRequest, ReportResult, ReportRunRequest, ReportUpdate } from '../src/api/types'
+import type { Dashboard, DashboardComponent, DashboardComponentResult, DashboardCreate, DashboardFilter, DashboardUpdate, Report, ReportCatalog, ReportCell, ReportColumn, ReportCreate, ReportDefinition, ReportFilter, ReportPreviewRequest, ReportResult, ReportRunRequest, ReportUpdate } from '../src/api/types'
 import type { Query } from '../src/api/client'
 import catalog from '../src/api/contract-catalog.json'
 import { apiProblem, forbidden, moduleDisabled, type FieldText } from './problem'
@@ -13,7 +13,7 @@ import { addDays, zonedInput } from '../src/i18n/format'
 // jen v rozsahu dat přihlášeného, záznam s odkazem mimo rozsah podmínku nesplní nikdy, stejně jako poddotaz v API.
 
 type CatalogFieldDef = { type: string; ref?: string; label?: string; values?: string[]; permission: string; personal: boolean; groupable: boolean; filter_through?: boolean }
-type CatalogEntityDef = { module: string; permission: string; scope: string; fields: Record<string, CatalogFieldDef> }
+type CatalogEntityDef = { module: string; permission: string; scope: string; dashboard_filters?: Record<string, string>; fields: Record<string, CatalogFieldDef> }
 const CATALOG = catalog.reports as unknown as { types: Record<string, { operators: string[]; aggregations: string[]; periods?: string[] }>; entities: Record<string, CatalogEntityDef> }
 
 export type ReportRecord = Record<string, unknown> & { __currency?: string; __status?: string }
@@ -109,6 +109,7 @@ export function fakeReports(deps: FakeReportsDeps) {
               ...(t.periods ? { periods: t.periods } : {}),
             } as ReportCatalog['entities'][number]['fields'][number]
           }),
+        dashboard_filters: Object.fromEntries(Object.entries(e.dashboard_filters ?? {}).filter(([, key]) => deps.can(e.fields[key]!.permission))),
       }))
     return { entities, time_zone: deps.policy<string>('company_timezone'), limits: { max_rows: deps.policy<number>('report_max_rows'), statement_timeout_ms: deps.policy<number>('report_statement_timeout_ms') } }
   }
@@ -172,7 +173,22 @@ export function fakeReports(deps: FakeReportsDeps) {
     }
     for (const [i, flt] of (def.filters ?? []).entries()) checkFilter(flt, `definition.filters.${i}`, saved)
     extra.forEach((flt, i) => checkFilter(flt, `filters.${i}`, false))
-    if (missing.size) throw forbidden(...[...missing].sort())
+    // Zobrazení podle tvaru souhrnu jako displayErrors v API (ADR-189).
+    const d = def.display
+    if (d && d.type !== 'table') {
+      const n = groupings.length
+      const path = 'definition.display.type'
+      if (def.kind !== 'summary') errors.push({ field: path, key: 'api.reports.graf_jen_u_souhrnu' })
+      else if ((d.type === 'bar' || d.type === 'line') && (n < 1 || n > 2)) errors.push({ field: path, key: 'api.reports.graf_jedna_nebo_dve_urovne' })
+      else if ((d.type === 'pie' || d.type === 'donut') && n !== 1) errors.push({ field: path, key: 'api.reports.graf_jedna_uroven' })
+      else if (d.type === 'metric' && n !== 0) errors.push({ field: path, key: 'api.reports.graf_cislo_bez_seskupeni' })
+      else if (d.type === 'line' && !groupings[0]!.period) errors.push({ field: path, key: 'api.reports.graf_casova_rada' })
+      if ((d.aggregate ?? 0) >= Math.max(1, aggregates.length)) errors.push({ field: 'definition.display.aggregate', key: 'api.reports.graf_neznamy_vypocet' })
+    }
+    if (d?.stacked && !(d.type === 'bar' && groupings.length === 2)) errors.push({ field: 'definition.display.stacked', key: 'api.reports.graf_skladany' })
+    if (d?.compare && d.type !== 'metric') errors.push({ field: 'definition.display.compare', key: 'api.reports.graf_srovnani' })
+    // Seznam chybějících oprávnění nese chyba i pro komponentu dashboardu, která ho vrací v missing_permissions.
+    if (missing.size) throw Object.assign(forbidden(...[...missing].sort()), { missing: [...missing].sort() })
     if (errors.length) throw apiProblem(422, 'validation', undefined, errors)
     return entity
   }
@@ -225,7 +241,23 @@ export function fakeReports(deps: FakeReportsDeps) {
     }
   }
 
+  // Číslo s trendem: stejný výpočet za předchozí období jediného filtru in_period (ADR-189).
   function evaluate(def: ReportDefinition, extra: ReportFilter[], limit: number | undefined): ReportResult {
+    const result = evaluateOnce(def, extra, limit)
+    if (def.display?.type !== 'metric' || def.display.compare !== 'previous_period') return { ...result, comparison: null }
+    const all = [...(def.filters ?? []), ...extra]
+    const periods = all.filter((f) => f.operator === 'in_period' && f.ref_field === undefined)
+    if (periods.length !== 1) return { ...result, comparison: { status: periods.length ? 'ambiguous_period' : 'no_period', total: null, current_from: null, current_to: null, previous_from: null, previous_to: null } }
+    const p = periods[0]!
+    const v = p.value as { unit: string; offset: number }
+    const shift = (f: ReportFilter) => (f === p ? { ...f, value: { unit: v.unit, offset: v.offset - 1 } } : f) as ReportFilter
+    const prev = evaluateOnce({ ...def, filters: (def.filters ?? []).map(shift) }, extra.map(shift), limit)
+    const cur = periodRange(deps.today(), v.unit, v.offset)
+    const before = periodRange(deps.today(), v.unit, v.offset - 1)
+    return { ...result, comparison: { status: 'ok', total: prev.total, current_from: cur.from, current_to: addDays(cur.to, -1), previous_from: before.from, previous_to: addDays(before.to, -1) } }
+  }
+
+  function evaluateOnce(def: ReportDefinition, extra: ReportFilter[], limit: number | undefined): ReportResult {
     const entity = CATALOG.entities[def.entity]!
     if (!deps.enabled(entity.module)) throw moduleDisabled(entity.module)
     const tz = deps.policy<string>('company_timezone')
@@ -398,9 +430,108 @@ export function fakeReports(deps: FakeReportsDeps) {
     if (r.visibility === 'team' && !deps.can('crm:settings:admin') && !(r.created_by === deps.me && deps.can('crm:reports:share'))) throw forbidden('crm:reports:share')
   }
 
+  // Dashboardy (ADR-190, ADR-191) se stejnými pravidly jako API: viditelnost jako reporty, mřížka 12 sloupců bez překryvu,
+  // reporty pro publikum dashboardu a komponenta s oprávněními a rozsahem dat přihlášeného, nedostupná jako stav.
+  const dashboards: Dashboard[] = []
+  const dashVisible = (d: Dashboard) => d.visibility === 'company' || (d.visibility === 'private' ? d.created_by === deps.me : deps.can('crm:settings:admin') || d.team_id === deps.myTeam())
+  const reportVisible = (r: Report | undefined) => !!r && visible(r)
+  const findDashboard = (id: string) => {
+    const d = dashboards.find((x) => x.id === id)
+    if (!d || !dashVisible(d)) throw apiProblem(404, 'not-found')
+    return d
+  }
+  const view = (d: Dashboard): Dashboard => ({
+    ...d,
+    components: d.components.map((c) => {
+      const r = reports.find((x) => x.id === c.report_id)
+      const report = !r || !reportVisible(r) ? { available: false, reason: 'not_found' as const } : r.status === 'archived' ? { available: false, reason: 'archived' as const } : { available: true, reason: null, name: r.name, name_translations: r.name_translations ?? {}, entity: r.definition.entity, display: r.definition.display ?? { type: 'table' as const } }
+      return { ...c, report }
+    }),
+  })
+  function checkComponents(input: DashboardComponent[], audience: { visibility: Dashboard['visibility']; team_id: string | null }, previous: number | null) {
+    const errors: FieldText[] = []
+    const max = deps.policy<number>('dashboard_max_components')
+    if (input.length > max && (previous === null || input.length > previous)) errors.push({ field: 'components', key: 'api.reports.prilis_mnoho_komponent', params: { max } })
+    const out = input.map((c, i) => {
+      if (c.x + c.w > 12) errors.push({ field: `components.${i}.w`, key: 'api.reports.komponenta_mimo_mrizku', params: { columns: 12 } })
+      return { ...c, id: c.id ?? `a3000000-0000-4000-8000-${String(++seq).padStart(12, '0')}` }
+    })
+    out.forEach((a, i) => {
+      if (out.slice(0, i).some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)) errors.push({ field: `components.${i}`, key: 'api.reports.komponenty_se_prekryvaji' })
+      const r = reports.find((x) => x.id === a.report_id)
+      if (!r || !reportVisible(r)) return void errors.push({ field: `components.${i}.report_id`, key: 'api.reports.report_komponenty_neexistuje' })
+      if (r.status === 'archived') return void errors.push({ field: `components.${i}.report_id`, key: 'api.reports.report_je_archivovany' })
+      const fits = audience.visibility === 'private' || r.visibility === 'company' || (audience.visibility === 'team' && r.visibility === 'team' && r.team_id === audience.team_id)
+      if (!fits) errors.push({ field: `components.${i}.report_id`, key: 'api.reports.report_neuvidi_publikum' })
+    })
+    if (errors.length) throw apiProblem(422, 'validation', undefined, errors)
+    return out
+  }
+  // Filtr dashboardu jako dodatečné filtry spuštění podle dashboard_filters katalogu, jako dashboardFilters v API.
+  function dashboardFilters(entity: string, filter: DashboardFilter, component: DashboardComponent) {
+    const df = CATALOG.entities[entity]!.dashboard_filters ?? {}
+    const filters: ReportFilter[] = []
+    const applied: DashboardComponentResult['applied_filters'] = []
+    const ignored: DashboardComponentResult['ignored_filters'] = []
+    const use = (part: DashboardComponentResult['applied_filters'][number], field: string | null | undefined, f: Omit<ReportFilter, 'field'>) => {
+      if (!field) return void ignored.push(part)
+      filters.push({ field, ...f } as ReportFilter)
+      applied.push(part)
+    }
+    if (filter.period) use('period', component.period_field === undefined ? df.period : component.period_field, { operator: 'in_period', value: filter.period })
+    if (filter.team_id) use('team', df.owner, { operator: 'in_team', value: filter.team_id })
+    if (filter.owner) use('owner', df.owner, filter.owner === 'current_user' ? { operator: 'is_current_user' } : { operator: 'eq', value: filter.owner })
+    if (filter.legal_entity_id) use('legal_entity', df.legal_entity, { operator: 'eq', value: filter.legal_entity_id })
+    if (filter.record) use('record', df[filter.record.kind], { operator: 'eq', value: filter.record.id })
+    return { filters, applied, ignored }
+  }
+  function runComponent(d: Dashboard, componentId: string, filter: DashboardFilter): DashboardComponentResult {
+    const c = d.components.find((x) => x.id === componentId)
+    if (!c) throw apiProblem(404, 'not-found')
+    const unavailable = (reason: NonNullable<DashboardComponentResult['reason']>, missing: string[] = []): DashboardComponentResult => ({ component_id: c.id, status: 'unavailable', reason, missing_permissions: missing, applied_filters: [], ignored_filters: [], result: null })
+    const r = reports.find((x) => x.id === c.report_id)
+    if (!r || !reportVisible(r)) return unavailable('not_found')
+    if (r.status === 'archived') return unavailable('archived')
+    const parts = dashboardFilters(r.definition.entity, filter, c)
+    try {
+      check(r.definition, parts.filters, false)
+      return { component_id: c.id, status: 'ok', reason: null, missing_permissions: [], applied_filters: parts.applied, ignored_filters: parts.ignored, result: evaluate(r.definition, parts.filters, undefined) }
+    } catch (err) {
+      const e = err as { status?: number; missing?: string[] }
+      if (e.status === 403) return unavailable('forbidden', e.missing ?? [])
+      if (e.status === 503) return unavailable('module_disabled')
+      throw err
+    }
+  }
+
   return {
     reports,
+    dashboards,
     get(path: string, query?: Query): unknown {
+      if (path === '/v1/reports/ref-labels') {
+        guard(['crm:reports:read'])
+        const kind = String(query?.kind)
+        const entity = CATALOG.entities[kind]
+        const ids = String(query?.ids ?? '').split(',')
+        if (!entity || !ids.every((id) => UUID.test(id))) throw apiProblem(422, 'validation', undefined, [{ field: 'ids', key: 'api.reports.hodnota_neplatna' }])
+        return {
+          items: ids.map((id) => {
+            const rec = deps.records(kind).find((x) => x.id === id)
+            if (!rec || !deps.can(entity.permission) || !deps.inScope(kind, rec)) return { id, label: null, restricted: true }
+            const l = deps.label(kind, id)
+            return l?.anonymized ? { id, label: null, anonymized: true } : { id, label: l?.label ?? null }
+          }),
+        }
+      }
+      if (path === '/v1/dashboards') {
+        guard(['crm:reports:read'])
+        return { items: dashboards.filter((d) => d.status === 'active' && dashVisible(d) && (!query?.visibility || d.visibility === query.visibility)).sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(view) }
+      }
+      const dm = /^\/v1\/dashboards\/([^/]+)$/.exec(path)
+      if (dm) {
+        guard(['crm:reports:read'])
+        return view(findDashboard(dm[1]!))
+      }
       if (path === '/v1/reports/catalog') {
         guard(['crm:reports:read'])
         return catalogFor()
@@ -418,6 +549,35 @@ export function fakeReports(deps: FakeReportsDeps) {
       return undefined
     },
     post(path: string, body: unknown, o?: { ifMatch?: number }): unknown {
+      if (path === '/v1/dashboards') {
+        guard(['crm:reports:read', 'crm:reports:write'])
+        const b = body as DashboardCreate
+        if (b.visibility === 'company' && !deps.can('crm:settings:admin')) throw forbidden('crm:settings:admin')
+        if (b.visibility === 'team' && !deps.can('crm:reports:share')) throw forbidden('crm:reports:share')
+        if (b.visibility === 'team' && b.team_id !== deps.myTeam() && !deps.can('crm:settings:admin')) throw apiProblem(422, 'validation', undefined, [{ field: 'team_id', key: 'api.reports.dashboard_tym_jen_vlastni' }])
+        const team = b.visibility === 'team' ? (b.team_id ?? null) : null
+        const components = checkComponents(b.components, { visibility: b.visibility, team_id: team }, null)
+        const d: Dashboard = { id: `a4000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, name: b.name, name_translations: b.name_translations ?? {}, description: b.description ?? null, visibility: b.visibility, team_id: team, filter: b.filter ?? {}, components: components as Dashboard['components'], created_by: deps.me, status: 'active', version: 1, created_at: now(), updated_at: now() }
+        dashboards.push(d)
+        return view(d)
+      }
+      const runComp = /^\/v1\/dashboards\/([^/]+)\/components\/([^/]+)\/run$/.exec(path)
+      if (runComp) {
+        guard(['crm:reports:read'])
+        const d = findDashboard(runComp[1]!)
+        if (d.status === 'archived') throw apiProblem(409, 'conflict', { key: 'api.reports.dashboard_je_archivovany' })
+        return runComponent(d, runComp[2]!, ((body ?? {}) as { filter?: DashboardFilter }).filter ?? d.filter)
+      }
+      const archDash = /^\/v1\/dashboards\/([^/]+)\/archive$/.exec(path)
+      if (archDash) {
+        guard(['crm:reports:read', 'crm:reports:write'])
+        const d = findDashboard(archDash[1]!)
+        manage(d as unknown as Report)
+        if (o?.ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
+        if (d.status === 'archived') throw apiProblem(409, 'conflict', { key: 'api.reports.dashboard_je_archivovany' })
+        Object.assign(d, { status: 'archived', version: d.version + 1, updated_at: now() })
+        return view(d)
+      }
       if (path === '/v1/reports/preview') {
         guard(['crm:reports:read', 'crm:reports:write'])
         const b = body as ReportPreviewRequest
@@ -457,6 +617,18 @@ export function fakeReports(deps: FakeReportsDeps) {
       return undefined
     },
     patch(path: string, body: unknown, o?: { ifMatch?: number }): unknown {
+      const dm = /^\/v1\/dashboards\/([^/]+)$/.exec(path)
+      if (dm) {
+        guard(['crm:reports:read', 'crm:reports:write'])
+        const d = findDashboard(dm[1]!)
+        manage(d as unknown as Report)
+        if (o?.ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
+        if (d.status === 'archived') throw apiProblem(409, 'conflict', { key: 'api.reports.dashboard_je_archivovany' })
+        const b = body as DashboardUpdate
+        const components = b.components ? checkComponents(b.components, d, d.components.length) : d.components
+        Object.assign(d, { ...b, components, version: d.version + 1, updated_at: now() })
+        return view(d)
+      }
       const m = /^\/v1\/reports\/([^/]+)$/.exec(path)
       if (!m) return undefined
       guard(['crm:reports:read', 'crm:reports:write'])
@@ -473,4 +645,38 @@ export function fakeReports(deps: FakeReportsDeps) {
       return r
     },
   }
+}
+
+// Vzorové firemní reporty a dashboard ukázky (R4): pipeline podle fáze s přepočtem do měny subjektu, vyhrané obchody
+// podle měsíce, aktivity podle druhu a otevřené obchody s trendem proti předchozímu měsíci. Stejné definice zakládá seed
+// lokálního prostředí (tools/local/src/seed.ts), aby ukázka i lokální průchod ukázaly totéž.
+export const SAMPLE_DASHBOARD = 'a4000000-0000-4000-8000-000000000201'
+export function sampleReports(owner: string): { reports: Report[]; dashboards: Dashboard[] } {
+  const at = '2026-12-20T09:00:00Z'
+  const report = (n: number, name: string, description: string, definition: ReportDefinition): Report => ({ id: `a2000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name, name_translations: {}, description, visibility: 'company', team_id: null, definition, created_by: owner, status: 'active', version: 1, created_at: at, updated_at: at })
+  const reports = [
+    report(102, 'Pipeline podle fáze', 'Součet částek otevřených obchodů podle fáze, přepočteno do měny subjektu.', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }], currency_mode: 'legal_entity', display: { type: 'bar', aggregate: 1 } }),
+    report(103, 'Vyhrané obchody podle měsíce', 'Počet vyhraných obchodů podle měsíce uzavření.', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'won' }], groupings: [{ field: 'closed_at', period: 'month' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'line' } }),
+    report(104, 'Aktivity podle druhu', 'Počet aktivit podle druhu.', { entity: 'activity', kind: 'summary', groupings: [{ field: 'kind' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'donut' } }),
+    report(105, 'Otevřené obchody za měsíc', 'Počet otevřených obchodů založených v tomto měsíci proti minulému.', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }, { field: 'created_at', operator: 'in_period', value: { unit: 'month', offset: 0 } }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'metric', compare: 'previous_period' } }),
+  ]
+  const c = (n: number, report: number, x: number, y: number, w: number, h: number, extra: Partial<DashboardComponent> = {}) => ({ id: `a5000000-0000-4000-8000-${String(n).padStart(12, '0')}`, report_id: `a2000000-0000-4000-8000-${String(report).padStart(12, '0')}`, x, y, w, h, ...extra })
+  const dashboards: Dashboard[] = [
+    {
+      id: SAMPLE_DASHBOARD,
+      name: 'Přehled obchodu',
+      name_translations: {},
+      description: 'Pipeline, vyhrané obchody a aktivity firmy, každý vidí jen svůj rozsah dat.',
+      visibility: 'company',
+      team_id: null,
+      filter: {},
+      components: [c(301, 105, 0, 0, 4, 1, { period_field: null }), c(302, 102, 4, 0, 8, 2), c(303, 103, 0, 1, 4, 2, { period_field: 'closed_at' }), c(304, 104, 0, 3, 6, 2), c(305, 101, 6, 2, 6, 2)] as Dashboard['components'],
+      created_by: owner,
+      status: 'active',
+      version: 1,
+      created_at: at,
+      updated_at: at,
+    },
+  ]
+  return { reports, dashboards }
 }

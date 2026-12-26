@@ -1067,7 +1067,7 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastavení a jeho sekce.
 
-### 2.20 Reporty (R3, ADR-183 až ADR-188)
+### 2.20 Reporty (R3 a R4, ADR-183 až ADR-192)
 
 **Seznam reportů** (`/reports`). Pohled s výchozími pohledy Všechny reporty, Moje reporty, Reporty týmu a Reporty firmy (parametr `visibility`) a filtrem Záznamy (parametr `entity`), oba v URL. API vrací jen reporty, které uživatel vidí. Tabulka Název, Záznamy, Kdo report uvidí, Změněno, řádek otevře report. Nový report jen s `crm:reports:write`. Prázdný stav podle pohledu s akcí Nový report.
 
@@ -1101,7 +1101,8 @@ Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastaven�
 - **Sloupce** (seznam): vybraná pole s tlačítky ↑ ↓ a Odebrat, výběr Přidat sloupec.
 - **Seskupení** (souhrn): nejvýš dvě úrovně, jen pole s `groupable`, u data a okamžiku období den až rok.
 - **Výpočty** (u seznamu Souhrny pod seznamem): počet záznamů, součet, průměr, nejmenší a největší podle agregací typu pole.
-- **Filtry:** pole entity a ve skupinách Přes odkaz … pole odkazované entity jako Firma › Stav (ADR-187), podmínka podle typu pole a hodnota: text, výběr hodnot výčtu, ano a ne, fáze, pipeline, důvody, subjekt, uživatel, tým, číslo a částka čtené `parseDecimal` podle jazyka, datum, okamžik v efektivním pásmu uživatele, rozmezí od a do, relativní období. Odkaz na konkrétní záznam (firma, kontakt, lead, obchod) nemá výběr záznamu a nabízí jen prázdné a vyplněné, filtruje se přes odkaz. Osobní údaj přes odkaz jen prázdné a vyplněné.
+- **Filtry:** pole entity a ve skupinách Přes odkaz … pole odkazované entity jako Firma › Stav (ADR-187), podmínka podle typu pole a hodnota: text, výběr hodnot výčtu, ano a ne, fáze, pipeline, důvody, subjekt, uživatel, tým, číslo a částka čtené `parseDecimal` podle jazyka, datum, okamžik v efektivním pásmu uživatele, rozmezí od a do, relativní období. Odkaz na konkrétní firmu, kontakt, lead nebo obchod má výběr záznamu hledáním (pole Hledat firmu a podobně nad globálním hledáním v rozsahu dat, ADR-192) s podmínkami je, není, je mezi a není mezi, u je mezi seznam vybraných záznamů s Odebrat. Definice uloží jen id, popisek se načte z `GET /v1/reports/ref-labels`. Záznam mimo rozsah dat nebo po výmazu se ukáže jako Nedostupný záznam s vysvětlením a jde nahradit. Odkaz na aktivitu a úkol nabízí jen prázdné a vyplněné. Osobní údaj přes odkaz jen prázdné a vyplněné.
+- **Zobrazení** (ADR-189): Podoba výsledku Tabulka, Sloupcový graf, Čárový graf v čase, Koláč, Prstenec nebo Číslo s trendem, nabízí jen podoby, které tvar souhrnu dovolí. Při více výpočtech Výpočet v grafu, u sloupcového grafu se dvěma úrovněmi Skládat sloupce podle druhé úrovně, u čísla Srovnat s předchozím obdobím. Zobrazení se uloží do definice, starší report bez něj je tabulka.
 - **Období:** relativní filtr `in_period` nad zvoleným polem data (dnes, tento a minulý týden, měsíc, čtvrtletí a rok, příští), v definici poslední filtr.
 - **Řazení:** nejvýš tři, u seznamu podle sloupců, u souhrnu podle seskupení a výpočtů.
 - **Další volby:** limit řádků do politiky `report_max_rows` a u výpočtů s částkami měna výpočtů (měna právního subjektu nebo skupiny).
@@ -1113,7 +1114,9 @@ Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastaven�
 
 **Výsledek** (`web/features/reports/ReportResultView.tsx`) je tabulka se záhlavím sloupců podle pole, období a výpočtu (Součet: Částka), řádkem Celkem v patičce a u dvou úrovní seskupení s řádky Mezisoučet: … pod poslední skupinou první úrovně. Čísla, částky, data, okamžiky a období jsou formátované přes `useI18n()`, výčty přeloženými popisky. Odkaz mimo rozsah dat ukáže Skryto, anonymizovaný kontakt nebo lead a příjmení po výmazu Anonymizováno. Nad tabulkou je informace o cílové měně a přepočtu kurzem ČNB s rozsahem dat lístků, upozornění na předběžný kurz, upozornění na strop řádků (zobrazeno prvních N, celkové výsledky zahrnují všechny záznamy) a čas výpočtu s pásmem období. Tabulka je v posuvné oblasti s fokusem z klávesnice.
 
-**Lišta výsledku** (`resultBar`) nese nadpis Výsledek a akce obrazovky. R4 do ní přidá přepínač tabulka a graf nad stejným `ReportResult` a dashboard bude skládat `ReportResultView`, R5 přidá export. Obrazovky se kvůli tomu nepřestavují.
+**Lišta výsledku** (`resultBar`) nese nadpis Výsledek, u reportu se zobrazením grafu přepínač Graf a Tabulka (skupina přepínačů, vybraná volba má výplň i tučné písmo) a akce obrazovky. R5 přidá export.
+
+**Graf** (`web/components/chart/Chart.tsx`, společný pro reporty, nástěnky a kurzy měn) je SVG bez knihovny a bez atributu style. Obrázek (role img) má název Report: výpočet a popis s počtem skupin, nejvyšší a nejnižší hodnotou. Pod grafem je text s hodnotou, kterou uživatel prochází šipkami, Home a End po fokusu na grafu (nebo najetím myší), a legenda s názvy řad. Řady rozlišují barvy s kontrastem aspoň 3 : 1, vzory výplně a tvary značek, sloupce bez druhé úrovně nesou hodnotu, výseče podíl v procentech. Osy formátuje `useI18n()` (částky v cílové měně, počty, období podle jazyka). Koláč a prstenec s více než osmi skupinami nebo zápornou hodnotou, víc než osm řad a sloupcový graf s víc než 40 skupinami ukáže hlášku s doporučením a data jsou v tabulce. **Číslo s trendem** ukáže hodnotu, název výpočtu a řádek se šipkou a textem O 12 % více než za předchozí období 1. 11. až 30. 11.: 40, bez období hlášku, že trend potřebuje období.
 
 | Stav | Chování |
 |---|---|
@@ -1123,6 +1126,35 @@ Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastaven�
 | 429 | Odpočet do konce `Retry-After`, Spustit znovu a uložení jsou do té doby zakázané. |
 | 503 `module-disabled` | „Tato část aplikace je dočasně vypnutá.“ Vypnutý modul `reports` skryje celou oblast. |
 | 403 | Editor bez `crm:reports:write` nebo bez práva report měnit ukáže odmítnutí. |
+
+### 2.21 Nástěnky (R4, ADR-190 až ADR-192)
+
+Oblast Nástěnky (`/dashboards`) je v navigaci za Reporty se stejným oprávněním `crm:reports:read` a zapnutým modulem `reports`. Název Nástěnka je vlastní, zavedený vzor složení přehledu z uložených reportů zůstává.
+
+**Seznam nástěnek** (`/dashboards`). Pohledy Všechny nástěnky, Moje nástěnky, Nástěnky týmu a Nástěnky firmy v URL, tabulka Název nástěnky, Počet dílů, Kdo report uvidí, Změněno. Nová nástěnka jen s `crm:reports:write`.
+
+**Nástěnka** (`/dashboards/:id`). Záhlaví s názvem, viditelností, časem změny a popisem, akce Obnovit, Upravit nástěnku a Archivovat nástěnku (jen kdo smí měnit, potvrzení). Rozbalovací Filtr nástěnky (Období, Tým, Vlastník s volbou Já, Subjekt při více subjektech, Konkrétní záznam s výběrem druhu a hledáním) platí až tlačítkem Použít filtr a jde do adresy stránky, Výchozí filtr nástěnky ho vrátí na uložený. Díly v mřížce 12 sloupců (pod 48 rem jeden sloupec), každý s nadpisem odkazujícím na report, přepínačem Graf a Tabulka a výsledkem v podobě reportu. Díly se spouští při otevření a tlačítkem Obnovit, nejvýš dva naráz.
+
+```
+┌ Přehled obchodu ─────────────── [Obnovit] [Upravit nástěnku] [Archivovat] ┐
+│ ▸ Filtr nástěnky                                                          │
+├ Otevřené obchody za měsíc ┬ Pipeline podle fáze ─────────── [Graf|Tabulka]┤
+│ 12                        │ ▇▇▇▇  ▇▇  ▇▇▇▇▇▇  ▇                           │
+│ ▲ O 20 % více než …       │ Kvalifikace Nabídka Jednání …                 │
+├ Vyhrané obchody podle měsíce ┬ Aktivity podle druhu ──────────────────────┤
+```
+
+| Stav dílu | Chování |
+|---|---|
+| Report nevidím nebo neexistuje | Nadpis Nedostupný report a text, že report dílu nevidíte, bez názvu reportu. |
+| Report archivovaný | Text, že report dílu je archivovaný. Díl se nespouští. |
+| Chybí oprávnění k údajům | Text, že k údajům reportu nemáte oprávnění. |
+| Vypnutý modul zdroje | Text, že modul s daty reportu je vypnutý. |
+| Filtr se nepoužil | Pod výsledkem Na tento díl se nepoužil filtr: období, subjekt. |
+| 422, 409 | Hláška chyby jen v dílu a Spustit znovu, ostatní díly běží. |
+| 429 | Díl počká podle Retry-After a zkusí to znovu, nejvýš dvakrát, pak hláška o limitu. |
+
+**Editor nástěnky** (`/dashboards/new`, `/dashboards/:id/edit`). Oddíl Nástěnka (název, popis, Kdo nástěnku uvidí podle oprávnění jako u reportu, u uložené nástěnky jen informace), oddíl Díly (seznam v pořadí s Šířka Čtvrtina až Celá šířka, Výška Nízký až Nejvyšší, Období podle pole Výchozí, Období nepoužít nebo jiné pole data, ↑ ↓ a Odebrat, výběr Report jen z reportů, které uvidí každý čtenář, a Přidat díl) a oddíl Výchozí filtr. Pozice v mřížce se spočítají z pořadí po řádcích. Uložit nástěnku posílá u změny If-Match, konflikt 412 nabídne Načíst znovu a Přepsat, odmítnutí 422 ukáže důvody nad formulářem.
 
 ---
 

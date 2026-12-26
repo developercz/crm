@@ -25,6 +25,15 @@
   --color-danger: #b3261e;
   --color-danger-surface: #fdecea;
   --color-info: #1a5fd0;
+  /* Řady grafů (ADR-189): kontrast aspoň 3 : 1 proti ploše i zapuštěné ploše, sousední barvy se liší odstínem. */
+  --color-chart-1: #0f6b5c;
+  --color-chart-2: #b4541a;
+  --color-chart-3: #3d5fc4;
+  --color-chart-4: #9c3d8f;
+  --color-chart-5: #5f7a12;
+  --color-chart-6: #a3305f;
+  --color-chart-7: #00728f;
+  --color-chart-8: #6d5a3c;
 
   --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
   --font-size-sm: 0.8125rem;

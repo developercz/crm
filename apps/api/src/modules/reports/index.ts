@@ -4,13 +4,15 @@ import { refById, type ModuleDefinition, type PortResolver, type ReplayRef, type
 import type { Database, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
-import { writeAudit } from '../../platform/audit.js'
 import { LOCKED_MODULES } from '../../platform/features.js'
 import type { ReportLookup, ReportSource } from '../../platform/reports.js'
-import { currentTeam, isActiveTeam } from '../org/index.js'
+import { isActiveTeam } from '../org/index.js'
+import { ADMIN, SHARE, auditShared, myTeam, requireManage, visible } from './access.js'
 import { checkTranslations } from '../settings/index.js'
 import { checkDefinition, type Definition, type ReportFilter } from './definition.js'
-import { evaluate, type EvalSources } from './evaluate.js'
+import { evaluate, resolveLabels, type EvalSources } from './evaluate.js'
+import { dashboardOperations } from './dashboards.js'
+import { reportAdmission } from './admission.js'
 
 // Reporty nad sémantickou vrstvou (ADR-183 až ADR-186). Rozšíření podle ADR-38: nad daty doménových modulů nic nevlastní
 // kromě uložených definic a jde vypnout kill switchem module.reports. Zdroje entit a popisky dodávají moduly, které data
@@ -20,8 +22,6 @@ import { evaluate, type EvalSources } from './evaluate.js'
 // Přepočet měn jde přes volitelný port platformy, který implementuje konektor fx, takže reports na fx nezávisí (ADR-162).
 
 type Row = Selectable<Database['reports.reports']>
-const ADMIN = 'crm:settings:admin'
-const SHARE = 'crm:reports:share'
 
 function toReport(r: Row) {
   return {
@@ -40,27 +40,6 @@ function toReport(r: Row) {
   }
 }
 
-const myTeam = async (ctx: RequestContext) => currentTeam(ctx.db, ctx.principal.id, await ctx.policies.today())
-
-// Soukromý report vidí autor, report týmu členové týmu k dnešku a správci, report firmy každý s crm:reports:read.
-function visible(ctx: RequestContext, r: Row, team: string | null): boolean {
-  if (r.visibility === 'private') return r.created_by === ctx.principal.id
-  if (r.visibility === 'company') return true
-  return ctx.principal.has(ADMIN) || r.team_id === team
-}
-
-// Kdo smí report měnit: soukromý autor, report týmu autor s crm:reports:share nebo správce, report firmy jen správce.
-function requireManage(ctx: RequestContext, r: Row) {
-  if (r.visibility === 'private') return
-  if (r.visibility === 'company') {
-    if (!ctx.principal.has(ADMIN)) throw problems.forbidden([ADMIN])
-    return
-  }
-  if (ctx.principal.has(ADMIN)) return
-  if (r.created_by !== ctx.principal.id) throw problems.forbidden([ADMIN])
-  if (!ctx.principal.has(SHARE)) throw problems.forbidden([SHARE])
-}
-
 async function load(ctx: RequestContext, id: string, forUpdate: boolean): Promise<Row> {
   let q = ctx.db.selectFrom('reports.reports').selectAll().where('id', '=', id)
   if (forUpdate) q = q.forUpdate()
@@ -75,11 +54,7 @@ async function readReport(ctx: RequestContext, ref: ReplayRef) {
 }
 const replayReport: ReplaySpec = { ref: refById, read: readReport }
 
-// Změny sdílených reportů se auditují, soukromé reporty jsou osobní nastavení.
-async function auditShared(ctx: RequestContext, r: Row, action: string, fields: string[]) {
-  if (r.visibility === 'private') return
-  await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'report', entityId: r.id, changedFields: fields, correlationId: ctx.correlationId })
-}
+const auditReport = (ctx: RequestContext, r: Row, action: string, fields: string[]) => auditShared(ctx, r, 'report', action, fields)
 
 export function createReportsModule(modules: ModuleDefinition[], ports: PortResolver): ModuleDefinition {
   const deps: EvalSources = { sources: new Map(), lookups: new Map(), ports }
@@ -98,6 +73,10 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
     return checkDefinition(ctx, ctx.reportCatalog, def, extra, { saved, path, extraPath })
   }
 
+  const dashboards = dashboardOperations(deps, check)
+  // Souběh vyhodnocení v podu omezuje brána podle velikosti poolu reportů, před transakcí operace (ADR-191).
+  const gate = reportAdmission()
+
   return {
     id: 'reports',
     category: 'extension',
@@ -106,8 +85,27 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
     // Definice nenesou osobní údaje: filtr s hodnotou nad osobním údajem se neuloží (ADR-186).
     personalData: false,
     erasurePhase: null,
-    replays: { createReport: replayReport, archiveReport: replayReport },
+    replays: { createReport: replayReport, archiveReport: replayReport, ...dashboards.replays },
+    admission: { runReport: gate.admission, previewReport: gate.admission, runDashboardComponent: gate.admission },
     operations: {
+      ...dashboards.operations,
+
+      // Popisky záznamů z uložených filtrů (ADR-192): jen v rozsahu dat a s oprávněním ke čtení entity, jinak restricted.
+      async getReportRefLabels(ctx) {
+        const kind = ctx.query.kind as string
+        const ids = [...new Set(String(ctx.query.ids).split(',').map((s) => s.toLowerCase()))]
+        const labels = await resolveLabels(ctx.db, ctx, deps.lookups, new Map([[kind, new Set(ids)]]), await ctx.visibleOwners())
+        const items = String(ctx.query.ids)
+          .split(',')
+          .map((raw) => {
+            const id = raw.toLowerCase()
+            const l = labels.get(`${kind}|${id}`)
+            if (!l || l.restricted) return { id, label: null, restricted: true }
+            return { id, label: l.label, ...(l.translations && Object.keys(l.translations).length ? { label_translations: l.translations } : {}), ...(l.anonymized ? { anonymized: true } : {}) }
+          })
+        return { status: 200, headers: { 'Cache-Control': 'no-store' }, body: { items } }
+      },
+
       async getReportCatalog(ctx) {
         const catalog = ctx.reportCatalog
         const entities = []
@@ -135,7 +133,9 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
                 ...(t.periods.length ? { periods: t.periods } : {}),
               }
             })
-          entities.push({ entity: e.entity, fields })
+          // Filtr dashboardu jen nad poli, která uživatel smí číst (ADR-190).
+          const dashboard = Object.fromEntries(Object.entries(e.dashboardFilters).filter(([, key]) => ctx.principal.has(e.fields.get(key)!.permission)))
+          entities.push({ entity: e.entity, fields, dashboard_filters: dashboard })
         }
         return {
           status: 200,
@@ -202,7 +202,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
           })
           .returningAll()
           .executeTakeFirstOrThrow()
-        await auditShared(ctx, row, 'report.created', Object.keys(b))
+        await auditReport(ctx, row, 'report.created', Object.keys(b))
         return { status: 201, body: toReport(row), headers: { ETag: etag(1) } }
       },
 
@@ -231,7 +231,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
           .where('id', '=', r.id)
           .returningAll()
           .executeTakeFirstOrThrow()
-        await auditShared(ctx, updated, 'report.updated', changed)
+        await auditReport(ctx, updated, 'report.updated', changed)
         return { status: 200, body: toReport(updated), headers: { ETag: etag(updated.version) } }
       },
 
@@ -246,7 +246,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
           .where('id', '=', r.id)
           .returningAll()
           .executeTakeFirstOrThrow()
-        await auditShared(ctx, updated, 'report.archived', ['status'])
+        await auditReport(ctx, updated, 'report.archived', ['status'])
         return { status: 200, body: toReport(updated), headers: { ETag: etag(updated.version) } }
       },
 

@@ -54,6 +54,9 @@ export class Metrics {
   private readonly outbound = new Map<string, number>()
   private readonly outboundThrottledCount = new Map<string, number>()
   private readonly outboundWaits = new Map<string, Histogram>()
+  // Přijetí vyhodnocení reportů v podu (ADR-191): ihned, po čekání, nebo odmítnuto po vypršení čekání. A počet běžících.
+  private readonly reportAdmissions = new Map<string, number>()
+  private reportsRunningNow = 0
 
   // problem je typ problem+json odpovědi (slug ProblemError), například module-disabled. Podle něj pravidla SLO
   // rozliší záměrně vypnutý modul od selhání (docs/provoz/observabilita-slo.md). Hodnoty jsou z kódu, ne od klienta.
@@ -134,6 +137,14 @@ export class Metrics {
     this.userStatusFailures.set(code, (this.userStatusFailures.get(code) ?? 0) + 1)
   }
 
+  reportAdmission(outcome: 'immediate' | 'queued' | 'rejected') {
+    inc(this.reportAdmissions, `outcome="${outcome}"`)
+  }
+
+  reportsRunning(count: number) {
+    this.reportsRunningNow = count
+  }
+
   render(extra: string[] = []): string {
     const lines = ['# TYPE crm_http_requests_total counter']
     for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
@@ -165,6 +176,9 @@ export class Metrics {
     for (const [k, v] of this.outboundThrottledCount) lines.push(`crm_outbound_throttled_total{${k}} ${v}`)
     lines.push('# TYPE crm_outbound_wait_seconds histogram')
     for (const [k, h] of this.outboundWaits) renderHistogram(lines, 'crm_outbound_wait_seconds', k, h, WAIT_BUCKETS)
+    lines.push('# HELP crm_report_admissions_total Přijetí vyhodnocení reportů v podu: ihned, po čekání na pool, odmítnuto 429', '# TYPE crm_report_admissions_total counter')
+    for (const [k, v] of this.reportAdmissions) lines.push(`crm_report_admissions_total{${k}} ${v}`)
+    lines.push('# HELP crm_report_evaluations_running Vyhodnocení reportů, která v podu právě běží', '# TYPE crm_report_evaluations_running gauge', `crm_report_evaluations_running ${this.reportsRunningNow}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))

@@ -1,0 +1,121 @@
+/* Grafy v SVG (ADR-157, ADR-189). Barvy řad z tokenů --color-chart-1 až 8 mají kontrast aspoň 3 : 1 proti ploše
+   (WCAG 2.2 1.4.11), vzory a značky rozliší řady i bez barvy. */
+.figure {
+  margin: var(--space-3) 0;
+  min-inline-size: 0;
+}
+.explore {
+  border-radius: var(--radius-sm);
+}
+.explore:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.svg {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 48rem;
+  block-size: auto;
+}
+.grid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+.zero {
+  stroke: var(--color-border-control);
+  stroke-width: 1;
+}
+.axis {
+  fill: var(--color-text-muted);
+  font-size: 12px;
+}
+.value {
+  fill: var(--color-text);
+  font-size: 12px;
+}
+.bar,
+.slice {
+  stroke: var(--color-surface);
+  stroke-width: 1;
+}
+.overlay {
+  pointer-events: none;
+  opacity: 0.7;
+}
+.pattern {
+  stroke: var(--color-surface);
+  fill: var(--color-surface);
+  stroke-width: 1.4;
+}
+.line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.dashed {
+  stroke-dasharray: 7 4;
+}
+.marker {
+  stroke: var(--color-surface);
+  stroke-width: 1.5;
+}
+.crossMark {
+  stroke-width: 2.5;
+}
+.active {
+  stroke: var(--color-text);
+  stroke-width: 2.5;
+}
+.sliceLabel {
+  fill: var(--color-on-brand);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.readout {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  min-block-size: 1.5em;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.swatch {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+}
+.caption {
+  margin-block-start: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+.s0 { fill: var(--color-chart-1); }
+.s1 { fill: var(--color-chart-2); }
+.s2 { fill: var(--color-chart-3); }
+.s3 { fill: var(--color-chart-4); }
+.s4 { fill: var(--color-chart-5); }
+.s5 { fill: var(--color-chart-6); }
+.s6 { fill: var(--color-chart-7); }
+.s7 { fill: var(--color-chart-8); }
+.l0 { stroke: var(--color-chart-1); }
+.l1 { stroke: var(--color-chart-2); }
+.l2 { stroke: var(--color-chart-3); }
+.l3 { stroke: var(--color-chart-4); }
+.l4 { stroke: var(--color-chart-5); }
+.l5 { stroke: var(--color-chart-6); }
+.l6 { stroke: var(--color-chart-7); }
+.l7 { stroke: var(--color-chart-8); }

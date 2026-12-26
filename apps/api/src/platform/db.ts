@@ -770,6 +770,21 @@ export type Database = {
     created_at: Timestamp
     updated_at: Timestamp
   }
+  'reports.dashboards': {
+    id: string
+    name: string
+    name_translations: Json
+    description: string | null
+    visibility: 'private' | 'team' | 'company'
+    team_id: string | null
+    filter: Json
+    components: Json
+    created_by: string
+    status: 'active' | 'archived'
+    version: number
+    created_at: Timestamp
+    updated_at: Timestamp
+  }
   'org.assignments': {
     id: string
     user_id: string

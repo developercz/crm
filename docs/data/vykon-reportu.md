@@ -1,6 +1,6 @@
 # Výkon reportů na syntetických datech
 
-Stav k 26. 12. 2026, větev `feat/reporty-r3`, kontrakt v1.44 (ADR-185, ADR-187). Měření je lokální, v CI neběží.
+Stav k 26. 12. 2026, větev `feat/reporty-r4`, kontrakt v1.45 (ADR-185, ADR-187, ADR-191). Měření je lokální, v CI neběží.
 
 ## Jak měření spustit
 
@@ -8,7 +8,7 @@ Stav k 26. 12. 2026, větev `feat/reporty-r3`, kontrakt v1.44 (ADR-185, ADR-187)
 TEST_DATABASE_URL=postgres://<superuživatel>@127.0.0.1:5432/postgres PERF_OUT=/tmp/reports-perf.txt pnpm --filter @crm/api perf:reports
 ```
 
-Test `apps/api/perf/reports.perf.ts` založí vlastní testovací databázi s migracemi, naplní ji daty, každý report spustí pětkrát přes `POST /v1/reports/preview` a zapíše medián, nejhorší čas a plán `EXPLAIN (ANALYZE, BUFFERS)` každého hlavního dotazu do souboru `PERF_OUT` (výchozí `reports-perf.txt` v dočasném adresáři). Velikost dat mění `PERF_DEALS` a `PERF_ACTIVITIES`. Databáze se po běhu smaže.
+Test `apps/api/perf/reports.perf.ts` založí vlastní testovací databázi s migracemi, naplní ji daty, každý report spustí pětkrát přes `POST /v1/reports/preview` a zapíše medián, nejhorší čas a plán `EXPLAIN (ANALYZE, BUFFERS)` každého hlavního dotazu do souboru `PERF_OUT`. Druhý test složí nástěnku ze šesti uložených reportů a změří zobrazení přes `POST /v1/dashboards/{id}/components/{component_id}/run` (R4) (výchozí `reports-perf.txt` v dočasném adresáři). Velikost dat mění `PERF_DEALS` a `PERF_ACTIVITIES`. Databáze se po běhu smaže.
 
 ## Data
 
@@ -21,26 +21,51 @@ Prostředí: Postgres 16 s výchozí konfigurací (`work_mem` 4 MB, `shared_buff
 
 ## Výsledky
 
-Čas je celé volání API včetně ověření, oprávnění, auditu a popisků, v milisekundách. Sloupce Medián a Nejhorší jsou z běhu 26. 12. 2026 (R3) ve stejném běhu pro všechny reporty. Sloupec R2 je medián z běhu 25. 12. 2026 na stejném stroji, stroj byl při běhu R3 zatížený víc, proto jsou i reporty bez změny kódu pomalejší. Porovnávat jde jen řádky téhož běhu.
+Čas je celé volání API včetně ověření, oprávnění, auditu a popisků, v milisekundách. Sloupce Medián a Nejhorší jsou z běhu 26. 12. 2026 (R3) ve stejném běhu pro všechny reporty. Sloupec R2 je medián z běhu 25. 12. 2026 na stejném stroji, stroj byl při běhu R3 zatížený víc, proto jsou i reporty bez změny kódu pomalejší. Porovnávat jde jen řádky téhož běhu. Sloupec R4 je medián z běhu 26. 12. 2026 s kódem R4 (brána souběhu a srovnání s předchozím obdobím), reporty se nezměnily a rozdíly jsou v rozptylu stroje.
 
-| Report | Uživatel | Medián | Nejhorší | Řádků | R2 |
-|---|---|---|---|---|---|
-| obchody podle fáze, počet a součet částky s přepočtem | admin | 219 | 273 | 6 | 178 |
-| obchody podle vlastníka a měsíce vzniku, součet částky | admin | 444 | 503 | 970 | 316 |
-| totéž pro manažera (tým 10 vlastníků) | manager | 151 | 199 | 244 | 129 |
-| totéž pro obchodníka (vlastní obchody) | sales | 52 | 55 | 24 | 41 |
-| vyhrané obchody podle měsíce uzavření, skutečná částka s přepočtem k datu uzavření | admin | 96 | 99 | 24 | 84 |
-| tabulka obchodů seřazená podle částky, 5000 řádků | admin | 171 | 210 | 5000 | 136 |
-| aktivity podle druhu a měsíce | admin | 936 | 1411 | 96 | 622 |
-| aktivity obchodníka podle druhu a měsíce | sales | 98 | 100 | 96 | 83 |
-| aktivity za minulé čtvrtletí podle autora | admin | 53 | 53 | 40 | 46 |
-| aktivity u obchodů, hovory za minulý měsíc podle autora | admin | 24 | 47 | 40 | 17 |
-| přes odkaz: obchody firem vlastníků týmu 1 podle fáze, součet částky | admin | 93 | 103 | 6 | |
-| totéž pro manažera (rozsah obchodů i firem) | manager | 60 | 79 | 6 | |
-| přes odkaz: vlastní obchody obchodníka u jeho firem podle fáze | sales | 55 | 59 | 6 | |
-| přes odkaz: aktivity obchodů ve fázi Nabídka podle druhu a měsíce | admin | 443 | 457 | 48 | |
-| totéž pro obchodníka (rozsah aktivit i obchodů) | sales | 75 | 85 | 32 | |
-| přes odkaz: aktivity firem s názvem od Firma 1 za minulé čtvrtletí podle autora | admin | 66 | 73 | 40 | |
+| Report | Uživatel | Medián | Nejhorší | Řádků | R2 | R4 |
+|---|---|---|---|---|---|---|
+| obchody podle fáze, počet a součet částky s přepočtem | admin | 219 | 273 | 6 | 178 | 319 |
+| obchody podle vlastníka a měsíce vzniku, součet částky | admin | 444 | 503 | 970 | 316 | 390 |
+| totéž pro manažera (tým 10 vlastníků) | manager | 151 | 199 | 244 | 129 | 145 |
+| totéž pro obchodníka (vlastní obchody) | sales | 52 | 55 | 24 | 41 | 52 |
+| vyhrané obchody podle měsíce uzavření, skutečná částka s přepočtem k datu uzavření | admin | 96 | 99 | 24 | 84 | 95 |
+| tabulka obchodů seřazená podle částky, 5000 řádků | admin | 171 | 210 | 5000 | 136 | 204 |
+| aktivity podle druhu a měsíce | admin | 936 | 1411 | 96 | 622 | 748 |
+| aktivity obchodníka podle druhu a měsíce | sales | 98 | 100 | 96 | 83 | 96 |
+| aktivity za minulé čtvrtletí podle autora | admin | 53 | 53 | 40 | 46 | 72 |
+| aktivity u obchodů, hovory za minulý měsíc podle autora | admin | 24 | 47 | 40 | 17 | 22 |
+| přes odkaz: obchody firem vlastníků týmu 1 podle fáze, součet částky | admin | 93 | 103 | 6 | | 118 |
+| totéž pro manažera (rozsah obchodů i firem) | manager | 60 | 79 | 6 | | 61 |
+| přes odkaz: vlastní obchody obchodníka u jeho firem podle fáze | sales | 55 | 59 | 6 | | 55 |
+| přes odkaz: aktivity obchodů ve fázi Nabídka podle druhu a měsíce | admin | 443 | 457 | 48 | | 469 |
+| totéž pro obchodníka (rozsah aktivit i obchodů) | sales | 75 | 85 | 32 | | 77 |
+| přes odkaz: aktivity firem s názvem od Firma 1 za minulé čtvrtletí podle autora | admin | 66 | 73 | 40 | | 66 |
+
+## Nástěnka se šesti díly (R4, ADR-191)
+
+Nástěnka ze šesti uložených reportů: pipeline podle fáze s přepočtem, vyhrané obchody podle měsíce se skutečnou částkou, obchody podle vlastníka a stavu (skládaný graf), otevřené obchody za čtvrtletí s trendem (dva dotazy, aktuální a předchozí čtvrtletí), aktivity podle druhu a aktivity podle měsíce (souhrn nad milionem aktivit). Každý díl je samostatný požadavek `runDashboardComponent`. Čas je celé zobrazení nástěnky od prvního požadavku po poslední odpověď v milisekundách, pětkrát, medián a nejhorší. Pool reportů `REPORTS_POOL_MAX` 3, brána pustí jednomu uživateli nejvýš dvě vyhodnocení naráz.
+
+| Uživatel | Filtr nástěnky | Spouštění dílů | Medián | Nejhorší |
+|---|---|---|---|---|
+| admin | bez filtru | jako web, 2 naráz | 969 | 1031 |
+| admin | bez filtru | všech 6 naráz | 987 | 1582 |
+| admin | bez filtru | po jednom | 1193 | 1343 |
+| admin | období letos | jako web, 2 naráz | 574 | 581 |
+| admin | období letos | všech 6 naráz | 569 | 621 |
+| admin | období letos | po jednom | 752 | 771 |
+| manager | bez filtru | jako web, 2 naráz | 450 | 501 |
+| manager | bez filtru | všech 6 naráz | 445 | 451 |
+| manager | bez filtru | po jednom | 618 | 625 |
+| sales | vlastník já | jako web, 2 naráz | 105 | 116 |
+| sales | vlastník já | všech 6 naráz | 106 | 114 |
+| sales | vlastník já | po jednom | 156 | 162 |
+
+- Nejhorší nástěnka (admin nad všemi daty) se zobrazí do 1,1 s při spouštění jako web. Celý čas určuje nejdražší díl, aktivity podle měsíce nad milionem aktivit (kolem 0,75 s jako samostatný report).
+- Spuštění všech šesti dílů naráz není rychlejší než dva naráz, protože brána pustí jednomu uživateli jen dvě vyhodnocení a ostatní čekají ve frontě. Za běh přišlo 360 přijetí ihned a 80 po čekání (`crm_report_admissions_total`), žádné odmítnutí. Dva naráz ve webu tedy nic neztrácí a nechávají třetí spojení poolu ostatním uživatelům.
+- Filtr nástěnky na období zkrátí nástěnku na polovinu, protože ořeže partition aktivit. Rozsah dat manažera a obchodníka používá indexy vlastníků jako samotné reporty.
+- Číslo s trendem stojí jeden dotaz navíc ve stejné transakci, v měření desítky milisekund.
+- Zobrazení nástěnky stojí 30 tokenů kvóty (šest dílů po pěti), výchozí kapacita poolu realtime je 120 tokenů.
 
 ## Co ukázaly plány
 
@@ -58,3 +83,4 @@ Prostředí: Postgres 16 s výchozí konfigurací (`work_mem` 4 MB, `shared_buff
 - Pilot pro 10 uživatelů a rozšíření na 100 uživatelů repliku nepotřebují. Nejhorší report je v běhu R3 pod 1,5 s (v běhu R2 pod 0,7 s) při stropu času 10 s. Samostatný pool reportů (`REPORTS_POOL_MAX`, výchozí 3) omezuje souběh, takže reporty nevyčerpají spojení běžných operací.
 - Repliku zapnout, když p95 reportů v provozu překročí jednotky sekund nebo když reporty znatelně zatíží primární databázi. Postup je v `docs/provoz/reporty.md`.
 - Pokud provoz ukáže častý souhrn nad celou tabulkou aktivit, zvážit pro roli reportů `work_mem` 16 MB (`ALTER ROLE ... SET work_mem` na replice) místo indexů.
+- R4 nepřidává žádný index. Nástěnka se šesti díly je do 1,1 s i pro správce nad všemi daty, souběh omezuje brána podle poolu reportů a web spouští dva díly naráz.

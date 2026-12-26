@@ -102,7 +102,28 @@ test.describe('produkční CSP nad buildem (CSP-K1, ADR-116)', () => {
     const chart = page.getByRole('img', { name: /Vývoj kurzu 1 EUR v CZK/ })
     await expect(chart).toBeVisible()
     // Barva čáry jde ze stylu modulu, ne z atributu style, který by CSP zablokovala.
-    expect(await chart.locator('path').evaluate((e) => getComputedStyle(e).stroke)).not.toBe('none')
+    expect(await chart.locator('path[class]').evaluate((e) => getComputedStyle(e).stroke)).not.toBe('none')
+    expect(await violations()).toEqual([])
+  })
+
+  // Grafy reportů a nástěnka používají stejnou komponentu: barvy, vzory a mřížka jsou třídy, ne atribut style (ADR-189).
+  test('nástěnka se sloupcovým, čárovým a prstencovým grafem a číslem s trendem bez porušení CSP (ADR-189, ADR-190)', async ({ page }) => {
+    const violations = await recordViolations(page)
+    await open(page, '/dashboards/a4000000-0000-4000-8000-000000000201', 'Přehled obchodu')
+    const bar = page.getByRole('img', { name: /Pipeline podle fáze/ })
+    await expect(bar).toBeVisible()
+    await expect(page.getByRole('img', { name: /Aktivity podle druhu/ })).toBeVisible()
+    await expect(page.getByRole('figure', { name: /Otevřené obchody za měsíc/ })).toBeVisible()
+    expect(await bar.locator('rect[class]').first().evaluate((e) => getComputedStyle(e).fill)).not.toBe('rgb(0, 0, 0)')
+    expect(await violations()).toEqual([])
+  })
+
+  test('graf na stránce uloženého reportu bez porušení CSP (ADR-189)', async ({ page }) => {
+    const violations = await recordViolations(page)
+    await open(page, '/reports/a2000000-0000-4000-8000-000000000103', 'Vyhrané obchody podle měsíce')
+    await expect(page.getByRole('img', { name: /Vyhrané obchody podle měsíce/ })).toBeVisible()
+    await page.getByRole('radio', { name: 'Tabulka' }).click()
+    await expect(page.getByRole('table', { name: 'Vyhrané obchody podle měsíce' })).toBeVisible()
     expect(await violations()).toEqual([])
   })
 })

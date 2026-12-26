@@ -10,6 +10,8 @@ export type ReportFilter = { field: string; ref_field?: string; operator: Report
 export type ReportGrouping = { field: string; period?: 'day' | 'week' | 'month' | 'quarter' | 'year' }
 export type ReportAggregate = { function: 'count' | 'sum' | 'avg' | 'min' | 'max'; field?: string }
 export type ReportSort = { field?: string; aggregate?: number; direction: 'asc' | 'desc' }
+// Zobrazení výsledku jako součást definice (ADR-189). Definice bez display je tabulka.
+export type ReportDisplay = { type: 'table' | 'bar' | 'line' | 'pie' | 'donut' | 'metric'; stacked?: boolean; aggregate?: number; compare?: 'previous_period' }
 export type Definition = {
   entity: string
   kind: 'tabular' | 'summary'
@@ -20,6 +22,7 @@ export type Definition = {
   sort?: ReportSort[]
   limit?: number
   currency_mode?: 'legal_entity' | 'group'
+  display?: ReportDisplay
 }
 
 // fieldNames jsou názvy použitých polí pro audit, pole přes odkaz ve tvaru odkaz.pole (ADR-185 bod 7, ADR-187).
@@ -190,7 +193,31 @@ export function checkDefinition(ctx: Pick<RequestContext, 'principal'>, catalog:
     if (f && def.kind === 'summary' && !groupings.some((g) => g.field === s.field)) errors.push({ field: `${path}.field`, message: msg('api.reports.razeni_mimo_seskupeni') })
   })
 
+  errors.push(...displayErrors(def, at))
+
   if (missing.size) throw problems.forbidden([...missing].sort())
   if (errors.length) throw problems.validation(errors)
   return { entity, def, filters: [...(def.filters ?? []), ...extra], fields: used, fieldNames: [...used.map((f) => f.key), ...refNames].sort() }
+}
+
+// Zobrazení musí sedět na tvar výsledku (ADR-189): graf jen nad souhrnem, sloupcový a čárový graf s jednou nebo dvěma
+// úrovněmi, čárový s obdobím u první úrovně, koláč a prstenec s jednou úrovní a číslo s trendem bez seskupení.
+export function displayErrors(def: Definition, at: (p: string) => string): FieldError[] {
+  const d = def.display
+  if (!d) return []
+  const errors: FieldError[] = []
+  const groupings = def.groupings ?? []
+  const n = groupings.length
+  const type = d.type
+  if (type !== 'table') {
+    if (def.kind !== 'summary') errors.push({ field: at('display.type'), message: msg('api.reports.graf_jen_u_souhrnu') })
+    else if ((type === 'bar' || type === 'line') && (n < 1 || n > 2)) errors.push({ field: at('display.type'), message: msg('api.reports.graf_jedna_nebo_dve_urovne') })
+    else if ((type === 'pie' || type === 'donut') && n !== 1) errors.push({ field: at('display.type'), message: msg('api.reports.graf_jedna_uroven') })
+    else if (type === 'metric' && n !== 0) errors.push({ field: at('display.type'), message: msg('api.reports.graf_cislo_bez_seskupeni') })
+    else if (type === 'line' && !groupings[0]!.period) errors.push({ field: at('display.type'), message: msg('api.reports.graf_casova_rada') })
+    if ((d.aggregate ?? 0) >= Math.max(1, (def.aggregates ?? []).length)) errors.push({ field: at('display.aggregate'), message: msg('api.reports.graf_neznamy_vypocet') })
+  }
+  if (d.stacked && !(type === 'bar' && n === 2)) errors.push({ field: at('display.stacked'), message: msg('api.reports.graf_skladany') })
+  if (d.compare && type !== 'metric') errors.push({ field: at('display.compare'), message: msg('api.reports.graf_srovnani') })
+  return errors
 }

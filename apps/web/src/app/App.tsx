@@ -36,6 +36,10 @@ export const routes: RouteObject[] = [
       { path: 'reports/new', lazy: screen(() => import('../features/reports/ReportEditor'), 'ReportEditorPage') },
       { path: 'reports/:id', lazy: screen(() => import('../features/reports/ReportPage'), 'ReportPage') },
       { path: 'reports/:id/edit', lazy: screen(() => import('../features/reports/ReportEditor'), 'ReportEditorPage') },
+      { path: 'dashboards', lazy: screen(() => import('../features/dashboards/DashboardsView'), 'DashboardsView') },
+      { path: 'dashboards/new', lazy: screen(() => import('../features/dashboards/DashboardEditor'), 'DashboardEditorPage') },
+      { path: 'dashboards/:id', lazy: screen(() => import('../features/dashboards/DashboardPage'), 'DashboardPage') },
+      { path: 'dashboards/:id/edit', lazy: screen(() => import('../features/dashboards/DashboardEditor'), 'DashboardEditorPage') },
       {
         path: 'settings',
         lazy: screen(() => import('../features/settings/SettingsLayout'), 'SettingsLayout'),

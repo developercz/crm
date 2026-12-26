@@ -39,28 +39,16 @@ export function fetchPollInterval(f: Pick<ExchangeRateFetch, 'status'> | undefin
 }
 
 export type ChartPoint = { date: string; value: number }
-export type Chart = { path: string; points: { x: number; y: number }[]; min: ChartPoint; max: ChartPoint; first: ChartPoint; last: ChartPoint; yTicks: { y: number; value: number }[] }
+export type RateSeries = { positions: number[]; min: ChartPoint; max: ChartPoint; first: ChartPoint; last: ChartPoint }
 
-// Souřadnice čárového grafu v rámci width × height s okrajem pad. Osa x je čas podle kalendářních dnů, takže víkend
-// a svátek bez lístku jsou vidět jako delší úsek. Osa y má rozsah od nejnižší po nejvyšší hodnotu se třemi popisky.
-export function chartGeometry(data: ChartPoint[], width: number, height: number, pad: { top: number; right: number; bottom: number; left: number }): Chart | null {
+// Řada kurzů pro společný čárový graf (ADR-189). Osa x je čas podle kalendářních dnů, takže víkend a svátek bez lístku
+// jsou vidět jako delší úsek. Pozice jsou podíl dnů od prvního lístku, geometrii počítá components/chart.
+export function rateSeries(data: ChartPoint[]): RateSeries | null {
   if (data.length < 2) return null
   const first = data[0]!
   const last = data[data.length - 1]!
   const span = Math.max(1, daysBetween(first.date, last.date))
   const min = data.reduce((a, b) => (b.value < a.value ? b : a))
   const max = data.reduce((a, b) => (b.value > a.value ? b : a))
-  const range = max.value - min.value || Math.abs(max.value) * 0.01 || 1
-  const low = min.value - range * 0.05
-  const high = max.value + range * 0.05
-  const w = width - pad.left - pad.right
-  const h = height - pad.top - pad.bottom
-  const x = (d: string) => pad.left + (daysBetween(first.date, d) / span) * w
-  const y = (v: number) => pad.top + (1 - (v - low) / (high - low)) * h
-  const points = data.map((p) => ({ x: round(x(p.date)), y: round(y(p.value)) }))
-  const path = points.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join(' ')
-  const yTicks = [min.value, (min.value + max.value) / 2, max.value].map((value) => ({ y: round(y(value)), value }))
-  return { path, points, min, max, first, last, yTicks }
+  return { positions: data.map((p) => daysBetween(first.date, p.date) / span), min, max, first, last }
 }
-
-const round = (n: number) => Math.round(n * 10) / 10

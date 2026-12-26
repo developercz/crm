@@ -214,8 +214,8 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
   const field = (key: string) => entity.fields.get(key)!
   const expr = (key: string) => source.fields[key]!
   // Podmínky filtrů. Filtr přes odkaz je poddotaz IN nad zdrojem odkazované entity s jejím rozsahem dat (ADR-187).
-  const whereFor = (db: Db | Tx) =>
-    checked.filters.map((flt) => {
+  const whereFor = (db: Db | Tx, filters: ReportFilter[]) =>
+    filters.map((flt) => {
       if (flt.ref_field === undefined) return filterExpr(field(flt.field), expr(flt.field), flt, fc)
       const via = field(flt.field)
       const t = targets.get(via.ref!)!
@@ -278,45 +278,56 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
       today,
       source: ctx.analytics.replica ? 'replica' : 'primary',
       generated_at: new Date(started).toISOString(),
+      comparison: result.comparison,
     },
   }
 
   async function run(rtx: Tx) {
     await sql`select set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(rtx)
-    const base = (): Q => {
-      let q: Q = source.from(rtx).where(scope)
-      for (const w of whereFor(rtx)) q = q.where(w)
-      return q
-    }
-    // Přepočet: dvojice měna a datum přepočtu mimo cílovou měnu, jejich činitele z fx a spojení v dotazu.
-    let money: Money | null = null
-    let factors: ConversionFactor[] = []
-    let withMoney = base
-    if (target && source.money) {
-      const m = source.money
-      const date = m.conversionDate(today)
-      const pairs = await base()
-        .select([sql<string>`${m.currency}`.as('currency'), sql<string>`to_char(${date}, 'YYYY-MM-DD')`.as('day')])
-        .where(sql<boolean>`${m.currency} <> ${target}`)
-        .groupBy([sql`1`, sql`2`])
-        .execute()
-      const wanted = pairs.map((p) => ({ currency: p.currency as string, date: p.day as string }))
-      if (wanted.length && !fxEnabled) throw new ConversionUnavailable()
-      const found = wanted.length ? await deps.ports.get(currencyConversionPort)(rtx, wanted, target) : { factors: new Map<string, ConversionFactor>(), missing: [] }
-      if (found.missing.length) throw new MissingRate(found.missing.sort((a, b) => (a.date < b.date ? -1 : 1))[0]!)
-      factors = wanted.map((p) => found.factors.get(factorKey(p))!)
-      money = { target, currency: m.currency, joined: wanted.length > 0 }
-      if (wanted.length) {
-        const table = sql`(select * from unnest(${wanted.map((p) => p.currency)}::text[], ${wanted.map((p) => p.date)}::date[], ${factors.map((f) => f.num)}::numeric[], ${factors.map((f) => f.den)}::numeric[]) as u(currency, day, num, den))`
-        withMoney = () => base().leftJoin(table.as('fxr'), (join) => join.on(sql<boolean>`fxr.currency = ${m.currency} and fxr.day = ${date}`))
+    const baseFor =
+      (filters: ReportFilter[]) =>
+      (): Q => {
+        let q: Q = source.from(rtx).where(scope)
+        for (const w of whereFor(rtx, filters)) q = q.where(w)
+        return q
       }
+    // Přepočet: dvojice měna a datum přepočtu mimo cílovou měnu, jejich činitele z fx a spojení v dotazu. Pro srovnání
+    // s předchozím obdobím se připraví zvlášť, protože jiné záznamy mají jiná data přepočtu.
+    const prepare = async (filters: ReportFilter[]) => {
+      const base = baseFor(filters)
+      let money: Money | null = null
+      let factors: ConversionFactor[] = []
+      let withMoney = base
+      if (target && source.money) {
+        const m = source.money
+        const date = m.conversionDate(today)
+        const pairs = await base()
+          .select([sql<string>`${m.currency}`.as('currency'), sql<string>`to_char(${date}, 'YYYY-MM-DD')`.as('day')])
+          .where(sql<boolean>`${m.currency} <> ${target}`)
+          .groupBy([sql`1`, sql`2`])
+          .execute()
+        const wanted = pairs.map((p) => ({ currency: p.currency as string, date: p.day as string }))
+        if (wanted.length && !fxEnabled) throw new ConversionUnavailable()
+        const found = wanted.length ? await deps.ports.get(currencyConversionPort)(rtx, wanted, target) : { factors: new Map<string, ConversionFactor>(), missing: [] }
+        if (found.missing.length) throw new MissingRate(found.missing.sort((a, b) => (a.date < b.date ? -1 : 1))[0]!)
+        factors = wanted.map((p) => found.factors.get(factorKey(p))!)
+        money = { target, currency: m.currency, joined: wanted.length > 0 }
+        if (wanted.length) {
+          const table = sql`(select * from unnest(${wanted.map((p) => p.currency)}::text[], ${wanted.map((p) => p.date)}::date[], ${factors.map((f) => f.num)}::numeric[], ${factors.map((f) => f.den)}::numeric[]) as u(currency, day, num, den))`
+          withMoney = () => base().leftJoin(table.as('fxr'), (join) => join.on(sql<boolean>`fxr.currency = ${m.currency} and fxr.day = ${date}`))
+        }
+      }
+      const aggColumns = aggregates.map((a, i) => ({ alias: `a${i}`, expr: aggregateExpr(a.function, a.field ? field(a.field) : null, a.field ? expr(a.field) : null, money) }))
+      const totalRow = async () => {
+        if (!aggregates.length) return null
+        const row = await withMoney().select(aggColumns.map((a) => a.expr.as(a.alias))).executeTakeFirstOrThrow()
+        return aggregates.map((a, i) => aggregateCell(a.function, a.field ? field(a.field) : null, row[`a${i}`], target))
+      }
+      return { base, withMoney, factors, aggColumns, totalRow }
     }
-    const aggColumns = aggregates.map((a, i) => ({ alias: `a${i}`, expr: aggregateExpr(a.function, a.field ? field(a.field) : null, a.field ? expr(a.field) : null, money) }))
-    const totalRow = async () => {
-      if (!aggregates.length) return null
-      const row = await withMoney().select(aggColumns.map((a) => a.expr.as(a.alias))).executeTakeFirstOrThrow()
-      return aggregates.map((a, i) => aggregateCell(a.function, a.field ? field(a.field) : null, row[`a${i}`], target))
-    }
+    const current = await prepare(checked.filters)
+    const { base, withMoney, aggColumns, totalRow } = current
+    const factors = [...current.factors]
 
     const columns: Column[] = []
     let rawRows: Record<string, unknown>[]
@@ -442,6 +453,15 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
       })
     for (const r of [...rows, ...subtotals]) r.cells = fill(r.cells)
 
+    const wantsComparison = def.display?.type === 'metric' && def.display.compare === 'previous_period'
+    const comparison = wantsComparison
+      ? await compare(async (filters) => {
+          const prev = await prepare(filters)
+          factors.push(...prev.factors)
+          return prev.totalRow()
+        })
+      : null
+
     const currency = target
       ? {
           mode: def.currency_mode ?? 'legal_entity',
@@ -452,7 +472,22 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
           rate_date_to: factors.length ? factors.map((f) => f.rateDate).sort().at(-1)! : null,
         }
       : null
-    return { columns, rows, subtotals, total: totalCells, truncated, currency }
+    return { columns, rows, subtotals, total: totalCells, truncated, currency, comparison }
+  }
+
+  // Číslo s trendem (ADR-189): stejný výpočet za předchozí období jediného relativního filtru in_period. Víc období
+  // by srovnání nejednoznačně posunulo, proto ho výsledek odmítne stavem ambiguous_period.
+  async function compare(run: (filters: ReportFilter[]) => Promise<Cell[] | null>) {
+    const periods = checked.filters.filter((f) => f.operator === 'in_period' && f.ref_field === undefined)
+    if (periods.length !== 1) return { status: periods.length ? 'ambiguous_period' : 'no_period', total: null, current_from: null, current_to: null, previous_from: null, previous_to: null }
+    const p = periods[0]!
+    const v = p.value as { unit: ReportPeriodUnit; offset: number }
+    const previous = { ...p, value: { unit: v.unit, offset: v.offset - 1 } }
+    const cells = await run(checked.filters.map((f) => (f === p ? previous : f)))
+    const cur = periodRange(today, v.unit, v.offset)
+    const prev = periodRange(today, v.unit, v.offset - 1)
+    const last = (to: string) => iso(addDays(toDate(to), -1))
+    return { status: 'ok', total: cells ? { cells } : null, current_from: cur.from, current_to: last(cur.to), previous_from: prev.from, previous_to: last(prev.to) }
   }
 }
 
@@ -479,7 +514,7 @@ function refCell(id: string, kind: string, l: LookupLabel | undefined): RefCell 
 
 // Popisky odkazů podle druhu. Popisek záznamu vyžaduje oprávnění ke čtení jeho entity a záznam v rozsahu dat,
 // popisek v kontextu záznamu podle ADR-113 ne (context).
-async function resolveLabels(db: Db | Tx, ctx: RequestContext, lookups: Map<string, ReportLookup>, refs: Map<string, Set<string>>, owners: string[] | null, context = false) {
+export async function resolveLabels(db: Db | Tx, ctx: RequestContext, lookups: Map<string, ReportLookup>, refs: Map<string, Set<string>>, owners: string[] | null, context = false) {
   const out = new Map<string, LookupLabel>()
   for (const [kind, set] of refs) {
     const ids = [...set]

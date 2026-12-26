@@ -285,32 +285,6 @@
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
 }
-.fxChart {
-  margin: var(--space-3) 0;
-}
-.fxChartSvg {
-  display: block;
-  inline-size: 100%;
-  max-inline-size: 48rem;
-  block-size: auto;
-}
-.fxGrid {
-  stroke: var(--color-border);
-  stroke-width: 1;
-}
-.fxAxis {
-  fill: var(--color-text-muted);
-  font-size: 12px;
-}
-.fxLine {
-  fill: none;
-  stroke: var(--color-brand);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-.fxDot {
-  fill: var(--color-brand);
-}
 .fxResult {
   display: grid;
   gap: var(--space-1);
