@@ -8,8 +8,8 @@ import { writeAudit } from '../../platform/audit.js'
 import type { CatalogEntity, DashboardFilterKey } from '../../platform/reports.js'
 import { isActiveTeam } from '../org/index.js'
 import { checkTranslations } from '../settings/index.js'
-import { ADMIN, SHARE, auditShared, myTeam, requireManage, visible } from './access.js'
-import type { CheckedDefinition, Definition, ReportFilter } from './definition.js'
+import { ADMIN, SHARE, auditShared, checkNewOwner, listCondition, myTeam, ownerOf, readable, requireManage, requireTransfer, visible } from './access.js'
+import { dateRangeValid, type CheckedDefinition, type Definition, type ReportFilter } from './definition.js'
 import { evaluate, type EvalSources } from './evaluate.js'
 
 // Dashboardy (ADR-190, ADR-191). Dashboard je záznam modulu reports: rozložení komponent nad uloženými reporty a výchozí
@@ -18,7 +18,8 @@ import { evaluate, type EvalSources } from './evaluate.js'
 
 type DashRow = Selectable<Database['reports.dashboards']>
 type ReportRow = Selectable<Database['reports.reports']>
-type Period = { unit: 'day' | 'week' | 'month' | 'quarter' | 'year'; offset: number }
+// Relativní období, nebo pevné období od a do (ADR-195).
+type Period = { unit: 'day' | 'week' | 'month' | 'quarter' | 'year'; offset: number } | { from: string; to: string }
 type RecordKind = 'account' | 'contact' | 'lead' | 'deal'
 export type DashboardFilter = { period?: Period | null; team_id?: string | null; owner?: string | null; legal_entity_id?: string | null; record?: { kind: RecordKind; id: string } | null }
 export type Component = { id: string; report_id: string; x: number; y: number; w: number; h: number; period_field?: string | null }
@@ -74,6 +75,7 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
         return { ...c, report: reportInfo(r, !!r && visible(ctx, r, team)) }
       }),
       created_by: d.created_by,
+      owner_id: ownerOf(d),
       status: d.status,
       version: d.version,
       created_at: new Date(d.created_at).toISOString(),
@@ -86,7 +88,7 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
     if (forUpdate) q = q.forUpdate()
     const row = await q.executeTakeFirst()
     const team = await myTeam(ctx)
-    if (!row || !visible(ctx, row, team)) throw problems.notFound()
+    if (!row || !(forUpdate ? visible(ctx, row, team) : await readable(ctx, row, team))) throw problems.notFound()
     return { row, team }
   }
 
@@ -141,6 +143,7 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
   }
 
   async function checkFilter(ctx: RequestContext, filter: DashboardFilter | undefined) {
+    if (filter?.period && 'from' in filter.period && !dateRangeValid(filter.period)) throw problems.validation([{ field: 'filter.period', message: msg('api.reports.obdobi_od_do') }])
     if (filter?.team_id && !(await isActiveTeam(ctx.db, filter.team_id))) throw problems.validation([{ field: 'filter.team_id', message: msg('api.reports.tym_neexistuje') }])
   }
 
@@ -154,18 +157,11 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
   const operations: Record<string, OperationHandler> = {
     async listDashboards(ctx) {
       const team = await myTeam(ctx)
-      const admin = ctx.principal.has(ADMIN)
       let q = ctx.db
         .selectFrom('reports.dashboards')
         .selectAll()
         .where('status', '=', 'active')
-        .where((eb) =>
-          eb.or([
-            eb.and([eb('visibility', '=', 'private'), eb('created_by', '=', ctx.principal.id)]),
-            eb('visibility', '=', 'company'),
-            ...(admin ? [eb('visibility', '=', 'team')] : team ? [eb.and([eb('visibility', '=', 'team'), eb('team_id', '=', team)])] : []),
-          ]),
-        )
+        .where(await listCondition(ctx, team))
       if (ctx.query.visibility) q = q.where('visibility', '=', ctx.query.visibility)
       const rows = await q.orderBy('name').orderBy('id').limit(500).execute()
       const items = []
@@ -203,6 +199,7 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
           filter: JSON.stringify(b.filter ?? {}),
           components: JSON.stringify(components),
           created_by: ctx.principal.id,
+          owned_by: ctx.principal.id,
           status: 'active',
           version: 1,
           updated_at: new Date(),
@@ -256,6 +253,27 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
       return { status: 200, body: await toDashboard(ctx, updated, team), headers: { ETag: etag(updated.version) } }
     },
 
+    // Předání vlastnictví (ADR-194). Komponenty se nemění, nový vlastník soukromého dashboardu uvidí jen reporty, které vidí sám.
+    async transferDashboard(ctx) {
+      const row = await ctx.db.selectFrom('reports.dashboards').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
+      if (!row) throw problems.notFound()
+      const team = await myTeam(ctx)
+      await requireTransfer(ctx, row, team)
+      requireVersion(ctx.ifMatch, row.version)
+      if (row.status === 'archived') throw problems.conflict(msg('api.reports.dashboard_je_archivovany'))
+      const owner = (ctx.body as { owner_id: string }).owner_id
+      if (owner === ownerOf(row)) return { status: 200, body: await toDashboard(ctx, row, team), headers: { ETag: etag(row.version) } }
+      await checkNewOwner(ctx, row, owner)
+      const updated = await (ctx.db as Tx)
+        .updateTable('reports.dashboards')
+        .set({ owned_by: owner, version: row.version + 1, updated_at: new Date() })
+        .where('id', '=', row.id)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      await auditShared(ctx, updated, 'dashboard', 'dashboard.transferred', ['owner_id'], true)
+      return { status: 200, body: await toDashboard(ctx, updated, team), headers: { ETag: etag(updated.version) } }
+    },
+
     // Komponenta se vyhodnotí jako uložený report s filtrem dashboardu, s oprávněními a rozsahem dat spouštějícího (ADR-185).
     async runDashboardComponent(ctx) {
       const { row: d, team } = await load(ctx, ctx.params.id, false)
@@ -263,6 +281,7 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
       const component = (d.components as Component[]).find((c) => c.id === ctx.params.component_id)
       if (!component) throw problems.notFound()
       const filter = ((ctx.body as { filter?: DashboardFilter } | undefined)?.filter ?? d.filter) as DashboardFilter
+      await checkFilter(ctx, filter)
       const r = await ctx.db.selectFrom('reports.reports').selectAll().where('id', '=', component.report_id).executeTakeFirst()
       if (!r || !visible(ctx, r, team)) return unavailable(component.id, 'not_found')
       if (r.status === 'archived') return unavailable(component.id, 'archived')
@@ -287,5 +306,5 @@ export function dashboardOperations(deps: EvalSources, check: Check): { operatio
       }
     },
   }
-  return { operations, replays: { createDashboard: replay, archiveDashboard: replay } }
+  return { operations, replays: { createDashboard: replay, archiveDashboard: replay, transferDashboard: replay } }
 }

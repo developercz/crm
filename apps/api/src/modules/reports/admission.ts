@@ -101,3 +101,30 @@ export function reportAdmission(): { admission: Admission; gate(analytics: Analy
     },
   }
 }
+
+// Export reportu (ADR-193) drží celý výsledek a zapisovaný soubor v paměti podu, proto v podu běží nejvýš jeden export
+// naráz a další čeká stejně dlouho jako vyhodnocení, pak 429. Paměť podu tak omezuje jeden export, ne jejich počet.
+// Pak export prochází i branou poolu reportů jako každé vyhodnocení. Jde o vlastnost podu, ne obchodní pravidlo.
+export const EXPORT_SLOTS = 1
+
+export function exportAdmission(report: Admission): Admission {
+  const gates = new WeakMap<AnalyticsDb, ReportGate>()
+  return async (input) => {
+    let gate = gates.get(input.analytics)
+    if (!gate) {
+      gate = new ReportGate(EXPORT_SLOTS)
+      gates.set(input.analytics, gate)
+    }
+    const releaseExport = await gate.acquire(input.userId, await input.policies.get<number>('report_statement_timeout_ms'))
+    try {
+      const releaseReport = await report(input)
+      return () => {
+        releaseReport()
+        releaseExport()
+      }
+    } catch (err) {
+      releaseExport()
+      throw err
+    }
+  }
+}

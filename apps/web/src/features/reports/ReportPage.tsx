@@ -11,7 +11,8 @@ import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { SubmitButton } from '../../components/SubmitButton'
 import ui from '../../components/ui.module.css'
-import { entityLabel, visibilityLabel } from './labels'
+import { entityLabel, useReportCatalog, visibilityLabel } from './labels'
+import { canTransfer, CopyLinkButton, ExportDialog, TransferDialog } from './sharing'
 import { ReportResultView } from './ReportResultView'
 import { canManage } from './SaveReportDialog'
 import styles from './Reports.module.css'
@@ -37,7 +38,21 @@ export function ReportPage() {
     refetchOnWindowFocus: false,
   })
   const [archiving, setArchiving] = useState(false)
+  const [dialog, setDialog] = useState<'export' | 'transfer' | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const catalog = useReportCatalog()
   const key = useRef(crypto.randomUUID())
+  const copyKey = useRef(crypto.randomUUID())
+  // Kopie jako vlastní soukromý report (ADR-194), otevře se hned po vytvoření.
+  const copy = useMutation({
+    mutationFn: (r: Report) => api.post<Report>(`/v1/reports/${r.id}/copy`, {}, { idempotencyKey: copyKey.current }),
+    onSuccess: async (r) => {
+      copyKey.current = crypto.randomUUID()
+      queryClient.setQueryData(['reports', 'detail', r.id], r)
+      await queryClient.invalidateQueries({ queryKey: ['reports', 'list'] })
+      void navigate(`/reports/${r.id}`)
+    },
+  })
   const archive = useMutation({
     mutationFn: (r: Report) => api.post<Report>(`/v1/reports/${r.id}/archive`, {}, { idempotencyKey: key.current, ifMatch: r.version }),
     onSuccess: async () => {
@@ -66,6 +81,22 @@ export function ReportPage() {
           {r.description ? <p className={styles.description}>{r.description}</p> : null}
         </div>
         <div className={ui.rowActions}>
+          {r.status === 'active' && session.can('crm:reports:export') ? (
+            <Button className={ui.button} onPress={() => setDialog('export')}>
+              {t('reports.export')}
+            </Button>
+          ) : null}
+          <CopyLinkButton onCopied={(ok) => setNotice(t(ok ? 'reports.link_copied' : 'reports.link_failed'))} />
+          {session.can('crm:reports:write') ? (
+            <SubmitButton className={ui.button} isDisabled={copy.isPending} onPress={() => copy.mutate(r)}>
+              {t('reports.copy')}
+            </SubmitButton>
+          ) : null}
+          {canTransfer(session, r) && r.status === 'active' ? (
+            <Button className={ui.button} onPress={() => setDialog('transfer')}>
+              {t('reports.transfer')}
+            </Button>
+          ) : null}
           {manage && r.status === 'active' ? (
             <Button className={ui.button} onPress={() => void navigate(`/reports/${r.id}/edit`)}>
               {t('reports.edit')}
@@ -79,6 +110,10 @@ export function ReportPage() {
         </div>
       </div>
       <p className={ui.hint}>{t('reports.scope_note')}</p>
+      <div role="status" className={ui.hint}>
+        {notice}
+      </div>
+      <ProblemAlert error={copy.error} />
       {r.status === 'archived' ? (
         <p role="status" className={styles.notice}>
           {t('reports.archived')}
@@ -105,6 +140,35 @@ export function ReportPage() {
           </SubmitButton>
         ) : null}
       </div>
+      {dialog === 'export' ? (
+        <ExportDialog
+          report={r}
+          catalog={catalog.data}
+          onClose={() => setDialog(null)}
+          onDone={(filename) => {
+            setDialog(null)
+            setNotice(t('reports.export_done', { filename }))
+          }}
+        />
+      ) : null}
+      {dialog === 'transfer' ? (
+        <TransferDialog
+          kind="report"
+          record={r}
+          onClose={() => {
+            setDialog(null)
+            void report.refetch()
+          }}
+          onDone={async (updated) => {
+            setDialog(null)
+            await queryClient.invalidateQueries({ queryKey: ['reports', 'list'] })
+            // Soukromý report po předání vidí jen nový vlastník, proto se vrátí na seznam.
+            if (updated.visibility === 'private') return void navigate('/reports')
+            setNotice(t('reports.transfer_done'))
+            queryClient.setQueryData(['reports', 'detail', updated.id], updated)
+          }}
+        />
+      ) : null}
       <ConfirmDialog
         isOpen={archiving}
         onOpenChange={setArchiving}

@@ -765,6 +765,7 @@ export type Database = {
     team_id: string | null
     definition: Json
     created_by: string
+    owned_by: string | null
     status: 'active' | 'archived'
     version: number
     created_at: Timestamp
@@ -780,6 +781,7 @@ export type Database = {
     filter: Json
     components: Json
     created_by: string
+    owned_by: string | null
     status: 'active' | 'archived'
     version: number
     created_at: Timestamp

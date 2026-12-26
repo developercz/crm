@@ -12,7 +12,7 @@ const PERMISSIONS = [
   'crm:accounts:read', 'crm:accounts:write', 'crm:contacts:read', 'crm:contacts:write', 'crm:leads:read', 'crm:leads:write', 'crm:leads:reopen',
   'crm:deals:read', 'crm:deals:write', 'crm:deals:reopen', 'crm:processes:read', 'crm:processes:write', 'crm:processes:manage',
   'crm:attachments:read', 'crm:attachments:write', 'crm:activities:read', 'crm:activities:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:settings:admin', 'crm:users:read', 'crm:audit:read',
-  'crm:privacy:request', 'crm:privacy:approve', 'crm:reports:read', 'crm:reports:write', 'crm:reports:share',
+  'crm:privacy:request', 'crm:privacy:approve', 'crm:reports:read', 'crm:reports:write', 'crm:reports:share', 'crm:reports:export',
 ]
 const params = new URLSearchParams(window.location.search)
 // Úvodní stránku určí aplikace podle oprávnění, Jana začíná ve Firmách a posuzovatelka v Ke zpracování (ADR-174).
@@ -55,6 +55,7 @@ reports.reports.push({
     currency_mode: 'legal_entity',
   },
   created_by: OTHER,
+  owner_id: OTHER,
   status: 'active',
   version: 1,
   created_at: '2026-12-20T09:00:00Z',

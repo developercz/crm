@@ -19,7 +19,7 @@ const withSamples = (permissions: string[]) => {
   const fake = fakeApi({ permissions })
   const s = sampleReports(fake.OTHER)
   fake.reports.reports.push(
-    { id: 'a2000000-0000-4000-8000-000000000101', name: 'Otevřené obchody aktivních firem podle fáze', name_translations: {}, description: null, visibility: 'company', team_id: null, definition: { entity: 'deal', kind: 'summary', groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity' }, created_by: fake.OTHER, status: 'active', version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' },
+    { id: 'a2000000-0000-4000-8000-000000000101', name: 'Otevřené obchody aktivních firem podle fáze', name_translations: {}, description: null, visibility: 'company', team_id: null, definition: { entity: 'deal', kind: 'summary', groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity' }, created_by: fake.OTHER, owner_id: fake.OTHER, status: 'active', version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' },
     ...s.reports,
   )
   fake.reports.dashboards.push(...s.dashboards)
@@ -151,7 +151,7 @@ describe('editor nástěnky (ADR-190)', () => {
 
   it('odmítnutí 422 ukáže důvod a firemní nástěnka nabídne jen firemní reporty', async () => {
     const fake = withSamples([...WRITE, 'crm:settings:admin'])
-    fake.reports.reports.push({ id: 'a2000000-0000-4000-8000-000000000199', name: 'Soukromý report', name_translations: {}, description: null, visibility: 'private', team_id: null, definition: { entity: 'deal', kind: 'summary', aggregates: [{ function: 'count' }], currency_mode: 'legal_entity' }, created_by: '00000000-0000-4000-8000-000000000001', status: 'active', version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' })
+    fake.reports.reports.push({ id: 'a2000000-0000-4000-8000-000000000199', name: 'Soukromý report', name_translations: {}, description: null, visibility: 'private', team_id: null, definition: { entity: 'deal', kind: 'summary', aggregates: [{ function: 'count' }], currency_mode: 'legal_entity' }, created_by: '00000000-0000-4000-8000-000000000001', owner_id: '00000000-0000-4000-8000-000000000001', status: 'active', version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' })
     fake.failNext.set('POST /v1/dashboards', apiProblem(422, 'validation', undefined, [{ field: 'components', key: 'api.reports.prilis_mnoho_komponent', params: { max: 1 } }]))
     renderApp(fake, '/dashboards/new')
     await screen.findByRole('heading', { level: 1, name: 'Nová nástěnka' })
@@ -185,7 +185,7 @@ describe('výběr záznamu ve filtru přes hledání (ADR-192)', () => {
 
   it('záznam mimo rozsah dat nebo po výmazu se v uloženém filtru ukáže jako nedostupný', async () => {
     const fake = fakeApi({ permissions: WRITE, foreignAccount: true })
-    const report = { id: 'a2000000-0000-4000-8000-000000000150', name: 'Obchody cizí firmy', name_translations: {}, description: null, visibility: 'private' as const, team_id: null, definition: { entity: 'deal' as const, kind: 'summary' as const, filters: [{ field: 'account_id', operator: 'eq' as const, value: '10000000-0000-4000-8000-000000000006' }], aggregates: [{ function: 'count' as const }], currency_mode: 'legal_entity' as const }, created_by: '00000000-0000-4000-8000-000000000001', status: 'active' as const, version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' }
+    const report = { id: 'a2000000-0000-4000-8000-000000000150', name: 'Obchody cizí firmy', name_translations: {}, description: null, visibility: 'private' as const, team_id: null, definition: { entity: 'deal' as const, kind: 'summary' as const, filters: [{ field: 'account_id', operator: 'eq' as const, value: '10000000-0000-4000-8000-000000000006' }], aggregates: [{ function: 'count' as const }], currency_mode: 'legal_entity' as const }, created_by: '00000000-0000-4000-8000-000000000001', owner_id: '00000000-0000-4000-8000-000000000001', status: 'active' as const, version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' }
     fake.reports.reports.push(report)
     renderApp(fake, `/reports/${report.id}/edit`)
     await screen.findByRole('heading', { level: 1, name: /Úprava reportu/ })

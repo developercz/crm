@@ -161,14 +161,16 @@ jobs:
           docker rm "$id"
           "$RUNNER_TEMP/promtool" --version
       - name: Vyrenderovat a ověřit každé overlay
+        # kubeconform běží bez sítě jen nad schématy připnutými v deploy/schemas, výpadek GitHubu CI nezastaví
+        # (docs/provoz/schemata-kubernetes.md). Druh bez uloženého schématu kontrolu shodí.
         run: |
           mkdir -p render
           for dir in deploy/overlays/*/; do
             env=$(basename "$dir")
             docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/$env" > "render/$env.yaml"
-            docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
-              -schema-location default \
-              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            docker run --rm -i --network none -v "$PWD/deploy/schemas":/schemas:ro "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
+              -schema-location '/schemas/kubernetes/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
+              -schema-location '/schemas/crd/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               - < "render/$env.yaml"
             python deploy/check-pod-security.py < "render/$env.yaml"
             python deploy/check-ingress.py < "render/$env.yaml"
@@ -187,9 +189,9 @@ jobs:
             sed -i "s#^resources:#components:\n  - ../../components/$name\nresources:#" "$tmp/kustomization.yaml"
             docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/overlays/_component-$name" > "render/component-$name.yaml"
             rm -rf "$tmp"
-            docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
-              -schema-location default \
-              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            docker run --rm -i --network none -v "$PWD/deploy/schemas":/schemas:ro "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
+              -schema-location '/schemas/kubernetes/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
+              -schema-location '/schemas/crd/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
               - < "render/component-$name.yaml"
             python deploy/check-pod-security.py < "render/component-$name.yaml"
           done

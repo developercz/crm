@@ -209,4 +209,48 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
     const metrics = t.metrics.render().split('\n').filter((l) => l.startsWith('crm_report_admissions_total{'))
     log('\nNÁSTĚNKA 6 DÍLŮ\n' + rows.join('\n') + '\n' + metrics.join('\n'))
   })
+  // Export 10 000 a 50 000 řádků (ADR-193). Tabulka obchodů se sedmi sloupci včetně odkazů s popisky a částky, CSV i XLSX,
+  // třikrát, medián a nejhorší čas celé odpovědi, velikost souboru, nejvyšší nárůst haldy a nejvyšší RSS celého procesu
+  // testu (aplikace, testovací data a vitest) během exportu. Pro podmínky podu spouštět s NODE_OPTIONS=--max-old-space-size=384.
+  it('export 10 000 a 50 000 řádků', async () => {
+    const policies = await t.app.inject({ method: 'GET', url: '/v1/settings/policies', headers: { authorization: auth.admin! } })
+    const patch = await t.app.inject({ method: 'PATCH', url: '/v1/settings/policies', headers: { authorization: auth.admin!, 'if-match': policies.headers.etag as string }, payload: { values: { report_export_max_rows: 50000, report_export_daily_limit_per_user: 1000, report_statement_timeout_ms: 60000 }, reason: 'měření exportu' } })
+    expect(patch.statusCode, patch.body).toBe(200)
+    const rows: string[] = []
+    for (const limit of [10_000, 50_000]) {
+      const definition = { entity: 'deal', kind: 'tabular', columns: ['name', 'account_id', 'owner_id', 'stage_id', 'amount', 'created_at', 'status'], sort: [{ field: 'created_at', direction: 'desc' }], ...(limit < DEALS ? { limit } : {}) }
+      const res = await t.app.inject({ method: 'POST', url: '/v1/reports', headers: { authorization: auth.admin!, 'idempotency-key': randomUUID() }, payload: { name: `Export ${limit}`, visibility: 'company', definition } })
+      expect(res.statusCode, res.body).toBe(201)
+      const id = res.json().id as string
+      for (const format of ['csv', 'xlsx'] as const) {
+        const times: number[] = []
+        let size = 0
+        let heap = 0
+        let rss = 0
+        for (let i = 0; i < 3; i++) {
+          global.gc?.()
+          const before = process.memoryUsage().heapUsed
+          let peak = before
+          let peakRss = 0
+          const timer = setInterval(() => {
+            const m = process.memoryUsage()
+            peak = Math.max(peak, m.heapUsed)
+            peakRss = Math.max(peakRss, m.rss)
+          }, 20)
+          const started = performance.now()
+          const r = await t.app.inject({ method: 'POST', url: `/v1/reports/${id}/export`, headers: { authorization: auth.admin! }, payload: { format } })
+          times.push(performance.now() - started)
+          clearInterval(timer)
+          expect(r.statusCode, r.body.slice(0, 300)).toBe(200)
+          expect(r.headers['x-report-row-count']).toBe(String(Math.min(limit, DEALS)))
+          size = r.rawPayload.length
+          heap = Math.max(heap, peak - before)
+          rss = Math.max(rss, peakRss)
+        }
+        times.sort((a, b) => a - b)
+        rows.push(`| ${Math.min(limit, DEALS)} | ${format} | ${Math.round(times[1]!)} | ${Math.round(times[2]!)} | ${(size / 1048576).toFixed(1)} | ${Math.round(heap / 1048576)} | ${Math.round(rss / 1048576)} |`)
+      }
+    }
+    log('\nEXPORT\n' + rows.join('\n'))
+  })
 })

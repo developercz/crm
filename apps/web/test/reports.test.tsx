@@ -21,7 +21,7 @@ async function choose(label: RegExp | string, option: RegExp | string, within_: 
   await userEvent.click(await screen.findByRole('option', { name: option }))
 }
 const saveCompany = (fake: ReturnType<typeof fakeApi>, definition: ReportDefinition, name = 'Obchody podle fáze') => {
-  const r = { id: `a2000000-0000-4000-8000-0000000009${String(fake.reports.reports.length).padStart(2, '0')}`, name, name_translations: {}, description: 'Pro celou firmu', visibility: 'company' as const, team_id: null, definition, created_by: fake.OTHER, status: 'active' as const, version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' }
+  const r = { id: `a2000000-0000-4000-8000-0000000009${String(fake.reports.reports.length).padStart(2, '0')}`, name, name_translations: {}, description: 'Pro celou firmu', visibility: 'company' as const, team_id: null, definition, created_by: fake.OTHER, owner_id: fake.OTHER, status: 'active' as const, version: 1, created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' }
   fake.reports.reports.push(r)
   return r
 }

@@ -14,13 +14,13 @@ import ui from '../../components/ui.module.css'
 
 type Visibility = Report['visibility']
 
-// Kdo smí uložený report měnit (ADR-184): soukromý autor, report týmu autor s crm:reports:share nebo správce, report firmy
-// jen správce. Vždy s crm:reports:write. O skutečném oprávnění rozhoduje API, UI jen skryje akce, které by odmítlo.
+// Kdo smí uložený report měnit (ADR-184, ADR-194): soukromý vlastník, report týmu vlastník s crm:reports:share nebo správce,
+// report firmy jen správce. Vždy s crm:reports:write. O skutečném oprávnění rozhoduje API, UI jen skryje akce, které by odmítlo.
 export function canManage(s: { user: { id: string }; can(p: string): boolean }, r: Report) {
   if (!s.can('crm:reports:write')) return false
-  if (r.visibility === 'private') return r.created_by === s.user.id
+  if (r.visibility === 'private') return r.owner_id === s.user.id
   if (r.visibility === 'company') return s.can('crm:settings:admin')
-  return s.can('crm:settings:admin') || (r.created_by === s.user.id && s.can('crm:reports:share'))
+  return s.can('crm:settings:admin') || (r.owner_id === s.user.id && s.can('crm:reports:share'))
 }
 
 // Uložení reportu s názvem a viditelností (ADR-184). Nový report volí viditelnost podle oprávnění: soukromý každý

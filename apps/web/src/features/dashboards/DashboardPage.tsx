@@ -15,6 +15,7 @@ import ui from '../../components/ui.module.css'
 import { ReportTable, ResultInfo, ViewSwitch } from '../reports/ReportResultView'
 import { ReportVisual } from '../reports/ReportVisual'
 import { visibilityLabel } from '../reports/labels'
+import { canTransfer, CopyLinkButton, TransferDialog } from '../reports/sharing'
 import { CONCURRENCY, canManageDashboard, createLimiter, filterFromParams, filterToParams, ordered } from './model'
 import { DashboardFilterFields } from './DashboardFilterFields'
 import styles from './Dashboards.module.css'
@@ -34,6 +35,8 @@ export function DashboardPage() {
   const dashboard = useQuery({ queryKey: ['dashboards', 'detail', id], queryFn: () => api.get<Dashboard>(`/v1/dashboards/${id}`) })
   const [refresh, setRefresh] = useState(0)
   const [archiving, setArchiving] = useState(false)
+  const [transferring, setTransferring] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const key = useRef(crypto.randomUUID())
   const limit = useMemo(() => createLimiter(CONCURRENCY), [id])
   const archive = useMutation({
@@ -72,6 +75,12 @@ export function DashboardPage() {
               {t('dashboards.refresh')}
             </SubmitButton>
           ) : null}
+          <CopyLinkButton onCopied={(ok) => setNotice(t(ok ? 'dashboards.link_copied' : 'reports.link_failed'))} />
+          {canTransfer(session, d) && d.status === 'active' ? (
+            <Button className={ui.button} onPress={() => setTransferring(true)}>
+              {t('reports.transfer')}
+            </Button>
+          ) : null}
           {manage && d.status === 'active' ? (
             <Button className={ui.button} onPress={() => void navigate(`/dashboards/${d.id}/edit`)}>
               {t('dashboards.edit')}
@@ -85,6 +94,9 @@ export function DashboardPage() {
         </div>
       </div>
       <p className={ui.hint}>{t('dashboards.scope_note', { count: d.components.length })}</p>
+      <div role="status" className={ui.hint}>
+        {notice}
+      </div>
       {d.status === 'archived' ? (
         <p role="status" className={styles.notice}>
           {t('dashboards.archived')}
@@ -124,6 +136,23 @@ export function DashboardPage() {
           <ComponentCard key={c.id} dashboard={d} component={c} filter={applied} filterKey={filterKey} refresh={refresh} limit={limit} active={d.status === 'active'} />
         ))}
       </div>
+      {transferring ? (
+        <TransferDialog
+          kind="dashboard"
+          record={d}
+          onClose={() => {
+            setTransferring(false)
+            void dashboard.refetch()
+          }}
+          onDone={async (updated) => {
+            setTransferring(false)
+            await queryClient.invalidateQueries({ queryKey: ['dashboards', 'list'] })
+            if (updated.visibility === 'private') return void navigate('/dashboards')
+            setNotice(t('reports.transfer_done'))
+            queryClient.setQueryData(['dashboards', 'detail', updated.id], updated)
+          }}
+        />
+      ) : null}
       <ConfirmDialog
         isOpen={archiving}
         onOpenChange={setArchiving}

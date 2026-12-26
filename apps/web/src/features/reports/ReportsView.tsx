@@ -15,7 +15,8 @@ import { entityLabel, useReportCatalog, visibilityLabel } from './labels'
 // Seznam reportů jako pohled (UX 5): výchozí pohledy Všechny, Moje, Týmu a Firmy podle viditelnosti a filtr entity
 // v URL, aby šel výběr sdílet odkazem. API vrací jen reporty, které uživatel vidí (ADR-184). Nový report jen
 // s crm:reports:write, role readonly uložené reporty jen spouští.
-const VIEWS = ['all', 'private', 'team', 'company'] as const
+// Pohled inactive je jen pro správce: záznamy neaktivních vlastníků včetně soukromých k předání nástupci (ADR-194).
+const VIEWS = ['all', 'private', 'team', 'company', 'inactive'] as const
 const ALL = 'all'
 
 export function ReportsView() {
@@ -25,10 +26,11 @@ export function ReportsView() {
   const navigate = useNavigate()
   const { can } = useSession()
   const [params, setParams] = useSearchParams()
-  const view = (VIEWS as readonly string[]).includes(params.get('visibility') ?? '') ? (params.get('visibility') as (typeof VIEWS)[number]) : ALL
+  const views = VIEWS.filter((v) => v !== 'inactive' || can('crm:settings:admin'))
+  const view = (views as readonly string[]).includes(params.get('visibility') ?? '') ? (params.get('visibility') as (typeof VIEWS)[number]) : ALL
   const entity = params.get('entity') ?? ALL
   const catalog = useReportCatalog()
-  const query = { ...(view !== ALL ? { visibility: view } : {}), ...(entity !== ALL ? { entity } : {}) }
+  const query = { ...(view === 'inactive' ? { owner_inactive: true } : view !== ALL ? { visibility: view } : {}), ...(entity !== ALL ? { entity } : {}) }
   const list = useQuery({ queryKey: ['reports', 'list', query], queryFn: () => api.get<{ items: Report[] }>('/v1/reports', query) })
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params)
@@ -50,7 +52,7 @@ export function ReportsView() {
       </div>
       <div className={ui.toolbar}>
         <div className={`${ui.rowActions} ${ui.alignEnd}`}>
-          <Choice label={t('views.picker')} value={view} onChange={(v) => set('visibility', v)} options={VIEWS.map((v) => ({ id: v, label: t('reports.view', { view: v }) }))} />
+          <Choice label={t('views.picker')} value={view} onChange={(v) => set('visibility', v)} options={views.map((v) => ({ id: v, label: t('reports.view', { view: v }) }))} />
           <Choice
             label={t('reports.entity_label')}
             value={entity}

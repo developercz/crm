@@ -12,12 +12,12 @@ export const CONCURRENCY = 2
 export type Visibility = Dashboard['visibility']
 type Session = { user: { id: string }; can(p: string): boolean }
 
-// Kdo smí dashboard měnit, stejně jako report (ADR-184, ADR-190).
-export function canManageDashboard(s: Session, d: Pick<Dashboard, 'visibility' | 'created_by'>) {
+// Kdo smí dashboard měnit, stejně jako report (ADR-184, ADR-190), podle vlastníka (ADR-194).
+export function canManageDashboard(s: Session, d: Pick<Dashboard, 'visibility' | 'owner_id'>) {
   if (!s.can('crm:reports:write')) return false
-  if (d.visibility === 'private') return d.created_by === s.user.id
+  if (d.visibility === 'private') return d.owner_id === s.user.id
   if (d.visibility === 'company') return s.can('crm:settings:admin')
-  return s.can('crm:settings:admin') || (d.created_by === s.user.id && s.can('crm:reports:share'))
+  return s.can('crm:settings:admin') || (d.owner_id === s.user.id && s.can('crm:reports:share'))
 }
 
 // Report, který uvidí každý čtenář dashboardu: soukromý dashboard cokoli, dashboard týmu reporty firmy a téhož týmu,
@@ -57,11 +57,26 @@ const KINDS = ['account', 'contact', 'lead', 'deal'] as const
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const FILTER_PARAMS = ['period', 'team', 'owner', 'entity', 'record'] as const
 
+// Pevné období od a do (ADR-195): kalendářní dny RRRR-MM-DD, které se neposouvají podle pásma, a od nejvýš do.
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+export const validDay = (v: string) => DAY.test(v) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v)
+export function rangeError(from: string, to: string): 'missing' | 'invalid' | 'order' | null {
+  if (!from || !to) return 'missing'
+  if (!validDay(from) || !validDay(to)) return 'invalid'
+  return from > to ? 'order' : null
+}
+function parseRange(value: string): { from: string; to: string } | null {
+  const [from, to] = value.split('..')
+  return from !== undefined && to !== undefined && rangeError(from, to) === null ? { from, to } : null
+}
+
 export function filterFromParams(params: URLSearchParams, saved: DashboardFilter): DashboardFilter {
   if (!FILTER_PARAMS.some((k) => params.has(k))) return saved
   const out: DashboardFilter = {}
+  const range = parseRange(params.get('period') ?? '')
   const [unit, offset] = (params.get('period') ?? '').split(':')
-  if ((UNITS as readonly string[]).includes(unit ?? '') && /^-?\d{1,3}$/.test(offset ?? '')) out.period = { unit: unit as (typeof UNITS)[number], offset: Number(offset) }
+  if (range) out.period = range
+  else if ((UNITS as readonly string[]).includes(unit ?? '') && /^-?\d{1,3}$/.test(offset ?? '')) out.period = { unit: unit as (typeof UNITS)[number], offset: Number(offset) }
   const team = params.get('team')
   if (team && UUID.test(team)) out.team_id = team
   const owner = params.get('owner')
@@ -76,7 +91,7 @@ export function filterFromParams(params: URLSearchParams, saved: DashboardFilter
 export function filterToParams(f: DashboardFilter, params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params)
   for (const k of FILTER_PARAMS) next.delete(k)
-  if (f.period) next.set('period', `${f.period.unit}:${f.period.offset}`)
+  if (f.period) next.set('period', 'from' in f.period ? `${f.period.from}..${f.period.to}` : `${f.period.unit}:${f.period.offset}`)
   if (f.team_id) next.set('team', f.team_id)
   if (f.owner) next.set('owner', f.owner)
   if (f.legal_entity_id) next.set('entity', f.legal_entity_id)

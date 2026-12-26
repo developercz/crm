@@ -58,7 +58,7 @@ const VOICE_SAMPLE = toneWav()
 // as: 'legal' přihlásí místo Jany posuzovatelku Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
 // U ní ukázka hlídá rozsah vlastních záznamů jako API: seznam obchodů je prázdný a obchod i posuzovanou smlouvu
 // vidí jen přes výjimku člena fronty po dobu kontroly (ADR-99, ADR-174). Ostatní testy rozsah dat nepotřebují.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean; allowedCurrencies?: string[]; foreignAccount?: boolean } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean; allowedCurrencies?: string[]; foreignAccount?: boolean; inactiveUsers?: string[] } = {}) {
   const calls: Call[] = []
   const legal = opts.as === 'legal'
   // Přihlášený uživatel. Data ukázky vlastní a řeší Jana (ME), posuzovatelka Lucie nic nevlastní.
@@ -344,6 +344,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     { id: '80000000-0000-4000-8000-000000000005', document_id: '81000000-0000-4000-8000-000000000005', version: 1, parent_type: 'activity', parent_id: '90000000-0000-4000-8000-000000000003', filename: 'Hlasová poznámka 3. 12. 2026 14-10.wav', mime: 'audio/wav', size_bytes: VOICE_SAMPLE.size, sha256: 'e'.repeat(64), status: 'available', source: 'upload', uploaded_by: ME, created_at: '2026-12-03T14:10:00Z', revision: 2 },
   ]
   const uploads: { url: string; headers: Record<string, string>; size: number }[] = []
+  // Stažené soubory exportu (ADR-193) a uživatelé označení jako neaktivní v Keycloaku (ADR-138).
+  const downloads: { path: string; filename: string; type: string; text: string }[] = []
+  const inactiveUsers = new Set<string>(opts.inactiveUsers ?? [])
   // Obsah nahraných souborů podle URL nahrání. S blobDownloads (ukázka v prohlížeči) ho stažení vydá jako adresu blob:,
   // jinak testy dostanou adresu s3.test.
   const blobDownloads = opts.blobDownloads ?? false
@@ -627,6 +630,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     today: () => zonedInput(new Date(), 'Europe/Prague').slice(0, 10),
     teamMembers: (teamId) => assignments.filter((a) => a.team_id === teamId && !a.valid_to).map((a) => a.user_id),
     myTeam: () => assignments.find((a) => a.user_id === SELF && !a.valid_to)?.team_id ?? null,
+    inactive: (id) => inactiveUsers.has(id),
+    userCan: (id, p) => {
+      const u = users.find((x) => x.id === id)
+      return !!u && permissionsOf(u).includes(p)
+    },
+    userTeam: (id) => assignments.find((a) => a.user_id === id && !a.valid_to)?.team_id ?? null,
   })
 
   const api: Api = {
@@ -1308,6 +1317,18 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       throw new Error(`fakeApi: ${method} ${path} (versioned)`)
     },
+    async download(path: string, body: unknown) {
+      calls.push({ method: 'POST', path, body })
+      const fail = failNext.get(`POST ${path}`)
+      if (fail) {
+        failNext.delete(`POST ${path}`)
+        throw fail
+      }
+      const file = reports.exportFile(path, body)
+      if (!file) throw new Error(`fakeApi: POST ${path} (download)`)
+      downloads.push({ path, filename: file.filename, type: file.blob.type, text: await file.blob.text() })
+      return file
+    },
     async upload(url: string, headers: Record<string, string>, file: Blob) {
       const fail = failNext.get('PUT storage')
       if (fail) {
@@ -1428,5 +1449,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, calls, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

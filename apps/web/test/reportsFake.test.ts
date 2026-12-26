@@ -18,7 +18,7 @@ const failure = async (p: Promise<unknown>) => {
   throw new Error('volání mělo selhat')
 }
 
-// Ukázka reportů pro stavbu obrazovek R3 nad daty v paměti (ADR-183 až ADR-186). Tvar podle kontraktu v1.45.
+// Ukázka reportů pro stavbu obrazovek R3 nad daty v paměti (ADR-183 až ADR-186). Tvar podle kontraktu v1.46.
 describe('ukázka reportů (fakeApi)', () => {
   it('katalog z kontraktu zúžený podle oprávnění a zapnutých modulů', async () => {
     const fake = fakeApi({ permissions: REPORTS })

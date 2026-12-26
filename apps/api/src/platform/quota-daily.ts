@@ -58,6 +58,13 @@ export class DailyQuota {
     return row.rows[0] ? { allowed: true, count: Number(row.rows[0].count) } : limited
   }
 
+  // Zvýšení ve vlastní krátké transakci mimo transakci operace. Pro operace bez klíče idempotence, které nic nemění,
+  // například export reportu (ADR-193): čítač nedrží zámek řádku po celou dobu vyhodnocení a odmítnutí jde zapsat hned,
+  // protože řádek čítače nezamyká transakce operace. Počítá se pokus, chyba po zvýšení čítač nevrátí.
+  async consumeOwn(q: { key: string; subject: string; limit: number; cost?: number }): Promise<DailyResult> {
+    return this.deps.db.transaction().execute((tx) => this.consume(tx, q))
+  }
+
   // Odmítnutí stropem po skončení transakce operace. První odmítnutí v daném dni se zapíše do auditu jako
   // quota.daily_exceeded s operací a id korelace, další už ne, aby audit nezahltil ten, kdo zahlcuje (ADR-163).
   // Zápis běží mimo transakci operace, protože ta odpověď 429 vrátí zpět. Vždy skončí výjimkou 429 s Retry-After

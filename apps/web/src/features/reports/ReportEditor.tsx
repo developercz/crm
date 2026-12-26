@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import { Button, Checkbox, Label, Radio, RadioGroup } from 'react-aria-components'
+import { Button, Checkbox, FieldError, Input, Label, Radio, RadioGroup, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { Report, ReportCatalog, ReportEntity, ReportResult } from '../../api/types'
@@ -374,7 +374,9 @@ function DisplaySection({ entity, draft, onChange, err }: SectionProps) {
   )
 }
 
-// Období jako relativní filtr nad polem data (in_period v pásmu firmy), uložený report tak ukazuje vždy aktuální měsíc.
+// Období jako filtr nad polem data (in_period v pásmu firmy): relativní, takže uložený report ukazuje vždy aktuální měsíc,
+// nebo pevné od a do (ADR-195).
+const FIXED_PERIOD = 'fixed'
 function PeriodSection({ entity, draft, onChange, err }: SectionProps) {
   const { t } = useI18n()
   const dated = entity.fields.filter((f) => isDated(f) && (f.operators as string[]).includes('in_period'))
@@ -397,16 +399,31 @@ function PeriodSection({ entity, draft, onChange, err }: SectionProps) {
           <Choice
             label={t('reports.period_label')}
             className={styles.grow}
-            value={`${p.unit}:${p.offset}`}
+            value={p.range ? FIXED_PERIOD : `${p.unit}:${p.offset}`}
             onChange={(k) => {
+              if (k === FIXED_PERIOD) return onChange({ ...draft, period: { ...p, range: p.range ?? { from: '', to: '' } } })
               const [unit, offset] = k.split(':')
-              onChange({ ...draft, period: { ...p, unit: unit as Period, offset: Number(offset) } })
+              onChange({ ...draft, period: { field: p.field, unit: unit as Period, offset: Number(offset), range: null } })
             }}
-            options={PERIODS.flatMap((u) => [0, -1, 1].map((o) => ({ id: `${u}:${o}`, label: t('reports.relative_period', { unit: u, offset: o < 0 ? 'previous' : o > 0 ? 'next' : 'current' }) })))}
-            error={err(`definition.filters.${index}.value`)}
+            options={[...PERIODS.flatMap((u) => [0, -1, 1].map((o) => ({ id: `${u}:${o}`, label: t('reports.relative_period', { unit: u, offset: o < 0 ? 'previous' : o > 0 ? 'next' : 'current' }) }))), { id: FIXED_PERIOD, label: t('dashboards.filter_fixed') }]}
+            error={p.range ? null : err(`definition.filters.${index}.value`)}
           />
         ) : null}
       </div>
+      {p?.range ? (
+        // Pevné období od a do (ADR-195): kalendářní dny, které se podle pásma neposouvají.
+        <div className={styles.inline}>
+          <TextField type="date" className={`${ui.field} ${styles.grow}`} value={p.range.from} onChange={(from) => onChange({ ...draft, period: { ...p, range: { ...p.range!, from } } })} isInvalid={!!err(`definition.filters.${index}.value`)}>
+            <Label>{t('dashboards.filter_from')}</Label>
+            <Input />
+          </TextField>
+          <TextField type="date" className={`${ui.field} ${styles.grow}`} value={p.range.to} onChange={(to) => onChange({ ...draft, period: { ...p, range: { ...p.range!, to } } })} isInvalid={!!err(`definition.filters.${index}.value`)}>
+            <Label>{t('dashboards.filter_to')}</Label>
+            <Input />
+            <FieldError className={ui.fieldError}>{err(`definition.filters.${index}.value`)}</FieldError>
+          </TextField>
+        </div>
+      ) : null}
       <p className={ui.hint}>{t('reports.period_hint')}</p>
     </fieldset>
   )

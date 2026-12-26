@@ -1067,7 +1067,7 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastavení a jeho sekce.
 
-### 2.20 Reporty (R3 a R4, ADR-183 až ADR-192)
+### 2.20 Reporty (R3 až R5, ADR-183 až ADR-195)
 
 **Seznam reportů** (`/reports`). Pohled s výchozími pohledy Všechny reporty, Moje reporty, Reporty týmu a Reporty firmy (parametr `visibility`) a filtrem Záznamy (parametr `entity`), oba v URL. API vrací jen reporty, které uživatel vidí. Tabulka Název, Záznamy, Kdo report uvidí, Změněno, řádek otevře report. Nový report jen s `crm:reports:write`. Prázdný stav podle pohledu s akcí Nový report.
 
@@ -1127,7 +1127,30 @@ Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastaven�
 | 503 `module-disabled` | „Tato část aplikace je dočasně vypnutá.“ Vypnutý modul `reports` skryje celou oblast. |
 | 403 | Editor bez `crm:reports:write` nebo bez práva report měnit ukáže odmítnutí. |
 
-### 2.21 Nástěnky (R4, ADR-190 až ADR-192)
+**Export, odkaz, kopie a předání (R5, ADR-193, ADR-194).** Záhlaví uloženého reportu má vedle Upravit a Archivovat akce Exportovat (jen s `crm:reports:export`), Kopírovat odkaz, Vytvořit kopii (s `crm:reports:write`) a Předat vlastnictví (kdo report spravuje, správce i soukromý report neaktivního vlastníka). Pod záhlavím je oblast `role="status"`, která oznámí zkopírovaný odkaz, stažený soubor nebo předání.
+
+- Dialog Export reportu: volba Formát souboru (Sešit pro tabulkový procesor XLSX, výchozí, nebo CSV pro další zpracování), text, že soubor obsahuje jen záznamy, které uživatel smí vidět, bez mezisoučtů, s auditem a denním limitem. U reportu s osobními údaji upozornění, že výmaz v CRM se na soubor nevztahuje, a bez `crm:reports:export_personal` vysvětlení a zakázané Stáhnout soubor. Chyby 422 `export-row-limit` a 429 v dialogu. Soubor se stáhne pod názvem z API (název reportu a den).
+- Kopírovat odkaz vloží do schránky adresu reportu a oznámí, že příjemce report otevře jen tehdy, když ho smí vidět, a uvidí jen svá data.
+- Vytvořit kopii založí soukromou kopii a otevře ji.
+- Dialog Předat report: Nový vlastník (uživatelé s oprávněním upravovat reporty, u reportu týmu členové týmu se sdílením a správci), vysvětlení důsledku podle viditelnosti, Předat s If-Match a konfliktem 412. Po předání soukromého reportu se web vrátí na seznam.
+- Seznam reportů má pro správce pohled Reporty neaktivních vlastníků (`visibility=inactive`, v API `owner_inactive=true`).
+
+**Pevné období v editoru (R5, ADR-195).** Oddíl Období nabízí vedle relativních období volbu Pevné období od do se dvěma poli data Od a Do. Opačné pořadí ukáže chybu u pole a náhled se nespustí.
+
+```
+┌ Pipeline podle fáze ─ [Exportovat] [Kopírovat odkaz] [Vytvořit kopii] [Předat vlastnictví] [Upravit report] ┐
+│ Odkaz na report je ve schránce. Příjemce ho otevře jen tehdy, když report smí vidět…                         │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Export reportu ───────────────────────────────┐
+│ Formát souboru                                │
+│ (•) Sešit pro tabulkový procesor (XLSX)       │
+│ ( ) CSV pro další zpracování                  │
+│ Soubor obsahuje jen záznamy, které smíte…     │
+│                    [Zrušit] [Stáhnout soubor] │
+└───────────────────────────────────────────────┘
+```
+
+### 2.21 Nástěnky (R4 a R5, ADR-190 až ADR-195)
 
 Oblast Nástěnky (`/dashboards`) je v navigaci za Reporty se stejným oprávněním `crm:reports:read` a zapnutým modulem `reports`. Název Nástěnka je vlastní, zavedený vzor složení přehledu z uložených reportů zůstává.
 
@@ -1153,6 +1176,8 @@ Oblast Nástěnky (`/dashboards`) je v navigaci za Reporty se stejným oprávně
 | Filtr se nepoužil | Pod výsledkem Na tento díl se nepoužil filtr: období, subjekt. |
 | 422, 409 | Hláška chyby jen v dílu a Spustit znovu, ostatní díly běží. |
 | 429 | Díl počká podle Retry-After a zkusí to znovu, nejvýš dvakrát, pak hláška o limitu. |
+
+**Odkaz, předání a pevné období (R5, ADR-194, ADR-195).** Záhlaví nástěnky má Kopírovat odkaz (adresa i s filtrem v adrese) a Předat vlastnictví se stejným dialogem jako u reportu. Filtr nástěnky nabízí v poli Období volbu Pevné období od do se dvěma povinnými poli data Od a Do, adresa nese `period=RRRR-MM-DD..RRRR-MM-DD`. Opačné pořadí ukáže u pole Do chybu a filtr se nepoužije. Seznam nástěnek má pro správce pohled Nástěnky neaktivních vlastníků.
 
 **Editor nástěnky** (`/dashboards/new`, `/dashboards/:id/edit`). Oddíl Nástěnka (název, popis, Kdo nástěnku uvidí podle oprávnění jako u reportu, u uložené nástěnky jen informace), oddíl Díly (seznam v pořadí s Šířka Čtvrtina až Celá šířka, Výška Nízký až Nejvyšší, Období podle pole Výchozí, Období nepoužít nebo jiné pole data, ↑ ↓ a Odebrat, výběr Report jen z reportů, které uvidí každý čtenář, a Přidat díl) a oddíl Výchozí filtr. Pozice v mřížce se spočítají z pořadí po řádcích. Uložit nástěnku posílá u změny If-Match, konflikt 412 nabídne Načíst znovu a Přepsat, odmítnutí 422 ukáže důvody nad formulářem.
 
