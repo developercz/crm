@@ -2,7 +2,7 @@ import type { Principal } from './permissions.js'
 import type { Db, Tx } from './db.js'
 import type { EventWriter, Handler as EventHandler } from './events.js'
 import type { Operation } from './contract.js'
-import type { FieldError } from './problem.js'
+import type { FieldError, Localization } from './problem.js'
 import type { PolicyReader } from './policies.js'
 import type { KnownUser } from './users.js'
 import type { AnyJob } from './scheduler.js'
@@ -50,6 +50,8 @@ export type RequestContext = {
   reportCatalog: ReportCatalog
   // Databáze pro čtení reportů: čtecí replika z konfigurace, jinak primární databáze přes samostatný pool (ADR-185).
   analytics: AnalyticsDb
+  // Jazyk uživatele a překlad textů pro obsah odpovědi, který není chyba, například záhlaví exportu reportu (ADR-193).
+  localization: Localization
 }
 
 // Pool pro dotazy reportů (ADR-185). replica true znamená čtecí repliku, která může mít malé zpoždění za primární databází.

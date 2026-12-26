@@ -1,4 +1,4 @@
-import type { Dashboard, DashboardComponent, DashboardComponentResult, DashboardCreate, DashboardFilter, DashboardUpdate, Report, ReportCatalog, ReportCell, ReportColumn, ReportCreate, ReportDefinition, ReportFilter, ReportPreviewRequest, ReportResult, ReportRunRequest, ReportUpdate } from '../src/api/types'
+import type { Dashboard, DashboardComponent, DashboardComponentResult, DashboardCreate, DashboardFilter, DashboardUpdate, Report, ReportCatalog, ReportCell, ReportColumn, ReportCreate, ReportDefinition, ReportFilter, ReportPreviewRequest, ReportResult, ReportRunRequest, ReportUpdate, ReportExportRequest, ReportCopy, OwnershipTransfer } from '../src/api/types'
 import type { Query } from '../src/api/client'
 import catalog from '../src/api/contract-catalog.json'
 import { apiProblem, forbidden, moduleDisabled, type FieldText } from './problem'
@@ -33,6 +33,10 @@ export type FakeReportsDeps = {
   today(): string
   teamMembers(teamId: string): string[]
   myTeam(): string | null
+  // Neaktivní uživatelé podle Keycloaku a oprávnění uživatele z rolí posledního přihlášení (ADR-138, ADR-194).
+  inactive?(userId: string): boolean
+  userCan?(userId: string, permission: string): boolean
+  userTeam?(userId: string): string | null
 }
 
 // Částka jako řetězec s dvěma desetinnými místy, výpočet v haléřích přes BigInt jako apps/api/src/platform/money.ts.
@@ -67,6 +71,20 @@ export function periodRange(today: string, unit: string, offset: number): { from
 }
 
 // Kalendářní den okamžiku v pásmu firmy a první den období.
+// Relativní období, nebo pevné období od a do včetně jako v API (ADR-195).
+type PeriodValue = { unit: string; offset: number } | { from: string; to: string }
+const shiftDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+function periodOf(today: string, v: PeriodValue): { from: string; to: string } {
+  if ('from' in v) return { from: v.from, to: shiftDay(v.to, 1) }
+  return periodRange(today, v.unit, v.offset)
+}
+function previousPeriod(v: PeriodValue): PeriodValue {
+  if (!('from' in v)) return { unit: v.unit, offset: v.offset - 1 }
+  const days = Math.round((Date.parse(v.to) - Date.parse(v.from)) / 86_400_000)
+  const to = shiftDay(v.from, -1)
+  return { from: shiftDay(to, -days), to }
+}
+
 const dayOf = (v: unknown, type: string, tz: string) => (type === 'date' ? String(v) : zonedInput(new Date(String(v)), tz).slice(0, 10))
 function periodStart(day: string, unit: string): string {
   const d = new Date(`${day}T00:00:00Z`)
@@ -231,8 +249,7 @@ export function fakeReports(deps: FakeReportsDeps) {
         return deps.teamMembers(String(v)).includes(String(raw))
       case 'in_period': {
         if (empty) return false
-        const p = v as { unit: string; offset: number }
-        const r = periodRange(deps.today(), p.unit, p.offset)
+        const r = periodOf(deps.today(), v as PeriodValue)
         const day = dayOf(raw, type, deps.policy<string>('company_timezone'))
         return day >= r.from && day < r.to
       }
@@ -249,11 +266,12 @@ export function fakeReports(deps: FakeReportsDeps) {
     const periods = all.filter((f) => f.operator === 'in_period' && f.ref_field === undefined)
     if (periods.length !== 1) return { ...result, comparison: { status: periods.length ? 'ambiguous_period' : 'no_period', total: null, current_from: null, current_to: null, previous_from: null, previous_to: null } }
     const p = periods[0]!
-    const v = p.value as { unit: string; offset: number }
-    const shift = (f: ReportFilter) => (f === p ? { ...f, value: { unit: v.unit, offset: v.offset - 1 } } : f) as ReportFilter
+    const v = p.value as PeriodValue
+    const previous = previousPeriod(v)
+    const shift = (f: ReportFilter) => (f === p ? { ...f, value: previous } : f) as ReportFilter
     const prev = evaluateOnce({ ...def, filters: (def.filters ?? []).map(shift) }, extra.map(shift), limit)
-    const cur = periodRange(deps.today(), v.unit, v.offset)
-    const before = periodRange(deps.today(), v.unit, v.offset - 1)
+    const cur = periodOf(deps.today(), v)
+    const before = periodOf(deps.today(), previous)
     return { ...result, comparison: { status: 'ok', total: prev.total, current_from: cur.from, current_to: addDays(cur.to, -1), previous_from: before.from, previous_to: addDays(before.to, -1) } }
   }
 
@@ -414,7 +432,7 @@ export function fakeReports(deps: FakeReportsDeps) {
     }
   }
 
-  const visible = (r: Report) => r.visibility === 'company' || (r.visibility === 'private' ? r.created_by === deps.me : deps.can('crm:settings:admin') || r.team_id === deps.myTeam())
+  const visible = (r: Report) => r.visibility === 'company' || (r.visibility === 'private' ? r.owner_id === deps.me : deps.can('crm:settings:admin') || r.team_id === deps.myTeam())
   const find = (id: string) => {
     const r = reports.find((x) => x.id === id)
     if (!r || !visible(r)) throw apiProblem(404, 'not-found')
@@ -427,13 +445,63 @@ export function fakeReports(deps: FakeReportsDeps) {
   }
   const manage = (r: Report) => {
     if (r.visibility === 'company' && !deps.can('crm:settings:admin')) throw forbidden('crm:settings:admin')
-    if (r.visibility === 'team' && !deps.can('crm:settings:admin') && !(r.created_by === deps.me && deps.can('crm:reports:share'))) throw forbidden('crm:reports:share')
+    if (r.visibility === 'team' && !deps.can('crm:settings:admin') && !(r.owner_id === deps.me && deps.can('crm:reports:share'))) throw forbidden('crm:reports:share')
+  }
+  // Předání vlastnictví (ADR-194): soukromý záznam vlastník, správce jen u neaktivního vlastníka, jinak pravidla správy.
+  // Nový vlastník aktivní s crm:reports:write, u záznamu týmu člen týmu se sdílením nebo správce.
+  const transfer = <T extends Report | Dashboard>(r: T, ownerId: string, ifMatch: number | undefined, seen: (x: T) => boolean): T => {
+    if (!seen(r)) {
+      if (!(r.visibility === 'private' && deps.can('crm:settings:admin') && deps.inactive?.(r.owner_id))) throw apiProblem(404, 'not-found')
+    } else manage(r as unknown as Report)
+    if (ifMatch !== r.version) throw apiProblem(412, 'precondition-failed')
+    if (r.status === 'archived') throw apiProblem(409, 'conflict', { key: 'api.reports.report_je_archivovany' })
+    if (ownerId === r.owner_id) return r
+    const invalid = (key: string) => apiProblem(422, 'validation', undefined, [{ field: 'owner_id', key }])
+    if (deps.inactive?.(ownerId) || !deps.userCan) throw invalid('api.reports.vlastnik_neaktivni')
+    if (!deps.userCan(ownerId, 'crm:reports:write')) throw invalid('api.reports.vlastnik_bez_opravneni')
+    if (r.visibility === 'team' && !deps.userCan(ownerId, 'crm:settings:admin')) {
+      if (!deps.userCan(ownerId, 'crm:reports:share')) throw invalid('api.reports.vlastnik_bez_sdileni')
+      if (deps.userTeam?.(ownerId) !== r.team_id) throw invalid('api.reports.vlastnik_mimo_tym')
+    }
+    Object.assign(r, { owner_id: ownerId, version: r.version + 1, updated_at: now() })
+    return r
+  }
+  // Seznam: co uživatel vidí, nebo správci s owner_inactive záznamy neaktivních vlastníků včetně soukromých.
+  const listed = <T extends Report | Dashboard>(x: T, seen: (y: T) => boolean, query?: Query) => {
+    if (query?.owner_inactive === true || query?.owner_inactive === 'true') {
+      if (!deps.can('crm:settings:admin')) throw forbidden('crm:settings:admin')
+      return !!deps.inactive?.(x.owner_id)
+    }
+    return seen(x)
+  }
+  // Export (ADR-193): oprávnění, osobní údaje jen s citlivým oprávněním, denní strop a strop řádků jako API. Ukázka
+  // vrací CSV z výsledku s apostrofem před textem se znakem vzorce. XLSX v ukázce nese jen typ souboru, sešit sestavuje API.
+  let exportsToday = 0
+  function exportFile(r: Report, b: ReportExportRequest): { blob: Blob; filename: string } {
+    guard(['crm:reports:read', 'crm:reports:export'])
+    const entity = CATALOG.entities[r.definition.entity]!
+    const keys = [...(r.definition.columns ?? []), ...(r.definition.groupings ?? []).map((g) => g.field)]
+    if (keys.some((k) => entity.fields[k]?.personal || ['contact', 'lead'].includes(entity.fields[k]?.ref ?? '')) && !deps.can('crm:reports:export_personal')) throw forbidden('crm:reports:export_personal')
+    check(r.definition, b.filters ?? [], false)
+    if (exportsToday >= deps.policy<number>('report_export_daily_limit_per_user')) throw apiProblem(429, 'rate-limited', { key: 'api.platform.limit_prekrocen', params: { seconds: 3600 } })
+    exportsToday++
+    const max = deps.policy<number>('report_export_max_rows')
+    const result = evaluateOnce({ ...r.definition, limit: Math.min(r.definition.limit ?? max, max) }, b.filters ?? [], undefined)
+    if (result.truncated && (r.definition.limit ?? Infinity) > max) throw apiProblem(422, 'export-row-limit', { key: 'api.reports.export_prilis_radku', params: { max } })
+    const text = (v: unknown) => {
+      const t = typeof v === 'object' && v !== null ? String((v as { label?: unknown; amount?: unknown }).label ?? (v as { amount?: unknown }).amount ?? '') : String(v ?? '')
+      const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t
+      return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+    }
+    const csv = '\ufeff' + [result.columns.map((c) => c.field ?? c.key).join(','), ...result.rows.map((row) => row.cells.map(text).join(','))].join('\r\n') + '\r\n'
+    const filename = `${r.name}-${deps.today()}.${b.format}`
+    return { blob: new Blob([b.format === 'csv' ? csv : ''], { type: b.format === 'csv' ? 'text/csv;charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename }
   }
 
   // Dashboardy (ADR-190, ADR-191) se stejnými pravidly jako API: viditelnost jako reporty, mřížka 12 sloupců bez překryvu,
   // reporty pro publikum dashboardu a komponenta s oprávněními a rozsahem dat přihlášeného, nedostupná jako stav.
   const dashboards: Dashboard[] = []
-  const dashVisible = (d: Dashboard) => d.visibility === 'company' || (d.visibility === 'private' ? d.created_by === deps.me : deps.can('crm:settings:admin') || d.team_id === deps.myTeam())
+  const dashVisible = (d: Dashboard) => d.visibility === 'company' || (d.visibility === 'private' ? d.owner_id === deps.me : deps.can('crm:settings:admin') || d.team_id === deps.myTeam())
   const reportVisible = (r: Report | undefined) => !!r && visible(r)
   const findDashboard = (id: string) => {
     const d = dashboards.find((x) => x.id === id)
@@ -507,6 +575,14 @@ export function fakeReports(deps: FakeReportsDeps) {
   return {
     reports,
     dashboards,
+    exportFile(path: string, body: unknown): { blob: Blob; filename: string } | undefined {
+      const m = /^\/v1\/reports\/([^/]+)\/export$/.exec(path)
+      if (!m) return undefined
+      guard(['crm:reports:read'])
+      const r = find(m[1]!)
+      if (r.status === 'archived') throw apiProblem(409, 'conflict', { key: 'api.reports.report_je_archivovany' })
+      return exportFile(r, body as ReportExportRequest)
+    },
     get(path: string, query?: Query): unknown {
       if (path === '/v1/reports/ref-labels') {
         guard(['crm:reports:read'])
@@ -525,7 +601,7 @@ export function fakeReports(deps: FakeReportsDeps) {
       }
       if (path === '/v1/dashboards') {
         guard(['crm:reports:read'])
-        return { items: dashboards.filter((d) => d.status === 'active' && dashVisible(d) && (!query?.visibility || d.visibility === query.visibility)).sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(view) }
+        return { items: dashboards.filter((d) => d.status === 'active' && listed(d, dashVisible, query) && (!query?.visibility || d.visibility === query.visibility)).sort((a, b) => a.name.localeCompare(b.name, 'cs')).map(view) }
       }
       const dm = /^\/v1\/dashboards\/([^/]+)$/.exec(path)
       if (dm) {
@@ -538,7 +614,7 @@ export function fakeReports(deps: FakeReportsDeps) {
       }
       if (path === '/v1/reports') {
         guard(['crm:reports:read'])
-        const items = reports.filter((r) => r.status === 'active' && visible(r) && (!query?.entity || r.definition.entity === query.entity) && (!query?.visibility || r.visibility === query.visibility))
+        const items = reports.filter((r) => r.status === 'active' && listed(r, visible, query) && (!query?.entity || r.definition.entity === query.entity) && (!query?.visibility || r.visibility === query.visibility))
         return { items: items.sort((a, b) => a.name.localeCompare(b.name, 'cs')) }
       }
       const m = /^\/v1\/reports\/([^/]+)$/.exec(path)
@@ -557,7 +633,7 @@ export function fakeReports(deps: FakeReportsDeps) {
         if (b.visibility === 'team' && b.team_id !== deps.myTeam() && !deps.can('crm:settings:admin')) throw apiProblem(422, 'validation', undefined, [{ field: 'team_id', key: 'api.reports.dashboard_tym_jen_vlastni' }])
         const team = b.visibility === 'team' ? (b.team_id ?? null) : null
         const components = checkComponents(b.components, { visibility: b.visibility, team_id: team }, null)
-        const d: Dashboard = { id: `a4000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, name: b.name, name_translations: b.name_translations ?? {}, description: b.description ?? null, visibility: b.visibility, team_id: team, filter: b.filter ?? {}, components: components as Dashboard['components'], created_by: deps.me, status: 'active', version: 1, created_at: now(), updated_at: now() }
+        const d: Dashboard = { id: `a4000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, name: b.name, name_translations: b.name_translations ?? {}, description: b.description ?? null, visibility: b.visibility, team_id: team, filter: b.filter ?? {}, components: components as Dashboard['components'], created_by: deps.me, owner_id: deps.me, status: 'active', version: 1, created_at: now(), updated_at: now() }
         dashboards.push(d)
         return view(d)
       }
@@ -591,9 +667,33 @@ export function fakeReports(deps: FakeReportsDeps) {
         if (b.visibility === 'team' && !deps.can('crm:reports:share')) throw forbidden('crm:reports:share')
         if (b.visibility === 'team' && b.team_id !== deps.myTeam() && !deps.can('crm:settings:admin')) throw apiProblem(422, 'validation', undefined, [{ field: 'team_id', key: 'api.reports.tym_jen_vlastni' }])
         check(b.definition, [], true)
-        const r: Report = { id: `a2000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, name: b.name, name_translations: b.name_translations ?? {}, description: b.description ?? null, visibility: b.visibility, team_id: b.visibility === 'team' ? (b.team_id ?? null) : null, definition: b.definition, created_by: deps.me, status: 'active', version: 1, created_at: now(), updated_at: now() }
+        const r: Report = { id: `a2000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, name: b.name, name_translations: b.name_translations ?? {}, description: b.description ?? null, visibility: b.visibility, team_id: b.visibility === 'team' ? (b.team_id ?? null) : null, definition: b.definition, created_by: deps.me, owner_id: deps.me, status: 'active', version: 1, created_at: now(), updated_at: now() }
         reports.push(r)
         return r
+      }
+      const copy = /^\/v1\/reports\/([^/]+)\/copy$/.exec(path)
+      if (copy) {
+        guard(['crm:reports:read', 'crm:reports:write'])
+        const src = find(copy[1]!)
+        check(src.definition, [], true)
+        const b = (body ?? {}) as ReportCopy
+        const r: Report = { ...structuredClone(src), id: `a2000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, name: b.name ?? src.name, name_translations: b.name_translations ?? src.name_translations ?? {}, visibility: 'private', team_id: null, created_by: deps.me, owner_id: deps.me, status: 'active', version: 1, created_at: now(), updated_at: now() }
+        reports.push(r)
+        return r
+      }
+      const transferReport = /^\/v1\/reports\/([^/]+)\/transfer$/.exec(path)
+      if (transferReport) {
+        guard(['crm:reports:read', 'crm:reports:write'])
+        const r = reports.find((x) => x.id === transferReport[1])
+        if (!r) throw apiProblem(404, 'not-found')
+        return transfer(r, (body as OwnershipTransfer).owner_id, o?.ifMatch, visible)
+      }
+      const transferDash = /^\/v1\/dashboards\/([^/]+)\/transfer$/.exec(path)
+      if (transferDash) {
+        guard(['crm:reports:read', 'crm:reports:write'])
+        const d = dashboards.find((x) => x.id === transferDash[1])
+        if (!d) throw apiProblem(404, 'not-found')
+        return view(transfer(d, (body as OwnershipTransfer).owner_id, o?.ifMatch, dashVisible))
       }
       const run = /^\/v1\/reports\/([^/]+)\/run$/.exec(path)
       if (run) {
@@ -653,7 +753,7 @@ export function fakeReports(deps: FakeReportsDeps) {
 export const SAMPLE_DASHBOARD = 'a4000000-0000-4000-8000-000000000201'
 export function sampleReports(owner: string): { reports: Report[]; dashboards: Dashboard[] } {
   const at = '2026-12-20T09:00:00Z'
-  const report = (n: number, name: string, description: string, definition: ReportDefinition): Report => ({ id: `a2000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name, name_translations: {}, description, visibility: 'company', team_id: null, definition, created_by: owner, status: 'active', version: 1, created_at: at, updated_at: at })
+  const report = (n: number, name: string, description: string, definition: ReportDefinition): Report => ({ id: `a2000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name, name_translations: {}, description, visibility: 'company', team_id: null, definition, created_by: owner, owner_id: owner, status: 'active', version: 1, created_at: at, updated_at: at })
   const reports = [
     report(102, 'Pipeline podle fáze', 'Součet částek otevřených obchodů podle fáze, přepočteno do měny subjektu.', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }], currency_mode: 'legal_entity', display: { type: 'bar', aggregate: 1 } }),
     report(103, 'Vyhrané obchody podle měsíce', 'Počet vyhraných obchodů podle měsíce uzavření.', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'won' }], groupings: [{ field: 'closed_at', period: 'month' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'line' } }),
@@ -672,6 +772,7 @@ export function sampleReports(owner: string): { reports: Report[]; dashboards: D
       filter: {},
       components: [c(301, 105, 0, 0, 4, 1, { period_field: null }), c(302, 102, 4, 0, 8, 2), c(303, 103, 0, 1, 4, 2, { period_field: 'closed_at' }), c(304, 104, 0, 3, 6, 2), c(305, 101, 6, 2, 6, 2)] as Dashboard['components'],
       created_by: owner,
+      owner_id: owner,
       status: 'active',
       version: 1,
       created_at: at,

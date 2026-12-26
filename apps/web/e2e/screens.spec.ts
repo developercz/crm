@@ -25,6 +25,8 @@ const SCREENS: [string, string | RegExp][] = [
   ['/dashboards/new', 'Nová nástěnka'],
   ['/dashboards/a4000000-0000-4000-8000-000000000201', 'Přehled obchodu'],
   ['/dashboards/a4000000-0000-4000-8000-000000000201/edit', /Úprava nástěnky/],
+  ['/reports?visibility=inactive', 'Reporty'],
+  ['/dashboards/a4000000-0000-4000-8000-000000000201?period=2026-11-01..2026-11-30', 'Přehled obchodu'],
 ]
 
 for (const [path, heading] of SCREENS) {
@@ -114,6 +116,34 @@ test('dialog časového pásma v profilu', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Časové pásmo' }).click()
   await expect(page.getByRole('dialog', { name: 'Moje časové pásmo' })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Časové pásmo' })).toHaveValue('Pásmo firmy (Europe/Prague)')
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+// Dialogy exportu a předání vlastnictví reportu a pevné období ve filtru nástěnky (ADR-193 až ADR-195).
+test('dialog exportu a předání vlastnictví reportu', async ({ page }) => {
+  await open(page, '/reports/a2000000-0000-4000-8000-000000000102', 'Pipeline podle fáze')
+  await page.getByRole('button', { name: 'Exportovat' }).click()
+  await expect(page.getByRole('dialog', { name: 'Export reportu' })).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Zrušit' }).click()
+  await page.getByRole('button', { name: 'Předat vlastnictví' }).click()
+  await expect(page.getByRole('dialog', { name: 'Předat report' })).toBeVisible()
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+test('filtr nástěnky s pevným obdobím', async ({ page }) => {
+  await open(page, '/dashboards/a4000000-0000-4000-8000-000000000201', 'Přehled obchodu')
+  await page.locator('summary', { hasText: 'Filtr nástěnky' }).click()
+  await page.getByRole('button', { name: /Období/ }).first().click()
+  await page.getByRole('option', { name: 'Pevné období od do' }).click()
+  await expect(page.getByLabel(/^Od/)).toBeVisible()
   await expectAccessible(page)
   await page.setViewportSize({ width: 320, height: 640 })
   await expectReflow(page)

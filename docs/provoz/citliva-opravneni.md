@@ -4,7 +4,7 @@ Jak CRM zjistí, že uživatel nově drží citlivé oprávnění, a co dělat p
 
 ## Jak to funguje
 
-Citlivá oprávnění jsou v katalogu kontraktu označená `sensitive: true` (například `crm:settings:admin`, `crm:audit:read`, `crm:privacy:approve`, `crm:products:cost`, `crm:processes:queue`). Citlivost má jen oprávnění, ne role. Role je citlivá tím, že citlivé oprávnění obsahuje, a stejně chráněná je i vlastní role se stejným oprávněním.
+Citlivá oprávnění jsou v katalogu kontraktu označená `sensitive: true` (například `crm:settings:admin`, `crm:audit:read`, `crm:privacy:approve`, `crm:products:cost`, `crm:processes:queue`, `crm:reports:export_personal` pro export reportu s osobními údaji podle ADR-193). Citlivost má jen oprávnění, ne role. Role je citlivá tím, že citlivé oprávnění obsahuje, a stejně chráněná je i vlastní role se stejným oprávněním.
 
 Role legal (posuzovatel smluv) je citlivá díky `crm:processes:queue`. Práce z fronty role otevírá podproces, obchod a posuzovanou smlouvu všech podprocesů ve frontě mimo rozsah dat, proto nového posuzovatele ověřuje pohotovost stejně jako nového admina (ADR-175). Totéž platí pro každou roli, které admin oprávnění fronty se schválením přidá. Uživatel je drží přes role. Role přiřazuje jen Terraform realmu Keycloaku s revizí druhou osobou a oprávnění rolím mění admin přes `/v1/settings/roles`, citlivou část jen se schválením druhou osobou (ADR-78, ADR-90).
 

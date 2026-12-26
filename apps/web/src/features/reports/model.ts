@@ -13,8 +13,9 @@ export type CatalogEntity = ReportCatalog['entities'][number]
 // Filtr v editoru. value je hodnota ve tvaru API, text je rozepsaný vstup čísla nebo částky, který se čte až podle jazyka.
 export type FilterDraft = { field: string; refField: string | null; operator: Operator | null; value: unknown; text?: string | [string, string] }
 export type SortDraft = { by: { field: string } | { aggregate: number }; direction: 'asc' | 'desc' }
-// Období je relativní filtr in_period nad polem data. V definici je to poslední filtr, editor ho ukazuje zvlášť.
-export type PeriodDraft = { field: string; unit: Period; offset: number }
+// Období je filtr in_period nad polem data, relativní (unit, offset), nebo pevné od a do (range, ADR-195). V definici je
+// to poslední filtr, editor ho ukazuje zvlášť.
+export type PeriodDraft = { field: string; unit: Period; offset: number; range?: { from: string; to: string } | null }
 export type Draft = {
   entity: ReportEntity | null
   kind: Kind
@@ -111,7 +112,7 @@ export function toDefinition(d: Draft, catalog: ReportCatalog | undefined, parse
     const value = filterValue(field, f, parse)
     return { field: f.field, ...(f.refField ? { ref_field: f.refField } : {}), operator: (f.operator ?? 'eq') as Operator, ...(value !== undefined ? { value: value as ReportFilter['value'] } : {}) }
   })
-  if (d.period) filters.push({ field: d.period.field, operator: 'in_period', value: { unit: d.period.unit, offset: d.period.offset } })
+  if (d.period) filters.push({ field: d.period.field, operator: 'in_period', value: d.period.range ? { from: d.period.range.from, to: d.period.range.to } : { unit: d.period.unit, offset: d.period.offset } })
   const tabular = d.kind === 'tabular'
   return {
     entity: d.entity!,
@@ -138,7 +139,8 @@ export function fromDefinition(def: ReportDefinition, catalog: ReportCatalog | u
   const pi = all.map((f, i) => (f.operator === 'in_period' && !f.ref_field ? i : -1)).filter((i) => i >= 0).at(-1)
   const period = pi === undefined ? null : (() => {
     const p = all[pi]!
-    const v = p.value as { unit: Period; offset: number }
+    const v = p.value as { unit: Period; offset: number } | { from: string; to: string }
+    if ('from' in v) return { field: p.field, unit: 'month' as Period, offset: 0, range: { from: v.from, to: v.to } }
     return { field: p.field, unit: v.unit, offset: v.offset }
   })()
   const text = (v: unknown): FilterDraft['text'] => (Array.isArray(v) && v.length === 2 ? [decimalInput(String(v[0])), decimalInput(String(v[1]))] : v === undefined ? '' : decimalInput(String(v)))
@@ -206,6 +208,12 @@ export function validateDraft(d: Draft, catalog: ReportCatalog | undefined, pars
     if (opts.saved && f.personal && !flt.refField) add(`${path}.value`, 'api.reports.osobni_udaj_ve_filtru')
   })
   if (d.period && !isDated(fieldOf(entity, d.period.field))) add(`definition.filters.${d.filters.length}.field`, 'reports.error_field')
+  if (d.period?.range) {
+    const r = d.period.range
+    const day = /^\d{4}-\d{2}-\d{2}$/
+    if (!day.test(r.from) || !day.test(r.to)) add(`definition.filters.${d.filters.length}.value`, 'api.reports.hodnota_neplatna')
+    else if (r.from > r.to) add(`definition.filters.${d.filters.length}.value`, 'api.reports.obdobi_od_do')
+  }
   d.sort.forEach((s, i) => {
     const path = `definition.sort.${i}`
     if ('aggregate' in s.by) {

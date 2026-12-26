@@ -1,6 +1,6 @@
 # Reporty: provoz, limity a čtecí replika
 
-Stav k 26. 12. 2026, kontrakt v1.45 (ADR-183 až ADR-192). Popis pro provoz a správce, ne pro uživatele.
+Stav k 26. 12. 2026, kontrakt v1.46 (ADR-183 až ADR-195). Popis pro provoz a správce, ne pro uživatele.
 
 ## Co modul dělá
 
@@ -25,6 +25,27 @@ Filtr definice může mít vedle `field` i `ref_field`: podmínka se pak vyhodno
 - Filtr na konkrétní firmu, kontakt, lead nebo obchod ukládá jen id. Popisky vrací `GET /v1/reports/ref-labels` jen pro záznamy v rozsahu dat, ostatní jako `restricted`.
 - Web spouští nejvýš dva díly nástěnky naráz, jen při otevření a tlačítkem Obnovit. Odmítnutí 429 díl po `Retry-After` zopakuje nejvýš dvakrát.
 
+## Export do CSV a XLSX (R5, ADR-193)
+
+- `POST /v1/reports/{id}/export` s `{ "format": "csv" | "xlsx" }` vyhodnotí uložený report s oprávněními a rozsahem dat exportujícího a vrátí soubor přímo v odpovědi (`Content-Disposition: attachment`, `Cache-Control: no-store`, `X-Report-Row-Count`). Soubor se nikde neukládá, úložiště příloh ani úklid export nepotřebuje.
+- Oprávnění `crm:reports:export` (admin, manager, sales, service, bi). Report se sloupcem s osobním údajem nebo se sloupcem či seskupením s odkazem na kontakt nebo lead vyžaduje navíc citlivé `crm:reports:export_personal`, výchozí jen admin. Přidělení dalším rolím schvaluje druhá osoba a nový držitel vyvolá alert `CrmSensitiveAccessGranted` (`docs/provoz/citliva-opravneni.md`).
+- Výsledek nad `report_export_max_rows` vrací 422 `export-row-limit`, soubor se nikdy nezkrátí. Zkrácení limitem definice (například prvních 100) je záměr a export projde.
+- Denní strop `report_export_daily_limit_per_user` je v tabulce `platform.quota_daily_usage` pod klíčem `in:exportReport`, počítá se každý pokus po kontrole oprávnění. Překročení vrací 429 s `Retry-After` do půlnoci v pásmu firmy a první překročení za den zapíše `quota.daily_exceeded`.
+- V podu běží jeden export naráz, další čeká nejvýš `report_statement_timeout_ms`, pak 429. Export pak prochází i branou poolu reportů. Paměť: 50 000 řádků přidá procesu zhruba 100 MB (`docs/data/vykon-reportu.md`), proto je horní mez politiky 50 000 při limitu podu 512 MiB. Zvýšení horní meze vyžaduje nové měření, vyšší limit paměti podu a novou verzi kontraktu.
+- CSV je strojový formát (RFC 4180, UTF-8 s BOM, čárka, desetinná tečka, datum RRRR-MM-DD, okamžik v UTC), text začínající znakem vzorce dostane apostrof. XLSX má typované buňky, datum a okamžik ve formátu podle jazyka exportujícího a okamžik v jeho efektivním pásmu, vzorce nikdy. Oba nesou jen datové řádky, ne mezisoučty a celkový součet.
+- Na stažený soubor se výmaz osobních údajů nevztahuje. Kdo a kolik řádků s osobními údaji stáhl, ukáže audit `report.exported` s `personal:true`.
+
+## Sdílení a předání vlastnictví (R5, ADR-194)
+
+- Sdílí se odkaz na report nebo nástěnku v CRM (tlačítko Kopírovat odkaz, u nástěnky i s filtrem). Příjemce ho otevře jen tehdy, když záznam smí vidět, a data vidí ve svém rozsahu. Veřejný odkaz neexistuje.
+- `POST /v1/reports/{id}/copy` založí soukromou kopii pro přihlášeného s ověřením jeho oprávnění k polím.
+- Report a nástěnka mají vlastníka `owner_id` (v databázi `owned_by`), `created_by` zůstává autor. `POST /v1/reports/{id}/transfer` a `/v1/dashboards/{id}/transfer` s If-Match předají vlastnictví. Nový vlastník musí být aktivní s `crm:reports:write`, u záznamu týmu člen týmu se sdílením nebo správce. Každé předání zapíše `report.transferred` nebo `dashboard.transferred`.
+- Odchod uživatele: když Keycloak uživatele zakáže (`docs/provoz/stav-uzivatelu.md`), jeho firemní a týmové reporty a nástěnky dál fungují všem. Spravuje je správce. Soukromé záznamy zůstanou skryté. Správce je najde v Reportech a Nástěnkách v pohledu neaktivních vlastníků (`owner_inactive=true`), otevře je a předá nástupci. Měnit ani archivovat je nemůže, to udělá až nový vlastník.
+
+## Pevné období (R5, ADR-195)
+
+Filtr `in_period` a období nástěnky přijímají vedle relativního období i `{ "from": "RRRR-MM-DD", "to": "RRRR-MM-DD" }`. Dny jsou kalendářní v pásmu firmy včetně obou mezí, `from` nejvýš `to`, jinak 422. Délku období politika neomezuje, čas dotazu hlídá `report_statement_timeout_ms`. Číslo s trendem srovná stejně dlouhé období před `from`.
+
 ## Souběh vyhodnocení (ADR-191)
 
 Spuštění reportu, náhled i díl nástěnky prochází v podu bránou před transakcí operace. Brána pustí nejvýš `REPORTS_POOL_MAX` vyhodnocení naráz a jednomu uživateli nejvýš o jedno méně (aspoň jedno), takže report jiného uživatele dostane spojení i během cizí nástěnky. Čekající se pouštějí v pořadí příchodu. Čekání trvá nejvýš `report_statement_timeout_ms`, pak API vrátí 429 `rate-limited` s `Retry-After`. Čekání nedrží spojení hlavního poolu (10 spojení).
@@ -48,6 +69,8 @@ Web má oblast Reporty (`/reports`) a Nástěnky (`/dashboards`) s `crm:reports:
 |---|---|---|---|
 | `report_max_rows` | 5000 | 100 až 50 000 | Nejvíc řádků výsledku. Celkový součet se počítá přes všechno, výsledek nese `truncated`. |
 | `report_statement_timeout_ms` | 10 000 | 1000 až 60 000 | Nejdelší dotaz reportu. Databáze ho ukončí a API vrátí 422 `report-timeout`, audit `failed`. |
+| `report_export_max_rows` | 50 000 | 1000 až 50 000 | Nejvíc řádků exportu do CSV a XLSX. Nad strop export vrací 422 `export-row-limit`, soubor se nezkrátí. |
+| `report_export_daily_limit_per_user` | 50 | 1 až 1000 | Denní strop exportů na uživatele v pásmu firmy. Překročení 429 a audit `quota.daily_exceeded`. |
 | `dashboard_max_components` | 12 | 1 až 20 | Nejvíc dílů nástěnky. Čte se při uložení, snížení nepůsobí zpětně, úprava nástěnky nad stropem projde, když počet dílů nezvyšuje. |
 | `group_currency` | CZK | měny lístku ČNB | Cílová měna peněžních agregací, když subjekty reportu nemají společnou měnu nebo report chce režim `group` (ADR-186). |
 
@@ -84,8 +107,12 @@ Replika může být několik sekund za primární databází. Report pak neuká�
 | 422 u `ref_field` nebo `operator` filtru | odkaz bez `filter_through`, neznámé pole odkazované entity nebo osobní údaj přes odkaz s hodnotou | opravit definici, osobní údaj přes odkaz jen jako prázdný nebo vyplněný |
 | 429 `rate-limited` | vyčerpaná kvóta uživatele, nebo vyhodnocení čekalo na pool reportů déle než `report_statement_timeout_ms` | počkat podle `Retry-After`, při častém odmítnutí bránou viz Souběh vyhodnocení |
 | 422 u `definition.display` | graf neodpovídá tvaru souhrnu (například koláč se dvěma úrovněmi) | opravit zobrazení nebo seskupení |
+| 422 `export-row-limit` | export by měl víc řádků než `report_export_max_rows` | uživatel zúží filtry nebo období, správce může politiku zvýšit nejvýš na 50 000 |
+| 403 s `crm:reports:export_personal` | report má sloupec s osobním údajem | uživatel odebere sloupec, nebo správce přidělí oprávnění se schválením druhou osobou |
+| 429 u exportu | denní strop exportů, nebo čekání na volné místo exportu v podu | počkat podle `Retry-After`, při denním stropu do půlnoci |
+| 422 u `owner_id` | nový vlastník je neaktivní, nemá `crm:reports:write`, nebo u záznamu týmu není člen týmu se sdílením | vybrat jiného uživatele |
 | 422 u `components` | díly se překrývají, přesahují mřížku, je jich víc než `dashboard_max_components` nebo report neuvidí každý čtenář nástěnky | upravit rozložení nebo použít report s odpovídající viditelností |
 
 ## Audit
 
-`report.run` nese autora, id uloženého reportu (náhled bez id), `entity:<entita>` a názvy použitých polí v `changed_fields` (pole přes odkaz jako `odkaz.pole`), výsledek `success` nebo `failed`. Hodnoty filtrů ani výsledek se nezapisují. Změny sdílených reportů zapisují `report.created`, `report.updated` a `report.archived`, změny sdílených nástěnek `dashboard.created`, `dashboard.updated` a `dashboard.archived`. Díl nástěnky zapisuje `report.run` s id reportu, nedostupný díl kvůli oprávnění `permission.denied` s chybějícími oprávněními.
+`report.run` nese autora, id uloženého reportu (náhled bez id), `entity:<entita>` a názvy použitých polí v `changed_fields` (pole přes odkaz jako `odkaz.pole`), výsledek `success` nebo `failed`. Hodnoty filtrů ani výsledek se nezapisují. Změny sdílených reportů zapisují `report.created`, `report.updated` a `report.archived`, změny sdílených nástěnek `dashboard.created`, `dashboard.updated` a `dashboard.archived`. Díl nástěnky zapisuje `report.run` s id reportu, nedostupný díl kvůli oprávnění `permission.denied` s chybějícími oprávněními. Export zapisuje místo `report.run` záznam `report.exported` s `entity:<entita>`, `format:csv` nebo `format:xlsx`, `rows:<počet>` a `personal:true` nebo `personal:false`, předání vlastnictví `report.transferred` a `dashboard.transferred` vždy, i u soukromého záznamu.

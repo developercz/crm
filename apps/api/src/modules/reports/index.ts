@@ -7,12 +7,13 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { LOCKED_MODULES } from '../../platform/features.js'
 import type { ReportLookup, ReportSource } from '../../platform/reports.js'
 import { isActiveTeam } from '../org/index.js'
-import { ADMIN, SHARE, auditShared, myTeam, requireManage, visible } from './access.js'
+import { ADMIN, SHARE, auditShared, checkNewOwner, listCondition, myTeam, ownerOf, readable, requireManage, requireTransfer, visible } from './access.js'
 import { checkTranslations } from '../settings/index.js'
 import { checkDefinition, type Definition, type ReportFilter } from './definition.js'
 import { evaluate, resolveLabels, type EvalSources } from './evaluate.js'
 import { dashboardOperations } from './dashboards.js'
-import { reportAdmission } from './admission.js'
+import { exportAdmission, reportAdmission } from './admission.js'
+import { exportReport } from './export.js'
 
 // Reporty nad sémantickou vrstvou (ADR-183 až ADR-186). Rozšíření podle ADR-38: nad daty doménových modulů nic nevlastní
 // kromě uložených definic a jde vypnout kill switchem module.reports. Zdroje entit a popisky dodávají moduly, které data
@@ -33,6 +34,7 @@ function toReport(r: Row) {
     team_id: r.team_id,
     definition: r.definition as Definition,
     created_by: r.created_by,
+    owner_id: ownerOf(r),
     status: r.status,
     version: r.version,
     created_at: new Date(r.created_at).toISOString(),
@@ -44,7 +46,9 @@ async function load(ctx: RequestContext, id: string, forUpdate: boolean): Promis
   let q = ctx.db.selectFrom('reports.reports').selectAll().where('id', '=', id)
   if (forUpdate) q = q.forUpdate()
   const r = await q.executeTakeFirst()
-  if (!r || !visible(ctx, r, await myTeam(ctx))) throw problems.notFound()
+  const team = await myTeam(ctx)
+  // Změna jen u viditelného záznamu, čtení i u soukromého záznamu neaktivního vlastníka pro správce (ADR-194).
+  if (!r || !(forUpdate ? visible(ctx, r, team) : await readable(ctx, r, team))) throw problems.notFound()
   return r
 }
 
@@ -85,8 +89,8 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
     // Definice nenesou osobní údaje: filtr s hodnotou nad osobním údajem se neuloží (ADR-186).
     personalData: false,
     erasurePhase: null,
-    replays: { createReport: replayReport, archiveReport: replayReport, ...dashboards.replays },
-    admission: { runReport: gate.admission, previewReport: gate.admission, runDashboardComponent: gate.admission },
+    replays: { createReport: replayReport, archiveReport: replayReport, copyReport: replayReport, transferReport: replayReport, ...dashboards.replays },
+    admission: { runReport: gate.admission, previewReport: gate.admission, runDashboardComponent: gate.admission, exportReport: exportAdmission(gate.admission) },
     operations: {
       ...dashboards.operations,
 
@@ -149,18 +153,11 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
 
       async listReports(ctx) {
         const team = await myTeam(ctx)
-        const admin = ctx.principal.has(ADMIN)
         let q = ctx.db
           .selectFrom('reports.reports')
           .selectAll()
           .where('status', '=', 'active')
-          .where((eb) =>
-            eb.or([
-              eb.and([eb('visibility', '=', 'private'), eb('created_by', '=', ctx.principal.id)]),
-              eb('visibility', '=', 'company'),
-              ...(admin ? [eb('visibility', '=', 'team')] : team ? [eb.and([eb('visibility', '=', 'team'), eb('team_id', '=', team)])] : []),
-            ]),
-          )
+          .where(await listCondition(ctx, team))
         if (ctx.query.entity) q = q.where('entity', '=', ctx.query.entity)
         if (ctx.query.visibility) q = q.where('visibility', '=', ctx.query.visibility)
         const rows = await q.orderBy('name').orderBy('id').limit(500).execute()
@@ -196,6 +193,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
             team_id: b.visibility === 'team' ? b.team_id! : null,
             definition: JSON.stringify(b.definition),
             created_by: ctx.principal.id,
+            owned_by: ctx.principal.id,
             status: 'active',
             version: 1,
             updated_at: new Date(),
@@ -257,6 +255,64 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
         const body = (ctx.body ?? {}) as { filters?: ReportFilter[]; limit?: number }
         const checked = check(ctx, r.definition as Definition, body.filters ?? [], false, 'definition')
         return evaluate(ctx, deps, { checked, limit: body.limit, reportId: r.id })
+      },
+
+      // Export do CSV nebo XLSX s oprávněními a rozsahem dat exportujícího (ADR-193).
+      async exportReport(ctx) {
+        const r = await load(ctx, ctx.params.id, false)
+        if (r.status === 'archived') throw problems.conflict(msg('api.reports.report_je_archivovany'))
+        const body = ctx.body as { format: 'csv' | 'xlsx'; filters?: ReportFilter[] }
+        const checked = check(ctx, r.definition as Definition, body.filters ?? [], false, 'definition')
+        return exportReport(ctx, deps, { reportId: r.id, name: r.name, checked, format: body.format })
+      },
+
+      // Kopie jako vlastní soukromý report (ADR-194). Definice se ověří jako při uložení s oprávněními kopírujícího.
+      async copyReport(ctx) {
+        const r = await load(ctx, ctx.params.id, false)
+        const b = (ctx.body ?? {}) as { name?: string; name_translations?: Record<string, string> }
+        const definition = r.definition as Definition
+        check(ctx, definition, [], true, 'definition')
+        await checkTranslations(ctx, 'name_translations', b.name_translations)
+        const row = await (ctx.db as Tx)
+          .insertInto('reports.reports')
+          .values({
+            id: randomUUID(),
+            entity: r.entity,
+            name: b.name ?? r.name,
+            name_translations: JSON.stringify(b.name_translations ?? r.name_translations ?? {}),
+            description: r.description,
+            visibility: 'private',
+            team_id: null,
+            definition: JSON.stringify(definition),
+            created_by: ctx.principal.id,
+            owned_by: ctx.principal.id,
+            status: 'active',
+            version: 1,
+            updated_at: new Date(),
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        return { status: 201, body: toReport(row), headers: { ETag: etag(1) } }
+      },
+
+      // Předání vlastnictví (ADR-194). Soukromý report neaktivního vlastníka předá správce, jinak pravidla správy.
+      async transferReport(ctx) {
+        const r = await ctx.db.selectFrom('reports.reports').selectAll().where('id', '=', ctx.params.id).forUpdate().executeTakeFirst()
+        if (!r) throw problems.notFound()
+        await requireTransfer(ctx, r, await myTeam(ctx))
+        requireVersion(ctx.ifMatch, r.version)
+        if (r.status === 'archived') throw problems.conflict(msg('api.reports.report_je_archivovany'))
+        const owner = (ctx.body as { owner_id: string }).owner_id
+        if (owner === ownerOf(r)) return { status: 200, body: toReport(r), headers: { ETag: etag(r.version) } }
+        await checkNewOwner(ctx, r, owner)
+        const updated = await (ctx.db as Tx)
+          .updateTable('reports.reports')
+          .set({ owned_by: owner, version: r.version + 1, updated_at: new Date() })
+          .where('id', '=', r.id)
+          .returningAll()
+          .executeTakeFirstOrThrow()
+        await auditShared(ctx, updated, 'report', 'report.transferred', ['owner_id'], true)
+        return { status: 200, body: toReport(updated), headers: { ETag: etag(updated.version) } }
       },
 
       async previewReport(ctx) {

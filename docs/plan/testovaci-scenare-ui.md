@@ -300,6 +300,25 @@ Grafy reportů, nástěnka a výběr záznamu ve filtru (ADR-189 až ADR-192). S
 | 22.12 | ondrej.obchodnik | Nový report Obchody, filtr Firma je, vybrat firmu hledáním, uložit. Jako Alena předat firmu jinému vlastníkovi a jako Ondřej otevřít úpravu reportu. | Filtr ukáže Nedostupný záznam s vysvětlením a lze ho nahradit jinou firmou. |
 | 22.13 | alena.adminova | Nastavení, Politiky, Nejvíc dílů nástěnky na 2. Upravit Přehled obchodu a přidat díl. | Uložení odmítne hláška o nejvýš dvou komponentách, úprava bez přidání projde. Vrátit politiku na 12. |
 
+## 23. Export, sdílení a pevné období
+
+Export do CSV a XLSX, odkaz, kopie a předání vlastnictví reportu a nástěnky, pevné období (ADR-193 až ADR-195). Seed zakládá firemní reporty z oddílu 22. Ondřej (sales) a Markéta (manager) mají `crm:reports:export`, `crm:reports:export_personal` má jen Alena (admin).
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 23.1 | ondrej.obchodnik | Reporty, Pipeline podle fáze, Exportovat, XLSX, Stáhnout soubor. Otevřít soubor v tabulkovém procesoru. | Soubor `Pipeline podle fáze-<dnes>.xlsx`, ukotvené záhlaví, čísla jako čísla, měna ve vlastním sloupci, jen Ondřejova data. Hláška o staženém souboru. |
+| 23.2 | ondrej.obchodnik | Totéž ve formátu CSV, otevřít v textovém editoru. | UTF-8 s BOM, oddělovač čárka, desetinná tečka, datum RRRR-MM-DD. |
+| 23.3 | ondrej.obchodnik | Nový report Obchody, tabulka, sloupce Název a Hlavní kontakt, uložit, Exportovat. | Dialog vysvětlí, že export osobních údajů vyžaduje zvláštní oprávnění, Stáhnout soubor je zakázané. |
+| 23.4 | alena.adminova | Totéž jako 23.3. | Dialog upozorní, že výmaz se na soubor nevztahuje, soubor se stáhne. Audit ukáže `report.exported` s `personal:true` a počtem řádků. |
+| 23.5 | radek.ctenar | Otevřít Pipeline podle fáze. | Exportovat chybí, Kopírovat odkaz je. |
+| 23.6 | alena.adminova | Nastavení, Politiky, Denní limit exportů na 1. Jako Ondřej dvakrát export. | Druhý export odmítne hláška o limitu s časem do půlnoci, audit `quota.daily_exceeded`. Vrátit politiku na 50. |
+| 23.7 | ondrej.obchodnik | Pipeline podle fáze, Kopírovat odkaz, otevřít odkaz jako Markéta a jako Radek. | Markéta i Radek report otevřou, každý se svými čísly. Odkaz na Ondřejův soukromý report Markéta neotevře (záznam neexistuje nebo k němu nemáte přístup). |
+| 23.8 | ondrej.obchodnik | Pipeline podle fáze, Vytvořit kopii, upravit kopii. | Kopie je Jen já, originál se nezměnil. |
+| 23.9 | ondrej.obchodnik | Ve své kopii Předat vlastnictví, vybrat Markétu, Předat. | Návrat na seznam, kopie v Mých reportech není. Markéta ji vidí ve svých reportech. |
+| 23.10 | alena.adminova | V Keycloaku zakázat Ondřeje, počkat na synchronizaci stavu (`docs/provoz/stav-uzivatelu.md`). Reporty, pohled Reporty neaktivních vlastníků. | Ondřejovy soukromé reporty jsou v seznamu, otevřou se a spustí s Aleninými daty. Předat vlastnictví Markétě projde, upravit je Alena nemůže. Týmové reporty Ondřeje dál vidí celý tým. Povolit Ondřeje zpět. |
+| 23.11 | marketa.manazerova | Nástěnky, Přehled obchodu, Filtr nástěnky, Období Pevné období od do, Od 1. 12., Do 1. 11., Použít filtr. Pak Od 1. 11., Do 30. 11. | První pokus ukáže chybu u pole Do a díly se nepřepočítají. Druhý přepočítá díly za listopad, číslo s trendem srovná se stejně dlouhým obdobím před 1. 11. Kopírovat odkaz zkopíruje adresu i s obdobím. |
+| 23.12 | ondrej.obchodnik | Nový report Obchody, Období Vytvořeno, Pevné období od do, zadat celý loňský rok, náhled. | Náhled spočítá obchody za loňský rok, data se neposunou podle pásma. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

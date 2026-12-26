@@ -13,7 +13,8 @@ import { Choice } from '../reports/controls'
 import { visibilityLabel } from '../reports/labels'
 
 // Seznam dashboardů s výchozími pohledy podle viditelnosti jako seznam reportů (ADR-188, ADR-190).
-const VIEWS = ['all', 'private', 'team', 'company'] as const
+// Pohled inactive je jen pro správce: záznamy neaktivních vlastníků včetně soukromých k předání nástupci (ADR-194).
+const VIEWS = ['all', 'private', 'team', 'company', 'inactive'] as const
 
 export function DashboardsView() {
   const i18n = useI18n()
@@ -22,8 +23,9 @@ export function DashboardsView() {
   const navigate = useNavigate()
   const { can } = useSession()
   const [params, setParams] = useSearchParams()
-  const view = (VIEWS as readonly string[]).includes(params.get('visibility') ?? '') ? (params.get('visibility') as (typeof VIEWS)[number]) : 'all'
-  const query = view !== 'all' ? { visibility: view } : {}
+  const views = VIEWS.filter((v) => v !== 'inactive' || can('crm:settings:admin'))
+  const view = (views as readonly string[]).includes(params.get('visibility') ?? '') ? (params.get('visibility') as (typeof VIEWS)[number]) : 'all'
+  const query = view === 'inactive' ? { owner_inactive: true } : view !== 'all' ? { visibility: view } : {}
   const list = useQuery({ queryKey: ['dashboards', 'list', query], queryFn: () => api.get<{ items: Dashboard[] }>('/v1/dashboards', query) })
   const items = list.data?.items ?? []
   const create = can('crm:reports:write') ? (
@@ -48,7 +50,7 @@ export function DashboardsView() {
               else next.set('visibility', v)
               setParams(next)
             }}
-            options={VIEWS.map((v) => ({ id: v, label: t('dashboards.view', { view: v }) }))}
+            options={views.map((v) => ({ id: v, label: t('dashboards.view', { view: v }) }))}
           />
         </div>
       </div>

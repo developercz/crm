@@ -45,6 +45,24 @@ export type Api = {
   versioned<T>(method: 'GET' | 'POST', path: string, opts?: { body?: unknown; idempotencyKey?: string; ifMatch?: number }): Promise<{ body: T; etag: number | null }>
   // Nahrání souboru do úložiště předpodepsanou URL s hlavičkami z API. Jde mimo API, bez tokenu (ADR-106).
   upload(url: string, headers: Record<string, string>, file: Blob): Promise<void>
+  // Soubor z API, například export reportu (ADR-193). POST bez Idempotency-Key, odpověď je soubor s názvem z hlavičky
+  // Content-Disposition, chyba je problem+json jako u ostatních operací.
+  download(path: string, body: unknown): Promise<{ blob: Blob; filename: string | null }>
+}
+
+// Název souboru z Content-Disposition, přednostně filename* v UTF-8 (RFC 6266).
+export function dispositionFilename(value: string | null): string | null {
+  if (!value) return null
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(value)
+  if (star) {
+    try {
+      return decodeURIComponent(star[1]!.trim())
+    } catch {
+      return null
+    }
+  }
+  const plain = /filename="([^"]*)"/i.exec(value)
+  return plain ? plain[1]! : null
 }
 
 // Revize z hlavičky ETag ve tvaru "7".
@@ -111,6 +129,18 @@ export function createApi(deps: ApiDeps): Api {
         ...(opts.body !== undefined ? { body: opts.body } : {}),
         headers: { ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}), ...(opts.ifMatch !== undefined ? { 'If-Match': `"${opts.ifMatch}"` } : {}) },
       }),
+    async download(path, body) {
+      const token = await deps.token()
+      const headers: Record<string, string> = { Accept: '*/*', 'Content-Type': 'application/json' }
+      if (token) headers.Authorization = `Bearer ${token}`
+      const res = await deps.fetch(path, { method: 'POST', headers, body: JSON.stringify(body) })
+      if (res.status === 401) deps.unauthorized()
+      if (!res.ok) {
+        const problem = (await res.json().catch(() => ({ type: 'about:blank', title: res.statusText, status: res.status }))) as Problem
+        throw new ApiError(res.status, problem, false, retryAfterSeconds(res.headers.get('Retry-After')))
+      }
+      return { blob: await res.blob(), filename: dispositionFilename(res.headers.get('Content-Disposition')) }
+    },
     async upload(url, headers, file) {
       const res = await deps.fetch(url, { method: 'PUT', headers, body: file })
       if (!res.ok) throw new ApiError(res.status, { type: 'about:blank', title: res.statusText, status: res.status })

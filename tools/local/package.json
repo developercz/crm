@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Lokální prostředí CRM pro ruční průchod UI: seed testovacích dat přes API a ověřovací průchod v prohlížeči (docs/provoz/lokalni-prostredi.md).",
   "scripts": {
-    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.45.yaml src/schema.d.ts",
+    "gen:api": "crm-api-types ../../docs/api/crm-openapi-v1.46.yaml src/schema.d.ts",
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "seed": "node src/seed.ts",
     "smoke": "node src/smoke.ts"

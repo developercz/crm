@@ -476,6 +476,7 @@ async function handle(
       dailyQuota,
       reportCatalog: deps.contract.reportCatalog,
       analytics,
+      localization: deps.localization,
       policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
       permissionCatalog: deps.contract.permissions,
       queryParams: {

@@ -64,9 +64,15 @@ function valueValid(f: CatalogField, op: ReportOperator, v: unknown): boolean {
   if (LIST.includes(op)) return Array.isArray(v) && v.length > 0 && v.every((x) => scalarValid(f, x))
   if (op === 'between') return Array.isArray(v) && v.length === 2 && v.every((x) => scalarValid(f, x)) && compare(f, v[0], v[1]) <= 0
   if (op === 'in_team') return typeof v === 'string' && UUID.test(v)
-  if (op === 'in_period') return typeof v === 'object' && v !== null && !Array.isArray(v) && 'unit' in v && 'offset' in v
+  if (op === 'in_period') return typeof v === 'object' && v !== null && !Array.isArray(v) && (('unit' in v && 'offset' in v) || dateRangeValid(v))
   if (op === 'contains' || op === 'starts_with') return typeof v === 'string' && v.length > 0
   return scalarValid(f, v)
+}
+
+// Pevné období od a do včetně (ADR-195): platné kalendářní dny a od nejvýš do.
+export function dateRangeValid(v: object): boolean {
+  const r = v as { from?: unknown; to?: unknown }
+  return validDate(r.from) && validDate(r.to) && String(r.from) <= String(r.to)
 }
 
 function compare(f: CatalogField, a: unknown, b: unknown): number {

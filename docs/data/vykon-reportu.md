@@ -1,6 +1,6 @@
 # Výkon reportů na syntetických datech
 
-Stav k 26. 12. 2026, větev `feat/reporty-r4`, kontrakt v1.45 (ADR-185, ADR-187, ADR-191). Měření je lokální, v CI neběží.
+Stav k 26. 12. 2026, větev `feat/reporty-r5`, kontrakt v1.46 (ADR-185, ADR-187, ADR-191, ADR-193). Měření je lokální, v CI neběží.
 
 ## Jak měření spustit
 
@@ -8,7 +8,7 @@ Stav k 26. 12. 2026, větev `feat/reporty-r4`, kontrakt v1.45 (ADR-185, ADR-187,
 TEST_DATABASE_URL=postgres://<superuživatel>@127.0.0.1:5432/postgres PERF_OUT=/tmp/reports-perf.txt pnpm --filter @crm/api perf:reports
 ```
 
-Test `apps/api/perf/reports.perf.ts` založí vlastní testovací databázi s migracemi, naplní ji daty, každý report spustí pětkrát přes `POST /v1/reports/preview` a zapíše medián, nejhorší čas a plán `EXPLAIN (ANALYZE, BUFFERS)` každého hlavního dotazu do souboru `PERF_OUT`. Druhý test složí nástěnku ze šesti uložených reportů a změří zobrazení přes `POST /v1/dashboards/{id}/components/{component_id}/run` (R4) (výchozí `reports-perf.txt` v dočasném adresáři). Velikost dat mění `PERF_DEALS` a `PERF_ACTIVITIES`. Databáze se po běhu smaže.
+Test `apps/api/perf/reports.perf.ts` založí vlastní testovací databázi s migracemi, naplní ji daty, každý report spustí pětkrát přes `POST /v1/reports/preview` a zapíše medián, nejhorší čas a plán `EXPLAIN (ANALYZE, BUFFERS)` každého hlavního dotazu do souboru `PERF_OUT`. Druhý test složí nástěnku ze šesti uložených reportů a změří zobrazení přes `POST /v1/dashboards/{id}/components/{component_id}/run` (R4) (výchozí `reports-perf.txt` v dočasném adresáři). Třetí test měří export 10 000 a 50 000 řádků do CSV a XLSX (R5). Samotný export jde spustit filtrem `-t export` a s `NODE_OPTIONS=--max-old-space-size=384` v podmínkách paměti podu. Velikost dat mění `PERF_DEALS` a `PERF_ACTIVITIES`. Databáze se po běhu smaže.
 
 ## Data
 
@@ -67,6 +67,21 @@ Nástěnka ze šesti uložených reportů: pipeline podle fáze s přepočtem, v
 - Číslo s trendem stojí jeden dotaz navíc ve stejné transakci, v měření desítky milisekund.
 - Zobrazení nástěnky stojí 30 tokenů kvóty (šest dílů po pěti), výchozí kapacita poolu realtime je 120 tokenů.
 
+## Export (R5, ADR-193)
+
+Uložený tabulkový report obchodů pro správce (rozsah všech dat) se sedmi sloupci: název, firma, vlastník, fáze (tři odkazy s popisky), částka (dva sloupce, hodnota a měna), vytvořeno a stav, řazený podle data vzniku. Čas je celé volání `POST /v1/reports/{id}/export` včetně vyhodnocení, popisků, auditu a zápisu souboru v milisekundách, třikrát, medián a nejhorší. Halda je nejvyšší nárůst haldy během exportu, RSS nejvyšší paměť celého procesu testu (aplikace, testovací data a vitest, bez exportu zhruba 200 MB). Běh 26. 12. 2026 s `PERF_ACTIVITIES=100000` a `NODE_OPTIONS=--max-old-space-size=384`.
+
+| Řádků | Formát | Medián | Nejhorší | Soubor MB | Halda MB | RSS MB |
+|---|---|---|---|---|---|---|
+| 10 000 | CSV | 341 | 368 | 0,9 | 32 | 220 |
+| 10 000 | XLSX | 433 | 465 | 0,5 | 18 | 224 |
+| 50 000 | CSV | 788 | 909 | 4,7 | 65 | 308 |
+| 50 000 | XLSX | 1519 | 1551 | 2,6 | 8 | 312 |
+
+- První verze zápisu XLSX trvala u 50 000 řádků 4,6 s. Příčinou bylo vytváření `Intl.DateTimeFormat` pro každý okamžik. Formátovač je teď jeden na pásmo a posun pásma se počítá jednou na čtvrthodinu, list se skládá po blocích a komprimuje průběžně v poolu vláken, takže velký export neblokuje smyčku událostí a nedrží celý nekomprimovaný list v paměti.
+- Při vývoji se jednorázově měřilo i 100 000 řádků s dočasně vyšším stropem: XLSX 2,6 s a RSS procesu 445 MB. Při limitu podu 512 MiB je to příliš blízko, proto je horní mez politiky `report_export_max_rows` 50 000 a v podu běží jeden export naráz.
+- Export nepřidává index. Dotaz je stejný jako tabulka reportu a řazení podle data vzniku používá stávající plán.
+
 ## Co ukázaly plány
 
 - Filtr rozsahu dat obchodníka a manažera je `owner_id = any(...)`, plán používá `deals_owner` (bitmap index scan). U aktivit `actor_id = any(...)` používá `activities_actor` v každé partition.
@@ -84,3 +99,4 @@ Nástěnka ze šesti uložených reportů: pipeline podle fáze s přepočtem, v
 - Repliku zapnout, když p95 reportů v provozu překročí jednotky sekund nebo když reporty znatelně zatíží primární databázi. Postup je v `docs/provoz/reporty.md`.
 - Pokud provoz ukáže častý souhrn nad celou tabulkou aktivit, zvážit pro roli reportů `work_mem` 16 MB (`ALTER ROLE ... SET work_mem` na replice) místo indexů.
 - R4 nepřidává žádný index. Nástěnka se šesti díly je do 1,1 s i pro správce nad všemi daty, souběh omezuje brána podle poolu reportů a web spouští dva díly naráz.
+- R5 nepřidává žádný index. Export 50 000 řádků trvá do 1,6 s ve formátu XLSX a do 0,9 s v CSV, synchronní stažení proto stačí (ADR-193).

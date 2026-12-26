@@ -65,6 +65,24 @@ export function periodRange(today: string, unit: ReportPeriodUnit, offset: numbe
   }
 }
 
+// Relativní období vůči dnešku, nebo pevné období od a do včetně (ADR-195). Pevné období je stejně jako relativní
+// kalendářní den v pásmu firmy, do je včetně, proto konec bez konce je den po něm.
+export type PeriodValue = { unit: ReportPeriodUnit; offset: number } | { from: string; to: string }
+export const isDateRange = (v: PeriodValue): v is { from: string; to: string } => 'from' in v
+export function periodOf(today: string, v: PeriodValue): { from: string; to: string } {
+  if (isDateRange(v)) return { from: v.from, to: iso(addDays(toDate(v.to), 1)) }
+  return periodRange(today, v.unit, v.offset)
+}
+
+// Předchozí období pro číslo s trendem (ADR-189, ADR-195): relativní se posune o jedno, pevné je stejně dlouhé a končí
+// dnem před začátkem.
+export function previousPeriod(v: PeriodValue): PeriodValue {
+  if (!isDateRange(v)) return { unit: v.unit, offset: v.offset - 1 }
+  const days = Math.round((toDate(v.to).getTime() - toDate(v.from).getTime()) / 86_400_000)
+  const to = addDays(toDate(v.from), -1)
+  return { from: iso(addDays(to, -days)), to: iso(to) }
+}
+
 // ---------- výrazy ----------
 
 const isUuidRef = (f: CatalogField) => (f.type === 'ref' || f.type === 'user') && !f.ref!.startsWith('reason:')
@@ -137,8 +155,7 @@ function filterExpr(f: CatalogField, e: RawBuilder<unknown>, flt: ReportFilter, 
     case 'in_team':
       return sql<boolean>`${e} = any(${c.teams.get(String(v)) ?? []}::uuid[])`
     case 'in_period': {
-      const p = v as { unit: ReportPeriodUnit; offset: number }
-      const r = periodRange(c.today, p.unit, p.offset)
+      const r = periodOf(c.today, v as PeriodValue)
       if (f.type === 'date') return sql<boolean>`(${e} >= ${r.from}::date and ${e} < ${r.to}::date)`
       return sql<boolean>`(${e} >= (${r.from}::timestamp at time zone ${c.timeZone}) and ${e} < (${r.to}::timestamp at time zone ${c.timeZone}))`
     }
@@ -180,7 +197,11 @@ const decimal = (v: unknown): string | null => {
 
 // ---------- vyhodnocení ----------
 
-export type EvalRequest = { checked: CheckedDefinition; limit: number | undefined; reportId: string | null }
+// maxRows nahradí strop report_max_rows, například strop exportu report_export_max_rows (ADR-193). audit nahradí záznam
+// report.run, export tak zapíše jediný záznam report.exported s formátem a počtem řádků (rowCount null při chybě).
+export type EvalAudit = { action: string; fields(rowCount: number | null): string[] }
+// overflow: výsledek nad strop maxRows se odmítne touto chybou místo zkráceného výsledku, export tak nikdy nevydá neúplná data.
+export type EvalRequest = { checked: CheckedDefinition; limit: number | undefined; reportId: string | null; maxRows?: number; audit?: EvalAudit; overflow?: () => ProblemError }
 
 export async function evaluate(ctx: RequestContext, deps: EvalSources, req: EvalRequest): Promise<HandlerResult> {
   const { checked, reportId } = req
@@ -191,7 +212,7 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
   const started = Date.now()
   const today = await ctx.policies.today()
   const timeZone = await ctx.policies.get<string>('company_timezone')
-  const maxRows = await ctx.policies.get<number>('report_max_rows')
+  const maxRows = req.maxRows ?? (await ctx.policies.get<number>('report_max_rows'))
   const timeoutMs = await ctx.policies.get<number>('report_statement_timeout_ms')
   const rowLimit = Math.min(maxRows, def.limit ?? maxRows, req.limit ?? maxRows)
   const owners = await ctx.visibleOwners()
@@ -234,8 +255,17 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
     f.type === 'string' && !period ? collate(f, e) : sql.ref(alias)
   const used = checked.fieldNames
 
-  const audit = (outcome: 'success' | 'failed') =>
-    writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'report.run', outcome, entityType: 'report', entityId: reportId, changedFields: [`entity:${def.entity}`, ...used], correlationId: ctx.correlationId })
+  const audit = (outcome: 'success' | 'failed', rowCount: number | null = null) =>
+    writeAudit(ctx.db, {
+      actorType: 'user',
+      actorId: ctx.principal.id,
+      action: req.audit?.action ?? 'report.run',
+      outcome,
+      entityType: 'report',
+      entityId: reportId,
+      changedFields: [`entity:${def.entity}`, ...(req.audit?.fields(rowCount) ?? []), ...used],
+      correlationId: ctx.correlationId,
+    })
 
   let result: Awaited<ReturnType<typeof run>>
   try {
@@ -259,7 +289,12 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
     }
     throw err
   }
-  await audit('success')
+  // Zkrácení limitem definice nebo spuštění je záměr (prvních N), odmítá se jen zkrácení stropem maxRows.
+  if (req.overflow && result.truncated && Math.min(def.limit ?? Infinity, req.limit ?? Infinity) > maxRows) {
+    await audit('failed')
+    return { status: 422, body: req.overflow() }
+  }
+  await audit('success', result.rows.length)
   return {
     status: 200,
     headers: { 'Cache-Control': 'no-store' },
@@ -481,11 +516,11 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
     const periods = checked.filters.filter((f) => f.operator === 'in_period' && f.ref_field === undefined)
     if (periods.length !== 1) return { status: periods.length ? 'ambiguous_period' : 'no_period', total: null, current_from: null, current_to: null, previous_from: null, previous_to: null }
     const p = periods[0]!
-    const v = p.value as { unit: ReportPeriodUnit; offset: number }
-    const previous = { ...p, value: { unit: v.unit, offset: v.offset - 1 } }
+    const v = p.value as PeriodValue
+    const previous = { ...p, value: previousPeriod(v) }
     const cells = await run(checked.filters.map((f) => (f === p ? previous : f)))
-    const cur = periodRange(today, v.unit, v.offset)
-    const prev = periodRange(today, v.unit, v.offset - 1)
+    const cur = periodOf(today, v)
+    const prev = periodOf(today, previous.value)
     const last = (to: string) => iso(addDays(toDate(to), -1))
     return { status: 'ok', total: cells ? { cells } : null, current_from: cur.from, current_to: last(cur.to), previous_from: prev.from, previous_to: last(prev.to) }
   }
@@ -512,6 +547,9 @@ function refCell(id: string, kind: string, l: LookupLabel | undefined): RefCell 
   }
 }
 
+// Nejvíc id v jednom dotazu na popisky. Postgres přijme nejvýš 65 535 parametrů dotazu.
+const LABEL_BATCH = 10_000
+
 // Popisky odkazů podle druhu. Popisek záznamu vyžaduje oprávnění ke čtení jeho entity a záznam v rozsahu dat,
 // popisek v kontextu záznamu podle ADR-113 ne (context).
 export async function resolveLabels(db: Db | Tx, ctx: RequestContext, lookups: Map<string, ReportLookup>, refs: Map<string, Set<string>>, owners: string[] | null, context = false) {
@@ -519,7 +557,8 @@ export async function resolveLabels(db: Db | Tx, ctx: RequestContext, lookups: M
   for (const [kind, set] of refs) {
     const ids = [...set]
     if (kind === 'user') {
-      const names = await userDisplayNames(db, ids)
+      const names = new Map<string, string>()
+      for (let i = 0; i < ids.length; i += LABEL_BATCH) for (const [k, v] of await userDisplayNames(db, ids.slice(i, i + LABEL_BATCH))) names.set(k, v)
       for (const id of ids) out.set(`user|${id}`, names.has(id) ? { label: names.get(id)! } : { label: null })
       continue
     }
@@ -529,8 +568,12 @@ export async function resolveLabels(db: Db | Tx, ctx: RequestContext, lookups: M
       for (const id of ids) out.set(`${kind}|${id}`, { label: null, restricted: true })
       continue
     }
-    const labels = await lookup.labels(db, ids, owners)
-    for (const id of ids) out.set(`${kind}|${id}`, labels.get(id) ?? { label: null, restricted: true })
+    // Po dávkách, protože export může nést desítky tisíc odkazů a jeden dotaz by překročil počet parametrů Postgresu.
+    for (let i = 0; i < ids.length; i += LABEL_BATCH) {
+      const batch = ids.slice(i, i + LABEL_BATCH)
+      const labels = await lookup.labels(db, batch, owners)
+      for (const id of batch) out.set(`${kind}|${id}`, labels.get(id) ?? { label: null, restricted: true })
+    }
   }
   return out
 }
