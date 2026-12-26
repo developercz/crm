@@ -95,6 +95,10 @@
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
   inline-size: min(32rem, 92vw);
+  /* Dialog vyšší než okno (editor pravidla nebo rozložení, číselník s mnoha volbami) se posouvá uvnitř, jinak by konec
+     formuláře s tlačítky nešel zobrazit ani ovládat (WCAG 1.4.10). */
+  max-block-size: calc(100dvh - 2 * var(--space-4));
+  overflow-y: auto;
   padding: var(--space-5);
 }
 .dialog {

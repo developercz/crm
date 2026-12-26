@@ -24,7 +24,7 @@ import { TaskList } from '../tasks/TaskList'
 import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
-import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
+import { LayoutDetail } from '../layouts/LayoutDetail'
 import styles from '../../components/record.module.css'
 
 // Stránka firmy: souhrn, karty Podrobnosti a Související (UX 6, 6.1).
@@ -152,17 +152,16 @@ function Details({ account }: { account: Account }) {
   }
   return (
     <>
-      <dl className={styles.fields}>
-        <dt>{t('accounts.field_name')}</dt>
-        <dd>{account.name}</dd>
-        <dt>{t('accounts.field_ico')}</dt>
-        <dd>{account.ico ?? '—'}</dd>
-        <dt>{t('accounts.field_dic')}</dt>
-        <dd>{account.dic ?? '—'}</dd>
-        <dt>{t('common.owner')}</dt>
-        <dd>{nameOf(account.owner_id)}</dd>
-      </dl>
-      <CustomFieldsSection entity="account" values={account.custom} />
+      <LayoutDetail
+        entity="account"
+        values={account.custom}
+        items={{
+          name: { label: t('accounts.field_name'), value: account.name },
+          ico: { label: t('accounts.field_ico'), value: account.ico ?? '—' },
+          dic: { label: t('accounts.field_dic'), value: account.dic ?? '—' },
+          owner_id: { label: t('common.owner'), value: nameOf(account.owner_id) },
+        }}
+      />
       {writable ? (
         <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}

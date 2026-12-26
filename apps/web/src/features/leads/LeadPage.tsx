@@ -31,7 +31,7 @@ import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
-import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
+import { LayoutDetail } from '../layouts/LayoutDetail'
 import steps from '../../components/steps.module.css'
 
 // Stránka leadu (UX 6.3): pruh stavů, akce podle stavu, diskvalifikace, znovuotevření a konverze.
@@ -304,33 +304,26 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
   }
   return (
     <>
-      <dl className={record.fields}>
-        <dt>{t('contacts.field_first_name')}</dt>
-        <dd>{lead.first_name ?? '—'}</dd>
-        <dt>{t('contacts.field_last_name')}</dt>
-        <dd>{lead.anonymized_at ? t('common.anonymized') : (lead.last_name ?? '—')}</dd>
-        <dt>{t('leads.field_company')}</dt>
-        <dd>{lead.company_name ?? '—'}</dd>
-        <dt>{t('contacts.field_email')}</dt>
-        <dd>{lead.email ?? '—'}</dd>
-        <dt>{t('contacts.field_phone')}</dt>
-        <dd>{lead.phone ?? '—'}</dd>
-        <dt>{t('leads.field_source')}</dt>
-        <dd>{t('leads.source', { source: lead.source ?? 'manual' })}</dd>
-        <dt>{t('leads.field_first_response')}</dt>
-        <dd>{lead.first_response_due_at ? i18n.dateTime(lead.first_response_due_at) : '—'}</dd>
-        <dt>{t('common.owner')}</dt>
-        <dd>{lead.owner_id ? nameOf(lead.owner_id) : t('leads.unassigned')}</dd>
-        {lead.status === 'disqualified' ? (
-          <>
-            <dt>{t('leads.field_disqualification_reason')}</dt>
-            <dd>{reasonLabel ?? lead.disqualification_reason_code ?? '—'}</dd>
-            <dt>{t('leads.field_disqualification_note')}</dt>
-            <dd>{lead.disqualification_note ?? '—'}</dd>
-          </>
-        ) : null}
-      </dl>
-      <CustomFieldsSection entity="lead" values={lead.custom} />
+      <LayoutDetail
+        entity="lead"
+        values={lead.custom}
+        items={{
+          first_name: { label: t('contacts.field_first_name'), value: lead.first_name ?? '—' },
+          last_name: { label: t('contacts.field_last_name'), value: lead.anonymized_at ? t('common.anonymized') : (lead.last_name ?? '—') },
+          company_name: { label: t('leads.field_company'), value: lead.company_name ?? '—' },
+          email: { label: t('contacts.field_email'), value: lead.email ?? '—' },
+          phone: { label: t('contacts.field_phone'), value: lead.phone ?? '—' },
+          source: { label: t('leads.field_source'), value: t('leads.source', { source: lead.source ?? 'manual' }) },
+          first_response_due_at: { label: t('leads.field_first_response'), value: lead.first_response_due_at ? i18n.dateTime(lead.first_response_due_at) : '—' },
+          owner_id: { label: t('common.owner'), value: lead.owner_id ? nameOf(lead.owner_id) : t('leads.unassigned') },
+          ...(lead.status === 'disqualified'
+            ? {
+                disqualification_reason_code: { label: t('leads.field_disqualification_reason'), value: reasonLabel ?? lead.disqualification_reason_code ?? '—' },
+                disqualification_note: { label: t('leads.field_disqualification_note'), value: lead.disqualification_note ?? '—' },
+              }
+            : {}),
+        }}
+      />
       {writable ? (
         <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}

@@ -15,10 +15,11 @@ export function refLabelText(i18n: I18n, v: ReportRefValue | undefined): string 
 }
 
 // Sekce Další údaje na konci podrobností záznamu (P2). Archivované pole se ukáže, jen když záznam nese hodnotu.
-export function CustomFieldsSection({ entity, values }: { entity: CustomFieldEntity; values: CustomValues | undefined }) {
+// Pole, která rozložení stránky umístilo do svých sekcí, předá stránka v placed a sekce je vynechá (ADR-202).
+export function CustomFieldsSection({ entity, values, placed }: { entity: CustomFieldEntity; values: CustomValues | undefined; placed?: ReadonlySet<string> }) {
   const i18n = useI18n()
   const schema = useCustomFieldSchema(entity)
-  const fields = detailFields(schema.data?.fields ?? [], values)
+  const fields = detailFields(schema.data?.fields ?? [], values).filter((f) => !placed?.has(f.key))
   if (!fields.length) return null
   return (
     <section className={styles.section} aria-labelledby={`custom-${entity}`}>
@@ -32,7 +33,7 @@ export function CustomFieldsSection({ entity, values }: { entity: CustomFieldEnt
   )
 }
 
-function CustomValueRow({ field: f, values }: { field: CustomField; values: CustomValues | undefined }) {
+export function CustomValueRow({ field: f, values }: { field: CustomField; values: CustomValues | undefined }) {
   const i18n = useI18n()
   const { nameOf } = useUsers(f.type === 'user')
   const value = values?.[f.key]

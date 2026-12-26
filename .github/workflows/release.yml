@@ -12,6 +12,7 @@ on:
     paths:
       - 'apps/**'
       - 'tools/**'
+      - 'packages/**'
       - 'docs/api/**'
       - 'docs/events/schemas/**'
       - 'docs/provoz/schemas/**'

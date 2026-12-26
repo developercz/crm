@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config'
 
+// Sdílený balíček podmínek se v testech čte ze zdrojového TypeScriptu, build API používá jeho sestavený dist (ADR-200).
 export default defineConfig({
+  ssr: { resolve: { conditions: ['crm-source', 'node', 'development|production'] } },
   test: {
     include: ['test/**/*.test.ts'],
     fileParallelism: false,

@@ -193,6 +193,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: 3.1182.0
         version: 3.1182.0
+      '@crm/conditions':
+        specifier: workspace:*
+        version: link:../../packages/conditions
       '@formatjs/icu-messageformat-parser':
         specifier: 3.5.23
         version: 3.5.23
@@ -263,6 +266,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@crm/conditions':
+        specifier: workspace:*
+        version: link:../../packages/conditions
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
@@ -321,6 +327,15 @@ importers:
       vite:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)(yaml@2.9.1)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
+
+  packages/conditions:
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))

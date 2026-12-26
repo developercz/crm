@@ -177,7 +177,10 @@ export const accountOperations: Record<string, OperationHandler> = {
 
   async createAccount(ctx) {
     const row = await insertAccount(ctx, ctx.body)
-    return { status: 201, body: toAccount(row), headers: { ETag: etag(1) } }
+    const body = toAccount(row)
+    // Validační pravidla uživatelského zápisu v téže transakci, porušení vrátí 422 a nic se neuloží (ADR-201).
+    await ctx.validationRules.check('account', 'create', null, body)
+    return { status: 201, body, headers: { ETag: etag(1) } }
   },
 
   async getAccount(ctx) {
@@ -205,7 +208,10 @@ export const accountOperations: Record<string, OperationHandler> = {
       }
     }
     const changed = Object.keys(changes)
-    if (!changed.length) return { status: 200, body: toAccount(row), headers: { ETag: etag(row.version) } }
+    if (!changed.length) {
+      ctx.validationRules.unchanged('account')
+      return { status: 200, body: toAccount(row), headers: { ETag: etag(row.version) } }
+    }
     const version = row.version + 1
     const updated = (await tx
       .updateTable('core.accounts')
@@ -213,6 +219,7 @@ export const accountOperations: Record<string, OperationHandler> = {
       .where('id', '=', row.id)
       .returningAll()
       .executeTakeFirstOrThrow()) as Row
+    await ctx.validationRules.check('account', 'update', toAccount(row), toAccount(updated))
     await ctx.events.write(tx, {
       type: 'account.updated',
       aggregateType: 'account',

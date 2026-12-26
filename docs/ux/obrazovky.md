@@ -47,6 +47,9 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/settings/privacy` | Soukromí, žádosti o výmaz | `PrivacyPage` v `web/features/settings/PrivacyPage.tsx` | `crm:privacy:request` nebo `crm:privacy:approve` | 12 |
 | `/settings/reason-codes` | Číselníky | `ReasonCodesPage` v `web/features/settings/ReasonCodesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/custom-fields` | Vlastní pole (P2, ADR-199) | `CustomFieldsPage` v `web/features/settings/CustomFieldsPage.tsx` | `crm:settings:fields` | 12 |
+| `/settings/validation-rules` | Validační pravidla (P3, ADR-200, ADR-201) | `ValidationRulesPage` v `web/features/settings/ValidationRulesPage.tsx` | `crm:settings:fields` | 12 |
+| `/settings/page-layouts` | Rozložení stránek (P4, ADR-202) | `PageLayoutsPage` v `web/features/settings/PageLayoutsPage.tsx` | `crm:settings:fields` | 12 |
+| `/settings/lead-conversion` | Přenos při konverzi (P4, ADR-203) | `ConversionMappingPage` v `web/features/settings/ConversionMappingPage.tsx` | `crm:settings:fields` | 12 |
 | `/settings/pipelines` | seznam pipeline | `PipelinesPage` v `web/features/settings/PipelinesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/pipelines/:id` | editor pipeline, `new` pro novou | `PipelineEditorPage` v `web/features/settings/PipelinesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/discount-rules` | Pravidla slev | `DiscountRulesPage` v `web/features/settings/DiscountRulesPage.tsx` | `crm:settings:admin`, maržová podmínka `crm:products:cost` | 12 |
@@ -318,6 +321,8 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 - Související: kontakty (filtr `account_id`), obchody (`RelatedDeals`), leady z konverze (`converted_account_id`, ADR-124), příbuzné záznamy (ADR-79) a přílohy.
 - Archivovaná firma nemá úpravu a panely jsou jen pro čtení.
 - Vlastní pole (P2, ADR-199): Podrobnosti končí sekcí Další údaje (h2) s aktivními poli a archivovanými poli, která záznam nese, se značkou archivované. Formulář úpravy i dialog Nová firma končí skupinou Další údaje se vstupy podle typu ze schématu `/v1/custom-fields/schemas/account`, nový záznam má předvyplněné výchozí hodnoty. Chyby z prohlížeče i z API jsou u pole (cesta `custom.<klíč>`). Stejně stránka kontaktu, leadu a obchodu (`web/features/customFields`).
+- Rozložení (P4, ADR-202): Podrobnosti i formuláře firmy, kontaktu, leadu a obchodu skládá `LayoutDetail` a `LayoutFields` (`web/features/layouts`) podle rozložení přihlášeného z `/v1/page-layouts/{entity}`: sekce s nadpisem (h2 na detailu, legend ve formuláři), pořadí polí, dvousloupcová sekce se podle šířky formuláře nebo detailu (dotaz na kontejner) skládá do jednoho sloupce. Pole, které rozložení nemá, se neukáže, vlastní pole mimo rozložení jsou v sekci Další údaje. Vestavěné rozložení (bez nastavení) vypadá jako dřív, bez nadpisů sekcí. Pole povinné na rozložení formulář nepustí prázdné, API ho nevynucuje.
+- Validační pravidla (P3, ADR-200): formuláře založení a úpravy vyhodnotí aktivní pravidla z `/v1/validation-rules/{entity}` balíčkem `@crm/conditions` před odesláním a chybu ukážou u pole `error_field` textem pravidla bez dotazu na API. Po první chybě se pravidla vyhodnocují při každé změně formuláře. Chyba pravidla z API (422) se ukáže u téhož pole.
 
 **Stavy:** načítání kostra se šesti řádky. 404 `NotFound`. Jiná chyba `ProblemAlert`. Každá sekce Souvisejících má vlastní prázdný stav, například „Firma zatím nemá kontakty.“ 412 při uložení ukáže vlastní hlášení s tlačítky Načíst znovu a Přepsat mými hodnotami bez tabulky porovnání. Bez oprávnění ke čtení se sekce Souvisejících a panely nevykreslí.
 
@@ -725,6 +730,64 @@ Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a sk
 - Dialog Nové pole a Upravit pole: klíč (jen při založení, pak jen ke čtení), typ (při úpravě jen převod textu na dlouhý text), popisek a popisek v každém dalším zapnutém jazyce, nápověda, odkaz na (jen u typu odkaz na záznam, po založení se nemění), nejvíc znaků, desetinná místa, volby číselníku s kódem, popiskem, překlady a aktivitou (uložená volba se nemaže, jen deaktivuje), výchozí hodnota stejným vstupem jako ve formuláři záznamu, povinnost a příznak osobního údaje (jen zapnout). Pravidla editoru jsou v `customFieldRules.ts` se stejnými cestami chyb jako API.
 - Archivace a obnovení přes potvrzení s popisem důsledku, změna nese If-Match a konflikt 412 nabídne načíst znovu.
 - Karty entit se na úzké obrazovce zalamují, tabulka se posouvá ve vlastním kontejneru.
+
+**Validační pravidla** (`ValidationRulesPage.tsx`, ADR-200, ADR-201)
+
+```text
+ Validační pravidla
+ Pravidlo popisuje chybu ... (nápověda)
+ [Firmy] [Kontakty] [Leady] [Obchody]                         [Přidat pravidlo]
+ Název | Kdy se kontroluje | Stav | Změnil | Akce [Upravit] [Zapnout/Vypnout]
+
+ Dialog:
+ Název [            ]  Popis pro správce [            ]
+ Kdy se kontroluje ☑ Založení ☑ Úprava ☐ Změna stavu nebo fáze (jen leady a obchody)
+ ┌ Chyba nastane, když ──────────────────────────────────────────┐
+ │ Skupina platí, když platí [všechny podmínky ▾]  ☐ Opak skupiny  │
+ │ 1. Pole [Částka ▾] Porovnání [je větší než ▾] Hodnota [1 000 000] Měna [CZK ▾] ☐ Porovnat s hodnotou před změnou [Odebrat] │
+ │ 2. Pole [Očekávané uzavření ▾] Porovnání [je prázdné ▾]                │
+ │ [Přidat podmínku] [Přidat skupinu]                                    │
+ └───────────────────────────────────────────────────────────────┘
+ Chybu ukázat u pole [▾]  Text chyby [   ]  Text chyby (en) [   ]  ☑ Pravidlo je aktivní
+ [Zrušit] [Uložit]
+```
+
+- Editor je strom skupin a řádků (`ruleEditorModel.ts`), statická kontrola v prohlížeči i v API dává chyby se stejnou cestou (`condition.all.0.value`) a textem. U odkazu na záznam nabízí jen je prázdné, je vyplněné a se změnilo.
+- Hodnota podle typu: text, výběr hodnot výčtu a uživatele (u je jedna z zaškrtávací pole), ano a ne, číslo a částka podle jazyka, datum pevné nebo počet dní od dneška, datum a čas v pásmu uživatele.
+- Zapnutí a vypnutí přes potvrzení, změna nese If-Match. Úprava skryje chyby posledního uložení.
+
+**Rozložení stránek** (`PageLayoutsPage.tsx`, ADR-202)
+
+```text
+ Rozložení stránek
+ [Firmy] [Kontakty] [Leady] [Obchody]                          [Přidat rozložení]
+ Název | Role | Priorita | Stav | Změnil | Akce [Upravit] [Archivovat]
+
+ Dialog:
+ Název [      ]  ☐ Výchozí rozložení  Role ☐ Správce ☑ Obchodník ...  Priorita [0]
+ ┌ Hlavní údaje ───────────────────────────────────────────────────┐
+ │ Název sekce [Hlavní údaje] Šířka [2 sloupce ▾]                     │
+ │ [⋮⋮] Název (vždy ve formuláři)          [Nahoru][Dolů][Do další sekce] │
+ │ [⋮⋮] IČO  ☐ povinné ve formuláři        [Nahoru][Dolů][Odebrat]        │
+ │ [Sekce nahoru][Sekce dolů][Odebrat sekci]                                │
+ └──────────────────────────────────────────────────────────────────┘
+ [Přidat sekci]   Pole mimo rozložení [▾] [Přidat do poslední sekce]
+ Náhled: sekce s popisky polí v jednom nebo dvou sloupcích
+ [Zrušit] [Uložit]
+```
+
+- Pole v sekci jsou `GridList` s přetažením myší (úchyt ⋮⋮) a tlačítky Nahoru, Dolů a do sousední sekce pro klávesnici a odečítač obrazovky (WCAG 2.5.7), přesun ohlásí oblast `role="status"`. Pole povinná pro API nejde odebrat a nemají volbu povinnosti.
+- Pravidla editoru jsou v `layoutEditorModel.ts` se stejnými cestami chyb jako API.
+
+**Přenos při konverzi** (`ConversionMappingPage.tsx`, ADR-203)
+
+```text
+ Přenos při konverzi
+ 1. Pole leadu [▾]  Kam [Firma ▾]  Cílové pole [jen pole se shodným typem ▾]  [Odebrat]
+ [Přidat přenos]                                                             [Uložit]
+```
+
+Uložení nese If-Match, konflikt 412 nabídne načíst znovu. Po konverzi dialog konverze ukáže hodnoty, které cílová pole nepřijala, a teprve pak přejde na obchod nebo firmu.
 
 **Číselníky** (`ReasonCodesPage.tsx`)
 
@@ -1330,6 +1393,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Reporty: seznam, editor, uložený report | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Reporty: tvorba s filtrem přes odkaz, náhled, uložení, spuštění, rozsah dat odkazované firmy, sdílení s týmem, uložení jako nový | `reports.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Vlastní pole: správa v nastavení, formulář a detail firmy, osobní údaj kontaktu, povinné pole při založení, stránka kontaktu | `customFields.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Validační pravidla, rozložení stránek a přenos při konverzi: okamžitá chyba ve formuláři bez požadavku na API, editor pravidla se skupinou podmínek, editor rozložení s přesunem klávesnicí a přetažením, detail a formulář firmy podle rozložení role, mapování konverze | `validationRules.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

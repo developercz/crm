@@ -31,6 +31,8 @@ export type Operation = {
   responses: string[]
   // Zápis vlastních polí (x-custom-fields, ADR-196). Platforma po operaci ověří, že obsluha hodnoty ověřila.
   customFields: { entity: 'account' | 'contact' | 'lead' | 'deal'; mode: 'create' | 'update' } | null
+  // Uživatelský zápis entity s validačními pravidly (x-validation-rules, ADR-201). Platforma po operaci ověří, že obsluha pravidla vyhodnotila.
+  validationRules: { entity: RecordEntity; operation: 'create' | 'update' | 'transition' } | null
   // Názvy hlaviček odpovědi podle stavového kódu. Klíč idempotence ukládá jen deklarované hlavičky (ADR-142).
   responseHeaders: Record<string, string[]>
 }
@@ -54,6 +56,8 @@ export type Contract = {
   maxQuotaCost: number
   // Sémantická vrstva reportů z x-report-catalog (ADR-183).
   reportCatalog: ReportCatalog
+  // Standardní pole entit pro podmínky pravidel a rozložení z x-record-fields (ADR-200, ADR-202).
+  recordFields: RecordFieldCatalog
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query' | 'header', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -162,6 +166,63 @@ export function checkPermissionRules(doc: Doc): string[] {
 
 const CUSTOM_ENTITIES = ['account', 'contact', 'lead', 'deal']
 
+export type RecordEntity = 'account' | 'contact' | 'lead' | 'deal'
+export type StandardRecordField = { key: string; type: 'string' | 'enum' | 'boolean' | 'ref' | 'user' | 'number' | 'money' | 'date' | 'datetime'; values?: string[]; form: 'edit' | 'create' | 'none'; createRequired: boolean }
+export type RecordFieldCatalog = Record<RecordEntity, StandardRecordField[]>
+
+const RECORD_FIELD_TYPES = ['string', 'enum', 'boolean', 'ref', 'user', 'number', 'money', 'date', 'datetime']
+const RULE_OPERATIONS = ['create', 'update', 'transition']
+
+// Standardní pole entit z x-record-fields (ADR-200, ADR-202). Neplatná položka zastaví start aplikace.
+export function readRecordFields(doc: Doc): RecordFieldCatalog {
+  const root = doc['x-record-fields']?.entities
+  if (!root || typeof root !== 'object') throw new Error('Kontrakt nemá x-record-fields.entities')
+  const out = {} as RecordFieldCatalog
+  for (const entity of CUSTOM_ENTITIES as RecordEntity[]) {
+    const fields = root[entity]?.fields
+    if (!fields || typeof fields !== 'object') throw new Error(`x-record-fields: chybí entita ${entity}`)
+    out[entity] = Object.entries<Doc>(fields).map(([key, f]) => {
+      if (!/^[a-z][a-z0-9_]{0,59}$/.test(key)) throw new Error(`x-record-fields.${entity}: neplatný klíč ${key}`)
+      for (const k of Object.keys(f)) if (!['type', 'values', 'form', 'create_required'].includes(k)) throw new Error(`x-record-fields.${entity}.${key}: neznámá položka ${k}`)
+      if (!RECORD_FIELD_TYPES.includes(f.type)) throw new Error(`x-record-fields.${entity}.${key}: neznámý typ ${String(f.type)}`)
+      if ((f.type === 'enum') !== Array.isArray(f.values)) throw new Error(`x-record-fields.${entity}.${key}: values jen a vždy u enum`)
+      if (!['edit', 'create', 'none'].includes(f.form)) throw new Error(`x-record-fields.${entity}.${key}: neznámý form ${String(f.form)}`)
+      if (f.create_required && f.form === 'none') throw new Error(`x-record-fields.${entity}.${key}: povinné při založení musí jít zadat`)
+      return { key, type: f.type, ...(f.values ? { values: f.values.map(String) } : {}), form: f.form, createRequired: f.create_required === true }
+    })
+  }
+  for (const k of Object.keys(root)) if (!CUSTOM_ENTITIES.includes(k)) throw new Error(`x-record-fields: neznámá entita ${k}`)
+  return out
+}
+
+// Ověří rozšíření x-validation-rules (ADR-201). Každá operace se zápisem custom musí pravidla vyhodnotit pro tutéž entitu
+// a operaci, rozšíření nesmí mít neznámou položku ani hodnotu a transition patří jen leadu a obchodu. Porušení zastaví start.
+export function checkValidationRuleOps(doc: Doc): string[] {
+  const errors: string[] = []
+  for (const item of Object.values<Doc>(doc.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const id = op.operationId as string
+      for (const key of Object.keys(op)) if (key.startsWith('x-validation') && key !== 'x-validation-rules') errors.push(`${id}: neznámé rozšíření ${key}`)
+      const ext = op['x-validation-rules'] as Doc | undefined
+      const custom = op['x-custom-fields'] as Doc | undefined
+      if (ext === undefined) {
+        if (custom) errors.push(`${id}: zápis custom bez x-validation-rules`)
+        continue
+      }
+      if (method === 'get') errors.push(`${id}: x-validation-rules u čtení`)
+      const given = (ext && typeof ext === 'object' ? ext : {}) as Doc
+      for (const k of Object.keys(given)) if (!['entity', 'operation'].includes(k)) errors.push(`${id}: x-validation-rules má neznámou položku ${k}`)
+      if (!CUSTOM_ENTITIES.includes(given.entity)) errors.push(`${id}: x-validation-rules má neznámou entitu ${String(given.entity)}`)
+      if (!RULE_OPERATIONS.includes(given.operation)) errors.push(`${id}: x-validation-rules má neznámou operaci ${String(given.operation)}`)
+      if (given.operation === 'transition' && !['lead', 'deal'].includes(given.entity)) errors.push(`${id}: transition jen u leadu a obchodu`)
+      if (custom && (custom.entity !== given.entity || custom.mode !== given.operation)) errors.push(`${id}: x-validation-rules neodpovídá x-custom-fields`)
+    }
+  }
+  return errors
+}
+
 // Ověří rozšíření x-custom-fields (ADR-196). Operace s vlastností custom v těle musí rozšíření mít a rozšíření smí mít jen
 // operace s custom v těle, jinak by API mohlo uložit hodnoty bez ověření podle metadat. Porušení zastaví start aplikace.
 export function checkCustomFieldRules(doc: Doc): string[] {
@@ -268,6 +329,9 @@ export function loadContract(path: string): Contract {
   if (quotaErrors.length) throw new Error(`Kontrakt porušuje pravidla kvót (ADR-163):\n${quotaErrors.join('\n')}`)
   const customErrors = checkCustomFieldRules(doc)
   if (customErrors.length) throw new Error(`Kontrakt porušuje pravidla vlastních polí (ADR-196):\n${customErrors.join('\n')}`)
+  const ruleOpErrors = checkValidationRuleOps(doc)
+  if (ruleOpErrors.length) throw new Error(`Kontrakt porušuje pravidla validačních pravidel (ADR-201):\n${ruleOpErrors.join('\n')}`)
+  const recordFields = readRecordFields(doc)
 
   // Schémata komponent jako jeden dokument JSON Schema 2020-12, odkazy přesměrované do $defs.
   const defs = JSON.parse(
@@ -324,6 +388,7 @@ export function loadContract(path: string): Contract {
         bodyRequired: op.requestBody?.required !== false,
         responses: Object.keys(op.responses ?? {}),
         customFields: op['x-custom-fields'] ? { entity: op['x-custom-fields'].entity, mode: op['x-custom-fields'].mode } : null,
+        validationRules: op['x-validation-rules'] ? { entity: op['x-validation-rules'].entity, operation: op['x-validation-rules'].operation } : null,
         responseHeaders: Object.fromEntries(
           Object.entries<Doc>(op.responses ?? {}).map(([code, r]) => [code, Object.keys((r.$ref ? resolveRef(doc, r.$ref) : r).headers ?? {})]),
         ),
@@ -363,6 +428,7 @@ export function loadContract(path: string): Contract {
     featureCatalog,
     capabilities,
     reportCatalog,
+    recordFields,
     // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
     snapshotPolicies(processType) {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})

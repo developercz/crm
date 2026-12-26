@@ -12,6 +12,8 @@ import type { FeatureDefinition, FeatureReader } from './features.js'
 import type { DailyQuota } from './quota-daily.js'
 import type { ReportCatalog, ReportLookup, ReportSource } from './reports.js'
 import type { CustomFieldsContext } from './custom-fields.js'
+import type { ValidationRulesContext } from './validation-rules.js'
+import type { RecordFieldCatalog } from './contract.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -55,6 +57,10 @@ export type RequestContext = {
   localization: Localization
   // Vlastní pole: metadata z cache, ověření zápisu v transakci a popisky odkazů (ADR-196 až ADR-198).
   customFields: CustomFieldsContext
+  // Validační pravidla uživatelského zápisu v transakci (ADR-200, ADR-201).
+  validationRules: ValidationRulesContext
+  // Standardní pole entit z x-record-fields (ADR-200, ADR-202).
+  recordFields: RecordFieldCatalog
 }
 
 // Pool pro dotazy reportů (ADR-185). replica true znamená čtecí repliku, která může mít malé zpoždění za primární databází.

@@ -141,6 +141,30 @@ export type Database = {
     changed_by: string | null
     changed_at: Timestamp | null
   }
+  'platform.validation_rules': {
+    id: string
+    entity: string
+    name: string
+    description: string | null
+    active: boolean
+    operations: ColumnType<string[], string[], string[]>
+    condition: Json
+    error_field: string
+    message: string
+    message_translations: Json
+    version: number
+    created_by: string
+    created_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
+  }
+  'platform.lead_conversion_mapping': {
+    id: number
+    items: Json
+    version: number
+    changed_by: string | null
+    changed_at: Timestamp | null
+  }
   'platform.feature_flags': {
     key: string
     enabled: boolean
@@ -233,6 +257,26 @@ export type Database = {
     version: number
     changed_by: string | null
     changed_at: Timestamp | null
+  }
+  'settings.page_layouts': {
+    id: string
+    entity: string
+    name: string
+    status: string
+    is_default: boolean
+    roles: ColumnType<string[], string[], string[]>
+    priority: number
+    sections: Json
+    version: number
+    created_by: string
+    created_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
+  }
+  'settings.page_layout_roles': {
+    entity: string
+    role: string
+    layout_id: string
   }
   'settings.policies': {
     id: number

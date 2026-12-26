@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - tools/*
+  - packages/*
 
 # Integrita instalace (B11-K1, ADR-166). Hodnoty odpovídají výchozím hodnotám pnpm 12 kromě trustPolicy
 # a jsou zapsané výslovně, aby je změna výchozích hodnot v budoucí verzi pnpm tiše neoslabila.

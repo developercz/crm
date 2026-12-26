@@ -24,6 +24,7 @@ import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.
 import type { InboundQuota } from './platform/quota.js'
 import { DailyQuota } from './platform/quota-daily.js'
 import { CustomFieldCache, activeUserIds, customFieldsContext, recordRefResolvers, type CustomEntity } from './platform/custom-fields.js'
+import { validationRulesContext } from './platform/validation-rules.js'
 import type { ReportLookup } from './platform/reports.js'
 
 export type AppDeps = {
@@ -479,6 +480,7 @@ async function handle(
       snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
       dailyQuota,
       reportCatalog: deps.contract.reportCatalog,
+      recordFields: deps.contract.recordFields,
       analytics,
       localization: deps.localization,
       policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
@@ -511,12 +513,15 @@ async function handle(
     }
     // Entity, jejichž custom obsluha ověřila (ADR-196).
     const prepared = new Set<CustomEntity>()
-    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields'>): RequestContext => {
+    // Entity, jejichž validační pravidla obsluha vyhodnotila (ADR-201).
+    const checked = new Set<CustomEntity>()
+    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields' | 'validationRules'>): RequestContext => {
       const full = ctx as RequestContext
       full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
       full.mergeParticipants = mergeParticipants(full)
       const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
       full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels }, prepared)
+      full.validationRules = validationRulesContext({ db: full.db, policies: deps.policies, catalog: deps.contract.recordFields, locale: () => deps.localization.locale(principal.id) }, checked)
       return full
     }
     // Operace s x-custom-fields nesmí uložit custom bez ověření podle metadat. Chyba vrátí transakci a odpoví 500 (ADR-196).
@@ -526,6 +531,9 @@ async function handle(
       if (cf && body && typeof body === 'object' && body.custom !== undefined && !prepared.has(cf.entity)) {
         throw new Error(`Operace ${op.operationId} neověřila vlastní pole ${cf.entity}`)
       }
+      // Uživatelský zápis s x-validation-rules musí pravidla vyhodnotit, jinak by je chyba obsluhy tiše obešla (ADR-201).
+      const vr = op.validationRules
+      if (vr && !checked.has(vr.entity)) throw new Error(`Operace ${op.operationId} nevyhodnotila validační pravidla ${vr.entity}`)
     }
     if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
 

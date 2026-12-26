@@ -41,5 +41,9 @@ if (catalogPath) {
   // který je zúžený podle oprávnění uživatele, tento výpis slouží jen ukázce bez backendu.
   const reports = doc['x-report-catalog']
   if (!reports?.entities || !reports?.types) throw new Error('Kontrakt nemá x-report-catalog')
-  writeFileSync(resolve(catalogPath), JSON.stringify({ policies, permissions, reports: { types: reports.types, entities: reports.entities } }, null, 2) + '\n')
+  // Standardní pole záznamů pro pravidla a rozložení (ADR-200, ADR-202) jen pro ukázku a falešné API. Obrazovky berou pole
+  // z GET /v1/record-fields/{entity}.
+  const recordFields = doc['x-record-fields']?.entities
+  if (!recordFields) throw new Error('Kontrakt nemá x-record-fields')
+  writeFileSync(resolve(catalogPath), JSON.stringify({ policies, permissions, reports: { types: reports.types, entities: reports.entities }, recordFields }, null, 2) + '\n')
 }

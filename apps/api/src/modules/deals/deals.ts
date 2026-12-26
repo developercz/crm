@@ -442,7 +442,10 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
 
     async createDeal(ctx) {
       const { deal, stage } = await insertDeal(ctx, ctx.body)
-      return { status: 201, body: await present(ctx.db, deal, stage), headers: { ETag: etag(1) } }
+      const body = await present(ctx.db, deal, stage)
+      // Validační pravidla uživatelského zápisu v téže transakci, porušení vrátí 422 a nic se neuloží (ADR-201).
+      await ctx.validationRules.check('deal', 'create', null, body)
+      return { status: 201, body, headers: { ETag: etag(1) } }
     },
 
     // Stav bran pro pruh fází (ADR-119). Fáze, do kterých by přechod brány kontroloval, v pořadí pipeline.
@@ -557,7 +560,11 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         }
       }
 
-      if (!changed.length) return { status: 200, body: await present(ctx.db, deal, stage), headers: { ETag: etag(deal.version) } }
+      if (!changed.length) {
+        ctx.validationRules.unchanged('deal')
+        return { status: 200, body: await present(ctx.db, deal, stage), headers: { ETag: etag(deal.version) } }
+      }
+      const before = await present(ctx.db, deal, stage)
 
       let version = deal.version
       const after = { ...deal, ...changes } as DealRow
@@ -611,7 +618,9 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       const cause: InvalidationCause | null = 'currency' in changes ? 'currency_changed' : 'amount' in changes ? 'amount_changed' : 'list_amount' in changes ? 'list_amount_changed' : null
       if (cause) invalidated = (await ports.get(approvalsPort).invalidate(ctx, deal.id, cause)) || invalidated
       const final = invalidated ? await revertAfterInvalidation(ctx, updated) : updated
-      return { status: 200, body: await present(ctx.db, final, stage.id === final.stage_id ? stage : (await loadStages(tx, final.pipeline_id)).find((s) => s.id === final.stage_id)!), headers: { ETag: etag(final.version) } }
+      const body = await present(ctx.db, final, stage.id === final.stage_id ? stage : (await loadStages(tx, final.pipeline_id)).find((s) => s.id === final.stage_id)!)
+      await ctx.validationRules.check('deal', 'update', before, body)
+      return { status: 200, body, headers: { ETag: etag(final.version) } }
     },
 
     async changeDealStage(ctx) {
@@ -702,7 +711,10 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         .returningAll()
         .executeTakeFirstOrThrow()
       await audit(ctx, reopening ? 'deal.reopened' : closing ? 'deal.closed' : 'deal.stage_changed', deal.id, ['stage_id'], b.reason ?? null)
-      return { status: 200, body: await present(ctx.db, updated, to), headers: { ETag: etag(version) } }
+      const body = await present(ctx.db, updated, to)
+      // Přechod fáze včetně uzavření a znovuotevření (ADR-201).
+      await ctx.validationRules.check('deal', 'transition', await present(ctx.db, deal, from), body)
+      return { status: 200, body, headers: { ETag: etag(version) } }
     },
 
     async listDealHistory(ctx) {
@@ -744,7 +756,9 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       await history(tx, ctx, updated, { change_type: 'hold_changed', reason: b.reason ?? null })
       await event(ctx, 'deal.hold_changed', version, deal.id, { deal_id: deal.id, on_hold: updated.on_hold, on_hold_until: updated.on_hold_until, cause: 'user' })
       await audit(ctx, 'deal.hold_changed', deal.id, ['on_hold', 'on_hold_until'], b.reason ?? null)
-      return { status: 200, body: await present(ctx.db, updated, stage), headers: { ETag: etag(version) } }
+      const body = await present(ctx.db, updated, stage)
+      await ctx.validationRules.check('deal', 'update', await present(ctx.db, deal, stage), body)
+      return { status: 200, body, headers: { ETag: etag(version) } }
     },
 
     async changeDealPipeline(ctx) {
@@ -787,7 +801,9 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         forecast_category: to.forecast_category,
       })
       await audit(ctx, 'deal.pipeline_changed', deal.id, ['pipeline_id', 'stage_id'], b.reason)
-      return { status: 200, body: await present(ctx.db, updated, to), headers: { ETag: etag(version) } }
+      const body = await present(ctx.db, updated, to)
+      await ctx.validationRules.check('deal', 'transition', await present(ctx.db, deal, from), body)
+      return { status: 200, body, headers: { ETag: etag(version) } }
     },
   }
 }

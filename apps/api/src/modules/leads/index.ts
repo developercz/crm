@@ -16,6 +16,7 @@ import { deadlineAt, type TimeBasis } from '../../platform/business-time.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { requireAllowedCurrency } from '../../platform/money.js'
 import { withCustomFields } from '../../platform/custom-fields.js'
+import { mappedCustomValues } from '../../platform/conversion-mapping.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -319,10 +320,21 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
       convertLead: {
         ref: (body) => ({
           resourceId: body.lead.id,
-          resultIds: { account_id: body.account_id, contact_id: body.contact_id, deal_id: body.deal_id, transferred_process_ids: body.transferred_process_ids, cancelled_process_ids: body.cancelled_process_ids },
+          resultIds: {
+            account_id: body.account_id,
+            contact_id: body.contact_id,
+            deal_id: body.deal_id,
+            transferred_process_ids: body.transferred_process_ids,
+            cancelled_process_ids: body.cancelled_process_ids,
+            // Opakování vrátí stejný seznam nepřenesených polí jako první odpověď, uložený jako kódy entita:klíč.
+            custom_fields_not_transferred: (body.custom_fields_not_transferred as { entity: string; key: string }[]).map((n) => `${n.entity}:${n.key}`),
+          },
         }),
         read: 'getLead',
-        compose: (lead, ref) => ({ lead, ...ref.resultIds }),
+        compose: (lead, ref) => {
+          const { custom_fields_not_transferred: codes, ...ids } = ref.resultIds ?? {}
+          return { lead, ...ids, custom_fields_not_transferred: ((codes as string[] | undefined) ?? []).map((c) => ({ entity: c.split(':')[0], key: c.split(':')[1] })) }
+        },
       },
     },
     operations: {
@@ -385,6 +397,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           event: { type: 'lead.created', aggregateType: 'lead', aggregateId: id, aggregateVersion: 1, data: { lead_id: id, source: row.source, owner_id: row.owner_id, legal_entity_id: row.legal_entity_id } },
           audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: withCustomFields(Object.keys(b), custom.changed) },
         })
+        // Validační pravidla uživatelského zápisu v téže transakci (ADR-201).
+        await ctx.validationRules.check('lead', 'create', null, toLead(row))
         // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
         return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await ports.get(leadDuplicatesPort)(ctx, id) }, headers: { ETag: etag(1) } }
       },
@@ -420,13 +434,17 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           }
         }
         const changed = Object.keys(changes)
-        if (!changed.length) return { status: 200, body: toLead(row), headers: { ETag: etag(row.version) } }
+        if (!changed.length) {
+          ctx.validationRules.unchanged('lead')
+          return { status: 200, body: toLead(row), headers: { ETag: etag(row.version) } }
+        }
         const updated = await tx
           .updateTable('leads.leads')
           .set({ ...changes, version: row.version + 1, updated_at: new Date() })
           .where('id', '=', row.id)
           .returningAll()
           .executeTakeFirstOrThrow()
+        await ctx.validationRules.check('lead', 'update', toLead(row), toLead(updated))
         // Katalog nemá událost úpravy leadu, změna se jen audituje.
         await recordChange(ctx, {
           event: null,
@@ -478,6 +496,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           },
           audit: { action: 'lead.status_changed', entityType: 'lead', entityId: row.id, changedFields: ['status'], reason: ctx.body.reason ?? null },
         })
+        await ctx.validationRules.check('lead', 'transition', toLead(row), toLead(updated))
         return { status: 200, body: toLead(updated), headers: { ETag: etag(version) } }
       },
 
@@ -545,9 +564,17 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           }
         }
 
+        // Vlastní pole leadu podle mapování (ADR-203). Hodnotu, kterou cílové pole nepřijme, konverze vynechá a uvede v odpovědi,
+        // ostatní vlastní pole nových záznamů dostanou výchozí hodnoty a povinnost se nevynucuje (ADR-197).
+        const mapped = await mappedCustomValues(tx, (lead.custom ?? {}) as Record<string, unknown>)
+        const notTransferred: { entity: 'account' | 'contact' | 'deal'; key: string }[] = []
+        const accepted = async (entity: 'account' | 'contact' | 'deal') => {
+          const r = await ctx.customFields.filterValid(entity, mapped[entity])
+          notTransferred.push(...r.rejected.map((key) => ({ entity, key })))
+          return r.accepted
+        }
         // Nová firma, kontakt i obchod z konverze patří do právního subjektu leadu (ADR-176).
-        // Vlastní pole leadu se do firmy, kontaktu ani obchodu nepřenášejí, nové záznamy dostanou výchozí hodnoty (ADR-197).
-        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id!, legal_entity_id: lead.legal_entity_id }, { system: true })).id
+        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id!, legal_entity_id: lead.legal_entity_id, custom: await accepted('account') }, { system: true })).id
         const contactId: string =
           b.contact_id ??
           (
@@ -559,6 +586,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
               phone: lead.phone,
               owner_id: lead.owner_id!,
               legal_entity_id: lead.legal_entity_id,
+              custom: await accepted('contact'),
             }, { system: true })
           ).id
         let dealId: string | null = null
@@ -574,6 +602,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             amount: b.deal_amount,
             owner_id: lead.owner_id!,
             legal_entity_id: lead.legal_entity_id,
+            custom: await accepted('deal'),
           }, 'deal_amount', { system: true })
           dealId = deal.id
           // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).
@@ -597,9 +626,20 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           },
           audit: { action: 'lead.converted', entityType: 'lead', entityId: lead.id, changedFields: ['status'] },
         })
+        // Konverze je přechod leadu do stavu converted. Pravidla firmy, kontaktu a obchodu se nevyhodnocují, protože uživatel
+        // jejich hodnoty při konverzi nezadává, uplatní se při jejich další úpravě (ADR-201).
+        await ctx.validationRules.check('lead', 'transition', toLead(lead), toLead(updated))
         return {
           status: 200,
-          body: { lead: toLead(updated), account_id: accountId, contact_id: contactId, deal_id: dealId, transferred_process_ids: transferred, cancelled_process_ids: cancelled },
+          body: {
+            lead: toLead(updated),
+            account_id: accountId,
+            contact_id: contactId,
+            deal_id: dealId,
+            transferred_process_ids: transferred,
+            cancelled_process_ids: cancelled,
+            custom_fields_not_transferred: notTransferred,
+          },
           headers: { ETag: etag(version) },
         }
       },

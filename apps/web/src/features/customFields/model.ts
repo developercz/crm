@@ -80,7 +80,9 @@ export type Collected = { custom: CustomValuesInput | undefined; errors: Record<
 
 // Zápis vlastních polí z formuláře. Založení pošle vyplněná pole a vynutí povinná, úprava jen změněná pole a null u vymazaného,
 // povinné pole nejde vymazat. Bez změny vlastních polí vrací custom undefined, takže PATCH je vůbec nenese.
-export function collectCustom(fields: CustomField[], data: FormData, i18n: I18n, limits: Limits, current?: CustomValues): Collected {
+// Pole povinné podle rozložení (layoutRequired) musí mít hodnotu při založení i úpravě, protože je to jen pravidlo obrazovky
+// a nehlídá ho API (ADR-202).
+export function collectCustom(fields: CustomField[], data: FormData, i18n: I18n, limits: Limits, current?: CustomValues, layoutRequired?: ReadonlySet<string>): Collected {
   const errors: Record<string, string> = {}
   const out: CustomValuesInput = {}
   for (const f of formFields(fields)) {
@@ -92,6 +94,10 @@ export function collectCustom(fields: CustomField[], data: FormData, i18n: I18n,
     }
     const value = read.value
     const before = current?.[f.key]
+    if (value === null && layoutRequired?.has(f.key)) {
+      errors[name] = i18n.t('api.custom_fields.povinne_pole')
+      continue
+    }
     if (current && same(value, before)) continue
     if (value === null) {
       if (f.required && (!current || before !== undefined)) errors[name] = i18n.t('api.custom_fields.povinne_pole')

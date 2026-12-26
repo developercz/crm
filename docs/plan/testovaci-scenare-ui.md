@@ -336,6 +336,23 @@ Vlastní pole firem, kontaktů, leadů a obchodů (ADR-196 až ADR-199). Seed vl
 | 24.9 | alena.adminova | Žádost o výmaz kontaktu s datem narození, schválit druhým adminem. | Po dokončení nemá kontakt žádné vlastní hodnoty. Obchod s tímto hlavním kontaktem ztratí jen hodnoty polí s příznakem osobního údaje. |
 | 24.10 | ondrej.obchodnik | Nastavení. | Oddíl Vlastní pole není vidět, protože obchodník nemá `crm:settings:fields`. |
 
+## 25. Validační pravidla, rozložení stránek a přenos při konverzi
+
+Validační pravidla, rozložení a mapování konverze (ADR-200 až ADR-203). Správu má Alena (admin) s `crm:settings:fields`. Předpoklad: pole Obor u firmy a Důvod výhry (text) u obchodu z oddílu 24.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 25.1 | alena.adminova | Nastavení, Validační pravidla, karta Obchody, Přidat pravidlo. Název Výhra s důvodem, Kdy se kontroluje Změna stavu nebo fáze, podmínky Stav je rovno Vyhraný a Důvod výhry je prázdné, chybu ukázat u Důvod výhry, text Vyplňte důvod výhry. | Pravidlo je v seznamu jako Aktivní. Audit `settings.validation_rule_created` bez podmínky a textu. |
+| 25.2 | ondrej.obchodnik | Obchod bez Důvodu výhry přesunout do fáze Vyhráno. | Přechod se odmítne, text Vyplňte důvod výhry u pole Důvod výhry, obchod zůstane ve fázi. |
+| 25.3 | ondrej.obchodnik | Upravit obchod, vyplnit Důvod výhry, Uložit, znovu Vyhráno. | Úprava projde (pravidlo platí jen na změnu fáze), výhra projde. |
+| 25.4 | alena.adminova | Pravidlo s hodnotou Částka je větší než `milion`. | Editor ukáže u hodnoty, že neodpovídá typu pole, a nic neuloží. |
+| 25.5 | alena.adminova | Karta Firmy, pravidlo Obor je prázdné na Úprava. Jako Ondřej otevřít starou firmu bez Oboru. | Detail i seznam firmu ukazují, nic se hromadně neoznačí. Úprava názvu se odmítne s textem pravidla hned ve formuláři, po vyplnění Oboru chyba zmizí a uloží se. |
+| 25.6 | alena.adminova | Žádost o výmaz kontaktu, na kterého míří pravidlo kontaktu, schválit druhým adminem. | Výmaz doběhne, pravidlo ho neblokuje. |
+| 25.7 | alena.adminova | Rozložení stránek, karta Firmy, Přidat rozložení Obchodníci, role Obchodník, sekce Hlavní údaje (Název, IČO, Vlastník) a Zařazení (Obor povinné), přesunout IČO klávesnicí (Tab na Posunout pole IČO nahoru, Enter) a Vlastník přetažením myší za úchyt. | Náhled ukazuje nové pořadí, čtečka ohlásí pozici. Uložení projde. |
+| 25.8 | ondrej.obchodnik | Otevřít firmu a upravit ji. | Detail má sekce Hlavní údaje a Zařazení, DIČ chybí. Formulář nepustí prázdný Obor. Přes API (například `curl`) jde firma bez Oboru uložit a DIČ se vrací, rozložení není ochrana dat. |
+| 25.9 | marketa.manazerova | Otevřít stejnou firmu. | Manažerka bez přiřazeného rozložení vidí výchozí nebo vestavěné rozložení. |
+| 25.10 | alena.adminova | Přenos při konverzi, Obor leadu na Obor firmy. Jako Ondřej konvertovat lead s Oborem, jehož volba u firmy není aktivní. | Konverze projde, dialog ukáže, že Obor firmy hodnotu nepřijal, hodnota zůstane na leadu. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

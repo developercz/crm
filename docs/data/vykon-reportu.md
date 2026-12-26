@@ -118,3 +118,15 @@ Velikost tabulky `deals.deals` vzrostla z 55 MB na 60 MB (o 9 %), `core.accounts
 | report počet obchodů seskupený podle kanálu | admin | 54 / 57 | 65 / 91 |
 
 Závěr: seznam obchodů hodnoty vlastních polí nezpomalí, protože čte stránku podle indexu a JSONB jen přenese. Filtr podle vlastního pole je sekvenční průchod s podmínkou `custom ->> 'klíč'` (plán v souboru výstupu), u filtru s limitem skončí po nalezení stránky, bez shody projde celou tabulku (75 ms s prázdným custom). Filtr přes odkaz na obor firmy projde 10 000 firem sekvenčně a pak obchody vybraných firem přes index `deals_account`, 39 ms pro 20 000 obchodů. Seskupení podle vlastního pole je o 20 % dražší než u prázdných hodnot, protože čte a rozbaluje JSONB každého řádku. Při 100 000 obchodech jsou všechny časy hluboko pod stropem `report_statement_timeout_ms`, výrazové indexy na vyžádání (P5) se vyplatí až u často filtrovaných polí nad větším objemem nebo při filtru bez limitu nad celou tabulkou.
+
+## Validační pravidla při zápisu obchodu (P3, ADR-200, ADR-201)
+
+Měření 26. 12. 2026, větev `feat/vlastni-pole-p3-p4`, kontrakt v1.48. Test `apps/api/perf/validation-rules.perf.ts` běží stejným příkazem `perf:reports` (výstup v `PERF_RULES_OUT`, výchozí `/tmp/validation-rules-perf.txt`, počet opakování `PERF_RULE_RUNS`, výchozí 100). Po zahřátí pustí stokrát úpravu názvu obchodu a změnu fáze přes API, nejdřív bez pravidel a pak s 20 aktivními pravidly obchodu na úpravu i změnu fáze. Každé pravidlo má pět uzlů (porovnání částky, skupina any s prázdným vlastním polem a začátkem textu, stav v množině) a zápis žádné neporuší, takže se vyhodnotí všechna. Prostředí jako výše, Postgres 16 lokálně, jeden pod.
+
+| Operace | Bez pravidel medián / 95. percentil | 20 pravidel medián / 95. percentil |
+|---|---|---|
+| úprava obchodu (PATCH) | 3,3 / 7,1 ms | 4,1 / 7,1 ms |
+| změna fáze obchodu | 4,3 / 8,0 ms | 5,1 / 8,2 ms |
+| samotné vyhodnocení 20 pravidel v procesu | – | 0,02 / 0,04 ms |
+
+Závěr: 20 aktivních pravidel přidá k zápisu obchodu kolem 0,8 ms v mediánu. Téměř celý rozdíl je jeden indexovaný dotaz na aktivní pravidla entity a načtení metadat vlastních polí v transakci, samotné vyhodnocení jazyka podmínek trvá setiny milisekundy. Výchozí strop 50 aktivních pravidel na entitu (`validation_rules_max_active_per_entity`) drží zápis v jednotkách milisekund, cache pravidel v podu by ušetřila jen jeden dotaz a zatím není potřeba.

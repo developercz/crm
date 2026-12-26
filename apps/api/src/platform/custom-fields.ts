@@ -3,7 +3,7 @@ import { sql, type Selectable } from 'kysely'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
 import type { Database, Db, Tx } from './db.js'
-import { msg, problems, type FieldError } from './problem.js'
+import { msg, problems, ProblemError, type FieldError } from './problem.js'
 import { formatErrors } from './contract.js'
 import { requireVersion } from './http.js'
 import { settingsChanged } from './settings-version.js'
@@ -619,6 +619,8 @@ export type CustomFieldsContext = {
   // Popisky odkazovaných záznamů jen v rozsahu dat a s oprávněním ke čtení entity, jinak restricted (ADR-192, ADR-198).
   refLabels(entity: CustomEntity, ids: string[]): Promise<Map<string, LookupLabel>>
   prepare(entity: CustomEntity, mode: 'create' | 'update', input: Record<string, unknown> | undefined, current: Record<string, unknown>, opts?: { enforceRequired?: boolean }): Promise<PrepareResult>
+  // Hodnoty, které by pole entity přijala jako novou hodnotu, a klíče odmítnutých, pro přenos při konverzi leadu (ADR-203).
+  filterValid(entity: CustomEntity, values: Record<string, unknown>): Promise<{ accepted: Record<string, unknown>; rejected: string[] }>
 }
 
 export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps & { labels: CustomFieldsContext['refLabels'] }, prepared: Set<CustomEntity>): CustomFieldsContext {
@@ -632,6 +634,21 @@ export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps &
       const r = await prepareCustomValues(deps, entity, mode, input, current, opts)
       prepared.add(entity)
       return r
+    },
+    async filterValid(entity, values) {
+      const accepted: Record<string, unknown> = {}
+      const rejected: string[] = []
+      // Každá hodnota se ověří samostatně stejnou funkcí jako zápis, aby jedna nepřijatá hodnota nezahodila ostatní.
+      for (const [key, value] of Object.entries(values)) {
+        try {
+          await prepareCustomValues(deps, entity, 'update', { [key]: value }, {})
+          accepted[key] = value
+        } catch (e) {
+          if (e instanceof ProblemError && e.status === 422) rejected.push(key)
+          else throw e
+        }
+      }
+      return { accepted, rejected }
     },
   }
 }
