@@ -20,6 +20,8 @@
 
 .tabList {
   display: flex;
+  /* Víc karet se na úzké obrazovce zalomí místo vodorovného posuvníku (WCAG 1.4.10). */
+  flex-wrap: wrap;
   gap: var(--space-1);
   border-block-end: 1px solid var(--color-border);
 }

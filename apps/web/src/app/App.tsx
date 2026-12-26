@@ -47,6 +47,7 @@ export const routes: RouteObject[] = [
           { index: true, lazy: screen(() => import('../features/settings/SettingsLayout'), 'SettingsIndex') },
           { path: 'policies', lazy: screen(() => import('../features/settings/PoliciesPage'), 'PoliciesPage') },
           { path: 'reason-codes', lazy: screen(() => import('../features/settings/ReasonCodesPage'), 'ReasonCodesPage') },
+          { path: 'custom-fields', lazy: screen(() => import('../features/settings/CustomFieldsPage'), 'CustomFieldsPage') },
           { path: 'pipelines', lazy: screen(() => import('../features/settings/PipelinesPage'), 'PipelinesPage') },
           { path: 'discount-rules', lazy: screen(() => import('../features/settings/DiscountRulesPage'), 'DiscountRulesPage') },
           { path: 'definitions', lazy: screen(() => import('../features/settings/DefinitionsPage'), 'DefinitionsPage') },

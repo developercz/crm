@@ -9,6 +9,7 @@ export const SECTIONS: Section[] = [
   { path: 'policies', key: 'settings.policies', permission: 'crm:settings:admin' },
   { path: 'privacy', key: 'settings.privacy', permission: ['crm:privacy:request', 'crm:privacy:approve'] },
   { path: 'reason-codes', key: 'settings.reason_codes', permission: 'crm:settings:admin' },
+  { path: 'custom-fields', key: 'settings.custom_fields', permission: 'crm:settings:fields' },
   { path: 'pipelines', key: 'settings.pipelines', permission: 'crm:settings:admin' },
   { path: 'discount-rules', key: 'settings.discount_rules', permission: 'crm:settings:admin' },
   { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin' },

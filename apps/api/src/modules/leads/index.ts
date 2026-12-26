@@ -15,6 +15,7 @@ import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, ins
 import { deadlineAt, type TimeBasis } from '../../platform/business-time.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { requireAllowedCurrency } from '../../platform/money.js'
+import { withCustomFields } from '../../platform/custom-fields.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
 import { currentTeam } from '../org/index.js'
@@ -69,6 +70,7 @@ function toLead(r: Row) {
     converted_account_id: r.converted_account_id,
     converted_contact_id: r.converted_contact_id,
     converted_deal_id: r.converted_deal_id,
+    custom: (r.custom ?? {}) as Record<string, unknown>,
     origin: originOf(r),
     version: r.version,
   }
@@ -347,6 +349,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         if (b.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
         // Bez zadaného subjektu patří lead do výchozího právního subjektu (ADR-176).
         const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, null)
+        const custom = await ctx.customFields.prepare('lead', 'create', b.custom, {})
         const now = new Date()
         const id = randomUUID()
         const row = await tx
@@ -371,6 +374,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             converted_account_id: null,
             converted_contact_id: null,
             converted_deal_id: null,
+            custom: JSON.stringify(custom.values),
             version: 1,
             created_at: now,
             updated_at: now,
@@ -379,7 +383,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           .executeTakeFirstOrThrow()
         await recordChange(ctx, {
           event: { type: 'lead.created', aggregateType: 'lead', aggregateId: id, aggregateVersion: 1, data: { lead_id: id, source: row.source, owner_id: row.owner_id, legal_entity_id: row.legal_entity_id } },
-          audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: Object.keys(b) },
+          audit: { action: 'lead.created', entityType: 'lead', entityId: id, changedFields: withCustomFields(Object.keys(b), custom.changed) },
         })
         // Kandidáti duplicit jen v rozsahu dat uživatele a bez příchozích údajů (ADR-83).
         return { status: 201, body: { lead: toLead(row), duplicate_candidate_ids: await ports.get(leadDuplicatesPort)(ctx, id) }, headers: { ETag: etag(1) } }
@@ -407,6 +411,14 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         }
         // Ověřuje se jen nový vlastník, null vlastníka neověřuje nic (ADR-138, ADR-150).
         if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
+        let customChanged: string[] = []
+        if (b.custom !== undefined) {
+          const custom = await ctx.customFields.prepare('lead', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>)
+          if (custom.changed.length) {
+            changes.custom = JSON.stringify(custom.values)
+            customChanged = custom.changed
+          }
+        }
         const changed = Object.keys(changes)
         if (!changed.length) return { status: 200, body: toLead(row), headers: { ETag: etag(row.version) } }
         const updated = await tx
@@ -418,7 +430,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         // Katalog nemá událost úpravy leadu, změna se jen audituje.
         await recordChange(ctx, {
           event: null,
-          audit: { action: 'lead.updated', entityType: 'lead', entityId: row.id, changedFields: changed },
+          audit: { action: 'lead.updated', entityType: 'lead', entityId: row.id, changedFields: withCustomFields(changed, customChanged) },
         })
         return { status: 200, body: toLead(updated), headers: { ETag: etag(updated.version) } }
       },
@@ -534,7 +546,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         }
 
         // Nová firma, kontakt i obchod z konverze patří do právního subjektu leadu (ADR-176).
-        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id!, legal_entity_id: lead.legal_entity_id })).id
+        // Vlastní pole leadu se do firmy, kontaktu ani obchodu nepřenášejí, nové záznamy dostanou výchozí hodnoty (ADR-197).
+        if (!accountId) accountId = (await insertAccount(ctx, { name: lead.company_name!, owner_id: lead.owner_id!, legal_entity_id: lead.legal_entity_id }, { system: true })).id
         const contactId: string =
           b.contact_id ??
           (
@@ -546,7 +559,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
               phone: lead.phone,
               owner_id: lead.owner_id!,
               legal_entity_id: lead.legal_entity_id,
-            })
+            }, { system: true })
           ).id
         let dealId: string | null = null
         let transferred: string[] = []
@@ -561,7 +574,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             amount: b.deal_amount,
             owner_id: lead.owner_id!,
             legal_entity_id: lead.legal_entity_id,
-          }, 'deal_amount')
+          }, 'deal_amount', { system: true })
           dealId = deal.id
           // Přenos všech podprocesů v téže transakci, aby brány obchodu viděly i ukončený předprodej (ADR-66, ADR-73).
           transferred = await ports.get(leadProcessesPort).transfer(ctx, lead.id, deal.id)

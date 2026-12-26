@@ -9,6 +9,8 @@ type Num = ColumnType<string, string | number, string | number>
 // Původ záznamu převedeného importem (ADR-143). Při běžném zápisu se nevyplňuje.
 type OriginColumn = ColumnType<string | null, string | null | undefined, string | null>
 type Origin = { origin_system: OriginColumn; origin_object: OriginColumn; origin_id: OriginColumn }
+// Hodnoty vlastních polí (ADR-197). Výchozí hodnota v databázi je {}, zapisuje se jen hodnota ověřená podle metadat.
+type CustomColumn = ColumnType<unknown, string | undefined, string>
 
 export type Database = {
   'inbound.events': {
@@ -114,6 +116,30 @@ export type Database = {
     id: number
     version: string
     changed_at: Timestamp
+  }
+  'platform.custom_fields': {
+    id: string
+    entity: string
+    key: string
+    type: string
+    label: string
+    label_translations: Json
+    help_text: string | null
+    help_text_translations: Json
+    required: boolean
+    default_value: ColumnType<unknown, string | null, string | null>
+    personal: boolean
+    status: string
+    position: number
+    options: Json
+    max_length: number | null
+    scale: number | null
+    ref_entity: string | null
+    version: number
+    created_by: string
+    created_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
   }
   'platform.feature_flags': {
     key: string
@@ -236,6 +262,7 @@ export type Database = {
     converted_account_id: string | null
     converted_contact_id: string | null
     converted_deal_id: string | null
+    custom: CustomColumn
     version: number
     created_at: Timestamp
     updated_at: Timestamp
@@ -289,6 +316,7 @@ export type Database = {
     on_hold_until: string | null
     hold_reason: string | null
     has_line_items: boolean
+    custom: CustomColumn
     version: number
     created_at: Timestamp
     updated_at: Timestamp

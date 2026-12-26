@@ -9,6 +9,8 @@ import { AccountPicker, OwnerField } from '../../components/fields'
 import { normalizePhone } from './phone'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { CustomFieldInputs } from '../customFields/CustomFieldInputs'
+import { useCustomForm } from '../customFields/useCustomForm'
 
 type Values = { first_name: string; last_name: string; email: string; phone: string; account_id: string | null; owner_id: string }
 
@@ -29,7 +31,10 @@ export function ContactForm(props: {
   const { contact } = props
   const [account, setAccount] = useState<string | null>(props.fixedAccountId ?? contact?.account_id ?? null)
   const fieldErrors = props.error instanceof ApiError ? props.error.fieldErrors() : {}
+  const custom = useCustomForm('contact', contact ? (contact.custom ?? {}) : undefined)
   const submit = (data: FormData) => {
+    const collected = custom.collect(data)
+    if (!collected) return
     const v: Values = {
       first_name: String(data.get('first_name') ?? '').trim(),
       last_name: String(data.get('last_name')).trim(),
@@ -46,10 +51,12 @@ export function ContactForm(props: {
         ...(v.email ? { email: v.email } : {}),
         ...(v.phone ? { phone: v.phone } : {}),
         ...(v.account_id ? { account_id: v.account_id } : {}),
+        ...(collected.custom ? { custom: collected.custom } : {}),
       })
       return
     }
     const changes: ContactUpdate = {}
+    if (collected.custom) changes.custom = collected.custom
     if (v.first_name !== (contact.first_name ?? '')) changes.first_name = v.first_name
     if (v.last_name !== (contact.last_name ?? '')) changes.last_name = v.last_name
     if (v.email !== (contact.email ?? '')) changes.email = v.email || null
@@ -90,6 +97,7 @@ export function ContactForm(props: {
       </TextField>
       {props.fixedAccountId ? null : <AccountPicker value={account} onChange={setAccount} isRequired={false} defaultText={props.accountName ?? ''} />}
       <OwnerField defaultOwner={contact?.owner_id ?? user.id} />
+      <CustomFieldInputs fields={custom.fields} limits={custom.limits} {...(contact ? { current: contact.custom ?? {} } : {})} errors={{ ...fieldErrors, ...custom.errors }} create={!contact} />
       <div className={ui.actions}>
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}

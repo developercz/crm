@@ -5,7 +5,8 @@ import type { Database, Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { LOCKED_MODULES } from '../../platform/features.js'
-import type { ReportLookup, ReportSource } from '../../platform/reports.js'
+import { withCustomFields, type ReportLookup, type ReportSource } from '../../platform/reports.js'
+import type { OperationHandler } from '../../platform/modules.js'
 import { isActiveTeam } from '../org/index.js'
 import { ADMIN, SHARE, auditShared, checkNewOwner, listCondition, myTeam, ownerOf, readable, requireManage, requireTransfer, visible } from './access.js'
 import { checkTranslations } from '../settings/index.js'
@@ -81,6 +82,20 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
   // Souběh vyhodnocení v podu omezuje brána podle velikosti poolu reportů, před transakcí operace (ADR-191).
   const gate = reportAdmission()
 
+  // Každá operace reportů pracuje s katalogem doplněným o vlastní pole z metadat v cache podu (ADR-199). Katalog kontraktu
+  // zůstává pevnou částí, vlastní pole se přidají jen u entit, jejichž zdroj nese sloupec custom.
+  const plainSources = new Map([...deps.sources].map(([k, v]) => [k, v.source]))
+  const withCustom = (ops: Record<string, OperationHandler>): Record<string, OperationHandler> =>
+    Object.fromEntries(
+      Object.entries(ops).map(([id, fn]) => [
+        id,
+        async (ctx: RequestContext) => {
+          ctx.reportCatalog = withCustomFields(ctx.reportCatalog, await ctx.customFields.definitions(), plainSources)
+          return fn(ctx)
+        },
+      ]),
+    )
+
   return {
     id: 'reports',
     category: 'extension',
@@ -91,7 +106,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
     erasurePhase: null,
     replays: { createReport: replayReport, archiveReport: replayReport, copyReport: replayReport, transferReport: replayReport, ...dashboards.replays },
     admission: { runReport: gate.admission, previewReport: gate.admission, runDashboardComponent: gate.admission, exportReport: exportAdmission(gate.admission) },
-    operations: {
+    operations: withCustom({
       ...dashboards.operations,
 
       // Popisky záznamů z uložených filtrů (ADR-192): jen v rozsahu dat a s oprávněním ke čtení entity, jinak restricted.
@@ -135,6 +150,18 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
                 operators: t.operators,
                 aggregations: t.aggregations,
                 ...(t.periods.length ? { periods: t.periods } : {}),
+                // Popisek a volby vlastního pole z metadat, klient je nemá v katalogu textů (ADR-199).
+                ...(f.custom
+                  ? {
+                      custom: {
+                        key: f.custom.key,
+                        label: f.custom.def.label,
+                        label_translations: f.custom.def.labelTranslations,
+                        archived: f.custom.def.status === 'archived',
+                        options: f.custom.def.options,
+                      },
+                    }
+                  : {}),
               }
             })
           // Filtr dashboardu jen nad poli, která uživatel smí číst (ADR-190).
@@ -320,6 +347,6 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
         const checked = check(ctx, body.definition, body.filters ?? [], false, 'definition')
         return evaluate(ctx, deps, { checked, limit: undefined, reportId: null })
       },
-    },
+    }),
   }
 }

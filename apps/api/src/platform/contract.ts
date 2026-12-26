@@ -29,6 +29,8 @@ export type Operation = {
   bodyRequired: boolean
   // Dokumentované kódy odpovědí, například pro kontrolu 503 module-disabled (ADR-137).
   responses: string[]
+  // Zápis vlastních polí (x-custom-fields, ADR-196). Platforma po operaci ověří, že obsluha hodnoty ověřila.
+  customFields: { entity: 'account' | 'contact' | 'lead' | 'deal'; mode: 'create' | 'update' } | null
   // Názvy hlaviček odpovědi podle stavového kódu. Klíč idempotence ukládá jen deklarované hlavičky (ADR-142).
   responseHeaders: Record<string, string[]>
 }
@@ -88,7 +90,7 @@ function schemaMessage(e: ErrorObject): Msg {
   return msg(`api.schema.${e.keyword.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`, params)
 }
 
-function formatErrors(errors: ErrorObject[] | null | undefined, prefix = ''): FieldError[] {
+export function formatErrors(errors: ErrorObject[] | null | undefined, prefix = ''): FieldError[] {
   return (errors ?? []).map((e) => {
     const missing = e.keyword === 'required' ? `/${(e.params as { missingProperty: string }).missingProperty}` : ''
     const field = (prefix + e.instancePath + missing).replace(/^\//, '').replace(/\//g, '.') || prefix || '(tělo)'
@@ -155,6 +157,38 @@ export function checkPermissionRules(doc: Doc): string[] {
     }
   }
   for (const id of allow) if (!seen.has(id)) errors.push(`x-authenticated-only: neznámá operace ${id}`)
+  return errors
+}
+
+const CUSTOM_ENTITIES = ['account', 'contact', 'lead', 'deal']
+
+// Ověří rozšíření x-custom-fields (ADR-196). Operace s vlastností custom v těle musí rozšíření mít a rozšíření smí mít jen
+// operace s custom v těle, jinak by API mohlo uložit hodnoty bez ověření podle metadat. Porušení zastaví start aplikace.
+export function checkCustomFieldRules(doc: Doc): string[] {
+  const errors: string[] = []
+  for (const item of Object.values<Doc>(doc.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const id = op.operationId as string
+      for (const key of Object.keys(op)) if (key.startsWith('x-custom') && key !== 'x-custom-fields') errors.push(`${id}: neznámé rozšíření ${key}`)
+      let body = op.requestBody?.content?.['application/json']?.schema
+      if (body?.$ref) body = resolveRef(doc, body.$ref)
+      const hasCustom = !!body?.properties?.custom
+      const ext = op['x-custom-fields']
+      if (ext === undefined) {
+        if (hasCustom) errors.push(`${id}: tělo má custom bez x-custom-fields`)
+        continue
+      }
+      if (!hasCustom) errors.push(`${id}: x-custom-fields bez custom v těle`)
+      const given = (ext && typeof ext === 'object' ? ext : {}) as Doc
+      for (const k of Object.keys(given)) if (!['entity', 'mode'].includes(k)) errors.push(`${id}: x-custom-fields má neznámou položku ${k}`)
+      if (!CUSTOM_ENTITIES.includes(given.entity)) errors.push(`${id}: x-custom-fields má neznámou entitu ${String(given.entity)}`)
+      if (!['create', 'update'].includes(given.mode)) errors.push(`${id}: x-custom-fields má neznámý režim ${String(given.mode)}`)
+      const ref = body?.properties?.custom?.$ref
+      if (hasCustom && ref !== '#/components/schemas/CustomValuesInput') errors.push(`${id}: custom v těle musí být CustomValuesInput`)
+    }
+  }
   return errors
 }
 
@@ -232,6 +266,8 @@ export function loadContract(path: string): Contract {
   if (ruleErrors.length) throw new Error(`Kontrakt porušuje pravidla oprávnění (ADR-94):\n${ruleErrors.join('\n')}`)
   const quotaErrors = checkQuotaRules(doc)
   if (quotaErrors.length) throw new Error(`Kontrakt porušuje pravidla kvót (ADR-163):\n${quotaErrors.join('\n')}`)
+  const customErrors = checkCustomFieldRules(doc)
+  if (customErrors.length) throw new Error(`Kontrakt porušuje pravidla vlastních polí (ADR-196):\n${customErrors.join('\n')}`)
 
   // Schémata komponent jako jeden dokument JSON Schema 2020-12, odkazy přesměrované do $defs.
   const defs = JSON.parse(
@@ -287,6 +323,7 @@ export function loadContract(path: string): Contract {
         bodySchema,
         bodyRequired: op.requestBody?.required !== false,
         responses: Object.keys(op.responses ?? {}),
+        customFields: op['x-custom-fields'] ? { entity: op['x-custom-fields'].entity, mode: op['x-custom-fields'].mode } : null,
         responseHeaders: Object.fromEntries(
           Object.entries<Doc>(op.responses ?? {}).map(([code, r]) => [code, Object.keys((r.$ref ? resolveRef(doc, r.$ref) : r).headers ?? {})]),
         ),

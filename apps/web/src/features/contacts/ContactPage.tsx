@@ -25,6 +25,7 @@ import { RecordLinks } from '../links/RecordLinks'
 import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
+import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
 import record from '../../components/record.module.css'
 
 // Stránka kontaktu (UX 6.2). Kontakt s běžící žádostí o výmaz je zamčený a nenabízí žádné akce (ADR-83, ADR-89).
@@ -194,6 +195,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
                   <dt>{t('common.owner')}</dt>
                   <dd>{nameOf(contact.owner_id)}</dd>
                 </dl>
+                <CustomFieldsSection entity="contact" values={contact.custom} />
                 {writable ? (
                   <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
                     {t('common.edit')}

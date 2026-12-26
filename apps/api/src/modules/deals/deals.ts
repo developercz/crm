@@ -16,6 +16,7 @@ import { isActiveReasonCode } from '../settings/index.js'
 import { applicableGates, gatesForCreation, type Gate } from './gates.js'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type InvalidationCause } from './ports.js'
 import { loadStages, toStageInfo } from './pipelines.js'
+import { withCustomFields } from '../../platform/custom-fields.js'
 
 // Hlavní kontakt obchodu nesmí být zamčený výmazem (ADR-98) ani anonymizovaný, protože obchod by k osobě
 // po výmazu znovu připojil údaje (ADR-170).
@@ -78,6 +79,7 @@ export function toDeal(d: DealRow, stage: StageRow, accountName: string | null) 
     discount_percent: list === null ? null : discountPercent(list, amount),
     // Marže přibude s nákupními cenami z ERP. Bez nich je vždy null (ADR-53, ADR-81).
     margin_percent: null,
+    custom: (d.custom ?? {}) as Record<string, unknown>,
     origin: originOf(d),
     version: d.version,
   }
@@ -210,8 +212,9 @@ const sameMoney = (a: Money, cents: bigint, currency: string) => a.currency === 
 // nepovolené měny, u konverze deal_amount.
 export async function insertDeal(
   ctx: RequestContext,
-  b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string; legal_entity_id?: string },
+  b: { name: string; account_id: string; primary_contact_id?: string | null; pipeline_id: string; stage_id: string; amount: Money; list_amount?: Money; expected_close_date?: string; owner_id: string; legal_entity_id?: string; custom?: Record<string, unknown> },
   amountField = 'amount',
+  opts: { system?: boolean } = {},
 ): Promise<{ deal: DealRow; stage: StageRow }> {
   const tx = ctx.db as Tx
   // Vlastník musí být známý aktivní uživatel (ADR-138).
@@ -245,6 +248,8 @@ export async function insertDeal(
   }
   // Obchod bez zadaného subjektu převezme právní subjekt firmy (ADR-176).
   const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, account.legalEntityId)
+  // Vlastní pole podle metadat s výchozími hodnotami, konverze povinná pole nevynucuje (ADR-197).
+  const custom = await ctx.customFields.prepare('deal', 'create', b.custom, {}, { enforceRequired: !opts.system })
   const id = randomUUID()
   const deal = await tx
     .insertInto('deals.deals')
@@ -272,6 +277,7 @@ export async function insertDeal(
       on_hold_until: null,
       hold_reason: null,
       has_line_items: false,
+      custom: JSON.stringify(custom.values),
       version: 1,
     })
     .returningAll()
@@ -288,7 +294,7 @@ export async function insertDeal(
     probability: Number(deal.probability),
     forecast_category: deal.forecast_category,
   })
-  await audit(ctx, 'deal.created', id, Object.keys(b))
+  await audit(ctx, 'deal.created', id, withCustomFields(Object.keys(b), custom.changed))
     return { deal, stage }
 }
 
@@ -540,6 +546,17 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         }
       }
 
+      // Vlastní pole: obchod je nemá v historii ani v událostech, mění se jen hodnoty a audit (ADR-198).
+      let customChanged: string[] = []
+      if (b.custom !== undefined) {
+        const custom = await ctx.customFields.prepare('deal', 'update', b.custom, (deal.custom ?? {}) as Record<string, unknown>)
+        if (custom.changed.length) {
+          changes.custom = JSON.stringify(custom.values)
+          changed.push('custom')
+          customChanged = custom.changed
+        }
+      }
+
       if (!changed.length) return { status: 200, body: await present(ctx.db, deal, stage), headers: { ETag: etag(deal.version) } }
 
       let version = deal.version
@@ -587,7 +604,7 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
         .returningAll()
         .executeTakeFirstOrThrow()
       for (const step of pending) await step()
-      await audit(ctx, 'deal.updated', deal.id, changed, b.reason ?? null)
+      await audit(ctx, 'deal.updated', deal.id, withCustomFields(changed, customChanged), b.reason ?? null)
       // Zneplatnění schválení slevy synchronně v téže transakci (ADR-65, ADR-72).
       let invalidated = false
       if ('owner_id' in changes) invalidated = (await ports.get(approvalsPort).ownerChanged(ctx, deal.id, after.owner_id)) || invalidated

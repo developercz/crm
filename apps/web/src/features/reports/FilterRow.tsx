@@ -7,7 +7,7 @@ import { localized, useI18n } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import ui from '../../components/ui.module.css'
 import { Choice, ItemRow, MultiChoice, TextInput, type Option, type OptionSection } from './controls'
-import { fieldLabel, filterFieldLabel } from './labels'
+import { enumLabel, fieldLabel, filterFieldLabel } from './labels'
 import { NO_VALUE, entityOf, filterField, isPickable, operatorsFor, refOptions, type CatalogEntity, type FilterDraft, type Operator, type PickableRef, type ShownErrors } from './model'
 import { RecordMultiPicker, RecordPicker } from './RecordPicker'
 import styles from './Reports.module.css'
@@ -68,7 +68,7 @@ function ValueEditor({ entity, field, filter, onChange, error }: { entity: strin
   if (op === 'in_team') {
     return <Choice label={t('reports.team')} className={styles.grow} value={(filter.value as string) ?? null} onChange={(k) => set(k)} options={(teams.data?.items ?? []).filter((x) => x.status === 'active').map((x) => ({ id: x.id, label: x.name }))} error={error ?? null} />
   }
-  const options: Option[] | null = field.type === 'enum' ? (field.values ?? []).map((v) => ({ id: v, label: t(`reports.enum.${entity}.${field.key}`, { value: v }) })) : field.type === 'boolean' ? ['true', 'false'].map((v) => ({ id: v, label: t('reports.bool', { value: v }) })) : refOpts
+  const options: Option[] | null = field.type === 'enum' ? (field.values ?? []).map((v) => ({ id: v, label: enumLabel(t, entity, field.key, v) })) : field.type === 'boolean' ? ['true', 'false'].map((v) => ({ id: v, label: t('reports.bool', { value: v }) })) : refOpts
   if (options) {
     if (op === 'in' || op === 'not_in') return <MultiChoice label={label} value={(filter.value as string[]) ?? []} onChange={(v) => set(v)} options={options} error={error ?? null} />
     return <Choice label={label} className={styles.grow} value={filter.value === undefined || filter.value === null ? null : String(filter.value)} onChange={(k) => set(field.type === 'boolean' ? k === 'true' : k)} options={options} error={error ?? null} />

@@ -319,6 +319,23 @@ Export do CSV a XLSX, odkaz, kopie a předání vlastnictví reportu a nástěnk
 | 23.11 | marketa.manazerova | Nástěnky, Přehled obchodu, Filtr nástěnky, Období Pevné období od do, Od 1. 12., Do 1. 11., Použít filtr. Pak Od 1. 11., Do 30. 11. | První pokus ukáže chybu u pole Do a díly se nepřepočítají. Druhý přepočítá díly za listopad, číslo s trendem srovná se stejně dlouhým obdobím před 1. 11. Kopírovat odkaz zkopíruje adresu i s obdobím. |
 | 23.12 | ondrej.obchodnik | Nový report Obchody, Období Vytvořeno, Pevné období od do, zadat celý loňský rok, náhled. | Náhled spočítá obchody za loňský rok, data se neposunou podle pásma. |
 
+## 24. Vlastní pole
+
+Vlastní pole firem, kontaktů, leadů a obchodů (ADR-196 až ADR-199). Seed vlastní pole nezakládá, správu má Alena (admin) s `crm:settings:fields`.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 24.1 | alena.adminova | Nastavení, Vlastní pole, karta Firmy, Přidat pole. Klíč `obor`, typ Číselník, popisek Obor, volby energetika (Energetika), it (IT), výchozí hodnota IT, Uložit. | Pole je v seznamu jako Aktivní. Audit `settings.custom_field_created` bez popisků a voleb. |
+| 24.2 | alena.adminova | Přidat pole se stejným klíčem `obor`. | Chyba, že klíč už u entity existuje a nejde použít znovu. |
+| 24.3 | ondrej.obchodnik | Nová firma bez vyplnění Oboru. Otevřít firmu. | V Podrobnostech je sekce Další údaje s Obor: IT (výchozí hodnota). |
+| 24.4 | ondrej.obchodnik | Upravit firmu, Obor Energetika, Uložit. | Detail ukáže Energetika. Audit `account.updated` s polem `custom.obor`, bez hodnoty. |
+| 24.5 | alena.adminova | Upravit pole Obor, volbu IT deaktivovat. Jako Ondřej upravit firmu s Oborem IT. | Výběr nenabízí IT pro jinou firmu, firma s uloženým IT jde uložit beze změny Oboru. |
+| 24.6 | alena.adminova | Karta Kontakty, pole `datum_narozeni` typu Datum, Osobní údaj, Povinné při založení. | Nový kontakt bez data narození formulář nepustí a označí pole. U pole jde Osobní údaj zapnout, při úpravě ho nejde vypnout. |
+| 24.7 | alena.adminova | Pole Obor archivovat. | Pole zmizí z formulářů, Podrobnosti firmy s uloženou hodnotou ji dál ukazují se značkou archivované. Obnovit vrátí pole do formulářů. |
+| 24.8 | marketa.manazerova | Nový report Obchody, filtr Firma › Obor je Energetika, náhled. | Jen obchody firem s oborem Energetika, které Markéta vidí. Report firem jde seskupit podle Oboru, podle osobního pole ne. |
+| 24.9 | alena.adminova | Žádost o výmaz kontaktu s datem narození, schválit druhým adminem. | Po dokončení nemá kontakt žádné vlastní hodnoty. Obchod s tímto hlavním kontaktem ztratí jen hodnoty polí s příznakem osobního údaje. |
+| 24.10 | ondrej.obchodnik | Nastavení. | Oddíl Vlastní pole není vidět, protože obchodník nemá `crm:settings:fields`. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

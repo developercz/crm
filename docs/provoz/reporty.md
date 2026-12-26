@@ -17,6 +17,10 @@ Filtr definice může mít vedle `field` i `ref_field`: podmínka se pak vyhodno
 - Audit `report.run` zapisuje pole přes odkaz jako `account_id.status`, bez hodnot.
 - Výkon: poddotaz je hash semi join, měření v `docs/data/vykon-reportu.md`. Indexy nepřibyly.
 
+## Vlastní pole v reportech (ADR-199)
+
+Katalog reportů nese vlastní pole firem, kontaktů, leadů a obchodů typů text, číslo, datum, datum a čas, ano a ne, číselník, uživatel a odkaz na záznam pod klíčem `cf_<klíč>`. Pole přibude v katalogu do několika sekund po založení v nastavení Vlastní pole (cache metadat se zneplatňuje přes pg_notify jako politiky). Archivované pole v katalogu zůstává, aby uložené reporty běžely. Pole s příznakem osobního údaje nejde seskupit ani uložit s filtrem hodnoty. Částka, vícenásobný číselník a dlouhý text v reportech zatím nejsou. Filtr podle vlastního pole je bez indexu sekvenční průchod, měření je v `docs/data/vykon-reportu.md`.
+
 ## Grafy a nástěnky (R4, ADR-189 až ADR-192)
 
 - Zobrazení (tabulka, sloupcový, čárový, koláč, prstenec, číslo s trendem) je součást uložené definice (`display`). Report bez něj je tabulka. Číslo s trendem počítá v téže transakci stejný výpočet za předchozí období jediného filtru `in_period`, kvótu navíc nestojí.

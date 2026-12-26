@@ -1,3 +1,5 @@
+import { sql } from 'kysely'
+import { personalCustomKeys, withoutKeys } from '../../platform/custom-fields.js'
 import { replayById, type ModuleDefinition, type PortResolver } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
@@ -78,7 +80,7 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
       const fromContacts = await dealIdsOfContacts(tx, scope.contactIds)
       const fromLeads = await ports.get(convertedDealsPort)(tx, scope.leadIds)
       const ids = [...new Set([...fromContacts, ...fromLeads])]
-      if (!ids.length) return { deals: 0, deal_history: 0 }
+      if (!ids.length) return { deals: 0, deal_history: 0, deal_custom: 0 }
       const deals = await tx
         .updateTable('deals.deals')
         .set((eb) => ({ loss_note: null, hold_reason: null, version: eb('version', '+', 1), updated_at: new Date() }))
@@ -87,7 +89,17 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
         .executeTakeFirst()
       const history = await tx.updateTable('deals.history').set({ reason: null }).where('deal_id', 'in', ids).where('reason', 'is not', null).executeTakeFirst()
       await clearAuditReasons(tx, 'deal', ids)
-      return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows) }
+      // Hodnoty vlastních polí s příznakem osobního údaje včetně archivovaných polí (ADR-198). Ostatní vlastní pole zůstávají.
+      const personal = await personalCustomKeys(tx, 'deal')
+      const custom = personal.length
+        ? await tx
+            .updateTable('deals.deals')
+            .set((eb) => ({ custom: withoutKeys('custom', personal), version: eb('version', '+', 1), updated_at: new Date() }))
+            .where('id', 'in', ids)
+            .where(sql<boolean>`custom ?| ${personal}::text[]`)
+            .executeTakeFirst()
+        : { numUpdatedRows: 0n }
+      return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows), deal_custom: Number(custom.numUpdatedRows) }
     },
     // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
     replays: {

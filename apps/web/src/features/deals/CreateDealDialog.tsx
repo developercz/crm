@@ -14,6 +14,8 @@ import { AccountPicker, OwnerField } from '../../components/fields'
 import { openStages } from './stages'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { CustomFieldInputs } from '../customFields/CustomFieldInputs'
+import { useCustomForm } from '../customFields/useCustomForm'
 
 // Fáze, ve kterých smí obchod vzniknout: otevřené fáze před první fází s branou, protože brána platí
 // pro svou fázi i všechny pozdější (ADR-72).
@@ -49,7 +51,10 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
     },
   })
   const fieldErrors = create.error instanceof ApiError ? create.error.fieldErrors() : {}
+  const custom = useCustomForm('deal')
   const submit = (data: FormData) => {
+    const collected = custom.collect(data)
+    if (!collected) return
     const amount = i18n.parseAmount(String(data.get('amount')))
     if (!pipeline || !account || !amount) return
     const close = String(data.get('expected_close_date') ?? '')
@@ -61,6 +66,7 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
       amount: { amount, currency: String(data.get('currency')) },
       owner_id: String(data.get('owner_id')),
       ...(close ? { expected_close_date: close } : {}),
+      ...(collected.custom ? { custom: collected.custom } : {}),
     })
   }
   return (
@@ -119,6 +125,7 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
               <Input />
             </TextField>
             <OwnerField defaultOwner={user.id} />
+            <CustomFieldInputs fields={custom.fields} limits={custom.limits} errors={{ ...fieldErrors, ...custom.errors }} create />
             <div className={ui.actions}>
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}

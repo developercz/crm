@@ -1,3 +1,4 @@
+import { withCustomFields } from '../../platform/custom-fields.js'
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
 import type { OperationHandler, RequestContext } from '../../platform/modules.js'
@@ -86,13 +87,16 @@ const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
 // Založení kontaktu, volá ho i konverze leadu (ADR-66).
 export async function insertContact(
   ctx: RequestContext,
-  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: object; legal_entity_id?: string },
+  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: Record<string, unknown>; legal_entity_id?: string },
+  opts: { system?: boolean } = {},
 ): Promise<Row> {
   const tx = ctx.db as Tx
   // Kontakt bez zadaného subjektu převezme subjekt firmy, bez firmy výchozí subjekt (ADR-176).
   const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, await requireAccount(ctx, b.account_id))
   // Vlastník musí být známý aktivní uživatel (ADR-138).
   await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
+  // Vlastní pole podle metadat s výchozími hodnotami, konverze povinná pole nevynucuje (ADR-197).
+  const custom = await ctx.customFields.prepare('contact', 'create', b.custom, {}, { enforceRequired: !opts.system })
   const id = randomUUID()
   const row = await tx
     .insertInto('core.contacts')
@@ -110,7 +114,7 @@ export async function insertContact(
       merged_into_id: null,
       anonymized_at: null,
       erasure_pending: false,
-      custom: JSON.stringify(b.custom ?? {}),
+      custom: JSON.stringify(custom.values),
       version: 1,
     })
     .returningAll()
@@ -123,7 +127,7 @@ export async function insertContact(
       aggregateVersion: 1,
       data: { contact_id: id, account_id: row.account_id, owner_id: row.owner_id, legal_entity_id: row.legal_entity_id, master_source: 'crm' },
     },
-    audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: Object.keys(b) },
+    audit: { action: 'contact.created', entityType: 'contact', entityId: id, changedFields: withCustomFields(Object.keys(b), custom.changed) },
   })
     return row
 }
@@ -248,7 +252,14 @@ export const contactOperations: Record<string, OperationHandler> = {
     }
     // Ověřuje se jen nový vlastník. Úprava jiného pole kontaktu s neaktivním vlastníkem projde (ADR-138, ADR-150).
     if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
-    if (b.custom !== undefined && JSON.stringify(b.custom) !== JSON.stringify(row.custom)) changes.custom = JSON.stringify(b.custom)
+    let customChanged: string[] = []
+    if (b.custom !== undefined) {
+      const custom = await ctx.customFields.prepare('contact', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>)
+      if (custom.changed.length) {
+        changes.custom = JSON.stringify(custom.values)
+        customChanged = custom.changed
+      }
+    }
     const changed = Object.keys(changes)
     if (!changed.length) return { status: 200, body: await presentOne(ctx.db, row), headers: { ETag: etag(row.version) } }
     const version = row.version + 1
@@ -261,7 +272,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     // Událost nese jen názvy polí, ne hodnoty, protože jde o osobní údaje (ADR-61).
     await recordChange(ctx, {
       event: { type: 'contact.updated', aggregateType: 'contact', aggregateId: row.id, aggregateVersion: version, data: { contact_id: row.id, changed_fields: changed } },
-      audit: { action: 'contact.updated', entityType: 'contact', entityId: row.id, changedFields: changed },
+      audit: { action: 'contact.updated', entityType: 'contact', entityId: row.id, changedFields: withCustomFields(changed, customChanged) },
     })
     return { status: 200, body: await presentOne(ctx.db, updated), headers: { ETag: etag(version) } }
   },

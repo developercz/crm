@@ -100,3 +100,21 @@ Uložený tabulkový report obchodů pro správce (rozsah všech dat) se sedmi s
 - Pokud provoz ukáže častý souhrn nad celou tabulkou aktivit, zvážit pro roli reportů `work_mem` 16 MB (`ALTER ROLE ... SET work_mem` na replice) místo indexů.
 - R4 nepřidává žádný index. Nástěnka se šesti díly je do 1,1 s i pro správce nad všemi daty, souběh omezuje brána podle poolu reportů a web spouští dva díly naráz.
 - R5 nepřidává žádný index. Export 50 000 řádků trvá do 1,6 s ve formátu XLSX a do 0,9 s v CSV, synchronní stažení proto stačí (ADR-193).
+
+## Vlastní pole v JSONB (P1, P2, ADR-197, ADR-199)
+
+Měření 26. 12. 2026, větev `feat/vlastni-pole-p1-p2`, kontrakt v1.47. Test `apps/api/perf/custom-fields.perf.ts` běží stejným příkazem `perf:reports` (výstup v `PERF_CUSTOM_OUT`, výchozí `/tmp/custom-fields-perf.txt`). Založí 100 000 obchodů a 10 000 firem, každé volání API pustí pětkrát a změří stejné dotazy nejdřív s prázdným `custom` a pak po naplnění hodnot jako po roce provozu: obor u všech firem (číselník s pěti volbami), u obchodů kanál (číselník se čtyřmi volbami), priorita, počet licencí a text kolem 60 znaků. Prostředí jako výše, data v cache, bez výrazových indexů nad vlastními poli.
+
+Velikost tabulky `deals.deals` vzrostla z 55 MB na 60 MB (o 9 %), `core.accounts` zůstala kolem 3 MB.
+
+| Dotaz | Uživatel | Prázdné custom medián / nejhorší | Naplněné custom medián / nejhorší |
+|---|---|---|---|
+| seznam obchodů, 50 řádků | admin | 9 / 12 | 8 / 8 |
+| seznam obchodů, 50 řádků | sales | 6 / 7 | 6 / 10 |
+| report počet obchodů přes firmu podle stavu (pevné pole, srovnání) | admin | 43 / 60 | 47 / 60 |
+| report obchody firem z oboru přes odkaz (vlastní pole firmy) | admin | 11 / 12 | 39 / 48 |
+| report obchody firem z oboru přes odkaz | sales | 7 / 13 | 12 / 17 |
+| report filtr obchodů podle kanálu, 50 řádků | admin | 75 / 82 | 11 / 14 |
+| report počet obchodů seskupený podle kanálu | admin | 54 / 57 | 65 / 91 |
+
+Závěr: seznam obchodů hodnoty vlastních polí nezpomalí, protože čte stránku podle indexu a JSONB jen přenese. Filtr podle vlastního pole je sekvenční průchod s podmínkou `custom ->> 'klíč'` (plán v souboru výstupu), u filtru s limitem skončí po nalezení stránky, bez shody projde celou tabulku (75 ms s prázdným custom). Filtr přes odkaz na obor firmy projde 10 000 firem sekvenčně a pak obchody vybraných firem přes index `deals_account`, 39 ms pro 20 000 obchodů. Seskupení podle vlastního pole je o 20 % dražší než u prázdných hodnot, protože čte a rozbaluje JSONB každého řádku. Při 100 000 obchodech jsou všechny časy hluboko pod stropem `report_statement_timeout_ms`, výrazové indexy na vyžádání (P5) se vyplatí až u často filtrovaných polí nad větším objemem nebo při filtru bez limitu nad celou tabulkou.

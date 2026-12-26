@@ -1,7 +1,8 @@
-import type { RawBuilder, SelectQueryBuilder } from 'kysely'
+import { sql, type RawBuilder, type SelectQueryBuilder } from 'kysely'
 import type { Db, Tx } from './db.js'
 import type { Principal } from './permissions.js'
 import { definePort } from './modules.js'
+import type { CustomFieldDef } from './custom-fields.js'
 
 // Sémantická vrstva reportů (ADR-183). Katalog entit a polí je v kontraktu (x-report-catalog). Zdroj entity dodává modul,
 // který entitu vlastní, protože jen on smí číst své schéma (ADR-35, ADR-139). Modul reports zdroje skládá, sám žádnou
@@ -32,6 +33,8 @@ export type CatalogField = {
   groupable: boolean
   // Přes odkaz jde filtrovat podle polí odkazované entity (ADR-187). Jen u typu ref na entitu katalogu.
   filterThrough: boolean
+  // Vlastní pole doplněné do katalogu z metadat za běhu (ADR-199). Klíč v katalogu je cf_<klíč pole>.
+  custom?: { key: string; def: CustomFieldDef }
 }
 // Pole entity pro filtr dashboardu (ADR-190): období, vlastník a tým, právní subjekt a odkaz na záznam daného druhu.
 export type DashboardFilterKey = 'period' | 'owner' | 'legal_entity' | 'account' | 'contact' | 'lead' | 'deal'
@@ -68,6 +71,8 @@ export function readReportCatalog(doc: Doc, permissions: Set<string>): ReportCat
     for (const [key, f] of Object.entries<Doc>(e.fields ?? {})) {
       const at = `${entity}.${key}`
       if (!/^[a-z][a-z0-9_]{0,49}$/.test(key)) errors.push(`${at}: neplatný klíč`)
+      // Předpona cf_ patří vlastním polím doplněným z metadat (ADR-199).
+      if (key.startsWith(CUSTOM_PREFIX)) errors.push(`${at}: předpona ${CUSTOM_PREFIX} je vyhrazená vlastním polím`)
       if (!REPORT_FIELD_TYPES.includes(f.type)) errors.push(`${at}: neznámý typ ${f.type}`)
       if (!permissions.has(f.permission)) errors.push(`${at}: neznámé oprávnění ${f.permission}`)
       if (typeof f.personal !== 'boolean') errors.push(`${at}: chybí příznak personal`)
@@ -132,6 +137,8 @@ export type ReportSource = {
   money?: ReportMoney
   // Právní subjekt záznamu pro určení cílové měny podle filtru (ADR-176, ADR-186). Klíč pole v katalogu.
   legalEntityField?: string
+  // Sloupec JSONB s hodnotami vlastních polí entity ve vlastním schématu modulu (ADR-199).
+  custom?: RawBuilder<unknown>
 }
 
 // Poddotaz id odkazovaných záznamů pro filtr přes odkaz (ADR-187). Skládá se jen ze zdroje modulu, který odkazovanou entitu
@@ -148,6 +155,9 @@ export type ReportLookup = {
   // Oprávnění ke čtení popisku, null znamená bez omezení (uživatelé, fáze, číselníky).
   permission: string | null
   labels(db: Db | Tx, ids: string[], owners: string[] | null): Promise<Map<string, LookupLabel>>
+  // Id aktivních záznamů (existuje, není archivovaný, sloučený ani anonymizovaný) pro zápis odkazu z vlastního pole (ADR-198).
+  // Jen u druhů, na které vlastní pole typu record smí odkazovat.
+  active?(db: Db | Tx, ids: string[]): Promise<Set<string>>
 }
 
 // Činitele přepočtu měn pro peněžní agregace (ADR-177, ADR-186). Setiny cílové měny = divRound(setiny × num, den).
@@ -198,4 +208,68 @@ export function checkReportSources(catalog: ReportCatalog, modules: { id: string
   // Uživatele popisuje platforma, aktivity a úkoly popisek nemají.
   for (const kind of needed) if (!['user', 'activity', 'task'].includes(kind) && !lookups.has(kind)) errors.push(`druh odkazu ${kind} nemá popisek`)
   return errors
+}
+
+// ---------- vlastní pole v reportech (ADR-199) ----------
+
+export const CUSTOM_PREFIX = 'cf_'
+// Typy vlastních polí, které reporty umí. Částka s vlastní měnou, vícenásobný číselník a dlouhý text přijdou v P5.
+const CUSTOM_REPORT_TYPES: Partial<Record<CustomFieldDef['type'], ReportFieldType>> = {
+  text: 'string',
+  number: 'number',
+  date: 'date',
+  datetime: 'datetime',
+  boolean: 'boolean',
+  picklist: 'enum',
+  user: 'user',
+  record: 'ref',
+}
+
+// Katalog doplněný o vlastní pole entit, jejichž zdroj nese sloupec custom. Archivovaná pole zůstávají, aby uložené reporty
+// dál běžely nad uloženými hodnotami. Oprávnění pole je oprávnění entity, osobní údaj nejde seskupit ani filtrovat hodnotou
+// v uložené definici stejně jako u pevných polí (ADR-184, ADR-186).
+export function withCustomFields(catalog: ReportCatalog, defs: CustomFieldDef[], sources: Map<string, ReportSource>): ReportCatalog {
+  const entities = new Map(catalog.entities)
+  for (const d of defs) {
+    const type = CUSTOM_REPORT_TYPES[d.type]
+    const base = entities.get(d.entity)
+    if (!type || !base || !sources.get(d.entity)?.custom) continue
+    const e = entities.get(d.entity) === catalog.entities.get(d.entity) ? { ...base, fields: new Map(base.fields) } : base
+    entities.set(d.entity, e)
+    const key = `${CUSTOM_PREFIX}${d.key}`
+    e.fields.set(key, {
+      key,
+      type,
+      ref: type === 'user' ? 'user' : type === 'ref' ? d.refEntity : null,
+      label: 'scoped',
+      values: type === 'enum' ? d.options.map((o) => o.code) : null,
+      permission: e.permission,
+      personal: d.personal,
+      groupable: !d.personal,
+      filterThrough: type === 'ref' && catalog.entities.has(d.refEntity!),
+      custom: { key: d.key, def: d },
+    })
+  }
+  return { entities, types: catalog.types }
+}
+
+// Výraz pole ve zdroji: pevné pole z výrazů zdroje, vlastní pole z JSONB sloupce custom s převodem podle typu.
+export function fieldExpr(source: ReportSource, f: CatalogField): RawBuilder<unknown> {
+  if (!f.custom) return source.fields[f.key]!
+  const value = sql`(${source.custom!} ->> ${f.custom.key})`
+  switch (f.type) {
+    case 'number':
+      return sql`${value}::numeric`
+    case 'boolean':
+      return sql`${value}::boolean`
+    case 'date':
+      return sql`${value}::date`
+    case 'datetime':
+      return sql`${value}::timestamptz`
+    case 'user':
+    case 'ref':
+      return sql`${value}::uuid`
+    default:
+      return value
+  }
 }

@@ -23,6 +23,7 @@ import { startTracing } from './platform/tracing.js'
 import { InboundQuota, RedisQuotaStore } from './platform/quota.js'
 import { OutboundGateway } from './platform/outbound.js'
 import { DailyQuota, outboundUsageLines } from './platform/quota-daily.js'
+import { CustomFieldCache } from './platform/custom-fields.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -62,6 +63,8 @@ const permissions = new PermissionService(db, contract, config.permissionCacheSe
 const ports = portsOf(modules)
 const policies = storedPolicies(contract, db, ports.get(policyStorePort))
 const features = new FeatureFlags(db, featureDefinitions(modules, contract.featureCatalog))
+// Metadata vlastních polí v cache podu, zneplatňuje je posluchač změn nastavení (ADR-136, ADR-197).
+const customFields = new CustomFieldCache(db)
 const dailyQuota = new DailyQuota({ db, policies, metrics })
 const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: config.quota.realtimeClients, metrics })
 const app = await buildApp({
@@ -86,6 +89,7 @@ const app = await buildApp({
   inbound: config.inbound,
   quota,
   analytics,
+  customFields,
 })
 quotaLog = (message, err) => app.log.warn({ err }, message)
 for (const p of pendingQuotaLog.splice(0)) quotaLog(p.message, p.err)
@@ -123,12 +127,12 @@ const relay = new OutboxRelay(db, handlers, events, policies, features, app.log,
 
 // Úlohy vypnutého modulu neběží, platí i pro úlohy s vlastními transakcemi (ADR-137).
 const scheduler = new Scheduler(db, jobsOf(modules, platformJobs), events, policies, features)
-// Zneplatnění cache oprávnění, politik a feature flagů ve všech podech přes pg_notify (ADR-136, ADR-137).
+// Zneplatnění cache oprávnění, politik, feature flagů a metadat vlastních polí ve všech podech přes pg_notify (ADR-136, ADR-137, ADR-197).
 const settingsListener = new SettingsListener(config.databaseUrl, {
   checkSeconds: config.settingsCheckSeconds,
   metrics,
   log: (message, err) => app.log.warn({ err }, message),
-}).register(permissions, policies, features)
+}).register(permissions, policies, features, customFields)
 
 await settingsListener.start()
 relay.start((e) => app.log.error({ err: e }, 'chyba rozesílání outboxu'))

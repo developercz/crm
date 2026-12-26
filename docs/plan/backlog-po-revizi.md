@@ -33,8 +33,9 @@ Odhady jsou v člověkodnech (MD) jako rozpětí a jsou to odhady. Vlastník pod
 | B13 | Opravit CLAUDE.md podle ADR-140: partition zakládá úloha plánovače aplikace, ne CronJob | ADR-140 | CLAUDE.md:19 | vlastník | 0,5 |
 | B14 | Přestavba activities na měsíční partition, tabulka klíčů konektorů, úloha zakládání partition, metrika chybějící partition, jednorázová výjimka v migrate.ts s kontrolou nepřítomnosti produkčních dat, test | ADR-140 | migrace activities 0001 | Dev A | 3 až 5 |
 | B15 | Kurzory stránkování ukládaly čas přes toISOString jen na milisekundy, Postgres drží mikrosekundy, takže řádky shodné na milisekundě se při stránkování přeskakovaly nebo opakovaly. Kurzor nyní nese sloupec načtený jako text v plné přesnosti (sortedPage a seznamy úkolů, auditu, procesů, notifikací, aktivit, žádostí o výmaz a změn oprávnění rolí), starý kurzor s milisekundami dál projde. Hotovo ve větvi fix/b15-kurzor-mikrosekundy | ADR-125 | apps/api/src/platform/sort.ts, platform/http.ts | Dev A | 0,5 |
+| B16 | Provoz: zrcadlo image a nástrojů pro CI. Kustomize, kubeconform, Prometheus (promtool) a další nástroje i image se v CI stahují z veřejných registrů, takže výpadek nebo omezení registru shodí CI a zablokuje vydání. Zrcadlit je do vlastního registru (například ghcr.io organizace nebo registr clusteru) s připnutými otisky SHA-256 a CI přepnout na zrcadlo, aktualizace zrcadla skriptem s revizí jako u schémat Kubernetes. Schváleno vlastníkem 26. 12. 2026 | ADR-60, ADR-166 | `.github/workflows/ci.yml`, `deploy/` | Dev A, provoz | 1 až 3 |
 
-Součet sekce 2: 31,5 až 54,5 MD.
+Součet sekce 2: 32,5 až 57,5 MD.
 
 ## 3. Integrace F1 (část blokovaná externími vstupy)
 

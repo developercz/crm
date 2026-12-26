@@ -302,3 +302,26 @@
   grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
   gap: 0.25rem 1rem;
 }
+/* Editor vlastního pole (ADR-199): širší dialog a řádky voleb číselníku, které se na úzké obrazovce skládají pod sebe. */
+.wideModal {
+  inline-size: min(48rem, 92vw);
+}
+.optionList {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin: var(--space-3) 0;
+  min-width: 0;
+}
+.optionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-block-end: 1px solid var(--color-border);
+}
+.optionRow > * {
+  flex: 1 1 10rem;
+  min-width: 0;
+}

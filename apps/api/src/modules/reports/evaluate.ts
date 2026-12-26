@@ -6,7 +6,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { folded } from '../../platform/search.js'
 import { collationFor } from '../../platform/sort.js'
 import { userDisplayNames } from '../../platform/users.js'
-import { currencyConversionPort, factorKey, referenceIds, type CatalogField, type ConversionFactor, type ConversionPair, type LookupLabel, type ReportLookup, type ReportPeriodUnit, type ReportSource } from '../../platform/reports.js'
+import { currencyConversionPort, factorKey, fieldExpr, referenceIds, type CatalogField, type ConversionFactor, type ConversionPair, type LookupLabel, type ReportLookup, type ReportPeriodUnit, type ReportSource } from '../../platform/reports.js'
 import { legalEntityCurrencies } from '../core/index.js'
 import { teamMemberIds } from '../org/index.js'
 import type { CheckedDefinition, ReportFilter } from './definition.js'
@@ -233,7 +233,7 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
   for (const flt of checked.filters) if (flt.operator === 'in_team' && !teams.has(String(flt.value))) teams.set(String(flt.value), await teamMemberIds(ctx.db, String(flt.value), today))
   const fc: FilterContext = { principalId: ctx.principal.id, today, timeZone, teams }
   const field = (key: string) => entity.fields.get(key)!
-  const expr = (key: string) => source.fields[key]!
+  const expr = (key: string) => fieldExpr(source, field(key))
   // Podmínky filtrů. Filtr přes odkaz je poddotaz IN nad zdrojem odkazované entity s jejím rozsahem dat (ADR-187).
   const whereFor = (db: Db | Tx, filters: ReportFilter[]) =>
     filters.map((flt) => {
@@ -241,7 +241,7 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
       const via = field(flt.field)
       const t = targets.get(via.ref!)!
       const tf = ctx.reportCatalog.entities.get(via.ref!)!.fields.get(flt.ref_field)!
-      return sql<boolean>`${expr(flt.field)} in (${referenceIds(t.source, db, t.scope, filterExpr(tf, t.source.fields[flt.ref_field]!, flt, fc))})`
+      return sql<boolean>`${expr(flt.field)} in (${referenceIds(t.source, db, t.scope, filterExpr(tf, fieldExpr(t.source, tf), flt, fc))})`
     })
   const aggregates = def.aggregates ?? []
   const needsMoney = aggregates.some((a) => a.field && field(a.field).type === 'money')

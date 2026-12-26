@@ -9,13 +9,13 @@ export const eraseLeads: ErasureHandler = async (tx, scope) => {
   if (!scope.leadIds.length) return { leads: 0 }
   const done = await tx
     .updateTable('leads.leads')
-    .set((eb) => ({ first_name: null, last_name: ANONYMIZED, company_name: null, email: null, phone: null, disqualification_note: null, anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
+    .set((eb) => ({ first_name: null, last_name: ANONYMIZED, company_name: null, email: null, phone: null, disqualification_note: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
     .where('id', 'in', scope.leadIds)
     .where('anonymized_at', 'is', null)
     .returning('id')
     .execute()
   for (const l of done) {
-    await writeAudit(tx, { actorType: 'system', actorId: null, action: 'lead.anonymized', entityType: 'lead', entityId: l.id, changedFields: ['first_name', 'last_name', 'company_name', 'email', 'phone', 'disqualification_note'], correlationId: scope.requestId })
+    await writeAudit(tx, { actorType: 'system', actorId: null, action: 'lead.anonymized', entityType: 'lead', entityId: l.id, changedFields: ['first_name', 'last_name', 'company_name', 'email', 'phone', 'disqualification_note', 'custom'], correlationId: scope.requestId })
   }
   return { leads: done.length }
 }
