@@ -8,7 +8,8 @@ import { useSession } from '../../app/Session'
 import ui from '../../components/ui.module.css'
 import { Choice, ItemRow, MultiChoice, TextInput, type Option, type OptionSection } from './controls'
 import { fieldLabel, filterFieldLabel } from './labels'
-import { NO_VALUE, entityOf, filterField, operatorsFor, refOptions, type CatalogEntity, type FilterDraft, type Operator, type ShownErrors } from './model'
+import { NO_VALUE, entityOf, filterField, isPickable, operatorsFor, refOptions, type CatalogEntity, type FilterDraft, type Operator, type PickableRef, type ShownErrors } from './model'
+import { RecordMultiPicker, RecordPicker } from './RecordPicker'
 import styles from './Reports.module.css'
 
 const PERIOD_OFFSETS = [-1, 0, 1]
@@ -57,6 +58,12 @@ function ValueEditor({ entity, field, filter, onChange, error }: { entity: strin
         error={error ?? null}
       />
     )
+  }
+  // Konkrétní firma, kontakt, lead nebo obchod hledáním, v definici jen id (ADR-192).
+  if (isPickable(field)) {
+    const kind = field.ref as PickableRef
+    if (op === 'in' || op === 'not_in') return <RecordMultiPicker kind={kind} label={label} value={(filter.value as string[]) ?? []} onChange={(v) => set(v.length ? v : undefined)} error={error ?? null} />
+    return <RecordPicker kind={kind} label={label} className={styles.grow} value={typeof filter.value === 'string' ? filter.value : null} onChange={(id) => set(id ?? undefined)} error={error ?? null} />
   }
   if (op === 'in_team') {
     return <Choice label={t('reports.team')} className={styles.grow} value={(filter.value as string) ?? null} onChange={(k) => set(k)} options={(teams.data?.items ?? []).filter((x) => x.status === 'active').map((x) => ({ id: x.id, label: x.name }))} error={error ?? null} />

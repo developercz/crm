@@ -280,6 +280,26 @@ Tvorba, uložení, sdílení a spuštění reportu (ADR-183 až ADR-188). Report
 | 21.13 | ondrej.obchodnik | Uložený report, Archivovat report, potvrdit. | Report zmizí ze seznamu, přímý odkaz ho ukáže jako archivovaný a nespustí. |
 | 21.14 | alena.adminova | Moduly a funkce, vypnout Reporty. Jako Ondřej znovu načíst aplikaci. | Položka Reporty zmizí z navigace. Přímý odkaz na report ukáže, že část aplikace je dočasně vypnutá. Modul zapnout zpět. |
 
+## 22. Grafy a nástěnky
+
+Grafy reportů, nástěnka a výběr záznamu ve filtru (ADR-189 až ADR-192). Seed lokálního prostředí zakládá firemní reporty Pipeline podle fáze, Vyhrané obchody podle měsíce, Aktivity podle druhu a Otevřené obchody za měsíc a nástěnku Přehled obchodu. Každý díl nástěnky stojí kvótu jako spuštění reportu.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 22.1 | ondrej.obchodnik | Reporty, Pipeline podle fáze. | Sloupcový graf součtu částek podle fáze jen z Ondřejových obchodů, legenda a popisky v Kč. Přepínač Tabulka ukáže stejná čísla v tabulce. |
+| 22.2 | ondrej.obchodnik | Na grafu Tab, pak šipky vpravo a vlevo, Home a End. | Fokus je viditelný a text pod grafem čte fázi a částku. Čtečka obrazovky přečte název a popis grafu. |
+| 22.3 | ondrej.obchodnik | Nový report Obchody, seskupení Stav, Podoba výsledku Koláč, náhled. Pak seskupení Název. | Koláč s podíly v procentech. U názvů s více než osmi skupinami hláška, že koláč je přehledný jen pro osm skupin, s doporučením sloupcového grafu. |
+| 22.4 | ondrej.obchodnik | Nový report Obchody bez seskupení, Podoba Číslo s trendem, Srovnat s předchozím obdobím, Období Vytvořeno, tento měsíc, náhled. | Číslo za tento měsíc a řádek se šipkou a textem více nebo méně proti minulému měsíci s daty období. Bez období hláška, že trend potřebuje období. |
+| 22.5 | ondrej.obchodnik | Navigace, Nástěnky, Přehled obchodu. | Čtyři díly s grafy a číslem s trendem, jen Ondřejova data. Obnovit díly znovu spočítá. |
+| 22.6 | marketa.manazerova | Totéž. | Stejné díly s čísly celého týmu. |
+| 22.7 | ondrej.obchodnik | Filtr nástěnky, Vlastník Já, Období Tento rok, Použít filtr. | Díly se přepočítají, díl Otevřené obchody za měsíc ukáže, že se na něj období nepoužilo. Výchozí filtr nástěnky vrátí původní čísla. |
+| 22.8 | ondrej.obchodnik | Filtr nástěnky, Konkrétní záznam Firma, napsat začátek názvu Ondřejovy firmy a vybrat ji, Použít filtr. | Díly obchodů a aktivit ukážou jen záznamy této firmy. Hledání nenabídne firmu mimo Ondřejův rozsah. |
+| 22.9 | marketa.manazerova | Nástěnky, Nová nástěnka, název Tým, Kdo nástěnku uvidí Můj tým, přidat Pipeline podle fáze a Aktivity podle druhu, posunout druhý díl nahoru, Uložit nástěnku. | Nástěnka se otevře s díly v novém pořadí. Ondřej ji najde v pohledu Nástěnky týmu, Simona ne. Nabídka reportů obsahuje jen reporty firmy a týmu. |
+| 22.10 | radek.ctenar | Nástěnky, Přehled obchodu. | Díly se spočítají, Nová nástěnka ani Upravit nástěnku nejsou. |
+| 22.11 | alena.adminova | Reporty, archivovat Aktivity podle druhu. Jako Ondřej otevřít Přehled obchodu. | Díl ukáže, že report je archivovaný, ostatní díly fungují. |
+| 22.12 | ondrej.obchodnik | Nový report Obchody, filtr Firma je, vybrat firmu hledáním, uložit. Jako Alena předat firmu jinému vlastníkovi a jako Ondřej otevřít úpravu reportu. | Filtr ukáže Nedostupný záznam s vysvětlením a lze ho nahradit jinou firmou. |
+| 22.13 | alena.adminova | Nastavení, Politiky, Nejvíc dílů nástěnky na 2. Upravit Přehled obchodu a přidat díl. | Uložení odmítne hláška o nejvýš dvou komponentách, úprava bez přidání projde. Vrátit politiku na 12. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

@@ -4,7 +4,7 @@ import { apiProblem, forbidden, moduleDisabled } from './problem'
 import { ruleDate } from './fakeCalendars'
 import { addDays, zonedInput } from '../src/i18n/format'
 
-// Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.44 a pravidla kurzu k datu
+// Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.45 a pravidla kurzu k datu
 // pravidlům API (apps/api/src/modules/fx/rates.ts): potvrzený den má svůj lístek, víkend a svátek lístek posledního
 // pracovního dne, den po posledním potvrzeném dni dostane poslední lístek s provisional a nepotvrzený den uvnitř nebo
 // před historií vrací 404 exchange-rate-missing. Historie začíná sto dní před dneškem a končí včerejškem, dnešní

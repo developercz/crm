@@ -44,6 +44,7 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
           },
         }),
         replica: false,
+        poolMax: 3,
       }),
     })
     auth.admin = await t.signIn(randomUUID(), ['admin'])
@@ -155,5 +156,57 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
       }
     }
     log('\nVÝSLEDKY\n' + results.map((r) => `| ${r.name} | ${r.who} | ${r.median} | ${r.max} | ${r.rows} |`).join('\n'))
+  })
+
+  // Nástěnka se šesti díly (ADR-190, ADR-191). Každý díl je samostatný požadavek runDashboardComponent. Měří se celkový
+  // čas zobrazení tak, jak díly spouští web (nejvýš dva naráz), všech šest naráz (souběh řídí brána podle poolu reportů,
+  // REPORTS_POOL_MAX 3) a postupně po jednom. Pětkrát, medián a nejhorší čas.
+  it('nástěnka se šesti díly', async () => {
+    const create = async (name: string, definition: object) => {
+      const res = await t.app.inject({ method: 'POST', url: '/v1/reports', headers: { authorization: auth.admin!, 'idempotency-key': randomUUID() }, payload: { name, visibility: 'company', definition } })
+      expect(res.statusCode, res.body).toBe(201)
+      return res.json().id as string
+    }
+    const reports = [
+      await create('Pipeline podle fáze', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }], display: { type: 'bar', aggregate: 1 } }),
+      await create('Vyhrané podle měsíce', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'won' }], groupings: [{ field: 'closed_at', period: 'month' }], aggregates: [{ function: 'sum', field: 'actual_amount' }], display: { type: 'line' } }),
+      await create('Obchody podle vlastníka a stavu', { entity: 'deal', kind: 'summary', groupings: [{ field: 'owner_id' }, { field: 'status' }], aggregates: [{ function: 'count' }], display: { type: 'bar', stacked: true } }),
+      await create('Otevřené obchody za čtvrtletí', { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }, { field: 'created_at', operator: 'in_period', value: { unit: 'quarter', offset: 0 } }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }], display: { type: 'metric', compare: 'previous_period' } }),
+      await create('Aktivity podle druhu', { entity: 'activity', kind: 'summary', groupings: [{ field: 'kind' }], aggregates: [{ function: 'count' }], display: { type: 'donut' } }),
+      await create('Aktivity podle měsíce', { entity: 'activity', kind: 'summary', groupings: [{ field: 'occurred_at', period: 'month' }], aggregates: [{ function: 'count' }], display: { type: 'line' } }),
+    ]
+    const res = await t.app.inject({
+      method: 'POST',
+      url: '/v1/dashboards',
+      headers: { authorization: auth.admin!, 'idempotency-key': randomUUID() },
+      payload: { name: 'Výkon', visibility: 'company', components: reports.map((report_id, i) => ({ report_id, x: (i % 2) * 6, y: Math.floor(i / 2) * 2, w: 6, h: 2, ...(i === 3 ? { period_field: null } : {}) })) },
+    })
+    expect(res.statusCode, res.body).toBe(201)
+    const dashboard = res.json() as { id: string; components: { id: string }[] }
+    const run = async (who: string, componentId: string, filter: object) => {
+      const r = await t.app.inject({ method: 'POST', url: `/v1/dashboards/${dashboard.id}/components/${componentId}/run`, headers: { authorization: auth[who]! }, payload: { filter } })
+      expect(r.statusCode, r.body).toBe(200)
+      expect(r.json().status).toBe('ok')
+    }
+    // Spuštění dílů po dávkách velikosti width, jako omezovač ve webu.
+    const view = async (who: string, width: number, filter: object) => {
+      const queue = [...dashboard.components]
+      const started = performance.now()
+      await Promise.all(Array.from({ length: width }, async () => {
+        for (let c = queue.shift(); c; c = queue.shift()) await run(who, c.id, filter)
+      }))
+      return performance.now() - started
+    }
+    const rows: string[] = []
+    for (const [who, filter, label] of [['admin', {}, 'bez filtru'], ['admin', { period: { unit: 'year', offset: 0 } }, 'období letos'], ['manager', {}, 'bez filtru'], ['sales', { owner: 'current_user' }, 'vlastník já']] as const) {
+      for (const [width, mode] of [[2, 'jako web, 2 naráz'], [6, 'všech 6 naráz'], [1, 'po jednom']] as const) {
+        const times: number[] = []
+        for (let i = 0; i < 5; i++) times.push(await view(who, width, filter))
+        times.sort((a, b) => a - b)
+        rows.push(`| ${who} | ${label} | ${mode} | ${Math.round(times[2]!)} | ${Math.round(times[4]!)} |`)
+      }
+    }
+    const metrics = t.metrics.render().split('\n').filter((l) => l.startsWith('crm_report_admissions_total{'))
+    log('\nNÁSTĚNKA 6 DÍLŮ\n' + rows.join('\n') + '\n' + metrics.join('\n'))
   })
 })

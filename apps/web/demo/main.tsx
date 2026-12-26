@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from '../src/app/App'
 import { fakeApi } from '../test/fakeApi'
 import { rateLimited } from '../test/problem'
+import { sampleReports } from '../test/fakeReports'
 import '../src/styles/base.css'
 
 // Ukázkový režim jen pro vývojový server (pnpm --filter @crm/web demo). UI běží nad testovacím API v paměti,
@@ -59,6 +60,10 @@ reports.reports.push({
   created_at: '2026-12-20T09:00:00Z',
   updated_at: '2026-12-20T09:00:00Z',
 })
+// Vzorové firemní reporty s grafy a dashboard Přehled obchodu (R4, ADR-189, ADR-190).
+const samples = sampleReports(OTHER)
+reports.reports.push(...samples.reports)
+reports.dashboards.push(...samples.dashboards)
 // Pracovník běhů importu jako na serveru: každou sekundu posune čekající a běžící běhy (ADR-143).
 setInterval(imports.advance, 1000)
 // Pracovník ručních stažení kurzů jako úloha fx.fetches na serveru (ADR-177).

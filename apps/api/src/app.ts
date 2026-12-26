@@ -73,7 +73,9 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
   return Array.isArray(v) ? v[0] : v
 }
 
-export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
+  // Pool reportů je jeden na instanci aplikace (pod), bez samostatného poolu primární databáze (ADR-185, ADR-191).
+  const deps: AppDeps = { ...input, analytics: input.analytics ?? { db: input.db, replica: false, poolMax: DEFAULT_REPORTS_POOL_MAX } }
   const dailyQuota = new DailyQuota({ db: deps.db, policies: deps.policies, ...(deps.metrics ? { metrics: deps.metrics } : {}) })
   const registryErrors = [
     ...checkRegistry(deps.modules),
@@ -445,116 +447,132 @@ async function handle(
   }
   if (errors.length) throw problems.validation(errors)
 
-  const base = {
-    op,
-    principal,
-    params,
-    query,
-    body: req.body,
-    ifMatch: parseIfMatch(header(req, 'if-match')),
-    correlationId: String(req.id),
-    events: deps.events,
-    policies: deps.policies,
-    features: { moduleEnabled: (id: string) => deps.features.moduleEnabled(id), featureEnabled: (key: string) => deps.features.featureEnabled(key), definitions: deps.features.definitions },
-    knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
-    roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
-    snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
-    dailyQuota,
-    reportCatalog: deps.contract.reportCatalog,
-    analytics: deps.analytics ?? { db: deps.db, replica: false },
-    policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
-    permissionCatalog: deps.contract.permissions,
-    queryParams: {
-      names: (operationId: string) => (deps.contract.operations.get(operationId)?.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name),
-      validate: (operationId: string, values: Record<string, unknown>) => deps.contract.validateParams(operationId, 'query', values),
-    },
+  // Přijetí k operaci s omezeným zdrojem podu (ADR-191) až po validaci a před transakcí, aby čekání na pool reportů
+  // nedrželo spojení hlavního poolu a neplatný požadavek nečekal.
+  const analytics = deps.analytics!
+  const admit = module.admission?.[op.operationId]
+  const release = admit ? await admit({ userId: principal.id, analytics, policies: deps.policies, metrics: deps.metrics ?? null }) : null
+  try {
+    return await execute()
+  } finally {
+    release?.()
   }
-  const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
-    for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
-  }
-  const scopeAllowed = (db: Db | Tx, forOp: Operation = op) => async (entityType: string, id: string) => {
-    if (!forOp.scopeException) return false
-    for (const m of deps.modules) {
-      if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
-        await writeAudit(db, {
-          actorType: 'user',
-          actorId: principal.id,
-          action: 'scope_exception.access',
-          entityType,
-          entityId: id,
-          changedFields: [],
-          correlationId: base.correlationId,
-        })
-        return true
-      }
-    }
-    return false
-  }
-  const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners'>): RequestContext => {
-    const full = ctx as RequestContext
-    full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
-    full.mergeParticipants = mergeParticipants(full)
-    return full
-  }
-  if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
 
-  // Klíč idempotence platí jen u operací, které ho kontrakt deklaruje. U ostatních se hlavička nepoužije.
-  const spec = module.replays?.[op.operationId]
-  const key = op.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key') ? header(req, 'idempotency-key') : undefined
-  return deps.db.transaction().execute(async (tx) => {
-    const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
-    if (k) {
-      const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
-      const stored = await reserve(tx, { ...k, hash })
-      if (stored) return replayed(await replay(stored))
+  async function execute(): Promise<HandlerResult> {
+    const base = {
+      op,
+      principal,
+      params,
+      query,
+      body: req.body,
+      ifMatch: parseIfMatch(header(req, 'if-match')),
+      correlationId: String(req.id),
+      events: deps.events,
+      policies: deps.policies,
+      features: { moduleEnabled: (id: string) => deps.features.moduleEnabled(id), featureEnabled: (key: string) => deps.features.featureEnabled(key), definitions: deps.features.definitions },
+      knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
+      roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
+      snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
+      dailyQuota,
+      reportCatalog: deps.contract.reportCatalog,
+      analytics,
+      policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
+      permissionCatalog: deps.contract.permissions,
+      queryParams: {
+        names: (operationId: string) => (deps.contract.operations.get(operationId)?.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name),
+        validate: (operationId: string, values: Record<string, unknown>) => deps.contract.validateParams(operationId, 'query', values),
+      },
     }
-    const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
-    if (k) {
-      // checkReplays při startu zaručuje opakování každé operace s klíčem idempotence (ADR-142).
-      const headers = storedHeaders(op.responseHeaders[String(result.status)] ?? [], result.headers)
-      if (result.body instanceof ProblemError) await store(tx, k, { status: result.status, headers, problem: result.body })
-      else await store(tx, k, { status: result.status, headers, ref: spec!.ref(result.body) })
+    const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
+      for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
     }
-    return localized(deps, req, principal.id, result)
+    const scopeAllowed = (db: Db | Tx, forOp: Operation = op) => async (entityType: string, id: string) => {
+      if (!forOp.scopeException) return false
+      for (const m of deps.modules) {
+        if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
+          await writeAudit(db, {
+            actorType: 'user',
+            actorId: principal.id,
+            action: 'scope_exception.access',
+            entityType,
+            entityId: id,
+            changedFields: [],
+            correlationId: base.correlationId,
+          })
+          return true
+        }
+      }
+      return false
+    }
+    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners'>): RequestContext => {
+      const full = ctx as RequestContext
+      full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
+      full.mergeParticipants = mergeParticipants(full)
+      return full
+    }
+    if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
 
-    // Opakování vrátí uložený stavový kód a aktuální stav záznamu přes čtení modulu v téže transakci, se stejným
-    // uživatelem, oprávněním a rozsahem dat. Záznam mimo rozsah dat dá 404. Chybová odpověď se sestaví z typu
-    // a klíče textu a přeloží do aktuálního jazyka uživatele (ADR-142).
-    async function replay(stored: StoredOutcome): Promise<HandlerResult> {
-      if (stored.kind === 'legacy') return { status: stored.status, body: stored.body, headers: stored.headers }
-      if (stored.kind === 'problem') {
-        return localized(deps, req, principal.id, { status: stored.status, body: storedProblem(stored), headers: stored.headers })
+    // Klíč idempotence platí jen u operací, které ho kontrakt deklaruje. U ostatních se hlavička nepoužije.
+    const spec = module.replays?.[op.operationId]
+    const key = op.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key') ? header(req, 'idempotency-key') : undefined
+    return deps.db.transaction().execute(async (tx) => {
+      const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
+      if (k) {
+        const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
+        const stored = await reserve(tx, { ...k, hash })
+        if (stored) return replayed(await replay(stored))
       }
-      let current: HandlerResult
-      try {
-        current = await readCurrent(stored.ref)
-      } catch (err) {
-        if (err instanceof ProblemError && err.status === 404) return localized(deps, req, principal.id, { status: 404, body: err })
-        throw err
+      const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
+      if (k) {
+        // checkReplays při startu zaručuje opakování každé operace s klíčem idempotence (ADR-142).
+        const headers = storedHeaders(op.responseHeaders[String(result.status)] ?? [], result.headers)
+        if (result.body instanceof ProblemError) await store(tx, k, { status: result.status, headers, problem: result.body })
+        else await store(tx, k, { status: result.status, headers, ref: spec!.ref(result.body) })
       }
-      if (current.status === 404 || current.body instanceof ProblemError) return localized(deps, req, principal.id, current)
-      const etag = current.headers?.ETag
-      return {
-        status: stored.status,
-        body: spec!.compose ? spec!.compose(current.body, stored.ref) : current.body,
-        headers: { ...stored.headers, ...(etag ? { ETag: etag } : {}) },
-      }
-    }
+      return localized(deps, req, principal.id, result)
 
-    async function readCurrent(ref: ReplayRef): Promise<HandlerResult> {
-      const read = spec!.read
-      if (typeof read !== 'string') return read(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }), ref)
-      const readOp = deps.contract.operations.get(read)!
-      deps.permissions.authorize(readOp, principal)
-      const readParams = { id: ref.resourceId }
-      const readQuery: Record<string, unknown> = {}
-      // Výchozí hodnoty parametrů dotazu čtecí operace doplní validace kontraktu.
-      deps.contract.validateParams(read, 'query', readQuery)
-      const ctx = withMerge({ ...base, op: readOp, params: readParams, query: readQuery, body: undefined, ifMatch: null, db: tx, scopeAllowed: scopeAllowed(tx, readOp) })
-      return module.operations[read]!(ctx)
-    }
-  })
+      // Opakování vrátí uložený stavový kód a aktuální stav záznamu přes čtení modulu v téže transakci, se stejným
+      // uživatelem, oprávněním a rozsahem dat. Záznam mimo rozsah dat dá 404. Chybová odpověď se sestaví z typu
+      // a klíče textu a přeloží do aktuálního jazyka uživatele (ADR-142).
+      async function replay(stored: StoredOutcome): Promise<HandlerResult> {
+        if (stored.kind === 'legacy') return { status: stored.status, body: stored.body, headers: stored.headers }
+        if (stored.kind === 'problem') {
+          return localized(deps, req, principal.id, { status: stored.status, body: storedProblem(stored), headers: stored.headers })
+        }
+        let current: HandlerResult
+        try {
+          current = await readCurrent(stored.ref)
+        } catch (err) {
+          if (err instanceof ProblemError && err.status === 404) return localized(deps, req, principal.id, { status: 404, body: err })
+          throw err
+        }
+        if (current.status === 404 || current.body instanceof ProblemError) return localized(deps, req, principal.id, current)
+        const etag = current.headers?.ETag
+        return {
+          status: stored.status,
+          body: spec!.compose ? spec!.compose(current.body, stored.ref) : current.body,
+          headers: { ...stored.headers, ...(etag ? { ETag: etag } : {}) },
+        }
+      }
+
+      async function readCurrent(ref: ReplayRef): Promise<HandlerResult> {
+        const read = spec!.read
+        if (typeof read !== 'string') return read(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }), ref)
+        const readOp = deps.contract.operations.get(read)!
+        deps.permissions.authorize(readOp, principal)
+        const readParams = { id: ref.resourceId }
+        const readQuery: Record<string, unknown> = {}
+        // Výchozí hodnoty parametrů dotazu čtecí operace doplní validace kontraktu.
+        deps.contract.validateParams(read, 'query', readQuery)
+        const ctx = withMerge({ ...base, op: readOp, params: readParams, query: readQuery, body: undefined, ifMatch: null, db: tx, scopeAllowed: scopeAllowed(tx, readOp) })
+        return module.operations[read]!(ctx)
+      }
+    })
+  }
 }
+
+// Velikost poolu reportů bez samostatného poolu, stejná jako výchozí REPORTS_POOL_MAX (ADR-185).
+const DEFAULT_REPORTS_POOL_MAX = 3
 
 const replayed = (r: HandlerResult): HandlerResult => ({ ...r, headers: { ...r.headers, 'Idempotent-Replayed': 'true' } })
 

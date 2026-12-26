@@ -627,7 +627,7 @@ describe.skipIf(!DATABASE_URL)('čtecí replika pro reporty (ADR-185)', () => {
   let t: TestApp
   beforeAll(async () => {
     // Samostatný pool jako replika. V testu míří na stejnou databázi, ověřuje se, že report čte z poolu repliky.
-    t = await createTestApp(DATABASE_URL!, { analytics: (url) => ({ db: createDb(url, { max: 2 }).db, replica: true }) })
+    t = await createTestApp(DATABASE_URL!, { analytics: (url) => ({ db: createDb(url, { max: 2 }).db, replica: true, poolMax: 2 }) })
   })
   afterAll(async () => {
     await t?.close()

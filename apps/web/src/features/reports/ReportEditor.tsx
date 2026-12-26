@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import { Button, Label, Radio, RadioGroup } from 'react-aria-components'
+import { Button, Checkbox, Label, Radio, RadioGroup } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { Report, ReportCatalog, ReportEntity, ReportResult } from '../../api/types'
@@ -20,6 +20,7 @@ import {
   MAX_FILTERS,
   MAX_GROUPINGS,
   MAX_SORT,
+  displayOptions,
   emptyDraft,
   entityOf,
   fieldOf,
@@ -137,6 +138,7 @@ function ReportEditor({ catalog, report, onReload }: { catalog: ReportCatalog; r
             <>
               {draft.kind === 'tabular' ? <ColumnsSection entity={entity} draft={draft} onChange={update} err={err} /> : <GroupingsSection entity={entity} draft={draft} onChange={update} err={err} />}
               <AggregatesSection entity={entity} draft={draft} onChange={update} err={err} />
+              <DisplaySection entity={entity} draft={draft} onChange={update} err={err} />
               <fieldset className={styles.section}>
                 <legend>{t('reports.section_filters')}</legend>
                 <p className={ui.hint}>{t('reports.filters_hint')}</p>
@@ -168,7 +170,7 @@ function ReportEditor({ catalog, report, onReload }: { catalog: ReportCatalog; r
           <ProblemAlert error={preview.error} listErrors />
           {preview.isPending ? <Skeleton lines={6} label={t('reports.running')} /> : null}
           {preview.data && !preview.isPending ? (
-            <ReportResultView result={preview.data} caption={t('reports.preview_caption', { entity: entityLabel(t, preview.data.entity) })} />
+            <ReportResultView result={preview.data} caption={t('reports.preview_caption', { entity: entityLabel(t, preview.data.entity) })} display={draft.display ?? undefined} />
           ) : !preview.isPending && !preview.error ? (
             <p className={styles.muted}>{t('reports.preview_hint')}</p>
           ) : null}
@@ -325,6 +327,49 @@ function AggregatesSection({ entity, draft, onChange, err }: SectionProps) {
           {t('reports.add_aggregate')}
         </Button>
       ) : null}
+    </fieldset>
+  )
+}
+
+// Zobrazení výsledku jako součást definice (ADR-189). Nabízí jen grafy, které tvar souhrnu dovolí, ostatní pravidla
+// hlídá validace se stejnými cestami chyb jako API.
+function DisplaySection({ entity, draft, onChange, err }: SectionProps) {
+  const { t } = useI18n()
+  const options = displayOptions(draft)
+  const d = draft.display ?? { type: 'table' as const }
+  type Display = NonNullable<Draft['display']>
+  // Volby, které k novému typu nepatří (skládání, srovnání), se při změně typu odeberou.
+  const set = (next: Partial<Display>, drop: (keyof Display)[] = []) => {
+    const merged: Display = { ...d, ...next }
+    for (const k of drop) delete merged[k]
+    onChange({ ...draft, display: merged.type === 'table' ? null : merged })
+  }
+  const name = (a: Draft['aggregates'][number]) => (a.function === 'count' ? t('reports.fn_count') : t('reports.column_aggregate', { function: a.function, field: a.field ? fieldLabel(t, entity.entity, a.field) : '' }))
+  return (
+    <fieldset className={styles.section}>
+      <legend>{t('reports.section_display')}</legend>
+      <Choice
+        label={t('reports.display_type_label')}
+        value={d.type}
+        onChange={(k) => set({ type: k as Display['type'] }, [...(k !== 'bar' ? (['stacked'] as const) : []), ...(k !== 'metric' ? (['compare'] as const) : [])])}
+        options={[...new Set([...options, d.type])].map((o) => ({ id: o, label: t('reports.display_type', { type: o }) }))}
+        error={err('definition.display.type')}
+      />
+      {d.type !== 'table' && draft.aggregates.length > 1 ? (
+        <Choice label={t('reports.display_aggregate')} value={String(d.aggregate ?? 0)} onChange={(k) => set({ aggregate: Number(k) })} options={draft.aggregates.map((a, i) => ({ id: String(i), label: name(a) }))} error={err('definition.display.aggregate')} />
+      ) : null}
+      {d.type === 'bar' && draft.groupings.length === 2 ? (
+        <Checkbox className={ui.checkbox} isSelected={!!d.stacked} onChange={(v) => (v ? set({ stacked: true }) : set({}, ['stacked']))}>
+          {t('reports.display_stacked')}
+        </Checkbox>
+      ) : null}
+      {d.type === 'metric' ? (
+        <Checkbox className={ui.checkbox} isSelected={d.compare === 'previous_period'} onChange={(v) => (v ? set({ compare: 'previous_period' }) : set({}, ['compare']))}>
+          {t('reports.display_compare')}
+        </Checkbox>
+      ) : null}
+      {err('definition.display.stacked') ? <p className={styles.error}>{err('definition.display.stacked')}</p> : null}
+      <p className={ui.hint}>{t('reports.display_hint', { type: d.type })}</p>
     </fieldset>
   )
 }

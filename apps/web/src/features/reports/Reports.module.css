@@ -172,3 +172,72 @@
 .heading {
   overflow-wrap: anywhere;
 }
+
+/* Přepínač grafu a tabulky (ADR-189). Vybraná volba má výplň i tučné písmo, nejen barvu. */
+.switch {
+  display: inline-flex;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.switchButton {
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+.switchButton + .switchButton {
+  border-inline-start: 1px solid var(--color-border-control);
+}
+.switchButton[data-hovered] {
+  background: var(--color-surface-hover);
+}
+.switchButton[data-selected] {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-weight: var(--font-weight-bold);
+}
+.switchButton[data-focus-visible] {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -4px;
+}
+
+/* Číslo s trendem. Směr nese šipka a text, barva jen doplňuje. */
+.metric {
+  margin: var(--space-3) 0;
+}
+.metricValue {
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.metricMeasure {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+.metricTrend {
+  margin: var(--space-2) 0 0;
+}
+.trendUp {
+  color: var(--color-success);
+}
+.trendDown {
+  color: var(--color-danger);
+}
+
+/* Výběr záznamu hledáním (ADR-192). */
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.picker > :first-child {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}

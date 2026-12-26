@@ -19,6 +19,12 @@ const SCREENS: [string, string | RegExp][] = [
   ['/reports/new', 'Nový report'],
   ['/reports/a2000000-0000-4000-8000-000000000101', 'Otevřené obchody aktivních firem podle fáze'],
   ['/reports/a2000000-0000-4000-8000-000000000101/edit', /Úprava reportu/],
+  ['/reports/a2000000-0000-4000-8000-000000000102', 'Pipeline podle fáze'],
+  ['/reports/a2000000-0000-4000-8000-000000000105', 'Otevřené obchody za měsíc'],
+  ['/dashboards', 'Nástěnky'],
+  ['/dashboards/new', 'Nová nástěnka'],
+  ['/dashboards/a4000000-0000-4000-8000-000000000201', 'Přehled obchodu'],
+  ['/dashboards/a4000000-0000-4000-8000-000000000201/edit', /Úprava nástěnky/],
 ]
 
 for (const [path, heading] of SCREENS) {

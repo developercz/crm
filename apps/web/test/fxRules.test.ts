@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chartGeometry, daysBetween, fetchPollInterval, isDate, orderRates, perUnit } from '../src/features/settings/fxRules'
+import { rateSeries, daysBetween, fetchPollInterval, isDate, orderRates, perUnit } from '../src/features/settings/fxRules'
 import { createI18n } from '../src/i18n/I18n'
 
 // Pravidla obrazovky kurzů (ADR-177).
@@ -17,13 +17,12 @@ describe('pravidla obrazovky kurzů', () => {
     expect(isDate('26-12-01')).toBe(false)
   })
 
-  it('graf má osu x podle kalendářních dnů a rozsah od nejnižší po nejvyšší hodnotu', () => {
-    const chart = chartGeometry([{ date: '2026-12-18', value: 24 }, { date: '2026-12-21', value: 25 }, { date: '2026-12-22', value: 24.5 }], 104, 50, { top: 0, right: 2, bottom: 0, left: 2 })!
-    expect(chart.points.map((p) => p.x)).toEqual([2, 77, 102])
-    expect(chart.min.date).toBe('2026-12-18')
-    expect(chart.max.date).toBe('2026-12-21')
-    expect(chart.path.startsWith('M2 ')).toBe(true)
-    expect(chartGeometry([{ date: '2026-12-18', value: 24 }], 100, 50, { top: 0, right: 0, bottom: 0, left: 0 })).toBeNull()
+  it('graf má osu x podle kalendářních dnů a ukáže nejnižší a nejvyšší hodnotu', () => {
+    const series = rateSeries([{ date: '2026-12-18', value: 24 }, { date: '2026-12-21', value: 25 }, { date: '2026-12-22', value: 24.5 }])!
+    expect(series.positions).toEqual([0, 0.75, 1])
+    expect(series.min.date).toBe('2026-12-18')
+    expect(series.max.date).toBe('2026-12-21')
+    expect(rateSeries([{ date: '2026-12-18', value: 24 }])).toBeNull()
   })
 
   it('dotazování na stav stažení jen u čekajícího nebo běžícího', () => {

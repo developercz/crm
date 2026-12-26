@@ -91,6 +91,7 @@ export function ReportPage() {
           <ReportResultView
             result={run.data}
             caption={name}
+            display={r.definition.display}
             actions={
               <SubmitButton className={ui.button} onPress={() => void run.refetch()}>
                 {t('reports.run_again')}

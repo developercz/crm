@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader, TextField } from 'react-aria-components'
@@ -15,7 +15,8 @@ import { EmptyState } from '../../components/EmptyState'
 import { SubmitButton } from '../../components/SubmitButton'
 import { addDays, todayIn } from '../../i18n/format'
 import { useDealCurrencies } from '../deals/currencies'
-import { chartGeometry, CNB_TIME_ZONE, daysBetween, fetchPollInterval, FIRST_DATE, isActiveFetch, isDate, MAX_FETCH_DAYS, MAX_SERIES_DAYS, orderRates, perUnit } from './fxRules'
+import { rateSeries, CNB_TIME_ZONE, daysBetween, fetchPollInterval, FIRST_DATE, isActiveFetch, isDate, MAX_FETCH_DAYS, MAX_SERIES_DAYS, orderRates, perUnit } from './fxRules'
+import { Chart } from '../../components/chart/Chart'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 
@@ -353,57 +354,37 @@ function RateSeries() {
   )
 }
 
-// Čárový graf v SVG bez knihovny a bez atributů style, aby prošel CSP (ADR-157). Graf je obrázek s textovým popisem,
-// přesné hodnoty nese tabulka pod ním.
-const W = 640
-const H = 220
-const PAD = { top: 12, right: 16, bottom: 28, left: 64 }
-
+// Vývoj kurzu ve společném čárovém grafu reportů (ADR-157, ADR-189). Graf je obrázek s textovým popisem, přesné hodnoty
+// nese tabulka pod ním.
 function RateChart({ currency, amount, points }: { currency: string; amount: number; points: { date: string; value: number }[] }) {
   const t = useT()
   const i18n = useI18n()
   const f = useFormats()
-  const id = useId()
-  const chart = chartGeometry(points, W, H, PAD)
-  if (!chart) return null
-  const end = chart.points.at(-1)!
+  const series = rateSeries(points)
+  if (!series) return null
   return (
-    <figure className={styles.fxChart}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-labelledby={`${id}-title ${id}-desc`} className={styles.fxChartSvg}>
-        <title id={`${id}-title`}>{t('fx.chart_title', { currency, amount })}</title>
-        <desc id={`${id}-desc`}>
-          {t('fx.chart_summary', {
-            from: i18n.date(chart.first.date),
-            to: i18n.date(chart.last.date),
-            first: f.rate(chart.first.value),
-            last: f.rate(chart.last.value),
-            min: f.rate(chart.min.value),
-            minDate: i18n.date(chart.min.date),
-            max: f.rate(chart.max.value),
-            maxDate: i18n.date(chart.max.date),
-          })}
-        </desc>
-        {chart.yTicks.map((tick) => (
-          <g key={tick.y} aria-hidden="true">
-            <line x1={PAD.left} x2={W - PAD.right} y1={tick.y} y2={tick.y} className={styles.fxGrid} />
-            <text x={PAD.left - 6} y={tick.y + 4} textAnchor="end" className={styles.fxAxis}>
-              {f.rate(tick.value)}
-            </text>
-          </g>
-        ))}
-        <g aria-hidden="true">
-          <text x={PAD.left} y={H - 8} className={styles.fxAxis}>
-            {i18n.date(chart.first.date)}
-          </text>
-          <text x={W - PAD.right} y={H - 8} textAnchor="end" className={styles.fxAxis}>
-            {i18n.date(chart.last.date)}
-          </text>
-          <path d={chart.path} className={styles.fxLine} />
-          <circle cx={end.x} cy={end.y} r={4} className={styles.fxDot} />
-        </g>
-      </svg>
-      <figcaption className={ui.hint}>{t('fx.chart_caption', { currency, amount })}</figcaption>
-    </figure>
+    <Chart
+      kind="line"
+      title={t('fx.chart_title', { currency, amount })}
+      summary={t('fx.chart_summary', {
+        from: i18n.date(series.first.date),
+        to: i18n.date(series.last.date),
+        first: f.rate(series.first.value),
+        last: f.rate(series.last.value),
+        min: f.rate(series.min.value),
+        minDate: i18n.date(series.min.date),
+        max: f.rate(series.max.value),
+        maxDate: i18n.date(series.max.date),
+      })}
+      categories={points.map((p) => i18n.date(p.date))}
+      positions={series.positions}
+      series={[{ key: currency, label: currency, values: points.map((p) => p.value) }]}
+      format={f.rate}
+      includeZero={false}
+      xLabels="ends"
+      dots="last"
+      caption={t('fx.chart_caption', { currency, amount })}
+    />
   )
 }
 

@@ -649,7 +649,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = fx.get(path, query)
         if (handled !== undefined) return handled as T
       }
-      if (path.startsWith('/v1/reports')) {
+      if (path.startsWith('/v1/reports') || path.startsWith('/v1/dashboards')) {
         const handled = reports.get(path, query)
         if (handled !== undefined) return structuredClone(handled) as T
       }
@@ -840,7 +840,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = fx.post(path, body)
         if (handled !== undefined) return handled as T
       }
-      if (path.startsWith('/v1/reports')) {
+      if (path.startsWith('/v1/reports') || path.startsWith('/v1/dashboards')) {
         const handled = reports.post(path, body, o as { ifMatch?: number })
         if (handled !== undefined) return structuredClone(handled) as T
       }
@@ -1206,7 +1206,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
-      if (path.startsWith('/v1/reports/')) {
+      if (path.startsWith('/v1/reports/') || path.startsWith('/v1/dashboards/')) {
         const handled = reports.patch(path, body, o)
         if (handled !== undefined) return structuredClone(handled) as T
       }
@@ -1279,7 +1279,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         throw fail
       }
       // Spuštění a náhled reportu jsou POST bez Idempotency-Key, web je volá přes versioned (ADR-185).
-      if (method === 'POST' && path.startsWith('/v1/reports/')) {
+      if (method === 'POST' && (path.startsWith('/v1/reports/') || path.startsWith('/v1/dashboards/'))) {
         const handled = reports.post(path, opts.body, opts.ifMatch !== undefined ? { ifMatch: opts.ifMatch } : undefined)
         if (handled !== undefined) return { body: structuredClone(handled) as T, etag: null }
       }

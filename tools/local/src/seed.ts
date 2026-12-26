@@ -600,6 +600,37 @@ async function extras() {
   }
 }
 
+// 13. Vzorové firemní reporty s grafy a nástěnka Přehled obchodu (R4, ADR-189, ADR-190). Stejné definice má ukázka
+// (apps/web/test/fakeReports.ts, sampleReports). Report firmy a nástěnku firmy zakládá správce, každý je spustí ve svém
+// rozsahu dat.
+async function reportsAndDashboard() {
+  const reports: { name: string; description: string; definition: S['ReportDefinition'] }[] = [
+    { name: 'Pipeline podle fáze', description: 'Součet částek otevřených obchodů podle fáze, přepočteno do měny subjektu.', definition: { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }], currency_mode: 'legal_entity', display: { type: 'bar', aggregate: 1 } } },
+    { name: 'Vyhrané obchody podle měsíce', description: 'Počet vyhraných obchodů podle měsíce uzavření.', definition: { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'won' }], groupings: [{ field: 'closed_at', period: 'month' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'line' } } },
+    { name: 'Aktivity podle druhu', description: 'Počet aktivit podle druhu.', definition: { entity: 'activity', kind: 'summary', groupings: [{ field: 'kind' }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'donut' } } },
+    { name: 'Otevřené obchody za měsíc', description: 'Počet otevřených obchodů založených v tomto měsíci proti minulému.', definition: { entity: 'deal', kind: 'summary', filters: [{ field: 'status', operator: 'eq', value: 'open' }, { field: 'created_at', operator: 'in_period', value: { unit: 'month', offset: 0 } }], aggregates: [{ function: 'count' }], currency_mode: 'legal_entity', display: { type: 'metric', compare: 'previous_period' } } },
+  ]
+  const existing = (await api.get<{ items: S['Report'][] }>(admin, '/v1/reports?visibility=company')).items
+  const ids = new Map<string, string>()
+  for (const r of reports) {
+    const found = existing.find((x) => x.name === r.name) ?? (await api.post<S['Report']>(admin, '/v1/reports', { name: r.name, description: r.description, visibility: 'company', definition: r.definition }))
+    ids.set(r.name, found.id)
+  }
+  log(`reporty firmy: ${reports.length}`)
+  const name = 'Přehled obchodu'
+  const dashboards = (await api.get<{ items: S['Dashboard'][] }>(admin, '/v1/dashboards?visibility=company')).items
+  if (dashboards.some((d) => d.name === name)) return
+  const c = (report: string, x: number, y: number, w: number, h: number, extra: Partial<S['DashboardComponent']> = {}): S['DashboardComponent'] => ({ report_id: ids.get(report)!, x, y, w, h, ...extra })
+  await api.post(admin, '/v1/dashboards', {
+    name,
+    description: 'Pipeline, vyhrané obchody a aktivity firmy, každý vidí jen svůj rozsah dat.',
+    visibility: 'company',
+    filter: {},
+    components: [c('Otevřené obchody za měsíc', 0, 0, 4, 1, { period_field: null }), c('Pipeline podle fáze', 4, 0, 8, 2), c('Vyhrané obchody podle měsíce', 0, 1, 4, 2, { period_field: 'closed_at' }), c('Aktivity podle druhu', 4, 2, 8, 2)],
+  })
+  log(`nástěnka ${name}`)
+}
+
 async function main() {
   const started = Date.now()
   await users()
@@ -615,6 +646,7 @@ async function main() {
   await activities()
   await tasks()
   await extras()
+  await reportsAndDashboard()
   log(`hotovo za ${Math.round((Date.now() - started) / 1000)} s`)
 }
 

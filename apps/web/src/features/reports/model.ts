@@ -1,4 +1,4 @@
-import type { ReportCatalog, ReportCatalogField, ReportDefinition, ReportEntity, ReportFilter } from '../../api/types'
+import type { ReportCatalog, ReportCatalogField, ReportDefinition, ReportDisplay, ReportEntity, ReportFilter } from '../../api/types'
 
 // Rozepsaná definice reportu v editoru (R3) a její převod na ReportDefinition z kontraktu (ADR-183, ADR-184, ADR-187).
 // Editor hlídá stejná pravidla jako API, aby uživatel chybu viděl hned u pole. O platnosti ale rozhoduje API a jeho
@@ -26,6 +26,8 @@ export type Draft = {
   sort: SortDraft[]
   limit: number | null
   currencyMode: 'legal_entity' | 'group'
+  // Zobrazení výsledku (ADR-189), null je tabulka.
+  display: ReportDisplay | null
 }
 
 export const MAX_GROUPINGS = 2
@@ -36,10 +38,15 @@ export const MAX_SORT = 3
 export const PERSONAL_OPERATORS: Operator[] = ['is_empty', 'is_not_empty']
 export const NO_VALUE: Operator[] = ['is_empty', 'is_not_empty', 'is_current_user']
 const LIST: Operator[] = ['in', 'not_in']
-// Odkazy na záznamy nemají v editoru výběr konkrétního záznamu. Filtrují se jako prázdné a vyplněné, nebo přes odkaz.
-const RECORD_REFS = ['account', 'contact', 'lead', 'deal', 'activity', 'task']
+// Firmu, kontakt, lead a obchod jde ve filtru vybrat hledáním (ADR-192), definice uloží jen id. Aktivity a úkoly hledání
+// nemají, filtrují se jako prázdné a vyplněné, nebo přes odkaz.
+export const PICKABLE_REFS = ['account', 'contact', 'lead', 'deal'] as const
+export type PickableRef = (typeof PICKABLE_REFS)[number]
+const UNPICKABLE_REFS = ['activity', 'task']
+const RECORD_OPERATORS: Operator[] = ['eq', 'ne', 'in', 'not_in', 'is_empty', 'is_not_empty']
+export const isPickable = (f: Pick<ReportCatalogField, 'type' | 'ref'> | undefined): boolean => f?.type === 'ref' && (PICKABLE_REFS as readonly string[]).includes(f.ref ?? '')
 
-export const emptyDraft = (): Draft => ({ entity: null, kind: 'summary', columns: [], groupings: [], aggregates: [{ function: 'count', field: null }], filters: [], period: null, sort: [], limit: null, currencyMode: 'legal_entity' })
+export const emptyDraft = (): Draft => ({ entity: null, kind: 'summary', columns: [], groupings: [], aggregates: [{ function: 'count', field: null }], filters: [], period: null, sort: [], limit: null, currencyMode: 'legal_entity', display: null })
 
 export const isDated = (f: Pick<ReportCatalogField, 'type'> | undefined) => f?.type === 'date' || f?.type === 'datetime'
 export const entityOf = (catalog: ReportCatalog | undefined, entity: string | null) => catalog?.entities.find((e) => e.entity === entity)
@@ -59,7 +66,8 @@ export function operatorsFor(field: ReportCatalogField | undefined, viaRef: bool
   if (!field) return []
   const ops = field.operators as Operator[]
   if (viaRef && field.personal) return ops.filter((o) => PERSONAL_OPERATORS.includes(o))
-  if (field.type === 'ref' && RECORD_REFS.includes(field.ref ?? '')) return ops.filter((o) => PERSONAL_OPERATORS.includes(o))
+  if (field.type === 'ref' && UNPICKABLE_REFS.includes(field.ref ?? '')) return ops.filter((o) => PERSONAL_OPERATORS.includes(o))
+  if (isPickable(field)) return ops.filter((o) => RECORD_OPERATORS.includes(o))
   return ops
 }
 
@@ -115,6 +123,7 @@ export function toDefinition(d: Draft, catalog: ReportCatalog | undefined, parse
     ...(d.sort.length ? { sort: d.sort.map((s) => ({ ...('field' in s.by ? { field: s.by.field } : { aggregate: s.by.aggregate }), direction: s.direction })) } : {}),
     ...(d.limit ? { limit: d.limit } : {}),
     currency_mode: d.currencyMode,
+    ...(d.display && d.display.type !== 'table' ? { display: d.display } : {}),
   }
 }
 
@@ -146,6 +155,7 @@ export function fromDefinition(def: ReportDefinition, catalog: ReportCatalog | u
     sort: (def.sort ?? []).map((s) => ({ by: s.field !== undefined ? { field: s.field } : { aggregate: s.aggregate! }, direction: s.direction })),
     limit: def.limit ?? null,
     currencyMode: def.currency_mode ?? 'legal_entity',
+    display: def.display && def.display.type !== 'table' ? def.display : null,
   }
 }
 
@@ -204,7 +214,35 @@ export function validateDraft(d: Draft, catalog: ReportCatalog | undefined, pars
     else if (!fieldOf(entity, s.by.field)) add(`${path}.field`, 'reports.error_field')
   })
   if (d.limit !== null && (!Number.isInteger(d.limit) || d.limit < 1 || d.limit > opts.maxRows)) add('definition.limit', 'reports.error_limit', { max: opts.maxRows })
+  for (const [path, key] of Object.entries(displayErrors(d))) add(path, key)
   return errors
+}
+
+// Zobrazení podle tvaru souhrnu, stejná pravidla jako API (ADR-189). Vrací cestu chyby a klíč textu.
+export function displayErrors(d: Pick<Draft, 'kind' | 'groupings' | 'aggregates' | 'display'>): Record<string, string> {
+  const out: Record<string, string> = {}
+  const v = d.display
+  if (!v || v.type === 'table') return out
+  const n = d.groupings.length
+  const path = 'definition.display.type'
+  if (d.kind !== 'summary') out[path] = 'api.reports.graf_jen_u_souhrnu'
+  else if ((v.type === 'bar' || v.type === 'line') && (n < 1 || n > 2)) out[path] = 'api.reports.graf_jedna_nebo_dve_urovne'
+  else if ((v.type === 'pie' || v.type === 'donut') && n !== 1) out[path] = 'api.reports.graf_jedna_uroven'
+  else if (v.type === 'metric' && n !== 0) out[path] = 'api.reports.graf_cislo_bez_seskupeni'
+  else if (v.type === 'line' && !d.groupings[0]!.period) out[path] = 'api.reports.graf_casova_rada'
+  if ((v.aggregate ?? 0) >= Math.max(1, d.aggregates.length)) out['definition.display.aggregate'] = 'api.reports.graf_neznamy_vypocet'
+  if (v.stacked && !(v.type === 'bar' && n === 2)) out['definition.display.stacked'] = 'api.reports.graf_skladany'
+  return out
+}
+
+// Zobrazení, která dávají smysl pro aktuální tvar definice. Editor nabídne jen je.
+export function displayOptions(d: Pick<Draft, 'kind' | 'groupings'>): ReportDisplay['type'][] {
+  if (d.kind !== 'summary') return ['table']
+  const n = d.groupings.length
+  if (n === 0) return ['table', 'metric']
+  const line = d.groupings[0]!.period ? (['line'] as const) : []
+  if (n === 1) return ['table', 'bar', ...line, 'pie', 'donut']
+  return ['table', 'bar', ...line]
 }
 
 // Definice potřebuje přepočet měn, když některý výpočet sčítá nebo průměruje částku.
@@ -213,7 +251,7 @@ export const usesMoney = (d: Draft, entity: CatalogEntity | undefined) => d.aggr
 // Při změně entity nebo typu se vyčistí, co k nové volbě nepatří.
 export function withKind(d: Draft, kind: Kind, catalog: ReportCatalog | undefined): Draft {
   const first = entityOf(catalog, d.entity)?.fields.find((f) => f.key !== 'id')?.key
-  return { ...d, kind, sort: [], ...(kind === 'tabular' ? { groupings: [], aggregates: [], columns: d.columns.length ? d.columns : first ? [first] : [] } : { columns: [], aggregates: d.aggregates.length ? d.aggregates : [{ function: 'count', field: null }] }) }
+  return { ...d, kind, sort: [], display: null, ...(kind === 'tabular' ? { groupings: [], aggregates: [], columns: d.columns.length ? d.columns : first ? [first] : [] } : { columns: [], aggregates: d.aggregates.length ? d.aggregates : [{ function: 'count', field: null }] }) }
 }
 export function withEntity(d: Draft, entity: ReportEntity, catalog: ReportCatalog | undefined): Draft {
   const e = entityOf(catalog, entity)

@@ -1,7 +1,9 @@
-import { useId, type ReactNode } from 'react'
-import type { ReportCell, ReportColumn, ReportRefValue, ReportResult } from '../../api/types'
+import { useId, useState, type ReactNode } from 'react'
+import { ToggleButton, ToggleButtonGroup } from 'react-aria-components'
+import type { ReportCell, ReportColumn, ReportDisplay, ReportRefValue, ReportResult } from '../../api/types'
 import { localized, useI18n, type I18n } from '../../i18n/I18n'
 import { columnLabel, periodLabel } from './labels'
+import { ReportVisual } from './ReportVisual'
 import styles from './Reports.module.css'
 
 // Výsledek reportu jako tabulka se souhrny a mezisoučty (R3, ADR-184). Zobrazení je oddělené od dat výsledku, aby R4
@@ -161,19 +163,40 @@ export function ResultInfo({ result }: { result: ReportResult }) {
   )
 }
 
-// Výsledek s lištou. Lišta nese akce obrazovky (spustit znovu, uložit) a v R4 a R5 přepínač grafu a export.
-export function ReportResultView({ result, caption, actions }: { result: ReportResult; caption: string; actions?: ReactNode }) {
+// Přepínač grafu a tabulky. Tabulka nese stejná data jako graf a je přístupnou náhradou grafu (ADR-189).
+export function ViewSwitch({ value, onChange, label }: { value: 'chart' | 'table'; onChange(v: 'chart' | 'table'): void; label: string }) {
+  const { t } = useI18n()
+  return (
+    <ToggleButtonGroup aria-label={label} selectionMode="single" disallowEmptySelection selectedKeys={[value]} onSelectionChange={(keys) => onChange([...keys][0] as 'chart' | 'table')} className={styles.switch}>
+      <ToggleButton id="chart" className={styles.switchButton}>
+        {t('reports.view_chart')}
+      </ToggleButton>
+      <ToggleButton id="table" className={styles.switchButton}>
+        {t('reports.view_table')}
+      </ToggleButton>
+    </ToggleButtonGroup>
+  )
+}
+
+// Výsledek s lištou. Lišta nese akce obrazovky (spustit znovu, uložit), přepínač grafu a tabulky a v R5 export.
+// Graf se ukáže podle zobrazení v definici, tabulka je vždy po ruce se stejnými daty.
+export function ReportResultView({ result, caption, actions, display }: { result: ReportResult; caption: string; actions?: ReactNode; display?: ReportDisplay | undefined }) {
   const i18n = useI18n()
   const heading = useId()
+  const [view, setView] = useState<'chart' | 'table'>('chart')
   const empty = result.rows.length === 0 && !result.total
+  const charted = !!display && display.type !== 'table'
   return (
     <section className={styles.resultSection} aria-labelledby={heading}>
       <div className={styles.resultBar}>
         <h2 id={heading}>{i18n.t('reports.result')}</h2>
-        <div className={styles.resultActions}>{actions}</div>
+        <div className={styles.resultActions}>
+          {charted ? <ViewSwitch value={view} onChange={setView} label={i18n.t('reports.view_label', { caption })} /> : null}
+          {actions}
+        </div>
       </div>
       <ResultInfo result={result} />
-      {empty ? <p className={styles.muted}>{i18n.t('reports.result_empty')}</p> : <ReportTable result={result} caption={caption} />}
+      {empty ? <p className={styles.muted}>{i18n.t('reports.result_empty')}</p> : charted && view === 'chart' ? <ReportVisual result={result} display={display} caption={caption} /> : <ReportTable result={result} caption={caption} />}
     </section>
   )
 }

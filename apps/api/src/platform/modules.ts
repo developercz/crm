@@ -53,7 +53,15 @@ export type RequestContext = {
 }
 
 // Pool pro dotazy reportů (ADR-185). replica true znamená čtecí repliku, která může mít malé zpoždění za primární databází.
-export type AnalyticsDb = { db: Db; replica: boolean }
+// poolMax je velikost poolu (REPORTS_POOL_MAX), podle ní se omezuje souběh vyhodnocení v podu (ADR-191).
+export type AnalyticsDb = { db: Db; replica: boolean; poolMax: number }
+
+// Přijetí požadavku k operaci, která čerpá omezený zdroj podu, například pool reportů (ADR-191). Platforma ho volá po
+// ověření oprávnění a validaci, ale před transakcí operace, takže čekání nedrží spojení hlavního poolu. Vrací uvolnění,
+// které platforma zavolá po skončení operace, nebo vyhodí ProblemError (429 rate-limited po vypršení čekání).
+export type AdmissionInput = { userId: string; analytics: AnalyticsDb; policies: PolicyReader; metrics: AdmissionMetrics | null }
+export type AdmissionMetrics = { reportAdmission(outcome: 'immediate' | 'queued' | 'rejected'): void; reportsRunning(count: number): void }
+export type Admission = (input: AdmissionInput) => Promise<() => void>
 
 // Účastník sloučení (ADR-68, ADR-82). Modul v téže transakci přepojí své odkazy ze sloučeného záznamu na přeživší.
 export type MergeEntity = 'account' | 'contact' | 'lead'
@@ -184,6 +192,8 @@ export type ModuleDefinition = {
   // Porty, které modul vlastní, a porty jiných modulů, které implementuje (ADR-139).
   ports?: PortToken<any>[]
   implements?: PortBinding[]
+  // Přijetí k operacím s omezeným zdrojem podu podle operationId (ADR-191).
+  admission?: Record<string, Admission>
   // Opakování operací s klíčem idempotence podle operationId (ADR-142). Každá implementovaná operace s parametrem
   // Idempotency-Key ho musí mít, jinak aplikace nenaběhne (checkReplays).
   replays?: Record<string, ReplaySpec>

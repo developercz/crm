@@ -36,7 +36,7 @@ const erasureJournal = {
 }
 const { db } = createDb(config.databaseUrl)
 // Pool reportů (ADR-185): čtecí replika z REPORTS_DATABASE_URL, jinak primární databáze přes samostatný malý pool.
-const analytics = { db: createDb(config.reports.databaseUrl ?? config.databaseUrl, { max: config.reports.poolMax }).db, replica: config.reports.databaseUrl !== null }
+const analytics = { db: createDb(config.reports.databaseUrl ?? config.databaseUrl, { max: config.reports.poolMax }).db, replica: config.reports.databaseUrl !== null, poolMax: config.reports.poolMax }
 const metrics = new Metrics()
 metrics.docusignEnvironment(config.docusign.environment, config.docusign.enabled)
 // Redis kvót (ADR-163). Start na Redis nečeká, nedostupný Redis kvóty přepne na lokální bucket. Hlášení z doby

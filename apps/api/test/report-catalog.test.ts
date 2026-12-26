@@ -61,6 +61,20 @@ describe('katalog reportů odpovídá registru modulů (ADR-183)', () => {
     expect(() => readReportCatalog(doc({ a: { type: 'ref', ref: 'account', filter_through: false, permission: 'crm:accounts:read', personal: false, groupable: true } }), perms)).toThrow(/filter_through jen jako true u odkazu/)
   })
 
+  it('filtr dashboardu míří jen na pole entity se správným typem (ADR-190)', () => {
+    const fields = { id: { type: 'ref', ref: 'account', permission: 'crm:accounts:read', personal: false, groupable: false }, name: { type: 'string', permission: 'crm:accounts:read', personal: false, groupable: true }, owner_id: { type: 'user', ref: 'user', permission: 'crm:accounts:read', personal: false, groupable: true }, created_at: { type: 'datetime', permission: 'crm:accounts:read', personal: false, groupable: true } }
+    const doc = (dashboard: object) => ({ 'x-report-catalog': { types: rawTypes(), entities: { x: { module: 'core', permission: 'crm:accounts:read', scope: 'owner', dashboard_filters: dashboard, fields } } } })
+    const perms = new Set(contract.permissions.keys())
+    expect(readReportCatalog(doc({ period: 'created_at', owner: 'owner_id', account: 'id' }), perms).entities.get('x')!.dashboardFilters).toEqual({ period: 'created_at', owner: 'owner_id', account: 'id' })
+    expect(() => readReportCatalog(doc({ period: 'name' }), perms)).toThrow(/období jen nad polem data/)
+    expect(() => readReportCatalog(doc({ owner: 'created_at' }), perms)).toThrow(/vlastník jen nad polem typu user/)
+    expect(() => readReportCatalog(doc({ deal: 'id' }), perms)).toThrow(/neodkazuje na deal/)
+    expect(() => readReportCatalog(doc({ team: 'owner_id' }), perms)).toThrow(/neznámý filtr dashboardu/)
+    expect(() => readReportCatalog(doc({ period: 'neni' }), perms)).toThrow(/pole neni není v entitě/)
+    // Každá entita kontraktu má pole pro období a vlastníka.
+    for (const e of contract.reportCatalog.entities.values()) expect(Object.keys(e.dashboardFilters)).toEqual(expect.arrayContaining(['period', 'owner']))
+  })
+
   it('popisky entit a polí jsou v katalogu textů UI', () => {
     const bundle = MESSAGES.bundles.get('cs-CZ')!
     for (const [entity, e] of contract.reportCatalog.entities) {

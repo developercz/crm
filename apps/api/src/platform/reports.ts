@@ -33,7 +33,10 @@ export type CatalogField = {
   // Přes odkaz jde filtrovat podle polí odkazované entity (ADR-187). Jen u typu ref na entitu katalogu.
   filterThrough: boolean
 }
-export type CatalogEntity = { entity: string; module: string; permission: string; scope: ReportScopeKind; fields: Map<string, CatalogField> }
+// Pole entity pro filtr dashboardu (ADR-190): období, vlastník a tým, právní subjekt a odkaz na záznam daného druhu.
+export type DashboardFilterKey = 'period' | 'owner' | 'legal_entity' | 'account' | 'contact' | 'lead' | 'deal'
+export const DASHBOARD_FILTER_KEYS: DashboardFilterKey[] = ['period', 'owner', 'legal_entity', 'account', 'contact', 'lead', 'deal']
+export type CatalogEntity = { entity: string; module: string; permission: string; scope: ReportScopeKind; fields: Map<string, CatalogField>; dashboardFilters: Partial<Record<DashboardFilterKey, string>> }
 export type CatalogType = { operators: ReportOperator[]; aggregations: ReportAggregation[]; periods: ReportPeriodUnit[] }
 export type ReportCatalog = { entities: Map<string, CatalogEntity>; types: Map<ReportFieldType, CatalogType> }
 
@@ -92,7 +95,19 @@ export function readReportCatalog(doc: Doc, permissions: Set<string>): ReportCat
       })
     }
     if (!fields.has('id')) errors.push(`${entity}: chybí pole id`)
-    entities.set(entity, { entity, module: e.module, permission: e.permission, scope: e.scope, fields })
+    // Filtr dashboardu míří jen na pole entity se správným typem a operátorem (ADR-190).
+    const dashboardFilters: Partial<Record<DashboardFilterKey, string>> = {}
+    for (const [key, fieldKey] of Object.entries<string>(e.dashboard_filters ?? {})) {
+      const at = `${entity}.dashboard_filters.${key}`
+      const f = fields.get(fieldKey)
+      if (!DASHBOARD_FILTER_KEYS.includes(key as DashboardFilterKey)) errors.push(`${at}: neznámý filtr dashboardu`)
+      else if (!f) errors.push(`${at}: pole ${fieldKey} není v entitě`)
+      else if (key === 'period' && f.type !== 'date' && f.type !== 'datetime') errors.push(`${at}: období jen nad polem data nebo okamžiku`)
+      else if (key === 'owner' && f.type !== 'user') errors.push(`${at}: vlastník jen nad polem typu user`)
+      else if (key !== 'period' && key !== 'owner' && (f.type !== 'ref' || f.ref !== key)) errors.push(`${at}: pole ${fieldKey} neodkazuje na ${key}`)
+      else dashboardFilters[key as DashboardFilterKey] = fieldKey
+    }
+    entities.set(entity, { entity, module: e.module, permission: e.permission, scope: e.scope, fields, dashboardFilters })
   }
   // Filtr přes odkaz míří jen na entitu katalogu (ADR-187).
   for (const e of entities.values()) for (const f of e.fields.values()) if (f.filterThrough && !entities.has(f.ref!)) errors.push(`${e.entity}.${f.key}: filter_through míří na ${f.ref}, která není entitou katalogu`)
