@@ -58,7 +58,7 @@ const VOICE_SAMPLE = toneWav()
 // as: 'legal' přihlásí místo Jany posuzovatelku Lucii s rolí legal a oprávněními role podle katalogu kontraktu.
 // U ní ukázka hlídá rozsah vlastních záznamů jako API: seznam obchodů je prázdný a obchod i posuzovanou smlouvu
 // vidí jen přes výjimku člena fronty po dobu kontroly (ADR-99, ADR-174). Ostatní testy rozsah dat nepotřebují.
-export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean; allowedCurrencies?: string[] } = {}) {
+export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; disabledModules?: string[]; marginRules?: boolean; costPrices?: boolean; accountCount?: number; notifications?: Notification[]; blobDownloads?: boolean; as?: 'legal'; currencyDeals?: boolean; allowedCurrencies?: string[]; foreignAccount?: boolean } = {}) {
   const calls: Call[] = []
   const legal = opts.as === 'legal'
   // Přihlášený uživatel. Data ukázky vlastní a řeší Jana (ME), posuzovatelka Lucie nic nevlastní.
@@ -78,7 +78,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const users: User[] = [user, ...(legal ? [jana] : []), { id: OTHER, display_name: 'Petr Svoboda', roles: ['sales'] }, { id: LEAD_MANAGER, display_name: 'Marie Horáková', roles: ['manager'] }, ...(legal ? [] : [lucie])]
   // Kontakty, obchody a leady odkazují na firmy 0 až 7, méně firem by vytvořilo neplatná data.
   if ((opts.accountCount ?? 60) < 8) throw new Error('fakeApi: accountCount musí být aspoň 8')
-  const accounts: Account[] = Array.from({ length: opts.accountCount ?? 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: ME, status: 'active', version: 1 }))
+  // foreignAccount: Firmu 06 vlastní Petr, obchod Rozšíření úložiště u ní ale Jana. Ukázka rozsahu dat odkazované entity
+  // ve filtru reportu přes odkaz (ADR-187): Jana obchod vidí, firmu ne, takže filtr přes firmu ho nikdy nevrátí.
+  const accounts: Account[] = Array.from({ length: opts.accountCount ?? 60 }, (_, i) => ({ id: `10000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `Firma ${String(i).padStart(2, '0')}`, ico: i === 0 ? '12345678' : null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: opts.foreignAccount && i === 6 ? OTHER : ME, status: 'active', version: 1 }))
   const contacts: Contact[] = [
     { id: '20000000-0000-4000-8000-000000000001', account_id: accounts[0]!.id, account_name: 'Firma 00', legal_entity_id: LEGAL_ENTITY, first_name: 'Eva', last_name: 'Malá', email: 'eva@firma.cz', phone: null, owner_id: ME, master_source: 'crm', status: 'active', erasure_pending: false, anonymized_at: null, version: 1 },
     { id: '20000000-0000-4000-8000-000000000002', account_id: null, legal_entity_id: LEGAL_ENTITY, first_name: 'Karel', last_name: 'Zámek', email: null, phone: '+420777000111', owner_id: ME, master_source: 'eshop', status: 'active', erasure_pending: true, anonymized_at: null, version: 1 },
@@ -267,6 +269,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     { id: '95000000-0000-4000-8000-000000000002', user_id: ME, manager_id: null, team_id: null, valid_from: '2025-06-01', valid_to: '2025-12-31', reason: 'nástup', version: 1 },
     { id: '95000000-0000-4000-8000-000000000003', user_id: LEAD_MANAGER, manager_id: ME, team_id: teams[0]!.id, valid_from: '2026-01-01', valid_to: null, reason: null, version: 1 },
   ]
+  // Tým přihlášeného k dnešku jako team_id v /v1/users/me (ADR-58). Report týmu sdílí manažer se svým týmem (ADR-184).
+  Object.assign(user, { team_id: assignments.find((a) => a.user_id === SELF && !a.valid_to)?.team_id ?? null })
   // Import dat (ADR-143): mapuje na otevřené fáze pipeline Prodej, Nabídka má bránu (ADR-147).
   const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) } })
   const calendars = fakeCalendars(OTHER, ME)
@@ -1273,6 +1277,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (fail) {
         failNext.delete(`${method} ${path}`)
         throw fail
+      }
+      // Spuštění a náhled reportu jsou POST bez Idempotency-Key, web je volá přes versioned (ADR-185).
+      if (method === 'POST' && path.startsWith('/v1/reports/')) {
+        const handled = reports.post(path, opts.body, opts.ifMatch !== undefined ? { ifMatch: opts.ifMatch } : undefined)
+        if (handled !== undefined) return { body: structuredClone(handled) as T, etag: null }
       }
       const find = (id: string) => attachments.find((a) => a.id === id)!
       if (method === 'POST' && path === '/v1/attachments') {

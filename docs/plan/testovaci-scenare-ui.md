@@ -259,6 +259,27 @@ Měny obchodu podle politiky `allowed_currencies` (ADR-181) a zobrazení času v
 | 20.5 | alena.adminova | Po 20.3 Nastavení, Pravidla slev. | Úroveň 2 má štítek Bez prahu pro CHF. Uložení pravidla si práh v CHF vyžádá, práh v PLN zůstane jako nepovinné pole. |
 | 20.6 | ondrej.obchodnik | Profil, Časové pásmo America/New_York, uložit. Otevřít aktivitu nebo historii obchodu. | Časy jsou o šest hodin dřív než v pražském čase, kalendářní dny (předpokládané uzavření) se neposunou. Návrat na pásmo subjektu vrátí pražský čas. |
 
+## 21. Reporty
+
+Tvorba, uložení, sdílení a spuštění reportu (ADR-183 až ADR-188). Report vždy počítá jen se záznamy v rozsahu dat přihlášeného, filtr přes odkaz i s rozsahem odkazovaného záznamu (ADR-187). Spuštění a náhled stojí kvótu, při rychlém opakování může přijít hláška o limitu požadavků (oddíl 17).
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 21.1 | radek.ctenar | Navigace, Reporty. | Seznam reportů bez tlačítka Nový report. Report firmy z bodu 21.6 jde otevřít a spustit, Upravit report ani Archivovat report nejsou. |
+| 21.2 | lucie.pravnikova | Navigace. | Položka Reporty chybí, role legal reporty nemá (ADR-184). |
+| 21.3 | ondrej.obchodnik | Reporty, Nový report, Záznamy Obchody, Výpočet Součet z pole Částka, Přidat úroveň seskupení Fáze, Zobrazit náhled. | Tabulka podle fáze s řádkem Celkem jen z Ondřejových obchodů. Nad tabulkou měna výpočtů a u obchodů v GBP a USD věta o přepočtu kurzem ČNB, u otevřených obchodů případně upozornění na předběžný kurz. |
+| 21.4 | ondrej.obchodnik | Ve stejném editoru Přidat filtr, Pole Firma › Stav, Hodnota Aktivní, Zobrazit náhled. Pak Firma › Vlastník je Simona. | První filtr ukáže jen obchody u aktivních firem, které Ondřej vidí. Druhý filtr nevrátí nic, ani obchod Ondřeje u Simoniny firmy, firmy mimo rozsah se filtr netýká. |
+| 21.5 | ondrej.obchodnik | Přidat filtr Hlavní kontakt › Příjmení a rozbalit Podmínka. | Nabídne jen je prázdné a je vyplněné. Osobní údaj přes odkaz nejde filtrovat hodnotou. |
+| 21.6 | alena.adminova | Nový report Obchody, uložit jako Celá firma s názvem Pipeline firmy. | Report je v pohledu Reporty firmy u všech rolí s reporty. Ondřej ho spustí a vidí jen své obchody, Markéta svůj tým. |
+| 21.7 | marketa.manazerova | Nový report Leady, seskupení Zdroj, Uložit report, Kdo report uvidí Můj tým. | Tým je předvyplněný a nejde změnit. Ondřej report najde v pohledu Reporty týmu a spustí ho ve svém rozsahu, Simona z jiného týmu ho nevidí. |
+| 21.8 | ondrej.obchodnik | Nový report Kontakty, Seznam záznamů, filtr Příjmení je Nováková, Zobrazit náhled, pak Uložit report. | Náhled projde, uložení odmítne hláška u filtru, že uložený report nesmí filtrovat osobní údaj podle hodnoty. |
+| 21.9 | ondrej.obchodnik | Editor, filtr Částka je větší než 12.5 a Nejvýš řádků 999999, Zobrazit náhled. | Hlášky Zadejte číslo a Zadejte celé číslo od 1 do 5 000, požadavek neodejde. 12,5 projde. |
+| 21.10 | ondrej.obchodnik | Otevřít vlastní uložený report ve dvou oknech, v obou Upravit report, v prvním uložit změnu, ve druhém Uložit změny. | Druhé okno ukáže, že report mezitím změnil někdo jiný, s volbami Načíst znovu a Přepsat mými hodnotami. |
+| 21.11 | alena.adminova | Nastavení, Politiky, Nejdelší dotaz reportu na 1 000 ms. Jako Ondřej spustit report aktivit podle měsíce za všechna data. | Při dlouhém dotazu hláška Report trval příliš dlouho s radou zúžit filtry nebo období. Vrátit politiku na 10 000 ms. |
+| 21.12 | alena.adminova | Nastavení, Politiky, Nejvíc řádků reportu na 100. Seznam aktivit bez filtru. | Upozornění, že je zobrazeno prvních 100 řádků a celkové výsledky zahrnují všechny záznamy. Vrátit politiku. |
+| 21.13 | ondrej.obchodnik | Uložený report, Archivovat report, potvrdit. | Report zmizí ze seznamu, přímý odkaz ho ukáže jako archivovaný a nespustí. |
+| 21.14 | alena.adminova | Moduly a funkce, vypnout Reporty. Jako Ondřej znovu načíst aplikaci. | Položka Reporty zmizí z navigace. Přímý odkaz na report ukáže, že část aplikace je dočasně vypnutá. Modul zapnout zpět. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

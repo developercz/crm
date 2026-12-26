@@ -55,6 +55,10 @@ describe('katalog reportů odpovídá registru modulů (ADR-183)', () => {
     expect(() => readReportCatalog(doc({ a: { type: 'string', permission: 'crm:accounts:read', personal: true, groupable: true } }), perms)).toThrow(/osobní údaj nejde seskupit/)
     expect(() => readReportCatalog(doc({ a: { type: 'string', permission: 'crm:accounts:read' } }), perms)).toThrow(/chybí příznak personal/)
     expect(() => readReportCatalog(doc({ a: { type: 'ref', ref: 'neco', permission: 'crm:accounts:read', personal: false, groupable: true } }), perms)).toThrow(/neznámý druh odkazu/)
+    // Filtr přes odkaz jen u odkazu na entitu katalogu, ne u id ani u jiného typu (ADR-187).
+    expect(() => readReportCatalog(doc({ a: { type: 'ref', ref: 'deal', filter_through: true, permission: 'crm:accounts:read', personal: false, groupable: true } }), perms)).toThrow(/filter_through míří na deal/)
+    expect(() => readReportCatalog(doc({ a: { type: 'string', filter_through: true, permission: 'crm:accounts:read', personal: false, groupable: true } }), perms)).toThrow(/filter_through jen jako true u odkazu/)
+    expect(() => readReportCatalog(doc({ a: { type: 'ref', ref: 'account', filter_through: false, permission: 'crm:accounts:read', personal: false, groupable: true } }), perms)).toThrow(/filter_through jen jako true u odkazu/)
   })
 
   it('popisky entit a polí jsou v katalogu textů UI', () => {

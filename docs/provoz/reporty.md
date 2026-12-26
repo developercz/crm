@@ -1,10 +1,25 @@
 # Reporty: provoz, limity a čtecí replika
 
-Stav k 25. 12. 2026, kontrakt v1.43 (ADR-183 až ADR-186). Popis pro provoz a správce, ne pro uživatele.
+Stav k 26. 12. 2026, kontrakt v1.44 (ADR-183 až ADR-188). Popis pro provoz a správce, ne pro uživatele.
 
 ## Co modul dělá
 
 Modul `reports` (rozšíření, kill switch `module.reports`) ukládá definice reportů do `reports.reports` a vyhodnocuje je nad zdroji entit ostatních modulů. Každé spuštění (`POST /v1/reports/{id}/run`) i náhled (`POST /v1/reports/preview`) běží v transakci jen pro čtení s `statement_timeout`, vždy s filtrem rozsahu dat spouštějícího uživatele, a zapíše audit `report.run` bez hodnot.
+
+## Filtr přes odkaz (ADR-187)
+
+Filtr definice může mít vedle `field` i `ref_field`: podmínka se pak vyhodnotí nad polem odkazované entity, například obchody firem ve stavu active (`{ field: account_id, ref_field: status, operator: eq, value: active }`). Odkazy, přes které to jde, uvádí `filter_through` v `x-report-catalog` (kontakt a obchod na firmu, obchod na hlavní kontakt, aktivita na obchod, lead, kontakt a firmu, úkol na obchod, lead a firmu), jen jedna úroveň.
+
+- Podmínka je poddotaz `IN` nad zdrojem odkazované entity, který dodává modul, jenž ji vlastní. Modul `reports` cizí schéma nezná.
+- V poddotazu je vždy filtr rozsahu dat odkazované entity pro spouštějícího. Záznam, jehož odkazovaný záznam uživatel nevidí, podmínku nesplní nikdy, ani u negace. Report proto nic neprozradí o firmách, kontaktech, leadech a obchodech mimo rozsah.
+- Filtr vyžaduje oprávnění ke čtení odkazované entity a jejího pole, jinak 403 s auditem. Vypnutý modul odkazované entity vrací 503 `module-disabled`.
+- Osobní údaj odkazované entity jde filtrovat jen jako prázdný nebo vyplněný, i v náhledu.
+- Audit `report.run` zapisuje pole přes odkaz jako `account_id.status`, bez hodnot.
+- Výkon: poddotaz je hash semi join, měření v `docs/data/vykon-reportu.md`. Indexy nepřibyly.
+
+## Obrazovky (R3, ADR-188)
+
+Web má oblast Reporty (`/reports`) s `crm:reports:read` a zapnutým modulem `reports`. Editor (`/reports/new`, `/reports/:id/edit`) vyžaduje `crm:reports:write`, náhled se spouští tlačítkem a každý náhled i spuštění stojí 5 tokenů kvóty. Uložený report se spustí při otevření. Popis obrazovek je v `docs/ux/obrazovky.md` oddíl 2.20, ruční průchod v `docs/plan/testovaci-scenare-ui.md` oddíl 21.
 
 ## Politiky
 
@@ -43,9 +58,10 @@ Replika může být několik sekund za primární databází. Report pak neuká�
 | 422 `report-timeout` | dotaz překročil `report_statement_timeout_ms` | uživatel zúží filtry nebo období, při opakování zvážit repliku nebo vyšší limit politiky |
 | 409 `exchange-rate-missing` | chybí kurz ČNB k datu přepočtu | správce doplní historii kurzů (`docs/provoz/kurzy.md`) |
 | 409 `conflict` s modulem fx | report potřebuje přepočet a konektor `fx` je vypnutý | zapnout `module.fx`, report bez přepočtu běží dál |
-| 503 `module-disabled` | vypnutý `module.reports` nebo modul zdroje (`activities`, `tasks`) | zapnout modul, vypnutí zdroje reporty neblokují |
+| 503 `module-disabled` | vypnutý `module.reports`, modul zdroje (`activities`, `tasks`) nebo modul odkazované entity filtru přes odkaz | zapnout modul, vypnutí zdroje reporty neblokují |
+| 422 u `ref_field` nebo `operator` filtru | odkaz bez `filter_through`, neznámé pole odkazované entity nebo osobní údaj přes odkaz s hodnotou | opravit definici, osobní údaj přes odkaz jen jako prázdný nebo vyplněný |
 | 429 `rate-limited` | vyčerpaná kvóta uživatele | počkat podle `Retry-After` |
 
 ## Audit
 
-`report.run` nese autora, id uloženého reportu (náhled bez id), `entity:<entita>` a názvy použitých polí v `changed_fields`, výsledek `success` nebo `failed`. Hodnoty filtrů ani výsledek se nezapisují. Změny sdílených reportů zapisují `report.created`, `report.updated` a `report.archived`.
+`report.run` nese autora, id uloženého reportu (náhled bez id), `entity:<entita>` a názvy použitých polí v `changed_fields` (pole přes odkaz jako `odkaz.pole`), výsledek `success` nebo `failed`. Hodnoty filtrů ani výsledek se nezapisují. Změny sdílených reportů zapisují `report.created`, `report.updated` a `report.archived`.

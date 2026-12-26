@@ -29,6 +29,8 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
   const captured: Captured[] = []
   const owners = Array.from({ length: OWNERS }, () => randomUUID())
   const auth: Record<string, string> = {}
+  // Id založená v přípravě dat, která potřebují definice filtrů přes odkaz (ADR-187).
+  const ids = { team: '', offer: '' }
 
   beforeAll(async () => {
     writeFileSync(OUT, '')
@@ -54,6 +56,7 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
     await owner.query(`INSERT INTO platform.users (id, display_name, roles, active, version)
       SELECT id, 'Obchodník ' || n, ARRAY['sales'], true, 1 FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, n) ON CONFLICT (id) DO NOTHING`, [owners])
     const teams = Array.from({ length: OWNERS / TEAM_SIZE }, () => randomUUID())
+    ids.team = teams[0]!
     await owner.query(`INSERT INTO org.teams (id, name, status, version) SELECT id, 'Tým ' || n, 'active', 1 FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, n)`, [teams])
     await owner.query(
       `INSERT INTO org.assignments (id, user_id, team_id, valid_from, created_by, version)
@@ -70,6 +73,7 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
       SELECT gen_random_uuid(), $1, s.name, s.p, s.f, s.o, s.w, s.l, false, '[]' FROM (VALUES
         ('Kvalifikace', 0.1, 'pipeline', 10, false, false), ('Analýza', 0.25, 'pipeline', 20, false, false), ('Nabídka', 0.5, 'best_case', 30, false, false),
         ('Vyjednávání', 0.8, 'commit', 40, false, false), ('Vyhráno', 1, 'closed', 50, true, false), ('Prohráno', 0, 'closed', 60, false, true)) AS s(name, p, f, o, w, l)`, [pipeline])
+    ids.offer = (await owner.query(`SELECT id FROM deals.stages WHERE pipeline_id = $1 AND name = 'Nabídka'`, [pipeline])).rows[0].id
     // Obchody: 90 % CZK, 7 % EUR a 3 % PLN, vznik za dva roky, uzavřené s datem uzavření.
     await owner.query(
       `WITH acc AS (SELECT array_agg(id) a FROM core.accounts), st AS (SELECT array_agg(id ORDER BY "order") s, array_agg(is_won OR is_lost ORDER BY "order") c FROM deals.stages WHERE pipeline_id = $2)
@@ -109,7 +113,7 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
     await t?.close()
   })
 
-  const cases: { name: string; who: string; definition: object }[] = [
+  const cases: { name: string; who: string; definition: object | (() => object) }[] = [
     { name: 'obchody podle fáze, počet a součet částky s přepočtem', who: 'admin', definition: { entity: 'deal', kind: 'summary', groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }] } },
     { name: 'obchody podle vlastníka a měsíce vzniku, součet částky', who: 'admin', definition: { entity: 'deal', kind: 'summary', groupings: [{ field: 'owner_id' }, { field: 'created_at', period: 'month' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }] } },
     { name: 'totéž pro manažera (tým 10 vlastníků)', who: 'manager', definition: { entity: 'deal', kind: 'summary', groupings: [{ field: 'owner_id' }, { field: 'created_at', period: 'month' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }] } },
@@ -120,6 +124,13 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
     { name: 'aktivity obchodníka podle druhu a měsíce', who: 'sales', definition: { entity: 'activity', kind: 'summary', groupings: [{ field: 'kind' }, { field: 'occurred_at', period: 'month' }], aggregates: [{ function: 'count' }] } },
     { name: 'aktivity za minulé čtvrtletí podle autora', who: 'admin', definition: { entity: 'activity', kind: 'summary', filters: [{ field: 'occurred_at', operator: 'in_period', value: { unit: 'quarter', offset: -1 } }], groupings: [{ field: 'actor_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'duration_seconds' }] } },
     { name: 'aktivity u obchodů, hovory za minulý měsíc podle autora', who: 'admin', definition: { entity: 'activity', kind: 'summary', filters: [{ field: 'deal_id', operator: 'is_not_empty' }, { field: 'kind', operator: 'eq', value: 'call' }, { field: 'occurred_at', operator: 'in_period', value: { unit: 'month', offset: -1 } }], groupings: [{ field: 'actor_id' }], aggregates: [{ function: 'count' }] } },
+    // Filtr přes odkaz (ADR-187): poddotaz nad zdrojem odkazované entity s jejím rozsahem dat.
+    { name: 'přes odkaz: obchody firem vlastníků týmu 1 podle fáze, součet částky', who: 'admin', definition: () => ({ entity: 'deal', kind: 'summary', filters: [{ field: 'account_id', ref_field: 'owner_id', operator: 'in_team', value: ids.team }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }] }) },
+    { name: 'totéž pro manažera (rozsah obchodů i firem)', who: 'manager', definition: () => ({ entity: 'deal', kind: 'summary', filters: [{ field: 'account_id', ref_field: 'owner_id', operator: 'in_team', value: ids.team }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }] }) },
+    { name: 'přes odkaz: vlastní obchody obchodníka u jeho firem podle fáze', who: 'sales', definition: { entity: 'deal', kind: 'summary', filters: [{ field: 'account_id', ref_field: 'owner_id', operator: 'is_current_user' }], groupings: [{ field: 'stage_id' }], aggregates: [{ function: 'count' }] } },
+    { name: 'přes odkaz: aktivity obchodů ve fázi Nabídka podle druhu a měsíce', who: 'admin', definition: () => ({ entity: 'activity', kind: 'summary', filters: [{ field: 'deal_id', ref_field: 'stage_id', operator: 'eq', value: ids.offer }], groupings: [{ field: 'kind' }, { field: 'occurred_at', period: 'month' }], aggregates: [{ function: 'count' }] }) },
+    { name: 'totéž pro obchodníka (rozsah aktivit i obchodů)', who: 'sales', definition: () => ({ entity: 'activity', kind: 'summary', filters: [{ field: 'deal_id', ref_field: 'stage_id', operator: 'eq', value: ids.offer }], groupings: [{ field: 'kind' }, { field: 'occurred_at', period: 'month' }], aggregates: [{ function: 'count' }] }) },
+    { name: 'přes odkaz: aktivity firem s názvem od Firma 1 za minulé čtvrtletí podle autora', who: 'admin', definition: { entity: 'activity', kind: 'summary', filters: [{ field: 'account_id', ref_field: 'name', operator: 'starts_with', value: 'Firma 1' }, { field: 'occurred_at', operator: 'in_period', value: { unit: 'quarter', offset: -1 } }], groupings: [{ field: 'actor_id' }], aggregates: [{ function: 'count' }] } },
   ]
 
   it('časy reportů a plány dotazů', async () => {
@@ -130,7 +141,7 @@ describe.skipIf(!DATABASE_URL)('výkon reportů na syntetických datech', () => 
       for (let i = 0; i < 5; i++) {
         captured.length = 0
         const started = performance.now()
-        const res = await t.app.inject({ method: 'POST', url: '/v1/reports/preview', headers: { authorization: auth[c.who]! }, payload: { definition: c.definition } })
+        const res = await t.app.inject({ method: 'POST', url: '/v1/reports/preview', headers: { authorization: auth[c.who]! }, payload: { definition: typeof c.definition === 'function' ? c.definition() : c.definition } })
         times.push(performance.now() - started)
         expect(res.statusCode, res.body).toBe(200)
         rows = res.json().row_count
