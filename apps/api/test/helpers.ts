@@ -22,7 +22,7 @@ import { UserRegistry } from '../src/platform/users.js'
 import { Metrics } from '../src/platform/metrics.js'
 import type { Config, ImportConfig } from '../src/platform/config.js'
 import type { InboundSource } from '../src/platform/inbound.js'
-import type { ModuleDefinition } from '../src/platform/modules.js'
+import type { AnalyticsDb, ModuleDefinition } from '../src/platform/modules.js'
 import { SettingsListener, type SettingsListenerOptions } from '../src/platform/settings-listener.js'
 import { FeatureFlags, featureDefinitions } from '../src/platform/features.js'
 import { userStatusJob } from '../src/platform/user-status.js'
@@ -32,7 +32,7 @@ import { OutboundGateway, type OutboundDeps } from '../src/platform/outbound.js'
 import { redisUrl } from './redis-helpers.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.42.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.43.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
@@ -158,7 +158,8 @@ export const TEST_QUOTA_POLICIES = { api_quota_realtime_per_minute: 6000, api_qu
 // docusignEnabled zapne konektor DocuSign, podprocesy pak přijmou fázi podpisu (ADR-144).
 // testQuotaLimits false nechá limity kvót z uložených politik, například pro test změny politiky přes API (ADR-163).
 // fx zapne konektor kurzů ČNB (ADR-177) s náhradou fetch brány odchozích volání a volitelně vlastními hodinami.
-type TestOptions = InstanceOptions & { fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
+// analytics nahradí pool reportů, například samostatným poolem jako čtecí replikou nebo poolem se záznamem dotazů (ADR-185).
+type TestOptions = InstanceOptions & { analytics?: (databaseUrl: string) => AnalyticsDb; fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -204,6 +205,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const quotaStore = o.redis ? new RedisQuotaStore({ url: redisUrl(), metrics }) : null
     const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: ['crm-web'], metrics })
     const features = new FeatureFlags(db, featureDefinitions(appModules, contract.featureCatalog), cacheSeconds)
+    const analytics = opts.analytics?.(runtime.url)
     const app = await buildApp({
       contract,
       db,
@@ -221,6 +223,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       ...(o.logStream ? { logStream: o.logStream } : {}),
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
       quota,
+      ...(analytics ? { analytics } : {}),
     })
     const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
     await listener?.start()
@@ -237,6 +240,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
         await app.close()
         await listener?.stop()
         await quotaStore?.close()
+        await analytics?.db.destroy()
         await db.destroy()
       },
     }

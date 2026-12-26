@@ -11,9 +11,8 @@ import { originColumns, originOf, type RecordOrigin } from '../../platform/origi
 import { accountForWrite, accountState, contactForWrite, contactState } from '../core/index.js'
 import { dealInfo } from '../deals/index.js'
 import { leadForWrite, leadInfo } from '../leads/index.js'
-import { subordinates } from '../org/index.js'
-import { mailMetadataVisible } from '../settings/index.js'
 import { activityAttachmentCountsPort, allActivityPorts } from './ports.js'
+import { activityReport, hiddenMailActorsOf } from './report.js'
 
 type Row = Selectable<Database['activities.activities']>
 type Links = { account_id?: string | null; contact_id?: string | null; deal_id?: string | null; lead_id?: string | null }
@@ -59,10 +58,7 @@ async function linkState(db: Db | Tx, key: (typeof LINKS)[number], id: string, w
 
 // Autoři, jejichž e-maily přihlášený nevidí: podřízení z týmů s vypnutým náhledem metadat (ADR-42).
 async function hiddenMailActors(ctx: RequestContext): Promise<string[]> {
-  const subs = await subordinates(ctx.db, ctx.principal.id, await ctx.policies.today())
-  if (!subs.length) return []
-  const visible = await mailMetadataVisible(ctx.db, subs.map((s) => s.teamId))
-  return subs.filter((s) => !visible.get(s.teamId)).map((s) => s.userId)
+  return hiddenMailActorsOf(ctx.db, ctx.principal.id, await ctx.policies.today())
 }
 
 // Aktivita pro opakování createActivity (ADR-142). Kontrakt nemá čtení jedné aktivity, proto rozsah hlídá modul:
@@ -137,6 +133,7 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
   dependsOn: ['platform', 'org', 'settings', 'core', 'deals', 'leads'],
   migrations: 'activities',
   ports: allActivityPorts,
+  reportSources: [activityReport],
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
   erasurePhase: 2,

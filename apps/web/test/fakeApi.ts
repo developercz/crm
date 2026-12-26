@@ -1,4 +1,4 @@
-import type { Account, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, LegalEntity, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, CurrencyConversion, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, LegalEntity, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import { MESSAGES, apiProblem, forbidden } from './problem'
@@ -10,6 +10,8 @@ import { PERMISSIONS, POLICIES } from '../src/api/catalog'
 import { fakeImport, NOT_HANDLED } from './fakeImport'
 import { CZ_CALENDAR, fakeCalendars } from './fakeCalendars'
 import { fakeFx } from './fakeFx'
+import { fakeReports, type ReportRecord } from './fakeReports'
+import { zonedInput } from '../src/i18n/format'
 
 export { MESSAGES }
 
@@ -220,6 +222,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     platform: ['inbound', 'org', 'settings'],
     privacy: ['core', 'dedupe', 'leads', 'platform'],
     processes: ['deals', 'leads', 'org', 'platform', 'settings'],
+    reports: ['core', 'deals', 'leads', 'org', 'platform', 'settings'],
     search: ['core', 'deals', 'leads', 'platform'],
     settings: ['i18n', 'org', 'platform'],
     tasks: ['core', 'deals', 'leads', 'platform'],
@@ -566,6 +569,62 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     return { ...d }
   }
 
+  // Reporty nad sémantickou vrstvou (ADR-183 až ADR-186). Záznamy ukázky převedené na pole katalogu, rozsah dat
+  // přihlášeného jako obchodník (vlastní záznamy, lead bez vlastníka), popisky z dat ukázky a přepočet přes kurzy ukázky.
+  const stageById = (id: string) => pipelines.flatMap((p) => p.stages).find((s) => s.id === id)
+  const reportRecords: Record<string, () => ReportRecord[]> = {
+    account: () => accounts.map((a) => ({ id: a.id, name: a.name, ico: a.ico, status: a.status, owner_id: a.owner_id, legal_entity_id: a.legal_entity_id, created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' })),
+    contact: () => contacts.map((c) => ({ id: c.id, first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, account_id: c.account_id, status: c.status, master_source: c.master_source, owner_id: c.owner_id, legal_entity_id: c.legal_entity_id, anonymized: !!c.anonymized_at, created_at: '2026-11-02T09:00:00Z' })),
+    lead: () => leads.filter((l) => !l.merged_into_id).map((l) => ({ id: l.id, first_name: l.first_name, last_name: l.last_name, company_name: l.company_name, email: l.email, phone: l.phone, source: l.source, status: l.status, owner_id: l.owner_id, legal_entity_id: l.legal_entity_id, disqualification_reason_code: l.disqualification_reason_code, first_response_due_at: l.first_response_due_at, anonymized: !!l.anonymized_at, created_at: '2026-11-03T09:00:00Z' })),
+    deal: () =>
+      deals.map((d) => ({
+        id: d.id, name: d.name, account_id: d.account_id, primary_contact_id: d.primary_contact_id ?? null, pipeline_id: d.pipeline_id, stage_id: d.stage_id, status: d.status, forecast_category: d.forecast_category,
+        currency: d.amount.currency, amount: d.amount.amount, list_amount: d.list_amount?.amount ?? null, actual_amount: d.actual_amount?.amount ?? null, probability: String(d.probability), expected_close_date: d.expected_close_date,
+        closed_at: d.closed_at, owner_id: d.owner_id, legal_entity_id: d.legal_entity_id, loss_reason_code: d.loss_reason_code, on_hold: d.on_hold, on_hold_until: d.on_hold_until, has_line_items: false, reopened_count: '0',
+        created_at: '2026-11-05T09:00:00Z', __currency: d.amount.currency, __status: d.status,
+      })),
+    activity: () => activities.map((a) => ({ id: a.id, kind: a.kind, occurred_at: a.occurred_at, subject: a.subject, account_id: a.account_id, contact_id: a.contact_id, deal_id: a.deal_id, lead_id: a.lead_id, actor_id: a.actor_id, source_system: a.source_system, duration_seconds: a.duration_seconds === null || a.duration_seconds === undefined ? null : String(a.duration_seconds), created_at: a.occurred_at })),
+    task: () => tasks.map((t) => ({ id: t.id, title: t.title, due_at: t.due_at, status: t.status, assignee_id: t.assignee_id, created_by: t.assignee_id, account_id: t.related?.account_id ?? null, deal_id: t.related?.deal_id ?? null, lead_id: t.related?.lead_id ?? null, created_at: t.due_at })),
+  }
+  const OWNER_FIELD: Record<string, string> = { account: 'owner_id', contact: 'owner_id', lead: 'owner_id', deal: 'owner_id', activity: 'actor_id', task: 'assignee_id' }
+  const reports = fakeReports({
+    me: SELF,
+    can: (p) => user.permissions!.includes(p),
+    enabled: (m) => features.find((f) => f.key === `module.${m}`)?.enabled !== false,
+    records: (entity) => reportRecords[entity]!(),
+    inScope: (entity, r) => r[OWNER_FIELD[entity]!] === SELF || (entity === 'lead' && r.owner_id === null) || (entity === 'task' && r.created_by === SELF),
+    label: (kind, id) => {
+      if (kind === 'user') return { label: users.find((u) => u.id === id)?.display_name ?? null }
+      if (kind === 'account') return { label: accounts.find((a) => a.id === id)?.name ?? null }
+      if (kind === 'contact') {
+        const c = contacts.find((x) => x.id === id)
+        return c ? (c.anonymized_at ? { label: null, anonymized: true } : { label: [c.first_name, c.last_name].filter(Boolean).join(' ') }) : undefined
+      }
+      if (kind === 'lead') {
+        const l = leads.find((x) => x.id === id)
+        return l ? (l.anonymized_at ? { label: null, anonymized: true } : { label: [l.first_name, l.last_name].filter(Boolean).join(' ') }) : undefined
+      }
+      if (kind === 'deal') return { label: deals.find((d) => d.id === id)?.name ?? null }
+      if (kind === 'stage') return { label: stageById(id)?.name ?? null }
+      if (kind === 'pipeline') return { label: pipelines.find((p) => p.id === id)?.name ?? null }
+      if (kind === 'legal_entity') return { label: legalEntities.find((e) => e.id === id)?.name ?? null }
+      if (kind.startsWith('reason:')) return { label: reasonCodes.find((c) => `reason:${c.list}` === kind && c.code === id)?.label ?? null }
+      return undefined
+    },
+    convert: (amount, currency, target, date) => {
+      try {
+        const c = fx.get('/v1/currency-conversion', { amount, from: currency, to: target, date }) as CurrencyConversion
+        return { amount: c.result.amount, provisional: c.provisional, rateDate: c.rate_date }
+      } catch {
+        return 'missing'
+      }
+    },
+    policy: <T,>(key: string) => policies.values[key] as T,
+    today: () => zonedInput(new Date(), 'Europe/Prague').slice(0, 10),
+    teamMembers: (teamId) => assignments.filter((a) => a.team_id === teamId && !a.valid_to).map((a) => a.user_id),
+    myTeam: () => assignments.find((a) => a.user_id === SELF && !a.valid_to)?.team_id ?? null,
+  })
+
   const api: Api = {
     async get<T>(path: string, query?: Query) {
       calls.push({ method: 'GET', path, ...(query ? { query } : {}) })
@@ -585,6 +644,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path.startsWith('/v1/exchange-rates') || path === '/v1/exchange-rate-runs' || path === '/v1/currency-conversion' || path.startsWith('/v1/settings/exchange-rates/')) {
         const handled = fx.get(path, query)
         if (handled !== undefined) return handled as T
+      }
+      if (path.startsWith('/v1/reports')) {
+        const handled = reports.get(path, query)
+        if (handled !== undefined) return structuredClone(handled) as T
       }
       if (path === '/v1/users/me') return user as T
       if (path === '/v1/users') {
@@ -772,6 +835,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (path.startsWith('/v1/settings/exchange-rates/')) {
         const handled = fx.post(path, body)
         if (handled !== undefined) return handled as T
+      }
+      if (path.startsWith('/v1/reports')) {
+        const handled = reports.post(path, body, o as { ifMatch?: number })
+        if (handled !== undefined) return structuredClone(handled) as T
       }
       const rch = path.match(/^\/v1\/settings\/role-changes\/(.+)\/(decision|withdraw)$/)
       if (rch) {
@@ -1135,6 +1202,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      if (path.startsWith('/v1/reports/')) {
+        const handled = reports.patch(path, body, o)
+        if (handled !== undefined) return structuredClone(handled) as T
+      }
       const vum = path.match(/^\/v1\/views\/([^/]+)$/)
       if (vum) {
         const v = views.find((x) => x.id === vum[1])!
@@ -1348,5 +1419,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, calls, imports, fx, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, calls, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

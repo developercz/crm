@@ -21,6 +21,7 @@ import { currentTeam } from '../org/index.js'
 import { allLeadPorts, leadDuplicatesPort, leadProcessesPort } from './ports.js'
 import { convertedDealIds, eraseLeads } from './erasure.js'
 import { leadSearch } from './search.js'
+import { leadLookup, leadReport } from './report.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const LEAD_SORT: SortSpec = { columns: {
@@ -291,6 +292,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
     ports: allLeadPorts,
     implements: [implement(convertedDealsPort, convertedDealIds)],
     search: [leadSearch],
+    reportSources: [leadReport],
+    reportLookups: [leadLookup],
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
     erasurePhase: CORE_ERASURE_PHASE,

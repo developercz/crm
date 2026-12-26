@@ -3,6 +3,7 @@ import { parse } from 'yaml'
 import { Ajv2020, type ValidateFunction, type ErrorObject } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
 import { msg, type FieldError, type Msg } from './problem.js'
+import { readReportCatalog, type ReportCatalog } from './reports.js'
 
 export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
@@ -24,6 +25,8 @@ export type Operation = {
   auditDenied: { action: string; entityType: string; entityParam: string } | null
   parameters: Parameter[]
   bodySchema: unknown | null
+  // Tělo je povinné, pokud requestBody neuvádí required false, například volby spuštění reportu (ADR-185).
+  bodyRequired: boolean
   // Dokumentované kódy odpovědí, například pro kontrolu 503 module-disabled (ADR-137).
   responses: string[]
   // Názvy hlaviček odpovědi podle stavového kódu. Klíč idempotence ukládá jen deklarované hlavičky (ADR-142).
@@ -47,6 +50,8 @@ export type Contract = {
   policyKeys(): string[]
   // Nejvyšší cena operace v tokenech kvóty (ADR-163). Kapacita bucketu poolu nesmí být menší.
   maxQuotaCost: number
+  // Sémantická vrstva reportů z x-report-catalog (ADR-183).
+  reportCatalog: ReportCatalog
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query' | 'header', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -280,6 +285,7 @@ export function loadContract(path: string): Contract {
           : null,
         parameters: params,
         bodySchema,
+        bodyRequired: op.requestBody?.required !== false,
         responses: Object.keys(op.responses ?? {}),
         responseHeaders: Object.fromEntries(
           Object.entries<Doc>(op.responses ?? {}).map(([code, r]) => [code, Object.keys((r.$ref ? resolveRef(doc, r.$ref) : r).headers ?? {})]),
@@ -308,6 +314,7 @@ export function loadContract(path: string): Contract {
   }
   const schemaValidators = new Map<string, ValidateFunction>()
   const featureCatalog = readFeatureCatalog(doc)
+  const reportCatalog = readReportCatalog(doc, new Set(permissions.keys()))
   const capabilities = readCapabilities(doc)
 
   return {
@@ -318,6 +325,7 @@ export function loadContract(path: string): Contract {
     authenticatedOnly: new Set(doc['x-permission-rules']?.['x-authenticated-only'] ?? []),
     featureCatalog,
     capabilities,
+    reportCatalog,
     // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
     snapshotPolicies(processType) {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})

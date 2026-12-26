@@ -40,6 +40,19 @@ export type Config = {
   quota: QuotaConfig
   // Konektor kurzů ČNB (ADR-177). Zapíná a vypíná ho kill switch modulu fx, konfigurace nese jen adresu a časový limit.
   fx: FxConfig
+  // Reporty (ADR-185): čtecí replika a velikost samostatného poolu. Bez repliky čtou reporty z primární databáze
+  // přes vlastní malý pool, aby těžký report nevyčerpal spojení běžných operací.
+  reports: ReportsConfig
+}
+
+export type ReportsConfig = { databaseUrl: string | null; poolMax: number }
+
+export function reportsConfig(env: NodeJS.ProcessEnv): ReportsConfig {
+  const poolMax = int(env, 'REPORTS_POOL_MAX', 3)
+  if (poolMax < 1 || poolMax > 20) throw new Error('REPORTS_POOL_MAX musí být 1 až 20')
+  const raw = env.REPORTS_DATABASE_URL?.trim() || null
+  if (raw && !/^postgres(ql)?:\/\//.test(raw)) throw new Error('REPORTS_DATABASE_URL musí být adresa postgres://')
+  return { databaseUrl: raw, poolMax }
 }
 
 // Adresa textového výstupu kurzovního lístku ČNB (adresář s denni_kurz.txt a rok.txt) a limit jednoho volání.
@@ -356,7 +369,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.42.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.43.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
     sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
@@ -378,5 +391,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     docusign: docusignConfig(env, secrets),
     quota: quotaConfig(env),
     fx: fxConfig(env),
+    reports: reportsConfig(env),
   }
 }

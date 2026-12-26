@@ -7,6 +7,7 @@ import { userEntityTimeZonePort } from '../org/ports.js'
 import { calendarOperations } from './calendars.js'
 import { eraseContacts } from './erasure.js'
 import { accountSearch, contactSearch } from './search.js'
+import { accountLookup, accountReport, contactLookup, contactReport, legalEntityLookup } from './report.js'
 
 // Fáze výmazu: moduly, které subjekt dohledávají podle údajů, mají nižší číslo,
 // modul vlastnící subjekt je poslední (ADR-67). Jádro vlastní kontakty. Audit má fázi 4 před ním (ADR-89).
@@ -22,6 +23,8 @@ export const coreModule: ModuleDefinition = {
   erasurePhase: CORE_ERASURE_PHASE,
   erase: eraseContacts,
   search: [accountSearch, contactSearch],
+  reportSources: [accountReport, contactReport],
+  reportLookups: [accountLookup, contactLookup, legalEntityLookup],
   // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
   replays: {
     createAccount: replayById('getAccount'),
@@ -146,3 +149,4 @@ export async function accountNames(db: Db | Tx, ids: string[]): Promise<Map<stri
 }
 
 export { accountSearch, contactSearch } from './search.js'
+export { legalEntityCurrencies } from './report.js'

@@ -6,6 +6,7 @@ import { allDealPorts, convertedDealsPort } from './ports.js'
 import type { Job } from '../../platform/scheduler.js'
 import type { Db, Tx } from '../../platform/db.js'
 import { dealSearch } from './search.js'
+import { dealLookup, dealReport, pipelineLookup, stageLookup } from './report.js'
 
 // Obchody a pipeline. Vyhodnocení bran, schválení a stavu bran dodá přes porty modul podprocesů D8 (ADR-139).
 // Konec pozastavení s politikou auto_resume obnoví obchod systémovou změnou (ADR-69, ADR-84).
@@ -66,6 +67,8 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
     dependsOn: ['platform', 'org', 'settings', 'core'],
     migrations: 'deals',
     search: [dealSearch],
+    reportSources: [dealReport],
+    reportLookups: [dealLookup, stageLookup, pipelineLookup],
     ports: allDealPorts,
     // Obchod nese poznámky a důvody, které mohou obsahovat osobní údaje. Volný text anonymizuje ve své fázi (ADR-89, ADR-98).
     personalData: true,

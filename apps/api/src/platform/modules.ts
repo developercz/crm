@@ -10,6 +10,7 @@ import type { SearchProvider } from './search.js'
 import type { InboundSource } from './inbound.js'
 import type { FeatureDefinition, FeatureReader } from './features.js'
 import type { DailyQuota } from './quota-daily.js'
+import type { ReportCatalog, ReportLookup, ReportSource } from './reports.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -45,7 +46,14 @@ export type RequestContext = {
   scopeAllowed(entityType: string, id: string): Promise<boolean>
   // Denní stropy citlivých operací v Postgresu (ADR-163).
   dailyQuota: DailyQuota
+  // Sémantická vrstva reportů z kontraktu (ADR-183).
+  reportCatalog: ReportCatalog
+  // Databáze pro čtení reportů: čtecí replika z konfigurace, jinak primární databáze přes samostatný pool (ADR-185).
+  analytics: AnalyticsDb
 }
+
+// Pool pro dotazy reportů (ADR-185). replica true znamená čtecí repliku, která může mít malé zpoždění za primární databází.
+export type AnalyticsDb = { db: Db; replica: boolean }
 
 // Účastník sloučení (ADR-68, ADR-82). Modul v téže transakci přepojí své odkazy ze sloučeného záznamu na přeživší.
 export type MergeEntity = 'account' | 'contact' | 'lead'
@@ -164,6 +172,9 @@ export type ModuleDefinition = {
   gauges?: Gauge[]
   // Poskytovatelé globálního hledání pro typy záznamů modulu (ADR-112).
   search?: SearchProvider[]
+  // Zdroje reportovatelných entit a popisky odkazů, které modul vlastní (ADR-183).
+  reportSources?: ReportSource[]
+  reportLookups?: ReportLookup[]
   // Ověřovače podpisu inbound operací podle operationId (ADR-141). Operace s ověřovačem nesmí být v operations.
   inboundVerifiers?: InboundSource[]
   // Zdroje příchozích událostí, které modul zpracovává. Zdroj lze zapnout, jen když ho některý modul deklaruje a odebírá inbound.event_received.

@@ -208,3 +208,10 @@ export type ActiveUser = { id: string; display_name: string; email: string | nul
 export async function activeUsers(db: Db | Tx): Promise<ActiveUser[]> {
   return db.selectFrom('platform.users').select(['id', 'display_name', 'email', 'roles']).where('active', '=', true).orderBy('display_name').orderBy('id').execute()
 }
+
+// Jména uživatelů podle id včetně neaktivních, například pro popisky vlastníků v reportu (ADR-183).
+export async function userDisplayNames(db: Db | Tx, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await db.selectFrom('platform.users').select(['id', 'display_name']).where('id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.id, r.display_name]))
+}

@@ -11,6 +11,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { settingsChanged } from '../../platform/settings-version.js'
 import { listFeatureFlags, writeFeatureFlag } from '../../platform/features.js'
 import { allSettingsPorts, currencyCatalogPort } from './ports.js'
+import type { ReportLookup } from '../../platform/reports.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
 export type ReasonList = 'lead_disqualification' | 'deal_loss'
@@ -34,6 +35,16 @@ export async function isActiveReasonCode(db: Db | Tx, list: ReasonList, code: st
   const row = await db.selectFrom('settings.reason_codes').select('active').where('list', '=', list).where('code', '=', code).executeTakeFirst()
   return row?.active === true
 }
+
+// Popisky důvodů z číselníků pro reporty (ADR-47, ADR-183). Neaktivní důvod se ukáže také, protože ho záznamy nesou dál.
+const reasonLookup = (list: ReasonList): ReportLookup => ({
+  kind: `reason:${list}`,
+  permission: null,
+  async labels(db, ids) {
+    const rows = await db.selectFrom('settings.reason_codes').select(['code', 'label', 'label_translations']).where('list', '=', list).where('code', 'in', ids).execute()
+    return new Map(rows.map((r) => [r.code, { label: r.label, translations: (r.label_translations ?? {}) as Record<string, string> }]))
+  },
+})
 
 // Klíče překladů musí být registrované jazyky, jinak 422 (LocalizedTexts, ADR-96).
 export async function checkTranslations(ctx: RequestContext, field: string, value: Record<string, string> | undefined) {
@@ -151,6 +162,7 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
     migrations: 'settings',
     ports: allSettingsPorts,
     implements: [implement(policyStorePort, policyStore)],
+    reportLookups: [reasonLookup('deal_loss'), reasonLookup('lead_disqualification')],
     personalData: false,
     erasurePhase: null,
     replays: {

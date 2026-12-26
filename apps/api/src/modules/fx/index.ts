@@ -12,8 +12,9 @@ import { fromCents, toCents } from '../../platform/money.js'
 import { addDays, localDate, localMinutes, workingDaysBetween, zonedToUtc, type CalendarSpec } from '../../platform/business-time.js'
 import { calendarSpec, CZECH_CALENDAR_ID } from '../core/index.js'
 import { cnbClient, CnbError, type CnbClient, type CnbList } from './cnb.js'
-import { confirmDays, convertMoney, lastConfirmedDay, latestListCurrencies, latestListDate, listFor, normalizeRate, ratesOf, seriesOf, storeList } from './rates.js'
+import { confirmDays, conversionFactors, convertMoney, lastConfirmedDay, latestListCurrencies, latestListDate, listFor, normalizeRate, ratesOf, seriesOf, storeList } from './rates.js'
 import { currencyCatalogPort } from '../settings/ports.js'
+import { currencyConversionPort } from '../../platform/reports.js'
 
 export { convertMoney, conversionDate, convertCents, crossRate, type Conversion, type ConversionFailure } from './rates.js'
 
@@ -296,7 +297,8 @@ export function createFxModule(deps: FxDeps = {}): ModuleDefinition {
     category: 'connector',
     dependsOn: ['platform', 'core', 'settings'],
     migrations: 'fx',
-    implements: [implement(currencyCatalogPort, latestListCurrencies)],
+    // Přepočet pro reporty přes volitelný port platformy (ADR-162, ADR-186).
+    implements: [implement(currencyCatalogPort, latestListCurrencies), implement(currencyConversionPort, conversionFactors)],
     personalData: false,
     erasurePhase: null,
     jobs: [cnbDailyJob(client, now), fetchesJob(client, now)],

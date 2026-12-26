@@ -29,6 +29,7 @@ ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma v Postg
 | notifications | notifications (doménový) | 1 | žádná |
 | privacy | privacy (doménový) | 3 | řídí výmaz |
 | fx | fx (konektor, ADR-177) | 4 | žádná |
+| reports | reports (rozšíření, ADR-183 až ADR-186) | 1 | žádná, definice nenesou osobní údaje |
 
 Moduly audit a search nemají vlastní migrace (`migrations: null` v `apps/api/src/modules/audit/index.ts:31` a `apps/api/src/modules/search/index.ts:24`). Auditní tabulka leží ve schématu platform. Fáze výmazu jsou v registru (`erasurePhase`), jádro a leady mají fázi 5 přes `CORE_ERASURE_PHASE` (`apps/api/src/modules/core/index.ts`), audit fázi 4 přes `AUDIT_ERASURE_PHASE` (`apps/api/src/modules/audit/index.ts`).
 
@@ -300,6 +301,16 @@ Migrace: `apps/api/migrations/fx/0001_rates.sql` (G2, ADR-177) a `0002_daily_run
 | days | potvrzený kalendářní den a lístek, který k němu platí. Den bez záznamu uvnitř historie je díra a přepočet k němu vrací 404. Dnešek bez vyhlášení se potvrdí od 15:30 podle kalendáře CZ (ADR-179) | day, list_date, confirmed_at, calendar_version (verze kalendáře CZ u dne potvrzeného bez vyhlášení, jinak null) | day | list_date do fx.lists | jen PK | žádné | ne | ne. CHECK: list_date nejpozději day |
 | fetches | ruční stažení nebo doplnění kurzů za období, zpracuje ho úloha fx.fetches | id, date_from, date_to, status (queued, running, completed, failed), lists_stored, rates_inserted, rates_updated, days_confirmed, error_code, requested_by, created_at, finished_at, version | id | žádné | jen PK | fetches_pending (created_at), částečný: queued nebo running | ne | ne, requested_by je id uživatele jako v auditu |
 | daily_runs | běhy denní úlohy fx.cnb_daily pro obrazovku Kurzy měn, uchování 30 dní, starší maže úloha (ADR-179) | id, started_at, finished_at, result (completed, up_to_date, deferred, failed), rate_date, currencies, lists_stored, days_confirmed, error_code (unavailable, timeout, http_status, invalid_response, internal) | id | žádné | jen PK | daily_runs_started (started_at) | ne | ne, kód chyby bez textu odpovědi. CHECK: error_code právě u failed |
+
+### 2.19 reports
+
+Migrace: `apps/api/migrations/reports/0001_reports.sql` (R1, ADR-184). Uložené definice reportů, vypínatelné kill switchem `module.reports`. Data reportů modul neukládá, vyhodnocení čte zdroje entit ostatních modulů přes registr (ADR-183) a výsledek nikam nezapisuje. Filtr s hodnotou nad polem s osobním údajem se do definice neuloží (ADR-186), proto modul nemá fázi výmazu.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| reports | uložený report: definice nad sémantickou vrstvou s viditelností private, team nebo company | id, entity, name, name_translations, description, visibility, team_id, definition (jsonb podle ReportDefinition), created_by, status (active, archived), version, created_at, updated_at | id | žádné (team_id do org.teams a created_by na uživatele bez FK, ADR-35) | jen PK | reports_private (created_by), reports_team (team_id), reports_company (name), všechny částečné jen pro aktivní | ne | ne. CHECK: team_id právě u visibility team, název 1 až 100 znaků, popis nejvýš 500 znaků |
+
+Reporty indexy v jiných schématech nepřidaly. Filtr rozsahu dat používá `deals_owner`, `activities_actor` a vlastnické sloupce ostatních tabulek, relativní období ořezává partition aktivit. Měření a plány dotazů jsou v `docs/data/vykon-reportu.md`.
 
 ## 3. ER diagramy
 

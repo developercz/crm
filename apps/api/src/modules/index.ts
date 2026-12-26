@@ -21,10 +21,12 @@ import { notificationsModule } from './notifications/index.js'
 import { createInboundModule } from './inbound/index.js'
 import { createImportModule } from './import/index.js'
 import { createFxModule } from './fx/index.js'
+import { createReportsModule } from './reports/index.js'
 import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
 import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
+import { currencyConversionPort } from '../platform/reports.js'
 import type { DocusignConfig, FxConfig, ImportConfig } from '../platform/config.js'
 import type { OutboundGateway } from '../platform/outbound.js'
 
@@ -34,7 +36,7 @@ export const platformModule: ModuleDefinition = {
   category: 'platform',
   dependsOn: [],
   migrations: 'platform',
-  ports: [policyStorePort, teamMembershipPort, inboundStorePort],
+  ports: [policyStorePort, teamMembershipPort, inboundStorePort, currencyConversionPort],
   personalData: false,
   erasurePhase: null,
   operations: {},
@@ -82,8 +84,8 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     createImportModule(deps.import, deps.outbound),
     createFxModule({ ...(deps.fx ? { config: deps.fx } : {}), ...(deps.outbound ? { outbound: deps.outbound } : {}), ...(deps.fxNow ? { now: deps.fxNow } : {}) }),
   ]
-  // Hledání spojí poskytovatele modulů (ADR-112). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  const all = [...domain, createSearchModule(domain), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
+  // Hledání spojí poskytovatele modulů (ADR-112), reporty zdroje entit a popisky (ADR-183). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
+  const all = [...domain, createSearchModule(domain), createReportsModule(domain, ports), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
   // Porty se rozlišují zpožděně z vazeb celého registru (ADR-139).
   ports.fill(all)
   return all
