@@ -5,7 +5,8 @@ import type { CatalogEntity, CatalogField, ReportCatalog, ReportOperator } from 
 // Definice reportu jako data (ADR-183). Tvar hlídá schéma kontraktu, tento soubor hlídá význam: pole z katalogu,
 // operátory a agregace podle typu, oprávnění polí a osobní údaje v uložené definici (ADR-186).
 
-export type ReportFilter = { field: string; operator: ReportOperator; value?: unknown }
+// ref_field: filtr přes odkaz, podmínka nad polem odkazované entity (ADR-187).
+export type ReportFilter = { field: string; ref_field?: string; operator: ReportOperator; value?: unknown }
 export type ReportGrouping = { field: string; period?: 'day' | 'week' | 'month' | 'quarter' | 'year' }
 export type ReportAggregate = { function: 'count' | 'sum' | 'avg' | 'min' | 'max'; field?: string }
 export type ReportSort = { field?: string; aggregate?: number; direction: 'asc' | 'desc' }
@@ -21,7 +22,8 @@ export type Definition = {
   currency_mode?: 'legal_entity' | 'group'
 }
 
-export type CheckedDefinition = { entity: CatalogEntity; def: Definition; filters: ReportFilter[]; fields: CatalogField[] }
+// fieldNames jsou názvy použitých polí pro audit, pole přes odkaz ve tvaru odkaz.pole (ADR-185 bod 7, ADR-187).
+export type CheckedDefinition = { entity: CatalogEntity; def: Definition; filters: ReportFilter[]; fields: CatalogField[]; fieldNames: string[] }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -128,9 +130,35 @@ export function checkDefinition(ctx: Pick<RequestContext, 'principal'>, catalog:
     if (f && !catalog.types.get(f.type)!.aggregations.includes(a.function)) errors.push({ field: at(`aggregates.${i}.function`), message: msg('api.reports.agregace_nepovolena', { function: a.function }) })
   })
 
+  const refNames: string[] = []
+  // Filtr přes odkaz (ADR-187): odkaz s filter_through, oprávnění entity odkazu a pole ref_field, operátor a hodnota podle
+  // typu ref_field. Osobní údaj přes odkaz jen jako prázdný nebo vyplněný, i v náhledu a ve filtrech spuštění.
+  const target = (flt: ReportFilter, path: string): CatalogField | null => {
+    const via = field(flt.field, `${path}.field`)
+    if (!via) return null
+    if (!via.filterThrough) {
+      errors.push({ field: `${path}.ref_field`, message: msg('api.reports.filtr_pres_odkaz_nepovolen', { field: flt.field }) })
+      return null
+    }
+    const te = catalog.entities.get(via.ref!)!
+    if (!ctx.principal.has(te.permission)) missing.add(te.permission)
+    const tf = te.fields.get(flt.ref_field!)
+    if (!tf) {
+      errors.push({ field: `${path}.ref_field`, message: msg('api.reports.pole_neexistuje', { field: `${flt.field}.${flt.ref_field}` }) })
+      return null
+    }
+    if (!ctx.principal.has(tf.permission)) missing.add(tf.permission)
+    const name = `${flt.field}.${tf.key}`
+    if (!refNames.includes(name)) refNames.push(name)
+    return tf
+  }
   const checkFilter = (flt: ReportFilter, path: string, saved: boolean) => {
-    const f = field(flt.field, `${path}.field`)
+    const f = flt.ref_field === undefined ? field(flt.field, `${path}.field`) : target(flt, path)
     if (!f) return
+    if (flt.ref_field !== undefined && f.personal && !['is_empty', 'is_not_empty'].includes(flt.operator)) {
+      errors.push({ field: `${path}.operator`, message: msg('api.reports.osobni_udaj_pres_odkaz') })
+      return
+    }
     if (!catalog.types.get(f.type)!.operators.includes(flt.operator)) {
       errors.push({ field: `${path}.operator`, message: msg('api.reports.operator_nepovolen', { operator: flt.operator }) })
       return
@@ -164,5 +192,5 @@ export function checkDefinition(ctx: Pick<RequestContext, 'principal'>, catalog:
 
   if (missing.size) throw problems.forbidden([...missing].sort())
   if (errors.length) throw problems.validation(errors)
-  return { entity, def, filters: [...(def.filters ?? []), ...extra], fields: used }
+  return { entity, def, filters: [...(def.filters ?? []), ...extra], fields: used, fieldNames: [...used.map((f) => f.key), ...refNames].sort() }
 }

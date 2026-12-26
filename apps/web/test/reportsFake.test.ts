@@ -18,7 +18,7 @@ const failure = async (p: Promise<unknown>) => {
   throw new Error('volání mělo selhat')
 }
 
-// Ukázka reportů pro stavbu obrazovek R3 nad daty v paměti (ADR-183 až ADR-186). Tvar podle kontraktu v1.43.
+// Ukázka reportů pro stavbu obrazovek R3 nad daty v paměti (ADR-183 až ADR-186). Tvar podle kontraktu v1.44.
 describe('ukázka reportů (fakeApi)', () => {
   it('katalog z kontraktu zúžený podle oprávnění a zapnutých modulů', async () => {
     const fake = fakeApi({ permissions: REPORTS })
@@ -84,5 +84,28 @@ describe('ukázka reportů (fakeApi)', () => {
     expect((await failure(fake.api.post(`/v1/reports/${saved.id}/run`, {}, key()))).status).toBe(409)
     const disabled = fakeApi({ permissions: REPORTS, disabledModules: ['reports'] })
     expect((await failure(disabled.api.get('/v1/reports/catalog'))).status).toBe(503)
+  })
+  it('filtr přes odkaz podle kontraktu v1.44: katalog nabízí odkazy, rozsah dat odkazované entity a osobní údaj přes odkaz', async () => {
+    const fake = fakeApi({ permissions: REPORTS, foreignAccount: true })
+    const catalog = await fake.api.get<ReportCatalog>('/v1/reports/catalog')
+    const through = catalog.entities.flatMap((e) => e.fields.filter((f) => f.filter_through).map((f) => `${e.entity}.${f.key}`))
+    // Leady ani úkoly REPORTS nečte, odkazy na ně katalog nenabídne.
+    expect(through).toEqual(['contact.account_id', 'deal.account_id', 'deal.primary_contact_id', 'activity.account_id', 'activity.contact_id', 'activity.deal_id'])
+    const preview = (filters: object[]) => fake.api.post<ReportResult>('/v1/reports/preview', { definition: { entity: 'deal', kind: 'tabular', columns: ['name'], filters, sort: [{ field: 'name', direction: 'asc' }] } }, key())
+    const names = async (filters: object[]) => (await preview(filters)).rows.map((r) => r.cells[0])
+    expect(await names([])).toEqual(['Rozšíření úložiště', 'Servis', 'Servisní smlouva 2027'])
+    // Firmu 06 vlastní kolega: Janin obchod u ní nesplní žádnou podmínku přes firmu, ani negaci.
+    expect(await names([{ field: 'account_id', ref_field: 'status', operator: 'eq', value: 'active' }])).toEqual(['Servis', 'Servisní smlouva 2027'])
+    expect(await names([{ field: 'account_id', ref_field: 'status', operator: 'ne', value: 'archived' }])).toEqual(['Servis', 'Servisní smlouva 2027'])
+    expect(await names([{ field: 'account_id', ref_field: 'name', operator: 'eq', value: 'Firma 06' }])).toEqual([])
+    expect(await names([{ field: 'account_id', ref_field: 'ico', operator: 'is_not_empty' }])).toEqual(['Servis'])
+    const personal = await failure(preview([{ field: 'primary_contact_id', ref_field: 'last_name', operator: 'eq', value: 'Malá' }]))
+    expect([personal.status, personal.problem.errors?.[0]?.field]).toEqual([422, 'definition.filters.0.operator'])
+    const notThrough = await failure(preview([{ field: 'stage_id', ref_field: 'name', operator: 'eq', value: 'x' }]))
+    expect([notThrough.status, notThrough.problem.errors?.[0]?.field]).toEqual([422, 'definition.filters.0.ref_field'])
+    // Bez oprávnění k odkazované entitě 403.
+    const noLeads = fakeApi({ permissions: [...REPORTS, 'crm:tasks:read'] })
+    const denied = await failure(noLeads.api.post('/v1/reports/preview', { definition: { entity: 'task', kind: 'tabular', columns: ['title'], filters: [{ field: 'lead_id', ref_field: 'source', operator: 'eq', value: 'web' }] } }, key()))
+    expect(denied.status).toBe(403)
   })
 })

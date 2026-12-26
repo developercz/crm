@@ -29,6 +29,8 @@ const AREAS: { path: string; key: string; permissions: string[]; module?: string
   { path: '/leads', key: 'nav.leads', permissions: ['crm:leads:read'] },
   { path: '/deals', key: 'nav.deals', permissions: ['crm:deals:read'] },
   { path: '/duplicates', key: 'nav.duplicates', permissions: ['crm:dedupe:decide'] },
+  // Reporty jsou rozšíření s kill switchem (ADR-183). Role readonly je jen spouští, vytvoření hlídá obrazovka.
+  { path: '/reports', key: 'nav.reports', permissions: ['crm:reports:read'], module: 'reports' },
 ]
 const SETTINGS_AREA = { path: '/settings', key: 'nav.settings' }
 

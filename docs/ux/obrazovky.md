@@ -39,6 +39,9 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/work` | Ke zpracování | `WorkQueue` v `web/features/processes/WorkQueue.tsx` | `crm:processes:read`, záložka Moje role `crm:processes:write`, Bez řešitele `crm:processes:manage` | 7 |
 | `/processes/:id` | detail podprocesu | `ProcessPage` v `web/features/processes/ProcessPage.tsx` | API (ADR-99) | 7 |
 | `/duplicates` | Duplicity | `DuplicatesPage` v `web/features/dedupe/DuplicatesPage.tsx` | `crm:dedupe:decide` | chybí |
+| `/reports` | Reporty, seznam s pohledy podle viditelnosti a filtrem entity v URL (R3) | `ReportsView` v `web/features/reports/ReportsView.tsx` | `crm:reports:read` a zapnutý modul `reports`, tlačítko Nový report `crm:reports:write` | chybí (ADR-183, ADR-184) |
+| `/reports/new`, `/reports/:id/edit` | editor reportu s náhledem, `?entity=` předvyplní entitu | `ReportEditorPage` v `web/features/reports/ReportEditor.tsx` | `crm:reports:write`, úprava jen pro toho, kdo report smí měnit (ADR-184) | chybí (ADR-187, ADR-188) |
+| `/reports/:id` | uložený report, spuštění s rozsahem dat přihlášeného | `ReportPage` v `web/features/reports/ReportPage.tsx` | `crm:reports:read`, Upravit a Archivovat podle ADR-184 | chybí (ADR-185) |
 | `/settings` | přesměrování na první dostupnou sekci | `SettingsIndex` v `web/features/settings/SettingsLayout.tsx` | kterékoli z `crm:settings:admin`, `crm:i18n:translate`, `crm:privacy:request`, `crm:privacy:approve`, `crm:audit:read` | 12 |
 | `/settings/policies` | Politiky | `PoliciesPage` v `web/features/settings/PoliciesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/privacy` | Soukromí, žádosti o výmaz | `PrivacyPage` v `web/features/settings/PrivacyPage.tsx` | `crm:privacy:request` nebo `crm:privacy:approve` | 12 |
@@ -69,6 +72,8 @@ Dialogy bez vlastní routy, které otevírají obrazovky výše:
 | Globální hledání | `GlobalSearch` v `web/features/search/GlobalSearch.tsx` | lišta, Ctrl+K |
 | Nová firma, kontakt, lead, obchod | `CreateAccountDialog`, `CreateContactDialog`, `CreateLeadDialog`, `CreateDealDialog` | pohled, tlačítko + Nový v liště, klávesa N |
 | Uložit pohled | `SaveViewDialog` v `web/features/views/ViewPicker.tsx` | výběr pohledu |
+| Uložit report, Uložit změny reportu | `SaveReportDialog` v `web/features/reports/SaveReportDialog.tsx` | editor reportu |
+| Archivovat report? | `ConfirmDialog` | uložený report |
 | Sloupce seznamu | `ColumnChooser` v `web/components/ListColumns.tsx` | pohled |
 | Změnit vlastníka (hromadně) | `web/components/BulkActions.tsx` | lišta hromadných akcí |
 | Konverze leadu | `ConvertDialog` v `web/features/leads/ConvertDialog.tsx` | stránka leadu |
@@ -1062,6 +1067,63 @@ Nový jazyk a Upravit vidí jen `crm:settings:admin`, Přeložit texty jen `crm:
 
 Počet obrazovek v katalogu: 19 oddílů s 29 wireframy, z toho 11 pro nastavení a jeho sekce.
 
+### 2.20 Reporty (R3, ADR-183 až ADR-188)
+
+**Seznam reportů** (`/reports`). Pohled s výchozími pohledy Všechny reporty, Moje reporty, Reporty týmu a Reporty firmy (parametr `visibility`) a filtrem Záznamy (parametr `entity`), oba v URL. API vrací jen reporty, které uživatel vidí. Tabulka Název, Záznamy, Kdo report uvidí, Změněno, řádek otevře report. Nový report jen s `crm:reports:write`. Prázdný stav podle pohledu s akcí Nový report.
+
+```
+┌ Reporty ─────────────────────────────────────────────── [Nový report] ┐
+│ Pohled ▾ Všechny reporty   Záznamy ▾ Všechny druhy záznamů            │
+├──────────────────────────────┬──────────┬──────────────┬──────────────┤
+│ Název reportu                │ Záznamy  │ Kdo report…  │ Změněno      │
+│ Otevřené obchody aktivních…  │ Obchody  │ Celá firma   │ 20. 12. 10:00│
+└──────────────────────────────┴──────────┴──────────────┴──────────────┘
+```
+
+**Editor reportu** (`/reports/new`, `/reports/:id/edit`). Vlevo definice po oddílech, vpravo náhled. Na šířce pod 64 rem je náhled pod definicí.
+
+```
+┌ Nový report ───────── [Zobrazit náhled] [Uložit report] [Zrušit] ─────┐
+├ Co report ukazuje ──────────┬ Výsledek ───────────────────────────────┤
+│ Záznamy ▾ Obchody           │ Částky výpočtů jsou v měně CZK (…).      │
+│ ( ) Souhrn se seskupením    │ Spočteno 26. 12. 2026 10:00. …           │
+│ ( ) Seznam záznamů          │ ┌ Fáze ───────┬ Součet: Částka ┐         │
+├ Seskupení ──────────────────┤ │ Jednání     │ 459 xxx,xx Kč  │         │
+│ Úroveň 1 ▾ Fáze  [Odebrat]  │ │ Celkem      │ …              │         │
+├ Výpočty ────────────────────┤ └─────────────┴────────────────┘         │
+│ Výpočet ▾ Součet  Z pole ▾  │                                          │
+├ Filtry ─────────────────────┤                                          │
+│ Pole ▾ Firma › Stav  Podmínka ▾ je  Hodnota ▾ Aktivní  [Odebrat]       │
+├ Období ─ Řazení ─ Další volby (limit řádků, měna výpočtů) ─────────────┤
+```
+
+- **Co report ukazuje:** výběr entity z katalogu (`GET /v1/reports/catalog`), u uloženého reportu zakázaný s vysvětlením, a podoba Souhrn se seskupením nebo Seznam záznamů. Přepnutí na seznam začne prvním polem entity.
+- **Sloupce** (seznam): vybraná pole s tlačítky ↑ ↓ a Odebrat, výběr Přidat sloupec.
+- **Seskupení** (souhrn): nejvýš dvě úrovně, jen pole s `groupable`, u data a okamžiku období den až rok.
+- **Výpočty** (u seznamu Souhrny pod seznamem): počet záznamů, součet, průměr, nejmenší a největší podle agregací typu pole.
+- **Filtry:** pole entity a ve skupinách Přes odkaz … pole odkazované entity jako Firma › Stav (ADR-187), podmínka podle typu pole a hodnota: text, výběr hodnot výčtu, ano a ne, fáze, pipeline, důvody, subjekt, uživatel, tým, číslo a částka čtené `parseDecimal` podle jazyka, datum, okamžik v efektivním pásmu uživatele, rozmezí od a do, relativní období. Odkaz na konkrétní záznam (firma, kontakt, lead, obchod) nemá výběr záznamu a nabízí jen prázdné a vyplněné, filtruje se přes odkaz. Osobní údaj přes odkaz jen prázdné a vyplněné.
+- **Období:** relativní filtr `in_period` nad zvoleným polem data (dnes, tento a minulý týden, měsíc, čtvrtletí a rok, příští), v definici poslední filtr.
+- **Řazení:** nejvýš tři, u seznamu podle sloupců, u souhrnu podle seskupení a výpočtů.
+- **Další volby:** limit řádků do politiky `report_max_rows` a u výpočtů s částkami měna výpočtů (měna právního subjektu nebo skupiny).
+- **Validace** v prohlížeči hlídá stejná pravidla a cesty jako API (`web/features/reports/model.ts`): chyba je u pole, nahoře je počet chyb. Uložení navíc odmítne filtr osobního údaje podle hodnoty. Odpověď 422 z API se zobrazí u stejných polí podle `errors[].field`.
+- **Náhled** se spouští jen tlačítkem, protože stojí kvótu (5 tokenů). Náhled vyžaduje `crm:reports:write`.
+- **Uložení** otevře dialog Uložit nový report s názvem, popisem a viditelností: Jen já vždy, Můj tým s `crm:reports:share` pro tým z `team_id` přihlášeného (správce volí tým), Celá firma jen s `crm:settings:admin`. Uložený report viditelnost nemění, Uložit jako nový nabídne název s příponou (kopie). Změna posílá If-Match a konflikt 412 ukáže `ConflictAlert` s volbami Načíst znovu a Přepsat mými hodnotami.
+
+**Uložený report** (`/reports/:id`). Záhlaví s názvem, štítky entity a viditelnosti, časem změny a popisem. Upravit report a Archivovat report jen pro toho, kdo report smí měnit. Otevření report spustí (`POST /v1/reports/{id}/run`), Spustit znovu ho spustí znovu. Text pod záhlavím říká, že report počítá jen se záznamy, které uživatel smí vidět. Archivovaný report otevřený přímým odkazem ukáže upozornění, nespustí se a úpravu ani archivaci nenabídne.
+
+**Výsledek** (`web/features/reports/ReportResultView.tsx`) je tabulka se záhlavím sloupců podle pole, období a výpočtu (Součet: Částka), řádkem Celkem v patičce a u dvou úrovní seskupení s řádky Mezisoučet: … pod poslední skupinou první úrovně. Čísla, částky, data, okamžiky a období jsou formátované přes `useI18n()`, výčty přeloženými popisky. Odkaz mimo rozsah dat ukáže Skryto, anonymizovaný kontakt nebo lead a příjmení po výmazu Anonymizováno. Nad tabulkou je informace o cílové měně a přepočtu kurzem ČNB s rozsahem dat lístků, upozornění na předběžný kurz, upozornění na strop řádků (zobrazeno prvních N, celkové výsledky zahrnují všechny záznamy) a čas výpočtu s pásmem období. Tabulka je v posuvné oblasti s fokusem z klávesnice.
+
+**Lišta výsledku** (`resultBar`) nese nadpis Výsledek a akce obrazovky. R4 do ní přidá přepínač tabulka a graf nad stejným `ReportResult` a dashboard bude skládat `ReportResultView`, R5 přidá export. Obrazovky se kvůli tomu nepřestavují.
+
+| Stav | Chování |
+|---|---|
+| 422 `report-timeout` | Hlášení „Report trval příliš dlouho“ s detailem z API (zužte filtry nebo období) a tlačítko Spustit znovu. |
+| 409 `exchange-rate-missing` | Hlášení s měnou a datem chybějícího kurzu. |
+| 409 `conflict` (přepočet bez modulu fx) | Hlášení z API. |
+| 429 | Odpočet do konce `Retry-After`, Spustit znovu a uložení jsou do té doby zakázané. |
+| 503 `module-disabled` | „Tato část aplikace je dočasně vypnutá.“ Vypnutý modul `reports` skryje celou oblast. |
+| 403 | Editor bez `crm:reports:write` nebo bez práva report měnit ukáže odmítnutí. |
+
 ---
 
 ## 3. Porovnání s docs/ux/ux-ui.md
@@ -1189,6 +1251,8 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Pracovní kalendáře, editor kalendáře, dialog svátku a dialog časového pásma v profilu | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Import dat: mapování, zkušební běh, výsledek, ostrý běh | `import.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Kurzy měn: obrazovka, přepočet, ruční stažení a doplnění historie se stavem úlohy, graf bez porušení CSP | `screens.spec.ts`, `exchangeRates.spec.ts` a `csp.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Reporty: seznam, editor, uložený report | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Reporty: tvorba s filtrem přes odkaz, náhled, uložení, spuštění, rozsah dat odkazované firmy, sdílení s týmem, uložení jako nový | `reports.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

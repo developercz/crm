@@ -6,7 +6,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { folded } from '../../platform/search.js'
 import { collationFor } from '../../platform/sort.js'
 import { userDisplayNames } from '../../platform/users.js'
-import { currencyConversionPort, factorKey, type CatalogField, type ConversionFactor, type ConversionPair, type LookupLabel, type ReportLookup, type ReportPeriodUnit, type ReportSource } from '../../platform/reports.js'
+import { currencyConversionPort, factorKey, referenceIds, type CatalogField, type ConversionFactor, type ConversionPair, type LookupLabel, type ReportLookup, type ReportPeriodUnit, type ReportSource } from '../../platform/reports.js'
 import { legalEntityCurrencies } from '../core/index.js'
 import { teamMemberIds } from '../org/index.js'
 import type { CheckedDefinition, ReportFilter } from './definition.js'
@@ -195,13 +195,33 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
   const timeoutMs = await ctx.policies.get<number>('report_statement_timeout_ms')
   const rowLimit = Math.min(maxRows, def.limit ?? maxRows, req.limit ?? maxRows)
   const owners = await ctx.visibleOwners()
-  const scope = await source.scope({ db: ctx.db, principal: ctx.principal, owners, today })
+  const scopeInput = { db: ctx.db, principal: ctx.principal, owners, today }
+  const scope = await source.scope(scopeInput)
+  // Zdroje odkazovaných entit pro filtry přes odkaz (ADR-187) s jejich filtrem rozsahu dat pro spouštějícího. Vypnutý modul
+  // odkazované entity vrací 503 stejně jako vypnutý modul zdroje (ADR-155).
+  const targets = new Map<string, { source: ReportSource; scope: RawBuilder<boolean> }>()
+  for (const flt of checked.filters) {
+    if (flt.ref_field === undefined) continue
+    const kind = entity.fields.get(flt.field)!.ref!
+    if (targets.has(kind)) continue
+    const t = deps.sources.get(kind)!
+    if (!(await ctx.features.moduleEnabled(t.module))) throw problems.moduleDisabled(t.module)
+    targets.set(kind, { source: t.source, scope: await t.source.scope(scopeInput) })
+  }
   const teams = new Map<string, string[]>()
   for (const flt of checked.filters) if (flt.operator === 'in_team' && !teams.has(String(flt.value))) teams.set(String(flt.value), await teamMemberIds(ctx.db, String(flt.value), today))
   const fc: FilterContext = { principalId: ctx.principal.id, today, timeZone, teams }
   const field = (key: string) => entity.fields.get(key)!
   const expr = (key: string) => source.fields[key]!
-  const where = checked.filters.map((flt) => filterExpr(field(flt.field), expr(flt.field), flt, fc))
+  // Podmínky filtrů. Filtr přes odkaz je poddotaz IN nad zdrojem odkazované entity s jejím rozsahem dat (ADR-187).
+  const whereFor = (db: Db | Tx) =>
+    checked.filters.map((flt) => {
+      if (flt.ref_field === undefined) return filterExpr(field(flt.field), expr(flt.field), flt, fc)
+      const via = field(flt.field)
+      const t = targets.get(via.ref!)!
+      const tf = ctx.reportCatalog.entities.get(via.ref!)!.fields.get(flt.ref_field)!
+      return sql<boolean>`${expr(flt.field)} in (${referenceIds(t.source, db, t.scope, filterExpr(tf, t.source.fields[flt.ref_field]!, flt, fc))})`
+    })
   const aggregates = def.aggregates ?? []
   const needsMoney = aggregates.some((a) => a.field && field(a.field).type === 'money')
   const target = needsMoney ? await targetCurrency(ctx, source, checked) : null
@@ -212,7 +232,7 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
   // s parametry (období v pásmu) by se v ORDER BY a GROUP BY lišil číslem parametru a Postgres by ho nespároval.
   const groupOrder = (f: CatalogField, e: RawBuilder<unknown>, alias: string, period: string | undefined) =>
     f.type === 'string' && !period ? collate(f, e) : sql.ref(alias)
-  const used = checked.fields.map((f) => f.key).sort()
+  const used = checked.fieldNames
 
   const audit = (outcome: 'success' | 'failed') =>
     writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'report.run', outcome, entityType: 'report', entityId: reportId, changedFields: [`entity:${def.entity}`, ...used], correlationId: ctx.correlationId })
@@ -265,7 +285,7 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
     await sql`select set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(rtx)
     const base = (): Q => {
       let q: Q = source.from(rtx).where(scope)
-      for (const w of where) q = q.where(w)
+      for (const w of whereFor(rtx)) q = q.where(w)
       return q
     }
     // Přepočet: dvojice měna a datum přepočtu mimo cílovou měnu, jejich činitele z fx a spojení v dotazu.
@@ -489,7 +509,8 @@ async function targetCurrency(ctx: RequestContext, source: ReportSource, checked
   const currencies = await legalEntityCurrencies(ctx.db)
   let ids = [...currencies.keys()]
   for (const flt of checked.filters) {
-    if (flt.field !== source.legalEntityField) continue
+    // Subjekt přes odkaz cílovou měnu neurčuje, jen přímý filtr (ADR-187 bod 6).
+    if (flt.field !== source.legalEntityField || flt.ref_field !== undefined) continue
     if (flt.operator === 'eq') ids = ids.filter((id) => id === flt.value)
     if (flt.operator === 'in') ids = ids.filter((id) => (flt.value as string[]).includes(id))
   }

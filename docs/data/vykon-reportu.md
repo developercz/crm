@@ -1,6 +1,6 @@
 # Výkon reportů na syntetických datech
 
-Stav k 25. 12. 2026, větev `feat/reporty-r1-r2`, kontrakt v1.43 (ADR-185). Měření je lokální, v CI neběží.
+Stav k 26. 12. 2026, větev `feat/reporty-r3`, kontrakt v1.44 (ADR-185, ADR-187). Měření je lokální, v CI neběží.
 
 ## Jak měření spustit
 
@@ -21,20 +21,26 @@ Prostředí: Postgres 16 s výchozí konfigurací (`work_mem` 4 MB, `shared_buff
 
 ## Výsledky
 
-Čas je celé volání API včetně ověření, oprávnění, auditu a popisků, v milisekundách.
+Čas je celé volání API včetně ověření, oprávnění, auditu a popisků, v milisekundách. Sloupce Medián a Nejhorší jsou z běhu 26. 12. 2026 (R3) ve stejném běhu pro všechny reporty. Sloupec R2 je medián z běhu 25. 12. 2026 na stejném stroji, stroj byl při běhu R3 zatížený víc, proto jsou i reporty bez změny kódu pomalejší. Porovnávat jde jen řádky téhož běhu.
 
-| Report | Uživatel | Medián | Nejhorší | Řádků |
-|---|---|---|---|---|
-| obchody podle fáze, počet a součet částky s přepočtem | admin | 178 | 241 | 6 |
-| obchody podle vlastníka a měsíce vzniku, součet částky | admin | 316 | 359 | 970 |
-| totéž pro manažera (tým 10 vlastníků) | manager | 129 | 134 | 244 |
-| totéž pro obchodníka (vlastní obchody) | sales | 41 | 42 | 24 |
-| vyhrané obchody podle měsíce uzavření, skutečná částka s přepočtem k datu uzavření | admin | 84 | 85 | 24 |
-| tabulka obchodů seřazená podle částky, 5000 řádků | admin | 136 | 169 | 5000 |
-| aktivity podle druhu a měsíce | admin | 622 | 690 | 96 |
-| aktivity obchodníka podle druhu a měsíce | sales | 83 | 85 | 96 |
-| aktivity za minulé čtvrtletí podle autora | admin | 46 | 48 | 40 |
-| aktivity obchodů, hovory za minulý měsíc podle autora | admin | 17 | 22 | 40 |
+| Report | Uživatel | Medián | Nejhorší | Řádků | R2 |
+|---|---|---|---|---|---|
+| obchody podle fáze, počet a součet částky s přepočtem | admin | 219 | 273 | 6 | 178 |
+| obchody podle vlastníka a měsíce vzniku, součet částky | admin | 444 | 503 | 970 | 316 |
+| totéž pro manažera (tým 10 vlastníků) | manager | 151 | 199 | 244 | 129 |
+| totéž pro obchodníka (vlastní obchody) | sales | 52 | 55 | 24 | 41 |
+| vyhrané obchody podle měsíce uzavření, skutečná částka s přepočtem k datu uzavření | admin | 96 | 99 | 24 | 84 |
+| tabulka obchodů seřazená podle částky, 5000 řádků | admin | 171 | 210 | 5000 | 136 |
+| aktivity podle druhu a měsíce | admin | 936 | 1411 | 96 | 622 |
+| aktivity obchodníka podle druhu a měsíce | sales | 98 | 100 | 96 | 83 |
+| aktivity za minulé čtvrtletí podle autora | admin | 53 | 53 | 40 | 46 |
+| aktivity u obchodů, hovory za minulý měsíc podle autora | admin | 24 | 47 | 40 | 17 |
+| přes odkaz: obchody firem vlastníků týmu 1 podle fáze, součet částky | admin | 93 | 103 | 6 | |
+| totéž pro manažera (rozsah obchodů i firem) | manager | 60 | 79 | 6 | |
+| přes odkaz: vlastní obchody obchodníka u jeho firem podle fáze | sales | 55 | 59 | 6 | |
+| přes odkaz: aktivity obchodů ve fázi Nabídka podle druhu a měsíce | admin | 443 | 457 | 48 | |
+| totéž pro obchodníka (rozsah aktivit i obchodů) | sales | 75 | 85 | 32 | |
+| přes odkaz: aktivity firem s názvem od Firma 1 za minulé čtvrtletí podle autora | admin | 66 | 73 | 40 | |
 
 ## Co ukázaly plány
 
@@ -43,10 +49,12 @@ Prostředí: Postgres 16 s výchozí konfigurací (`work_mem` 4 MB, `shared_buff
 - Přepočet měn: dotaz na dvojice měna a datum přepočtu čte jen obchody v jiné měně než cílové a činitele se k řádkům připojí levým spojením (merge join) s tabulkou `unnest`, v měření 1224 dvojic měna a den. Přepočet tak report prodlouží o desítky milisekund.
 - Souhrn přes celou tabulku (admin nad všemi aktivitami) čte všechny řádky paralelním sekvenčním čtením, řazení pro seskupení se při `work_mem` 4 MB rozlije na disk (kolem 9 MB na proces). Index tu nepomůže, protože report potřebuje všechny řádky. Zrychlit ho může jen větší `work_mem` pro roli reportů nebo čtecí replika.
 - Celkový součet je samostatný dotaz ve stejném snímku, u souhrnu nad celou tabulkou proto report čte tabulku dvakrát.
+- Filtr přes odkaz (ADR-187) je nekorelovaný poddotaz `IN`, plán ho provede jako hash semi join: zdroj odkazované entity se přečte jednou se svým filtrem rozsahu dat a podmínkou a výsledek se připojí k tabulce reportu. U manažera obsahuje poddotaz firem `owner_id = any(...)` z rozsahu i z `in_team` a čte firmy indexem vlastníka (bitmap index scan), obchody také. Aktivity obchodů ve fázi Nabídka čtou všechny partition aktivit a připojí téměř 17 000 obchodů z hashe, report je proto rychlejší než souhrn nad všemi aktivitami (443 proti 936 ms), protože seskupuje jen vybrané řádky. U obchodníka omezí aktivity index autora a obchody index vlastníka (75 ms).
 
 ## Závěr
 
 - R2 nepřidává žádný index. Rozsah dat a období používají stávající indexy a partition, souhrny přes všechno index nepotřebují.
-- Pilot pro 10 uživatelů a rozšíření na 100 uživatelů repliku nepotřebují. Nejhorší report je pod 0,7 s při stropu času 10 s. Samostatný pool reportů (`REPORTS_POOL_MAX`, výchozí 3) omezuje souběh, takže reporty nevyčerpají spojení běžných operací.
+- R3 nepřidává žádný index. Filtr přes odkaz používá stávající indexy vlastníků a cizích klíčů, nejhorší report s filtrem přes odkaz je pod 0,5 s.
+- Pilot pro 10 uživatelů a rozšíření na 100 uživatelů repliku nepotřebují. Nejhorší report je v běhu R3 pod 1,5 s (v běhu R2 pod 0,7 s) při stropu času 10 s. Samostatný pool reportů (`REPORTS_POOL_MAX`, výchozí 3) omezuje souběh, takže reporty nevyčerpají spojení běžných operací.
 - Repliku zapnout, když p95 reportů v provozu překročí jednotky sekund nebo když reporty znatelně zatíží primární databázi. Postup je v `docs/provoz/reporty.md`.
 - Pokud provoz ukáže častý souhrn nad celou tabulkou aktivit, zvážit pro roli reportů `work_mem` 16 MB (`ALTER ROLE ... SET work_mem` na replice) místo indexů.

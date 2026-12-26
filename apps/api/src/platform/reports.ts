@@ -30,6 +30,8 @@ export type CatalogField = {
   permission: string
   personal: boolean
   groupable: boolean
+  // Přes odkaz jde filtrovat podle polí odkazované entity (ADR-187). Jen u typu ref na entitu katalogu.
+  filterThrough: boolean
 }
 export type CatalogEntity = { entity: string; module: string; permission: string; scope: ReportScopeKind; fields: Map<string, CatalogField> }
 export type CatalogType = { operators: ReportOperator[]; aggregations: ReportAggregation[]; periods: ReportPeriodUnit[] }
@@ -76,6 +78,7 @@ export function readReportCatalog(doc: Doc, permissions: Set<string>): ReportCat
       if (f.label !== undefined && (f.label !== 'context' || f.type !== 'ref')) errors.push(`${at}: label context jen u typu ref`)
       if (f.personal && f.groupable) errors.push(`${at}: osobní údaj nejde seskupit`)
       if (f.type === 'money' && f.groupable) errors.push(`${at}: částku nejde seskupit`)
+      if (f.filter_through !== undefined && (f.filter_through !== true || f.type !== 'ref' || key === 'id')) errors.push(`${at}: filter_through jen jako true u odkazu, ne u id`)
       fields.set(key, {
         key,
         type: f.type,
@@ -85,11 +88,14 @@ export function readReportCatalog(doc: Doc, permissions: Set<string>): ReportCat
         permission: f.permission,
         personal: f.personal === true,
         groupable: f.groupable === true,
+        filterThrough: f.filter_through === true,
       })
     }
     if (!fields.has('id')) errors.push(`${entity}: chybí pole id`)
     entities.set(entity, { entity, module: e.module, permission: e.permission, scope: e.scope, fields })
   }
+  // Filtr přes odkaz míří jen na entitu katalogu (ADR-187).
+  for (const e of entities.values()) for (const f of e.fields.values()) if (f.filterThrough && !entities.has(f.ref!)) errors.push(`${e.entity}.${f.key}: filter_through míří na ${f.ref}, která není entitou katalogu`)
   if (errors.length) throw new Error(`Kontrakt má neplatný x-report-catalog (ADR-183):\n${errors.join('\n')}`)
   return { entities, types }
 }
@@ -111,6 +117,13 @@ export type ReportSource = {
   money?: ReportMoney
   // Právní subjekt záznamu pro určení cílové měny podle filtru (ADR-176, ADR-186). Klíč pole v katalogu.
   legalEntityField?: string
+}
+
+// Poddotaz id odkazovaných záznamů pro filtr přes odkaz (ADR-187). Skládá se jen ze zdroje modulu, který odkazovanou entitu
+// vlastní: jeho výchozího dotazu, filtru rozsahu dat spouštějícího a podmínky nad výrazem jeho pole. Rozsah dat je v poddotazu
+// vždy, takže záznam s odkazem mimo rozsah podmínku nesplní nikdy a odpověď nezávisí na hodnotách záznamů mimo rozsah.
+export function referenceIds(source: ReportSource, db: Db | Tx, scope: RawBuilder<boolean>, condition: RawBuilder<boolean>) {
+  return source.from(db).where(scope).where(condition).select(source.fields.id!.as('ref_id'))
 }
 
 // Popisek odkazu (ADR-183). Popisek záznamu se ukáže jen v rozsahu dat uživatele, jinak restricted.

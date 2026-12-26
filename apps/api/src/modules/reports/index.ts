@@ -111,9 +111,13 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
       async getReportCatalog(ctx) {
         const catalog = ctx.reportCatalog
         const entities = []
+        // Entity, které uživatel smí číst a jejichž modul je zapnutý. Jen přes odkaz na ně nabídne katalog filtr (ADR-187).
+        const available = new Set<string>()
         for (const e of catalog.entities.values()) {
-          if (!ctx.principal.has(e.permission)) continue
-          if (!(await ctx.features.moduleEnabled(deps.sources.get(e.entity)!.module))) continue
+          if (ctx.principal.has(e.permission) && (await ctx.features.moduleEnabled(deps.sources.get(e.entity)!.module))) available.add(e.entity)
+        }
+        for (const e of catalog.entities.values()) {
+          if (!available.has(e.entity)) continue
           const fields = [...e.fields.values()]
             .filter((f) => ctx.principal.has(f.permission))
             .map((f) => {
@@ -125,6 +129,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
                 ...(f.values ? { values: f.values } : {}),
                 personal: f.personal,
                 groupable: f.groupable,
+                filter_through: f.filterThrough && available.has(f.ref!),
                 operators: t.operators,
                 aggregations: t.aggregations,
                 ...(t.periods.length ? { periods: t.periods } : {}),

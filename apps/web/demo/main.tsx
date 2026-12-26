@@ -26,9 +26,10 @@ const legal = params.get('as') === 'legal'
 // Výchozí politika allowed_currencies má jen CZK a EUR. Ukázka má obchody v PLN, GBP a USD a pravidlo slevy s prahy pro všech
 // pět měn, proto politiku nastaví explicitně (ADR-181).
 const DEMO_CURRENCIES = ['CZK', 'EUR', 'PLN', 'GBP', 'USD']
-const { api, imports, fx, failNext } = legal
+// Firmu 06 vlastní kolega, obchod u ní Jana. Report s filtrem přes firmu tak ukáže rozsah dat odkazované entity (ADR-187).
+const { api, imports, fx, failNext, reports, OTHER } = legal
   ? fakeApi({ as: 'legal', blobDownloads: true })
-  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true, currencyDeals: true, allowedCurrencies: DEMO_CURRENCIES })
+  : fakeApi({ permissions: PERMISSIONS, notifications: NOTIFICATIONS, blobDownloads: true, currencyDeals: true, allowedCurrencies: DEMO_CURRENCIES, foreignAccount: true })
 // Test v prohlížeči ověří hlášku a zakázanou akci po odpovědi 429 (ADR-163). Parametr limit429 nese metodu a cestu,
 // například POST /v1/tasks, a retry_after počet sekund. Další požadavek na stejnou cestu už projde.
 const limited = params.get('limit429')
@@ -36,6 +37,28 @@ if (limited) {
   const seconds = Number(params.get('retry_after') ?? '3')
   failNext.set(limited, rateLimited(seconds))
 }
+// Uložený report firmy pro ukázku spuštění (R3). Vytvořil ho kolega, Jana ho spustí ve svém rozsahu dat (ADR-185).
+reports.reports.push({
+  id: 'a2000000-0000-4000-8000-000000000101',
+  name: 'Otevřené obchody aktivních firem podle fáze',
+  name_translations: {},
+  description: 'Počet a součet částek otevřených obchodů u aktivních firem, přepočteno do měny subjektu.',
+  visibility: 'company',
+  team_id: null,
+  definition: {
+    entity: 'deal',
+    kind: 'summary',
+    filters: [{ field: 'status', operator: 'eq', value: 'open' }, { field: 'account_id', ref_field: 'status', operator: 'eq', value: 'active' }],
+    groupings: [{ field: 'stage_id' }],
+    aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }],
+    currency_mode: 'legal_entity',
+  },
+  created_by: OTHER,
+  status: 'active',
+  version: 1,
+  created_at: '2026-12-20T09:00:00Z',
+  updated_at: '2026-12-20T09:00:00Z',
+})
 // Pracovník běhů importu jako na serveru: každou sekundu posune čekající a běžící běhy (ADR-143).
 setInterval(imports.advance, 1000)
 // Pracovník ručních stažení kurzů jako úloha fx.fetches na serveru (ADR-177).

@@ -9,9 +9,10 @@ import { addDays, zonedInput } from '../src/i18n/format'
 // podle katalogu, rozsah dat přihlášeného (vlastní záznamy a leady bez vlastníka), období v pásmu company_timezone,
 // peněžní agregace v cílové měně s přepočtem každého záznamu kurzem ukázky ČNB k datu přepočtu (uzavřený obchod
 // k datu uzavření, otevřený k dnešku), strop řádků a celkový součet přes všechny záznamy v rozsahu. Tvar odpovědí
-// odpovídá kontraktu, aby R3 mohl stavět obrazovky nad ukázkou.
+// odpovídá kontraktu, aby R3 mohl stavět obrazovky nad ukázkou. Filtr přes odkaz (ADR-187) hledá odkazované záznamy
+// jen v rozsahu dat přihlášeného, záznam s odkazem mimo rozsah podmínku nesplní nikdy, stejně jako poddotaz v API.
 
-type CatalogFieldDef = { type: string; ref?: string; label?: string; values?: string[]; permission: string; personal: boolean; groupable: boolean }
+type CatalogFieldDef = { type: string; ref?: string; label?: string; values?: string[]; permission: string; personal: boolean; groupable: boolean; filter_through?: boolean }
 type CatalogEntityDef = { module: string; permission: string; scope: string; fields: Record<string, CatalogFieldDef> }
 const CATALOG = catalog.reports as unknown as { types: Record<string, { operators: string[]; aggregations: string[]; periods?: string[] }>; entities: Record<string, CatalogEntityDef> }
 
@@ -81,9 +82,14 @@ export function fakeReports(deps: FakeReportsDeps) {
   let seq = 0
   const now = () => new Date().toISOString()
 
+  const available = (entity: string) => {
+    const e = CATALOG.entities[entity]
+    return !!e && deps.can(e.permission) && deps.enabled(e.module)
+  }
+
   function catalogFor(): ReportCatalog {
     const entities = Object.entries(CATALOG.entities)
-      .filter(([, e]) => deps.can(e.permission) && deps.enabled(e.module))
+      .filter(([entity]) => available(entity))
       .map(([entity, e]) => ({
         entity: entity as ReportCatalog['entities'][number]['entity'],
         fields: Object.entries(e.fields)
@@ -97,6 +103,7 @@ export function fakeReports(deps: FakeReportsDeps) {
               ...(f.values ? { values: f.values } : {}),
               personal: f.personal,
               groupable: f.groupable,
+              filter_through: f.filter_through === true && available(f.ref!),
               operators: t.operators,
               aggregations: t.aggregations,
               ...(t.periods ? { periods: t.periods } : {}),
@@ -140,9 +147,22 @@ export function fakeReports(deps: FakeReportsDeps) {
       const f = field(a.field, `definition.aggregates.${i}.field`)
       if (f && !CATALOG.types[f.type]!.aggregations.includes(a.function)) errors.push({ field: `definition.aggregates.${i}.function`, key: 'api.reports.agregace_nepovolena', params: { function: a.function } })
     })
+    // Filtr přes odkaz jako v API: odkaz s filter_through, oprávnění entity odkazu a pole, osobní údaj jen prázdný nebo vyplněný.
+    const target = (flt: ReportFilter, path: string) => {
+      const via = field(flt.field, `${path}.field`)
+      if (!via) return undefined
+      if (!via.filter_through) return void errors.push({ field: `${path}.ref_field`, key: 'api.reports.filtr_pres_odkaz_nepovolen', params: { field: flt.field } })
+      const te = CATALOG.entities[via.ref!]!
+      if (!deps.can(te.permission)) missing.add(te.permission)
+      const tf = te.fields[flt.ref_field!]
+      if (!tf) return void errors.push({ field: `${path}.ref_field`, key: 'api.reports.pole_neexistuje', params: { field: `${flt.field}.${flt.ref_field}` } })
+      if (!deps.can(tf.permission)) missing.add(tf.permission)
+      return tf
+    }
     const checkFilter = (flt: ReportFilter, path: string, keepPersonal: boolean) => {
-      const f = field(flt.field, `${path}.field`)
+      const f = flt.ref_field === undefined ? field(flt.field, `${path}.field`) : target(flt, path)
       if (!f) return
+      if (flt.ref_field !== undefined && f.personal && !['is_empty', 'is_not_empty'].includes(flt.operator)) return void errors.push({ field: `${path}.operator`, key: 'api.reports.osobni_udaj_pres_odkaz' })
       if (!CATALOG.types[f.type]!.operators.includes(flt.operator)) return void errors.push({ field: `${path}.operator`, key: 'api.reports.operator_nepovolen', params: { operator: flt.operator } })
       if (NO_VALUE.includes(flt.operator)) return void (flt.value !== undefined && errors.push({ field: `${path}.value`, key: 'api.reports.hodnota_navic' }))
       if (flt.value === undefined) return void errors.push({ field: `${path}.value`, key: 'api.reports.hodnota_chybi' })
@@ -212,7 +232,18 @@ export function fakeReports(deps: FakeReportsDeps) {
     const maxRows = deps.policy<number>('report_max_rows')
     const rowLimit = Math.min(maxRows, def.limit ?? maxRows, limit ?? maxRows)
     const filters = [...(def.filters ?? []), ...extra]
-    const records = deps.records(def.entity).filter((r) => deps.inScope(def.entity, r) && filters.every((f) => matches(entity.fields[f.field]!.type, r[f.field], f)))
+    // Filtr přes odkaz: id odkazovaných záznamů v rozsahu dat, které podmínku splňují (poddotaz IN v API).
+    const refIds = new Map<ReportFilter, Set<string>>()
+    for (const f of filters) {
+      if (f.ref_field === undefined) continue
+      const kind = entity.fields[f.field]!.ref!
+      const te = CATALOG.entities[kind]!
+      if (!deps.enabled(te.module)) throw moduleDisabled(te.module)
+      const type = te.fields[f.ref_field]!.type
+      refIds.set(f, new Set(deps.records(kind).filter((r) => deps.inScope(kind, r) && matches(type, r[f.ref_field!], f)).map((r) => String(r.id))))
+    }
+    const passes = (r: ReportRecord, f: ReportFilter) => (f.ref_field === undefined ? matches(entity.fields[f.field]!.type, r[f.field], f) : r[f.field] !== null && r[f.field] !== undefined && refIds.get(f)!.has(String(r[f.field])))
+    const records = deps.records(def.entity).filter((r) => deps.inScope(def.entity, r) && filters.every((f) => passes(r, f)))
     const aggregates = def.aggregates ?? []
     const today = deps.today()
     const needsMoney = aggregates.some((a) => a.field && entity.fields[a.field]!.type === 'money')
