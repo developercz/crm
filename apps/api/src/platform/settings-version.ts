@@ -5,7 +5,7 @@ import type { Db, Tx } from './db.js'
 export const SETTINGS_CHANNEL = 'crm_settings'
 
 // Oblast změny. Posluchač zahazuje všechny cache bez ohledu na oblast, oblast slouží jen k diagnostice.
-export type SettingsScope = 'permissions' | 'policies' | 'flags'
+export type SettingsScope = 'permissions' | 'policies' | 'flags' | 'custom_fields'
 
 // Obsah notifikace. Nese jen novou verzi a oblast, žádné hodnoty nastavení ani identifikátory uživatelů.
 export type SettingsNotice = { version: string; scope: SettingsScope }

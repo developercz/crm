@@ -1,4 +1,4 @@
-import type { Dashboard, DashboardComponent, DashboardComponentResult, DashboardCreate, DashboardFilter, DashboardUpdate, Report, ReportCatalog, ReportCell, ReportColumn, ReportCreate, ReportDefinition, ReportFilter, ReportPreviewRequest, ReportResult, ReportRunRequest, ReportUpdate, ReportExportRequest, ReportCopy, OwnershipTransfer } from '../src/api/types'
+import type { Dashboard, DashboardComponent, DashboardComponentResult, DashboardCreate, DashboardFilter, DashboardUpdate, Report, ReportCatalog, ReportCell, ReportColumn, ReportCreate, ReportDefinition, ReportFilter, ReportPreviewRequest, ReportResult, ReportRunRequest, ReportUpdate, ReportExportRequest, ReportCopy, OwnershipTransfer, CustomField } from '../src/api/types'
 import type { Query } from '../src/api/client'
 import catalog from '../src/api/contract-catalog.json'
 import { apiProblem, forbidden, moduleDisabled, type FieldText } from './problem'
@@ -12,9 +12,9 @@ import { addDays, zonedInput } from '../src/i18n/format'
 // odpovídá kontraktu, aby R3 mohl stavět obrazovky nad ukázkou. Filtr přes odkaz (ADR-187) hledá odkazované záznamy
 // jen v rozsahu dat přihlášeného, záznam s odkazem mimo rozsah podmínku nesplní nikdy, stejně jako poddotaz v API.
 
-type CatalogFieldDef = { type: string; ref?: string; label?: string; values?: string[]; permission: string; personal: boolean; groupable: boolean; filter_through?: boolean }
+type CatalogFieldDef = { custom?: { key: string; label: string; label_translations: Record<string, string>; archived: boolean; options: CustomField['options'] }; type: string; ref?: string; label?: string; values?: string[]; permission: string; personal: boolean; groupable: boolean; filter_through?: boolean }
 type CatalogEntityDef = { module: string; permission: string; scope: string; dashboard_filters?: Record<string, string>; fields: Record<string, CatalogFieldDef> }
-const CATALOG = catalog.reports as unknown as { types: Record<string, { operators: string[]; aggregations: string[]; periods?: string[] }>; entities: Record<string, CatalogEntityDef> }
+const BASE_CATALOG = catalog.reports as unknown as { types: Record<string, { operators: string[]; aggregations: string[]; periods?: string[] }>; entities: Record<string, CatalogEntityDef> }
 
 export type ReportRecord = Record<string, unknown> & { __currency?: string; __status?: string }
 type Label = { label: string | null; label_translations?: Record<string, string>; anonymized?: boolean; restricted?: boolean }
@@ -22,6 +22,8 @@ type Converted = { amount: string; provisional: boolean; rateDate: string } | 'm
 
 export type FakeReportsDeps = {
   me: string
+  // Vlastní pole, která katalog doplní pod klíčem cf_<klíč> jako API (ADR-199).
+  customFields?(): CustomField[]
   can(permission: string): boolean
   enabled(module: string): boolean
   records(entity: string): ReportRecord[]
@@ -95,25 +97,54 @@ function periodStart(day: string, unit: string): string {
   return `${day.slice(0, 4)}-01-01`
 }
 
+// Katalog doplněný o vlastní pole typů, které reporty umí, jako withCustomFields v API (ADR-199).
+const CUSTOM_TYPES: Partial<Record<CustomField['type'], string>> = { text: 'string', number: 'number', date: 'date', datetime: 'datetime', boolean: 'boolean', picklist: 'enum', user: 'user', record: 'ref' }
+function withCustom(base: typeof BASE_CATALOG, fields: CustomField[]): typeof BASE_CATALOG {
+  const entities = { ...base.entities }
+  for (const f of fields) {
+    const type = CUSTOM_TYPES[f.type]
+    const e = entities[f.entity]
+    if (!type || !e) continue
+    entities[f.entity] = {
+      ...e,
+      fields: {
+        ...e.fields,
+        [`cf_${f.key}`]: {
+          type,
+          ...(type === 'user' ? { ref: 'user' } : type === 'ref' ? { ref: f.ref_entity!, filter_through: true } : {}),
+          ...(type === 'enum' ? { values: f.options.map((o) => o.code) } : {}),
+          permission: e.permission,
+          personal: f.personal,
+          groupable: !f.personal,
+          custom: { key: f.key, label: f.label, label_translations: f.label_translations, archived: f.status === 'archived', options: f.options },
+        },
+      },
+    }
+  }
+  return { ...base, entities }
+}
+
 export function fakeReports(deps: FakeReportsDeps) {
+  const cat = () => withCustom(BASE_CATALOG, deps.customFields?.() ?? [])
+
   const reports: Report[] = []
   let seq = 0
   const now = () => new Date().toISOString()
 
   const available = (entity: string) => {
-    const e = CATALOG.entities[entity]
+    const e = cat().entities[entity]
     return !!e && deps.can(e.permission) && deps.enabled(e.module)
   }
 
   function catalogFor(): ReportCatalog {
-    const entities = Object.entries(CATALOG.entities)
+    const entities = Object.entries(cat().entities)
       .filter(([entity]) => available(entity))
       .map(([entity, e]) => ({
         entity: entity as ReportCatalog['entities'][number]['entity'],
         fields: Object.entries(e.fields)
           .filter(([, f]) => deps.can(f.permission))
           .map(([key, f]) => {
-            const t = CATALOG.types[f.type]!
+            const t = cat().types[f.type]!
             return {
               key,
               type: f.type,
@@ -125,6 +156,7 @@ export function fakeReports(deps: FakeReportsDeps) {
               operators: t.operators,
               aggregations: t.aggregations,
               ...(t.periods ? { periods: t.periods } : {}),
+              ...(f.custom ? { custom: f.custom } : {}),
             } as ReportCatalog['entities'][number]['fields'][number]
           }),
         dashboard_filters: Object.fromEntries(Object.entries(e.dashboard_filters ?? {}).filter(([, key]) => deps.can(e.fields[key]!.permission))),
@@ -134,7 +166,7 @@ export function fakeReports(deps: FakeReportsDeps) {
 
   // Ověření definice jako checkDefinition v API: 403 se seznamem oprávnění, 422 s cestou pole.
   function check(def: ReportDefinition, extra: ReportFilter[], saved: boolean) {
-    const entity = CATALOG.entities[def.entity]!
+    const entity = cat().entities[def.entity]!
     const missing = new Set<string>()
     const errors: FieldText[] = []
     if (!deps.can(entity.permission)) missing.add(entity.permission)
@@ -164,14 +196,14 @@ export function fakeReports(deps: FakeReportsDeps) {
       if (a.function === 'count') return
       if (!a.field) return void errors.push({ field: `definition.aggregates.${i}.field`, key: 'api.reports.agregace_potrebuje_pole' })
       const f = field(a.field, `definition.aggregates.${i}.field`)
-      if (f && !CATALOG.types[f.type]!.aggregations.includes(a.function)) errors.push({ field: `definition.aggregates.${i}.function`, key: 'api.reports.agregace_nepovolena', params: { function: a.function } })
+      if (f && !cat().types[f.type]!.aggregations.includes(a.function)) errors.push({ field: `definition.aggregates.${i}.function`, key: 'api.reports.agregace_nepovolena', params: { function: a.function } })
     })
     // Filtr přes odkaz jako v API: odkaz s filter_through, oprávnění entity odkazu a pole, osobní údaj jen prázdný nebo vyplněný.
     const target = (flt: ReportFilter, path: string) => {
       const via = field(flt.field, `${path}.field`)
       if (!via) return undefined
       if (!via.filter_through) return void errors.push({ field: `${path}.ref_field`, key: 'api.reports.filtr_pres_odkaz_nepovolen', params: { field: flt.field } })
-      const te = CATALOG.entities[via.ref!]!
+      const te = cat().entities[via.ref!]!
       if (!deps.can(te.permission)) missing.add(te.permission)
       const tf = te.fields[flt.ref_field!]
       if (!tf) return void errors.push({ field: `${path}.ref_field`, key: 'api.reports.pole_neexistuje', params: { field: `${flt.field}.${flt.ref_field}` } })
@@ -182,7 +214,7 @@ export function fakeReports(deps: FakeReportsDeps) {
       const f = flt.ref_field === undefined ? field(flt.field, `${path}.field`) : target(flt, path)
       if (!f) return
       if (flt.ref_field !== undefined && f.personal && !['is_empty', 'is_not_empty'].includes(flt.operator)) return void errors.push({ field: `${path}.operator`, key: 'api.reports.osobni_udaj_pres_odkaz' })
-      if (!CATALOG.types[f.type]!.operators.includes(flt.operator)) return void errors.push({ field: `${path}.operator`, key: 'api.reports.operator_nepovolen', params: { operator: flt.operator } })
+      if (!cat().types[f.type]!.operators.includes(flt.operator)) return void errors.push({ field: `${path}.operator`, key: 'api.reports.operator_nepovolen', params: { operator: flt.operator } })
       if (NO_VALUE.includes(flt.operator)) return void (flt.value !== undefined && errors.push({ field: `${path}.value`, key: 'api.reports.hodnota_navic' }))
       if (flt.value === undefined) return void errors.push({ field: `${path}.value`, key: 'api.reports.hodnota_chybi' })
       if (f.type === 'enum' && !(Array.isArray(flt.value) ? flt.value : [flt.value]).every((v) => f.values!.includes(String(v)))) return void errors.push({ field: `${path}.value`, key: 'api.reports.hodnota_neplatna' })
@@ -276,7 +308,7 @@ export function fakeReports(deps: FakeReportsDeps) {
   }
 
   function evaluateOnce(def: ReportDefinition, extra: ReportFilter[], limit: number | undefined): ReportResult {
-    const entity = CATALOG.entities[def.entity]!
+    const entity = cat().entities[def.entity]!
     if (!deps.enabled(entity.module)) throw moduleDisabled(entity.module)
     const tz = deps.policy<string>('company_timezone')
     const maxRows = deps.policy<number>('report_max_rows')
@@ -287,7 +319,7 @@ export function fakeReports(deps: FakeReportsDeps) {
     for (const f of filters) {
       if (f.ref_field === undefined) continue
       const kind = entity.fields[f.field]!.ref!
-      const te = CATALOG.entities[kind]!
+      const te = cat().entities[kind]!
       if (!deps.enabled(te.module)) throw moduleDisabled(te.module)
       const type = te.fields[f.ref_field]!.type
       refIds.set(f, new Set(deps.records(kind).filter((r) => deps.inScope(kind, r) && matches(type, r[f.ref_field!], f)).map((r) => String(r.id))))
@@ -479,7 +511,7 @@ export function fakeReports(deps: FakeReportsDeps) {
   let exportsToday = 0
   function exportFile(r: Report, b: ReportExportRequest): { blob: Blob; filename: string } {
     guard(['crm:reports:read', 'crm:reports:export'])
-    const entity = CATALOG.entities[r.definition.entity]!
+    const entity = cat().entities[r.definition.entity]!
     const keys = [...(r.definition.columns ?? []), ...(r.definition.groupings ?? []).map((g) => g.field)]
     if (keys.some((k) => entity.fields[k]?.personal || ['contact', 'lead'].includes(entity.fields[k]?.ref ?? '')) && !deps.can('crm:reports:export_personal')) throw forbidden('crm:reports:export_personal')
     check(r.definition, b.filters ?? [], false)
@@ -537,7 +569,7 @@ export function fakeReports(deps: FakeReportsDeps) {
   }
   // Filtr dashboardu jako dodatečné filtry spuštění podle dashboard_filters katalogu, jako dashboardFilters v API.
   function dashboardFilters(entity: string, filter: DashboardFilter, component: DashboardComponent) {
-    const df = CATALOG.entities[entity]!.dashboard_filters ?? {}
+    const df = cat().entities[entity]!.dashboard_filters ?? {}
     const filters: ReportFilter[] = []
     const applied: DashboardComponentResult['applied_filters'] = []
     const ignored: DashboardComponentResult['ignored_filters'] = []
@@ -587,7 +619,7 @@ export function fakeReports(deps: FakeReportsDeps) {
       if (path === '/v1/reports/ref-labels') {
         guard(['crm:reports:read'])
         const kind = String(query?.kind)
-        const entity = CATALOG.entities[kind]
+        const entity = cat().entities[kind]
         const ids = String(query?.ids ?? '').split(',')
         if (!entity || !ids.every((id) => UUID.test(id))) throw apiProblem(422, 'validation', undefined, [{ field: 'ids', key: 'api.reports.hodnota_neplatna' }])
         return {

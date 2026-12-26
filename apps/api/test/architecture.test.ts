@@ -502,7 +502,7 @@ describe('moduly a platforma odkazují jen na tabulky svého schématu (ADR-35, 
 
 // ---------- zápis nastavení oznamuje změnu (ADR-136) ----------
 
-describe('zápis oprávnění rolí, politik a flagů volá settingsChanged (ADR-136)', () => {
+describe('zápis oprávnění rolí, politik, flagů a metadat vlastních polí volá settingsChanged (ADR-136, ADR-197)', () => {
   const tables = tablesOf(readFileSync(resolve(import.meta.dirname, '../src/platform/db.ts'), 'utf8'))
 
   it('produkční zdroje zapisují nastavení jen s oznámením změny', () => {
@@ -514,6 +514,7 @@ describe('zápis oprávnění rolí, politik a flagů volá settingsChanged (ADR
     expect(sites).toContain('src/platform/permissions.ts platform.role_permissions')
     expect(sites).toContain('src/modules/settings/index.ts settings.policies')
     expect(sites).toContain('src/platform/features.ts platform.feature_flags')
+    expect(sites).toContain('src/platform/custom-fields.ts platform.custom_fields')
   })
 
   it('tabulky nastavení existují v typu Database', () => {

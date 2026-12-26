@@ -46,6 +46,7 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/settings/policies` | Politiky | `PoliciesPage` v `web/features/settings/PoliciesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/privacy` | Soukromí, žádosti o výmaz | `PrivacyPage` v `web/features/settings/PrivacyPage.tsx` | `crm:privacy:request` nebo `crm:privacy:approve` | 12 |
 | `/settings/reason-codes` | Číselníky | `ReasonCodesPage` v `web/features/settings/ReasonCodesPage.tsx` | `crm:settings:admin` | 12 |
+| `/settings/custom-fields` | Vlastní pole (P2, ADR-199) | `CustomFieldsPage` v `web/features/settings/CustomFieldsPage.tsx` | `crm:settings:fields` | 12 |
 | `/settings/pipelines` | seznam pipeline | `PipelinesPage` v `web/features/settings/PipelinesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/pipelines/:id` | editor pipeline, `new` pro novou | `PipelineEditorPage` v `web/features/settings/PipelinesPage.tsx` | `crm:settings:admin` | 12 |
 | `/settings/discount-rules` | Pravidla slev | `DiscountRulesPage` v `web/features/settings/DiscountRulesPage.tsx` | `crm:settings:admin`, maržová podmínka `crm:products:cost` | 12 |
@@ -316,6 +317,7 @@ Společné chování fokusu: po přechodu na jinou obrazovku jde fokus na nadpis
 - Úprava v Podrobnostech mění název a vlastníka (`web/features/accounts/AccountForm.tsx`). IČO a DIČ jsou jen ke čtení bez štítku zdroje. IČO se zadává jen v dialogu Nová firma s nápovědou „IČO se zadává jen teď. Po spárování s ERP ho spravuje ERP.“
 - Související: kontakty (filtr `account_id`), obchody (`RelatedDeals`), leady z konverze (`converted_account_id`, ADR-124), příbuzné záznamy (ADR-79) a přílohy.
 - Archivovaná firma nemá úpravu a panely jsou jen pro čtení.
+- Vlastní pole (P2, ADR-199): Podrobnosti končí sekcí Další údaje (h2) s aktivními poli a archivovanými poli, která záznam nese, se značkou archivované. Formulář úpravy i dialog Nová firma končí skupinou Další údaje se vstupy podle typu ze schématu `/v1/custom-fields/schemas/account`, nový záznam má předvyplněné výchozí hodnoty. Chyby z prohlížeče i z API jsou u pole (cesta `custom.<klíč>`). Stejně stránka kontaktu, leadu a obchodu (`web/features/customFields`).
 
 **Stavy:** načítání kostra se šesti řádky. 404 `NotFound`. Jiná chyba `ProblemAlert`. Každá sekce Souvisejících má vlastní prázdný stav, například „Firma zatím nemá kontakty.“ 412 při uložení ukáže vlastní hlášení s tlačítky Načíst znovu a Přepsat mými hodnotami bez tabulky porovnání. Bez oprávnění ke čtení se sekce Souvisejících a panely nevykreslí.
 
@@ -673,6 +675,7 @@ Rozvržení nastavení:
 │  Politiky            │                                                   │
 │  Soukromí            │ obsah sekce                                       │
 │  Číselníky           │                                                   │
+│  Vlastní pole        │                                                   │
 │  Pipeline            │                                                   │
 │  Pravidla slev       │                                                   │
 │  Definice podprocesů │                                                   │
@@ -706,6 +709,22 @@ Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a sk
 Štítek říká, zda se hodnota čte aktuálně, nebo ze snapshotu podprocesu (ADR-74). Uloží se jen změněné politiky s If-Match. 412 `ConflictAlert`. Měny obchodů (`allowed_currencies`) jsou skupina zaškrtávacích polí s kódem a názvem měny: měny politiky v jejím pořadí, CZK a měny posledního kurzovního lístku. Zaškrtnutá měna se přidá na konec, prázdný výběr formulář odmítne a měnu mimo lístek odmítne API s 422 u pole (ADR-181).
 
 **Soukromí** viz 2.17.
+
+**Vlastní pole** (`CustomFieldsPage.tsx`, ADR-197, ADR-199)
+
+```text
+ Vlastní pole
+ Pole, která si firma přidá ... (nápověda)
+ [Firmy] [Kontakty] [Leady] [Obchody]                       [Přidat pole]
+ ┌──────────┬────────┬──────────┬──────────────────┬─────────┬────────┬──────────────────────┐
+ │ Popisek  │ Klíč   │ Typ      │ Vlastnosti       │ Stav    │ Změnil │ Akce                 │
+ │ Obor     │ obor   │ Číselník │ —                │ Aktivní │ ...    │ [Upravit][Archivovat]│
+ └──────────┴────────┴──────────┴──────────────────┴─────────┴────────┴──────────────────────┘
+```
+
+- Dialog Nové pole a Upravit pole: klíč (jen při založení, pak jen ke čtení), typ (při úpravě jen převod textu na dlouhý text), popisek a popisek v každém dalším zapnutém jazyce, nápověda, odkaz na (jen u typu odkaz na záznam, po založení se nemění), nejvíc znaků, desetinná místa, volby číselníku s kódem, popiskem, překlady a aktivitou (uložená volba se nemaže, jen deaktivuje), výchozí hodnota stejným vstupem jako ve formuláři záznamu, povinnost a příznak osobního údaje (jen zapnout). Pravidla editoru jsou v `customFieldRules.ts` se stejnými cestami chyb jako API.
+- Archivace a obnovení přes potvrzení s popisem důsledku, změna nese If-Match a konflikt 412 nabídne načíst znovu.
+- Karty entit se na úzké obrazovce zalamují, tabulka se posouvá ve vlastním kontejneru.
 
 **Číselníky** (`ReasonCodesPage.tsx`)
 
@@ -1310,6 +1329,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Kurzy měn: obrazovka, přepočet, ruční stažení a doplnění historie se stavem úlohy, graf bez porušení CSP | `screens.spec.ts`, `exchangeRates.spec.ts` a `csp.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Reporty: seznam, editor, uložený report | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Reporty: tvorba s filtrem přes odkaz, náhled, uložení, spuštění, rozsah dat odkazované firmy, sdílení s týmem, uložení jako nový | `reports.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Vlastní pole: správa v nastavení, formulář a detail firmy, osobní údaj kontaktu, povinné pole při založení, stránka kontaktu | `customFields.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

@@ -12,6 +12,8 @@ import { settingsChanged } from '../../platform/settings-version.js'
 import { listFeatureFlags, writeFeatureFlag } from '../../platform/features.js'
 import { allSettingsPorts, currencyCatalogPort } from './ports.js'
 import type { ReportLookup } from '../../platform/reports.js'
+import { createCustomField, customFieldView, customLimits, customValuesSchema, getCustomField, loadCustomFields, updateCustomField, type CustomEntity, type CustomFieldDef, type CustomFieldChange } from '../../platform/custom-fields.js'
+import { replayById } from '../../platform/modules.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
 export type ReasonList = 'lead_disqualification' | 'deal_loss'
@@ -85,6 +87,36 @@ const POLICIES_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000001'
 
 // Pevný identifikátor agregátu feature flagů (ADR-75, ADR-137, katalog událostí).
 const FEATURE_FLAGS_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000003'
+
+// Oprávnění ke čtení entity, jejíž schéma vlastních polí nebo popisky odkazů se čtou (ADR-198).
+const ENTITY_READ: Record<CustomEntity, string> = { account: 'crm:accounts:read', contact: 'crm:contacts:read', lead: 'crm:leads:read', deal: 'crm:deals:read' }
+
+function requireEntityRead(ctx: RequestContext, entity: CustomEntity) {
+  const permission = ENTITY_READ[entity]
+  if (!ctx.principal.has(permission)) throw problems.forbidden([permission])
+}
+
+// Událost a audit změny metadat vlastního pole. Událost nenese popisky, volby ani výchozí hodnotu, jen klíč, typ a názvy
+// změněných vlastností, protože odběratel si schéma přečte z API (ADR-198).
+async function recordFieldChange(ctx: RequestContext, d: CustomFieldDef, change: CustomFieldChange, changed: string[]) {
+  const tx = ctx.db as Tx
+  await ctx.events.write(tx, {
+    type: 'settings.custom_field_changed',
+    aggregateType: 'custom_field',
+    aggregateId: d.id,
+    aggregateVersion: d.version,
+    actor: { type: 'user', id: ctx.principal.id },
+    correlationId: ctx.correlationId,
+    data: { field_id: d.id, entity: d.entity, key: d.key, type: d.type, change, status: d.status, changed_properties: changed },
+  })
+  await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: `settings.custom_field_${change}`, entityType: 'custom_field', entityId: d.id, changedFields: changed, correlationId: ctx.correlationId })
+}
+
+async function checkFieldTranslations(ctx: RequestContext, b: { label_translations?: Record<string, string>; help_text_translations?: Record<string, string>; options?: { label_translations?: Record<string, string> }[] }) {
+  await checkTranslations(ctx, 'label_translations', b.label_translations)
+  await checkTranslations(ctx, 'help_text_translations', b.help_text_translations)
+  for (const [i, o] of (b.options ?? []).entries()) await checkTranslations(ctx, `options.${i}.label_translations`, o.label_translations)
+}
 
 async function policiesBody(ctx: RequestContext) {
   const row = await ctx.db.selectFrom('settings.policies').selectAll().where('id', '=', 1).executeTakeFirstOrThrow()
@@ -166,6 +198,7 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
     personalData: false,
     erasurePhase: null,
     replays: {
+      createCustomField: replayById('getCustomField'),
       createReasonCode: { ref: (body) => ({ resourceId: body.code, resultIds: { list: body.list } }), read: readReasonCode },
       setMailVisibility: {
         ref: (body) => ({ resourceId: body.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : body.scope_id, resultIds: { scope_type: body.scope_type } }),
@@ -173,6 +206,63 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
       },
     },
     operations: {
+      // ---------- vlastní pole (ADR-196 až ADR-198) ----------
+      async listCustomFields(ctx) {
+        let defs = await loadCustomFields(ctx.db, ctx.query.entity as CustomEntity | undefined)
+        if (ctx.query.include_archived === false) defs = defs.filter((d) => d.status === 'active')
+        return { status: 200, body: { items: defs.map(customFieldView) } }
+      },
+
+      async getCustomField(ctx) {
+        const d = await getCustomField(ctx.db, ctx.params.id)
+        if (!d) throw problems.notFound()
+        return { status: 200, body: customFieldView(d), headers: { ETag: etag(d.version) } }
+      },
+
+      async createCustomField(ctx) {
+        await checkFieldTranslations(ctx, ctx.body)
+        const d = await createCustomField(ctx.db as Tx, ctx.body, ctx.principal.id, ctx.policies)
+        await recordFieldChange(ctx, d, 'created', Object.keys(ctx.body))
+        return { status: 201, body: customFieldView(d), headers: { ETag: etag(d.version) } }
+      },
+
+      async updateCustomField(ctx) {
+        await checkFieldTranslations(ctx, ctx.body)
+        const r = await updateCustomField(ctx.db as Tx, ctx.params.id, ctx.body, ctx.ifMatch, ctx.principal.id, ctx.policies)
+        if (r.changed.length) await recordFieldChange(ctx, r.def, r.change, r.changed)
+        return { status: 200, body: customFieldView(r.def), headers: { ETag: etag(r.def.version) } }
+      },
+
+      // Schéma pro web a integrace z cache instance (ADR-136, ADR-196).
+      async getCustomFieldSchema(ctx) {
+        const entity = ctx.params.entity as CustomEntity
+        requireEntityRead(ctx, entity)
+        const defs = await ctx.customFields.definitions(entity)
+        const limits = await customLimits(ctx.policies)
+        return {
+          status: 200,
+          body: {
+            entity,
+            fields: defs.map(customFieldView),
+            values_schema: customValuesSchema(defs, limits),
+            limits: { values_max_bytes: limits.valuesMaxBytes, text_max_length: limits.textMax, long_text_max_length: limits.longTextMax },
+          },
+        }
+      },
+
+      // Popisky odkazů vlastních polí v rozsahu dat, jinak restricted (ADR-192, ADR-198).
+      async getCustomFieldRefLabels(ctx) {
+        const kind = ctx.query.kind as CustomEntity
+        const raw = String(ctx.query.ids).split(',').map((x) => x.toLowerCase())
+        const labels = await ctx.customFields.refLabels(kind, [...new Set(raw)])
+        const items = raw.map((id) => {
+          const l = labels.get(id)
+          if (!l || l.restricted) return { id, label: null, restricted: true }
+          return { id, label: l.label, ...(l.anonymized ? { anonymized: true } : {}) }
+        })
+        return { status: 200, headers: { 'Cache-Control': 'no-store' }, body: { items } }
+      },
+
       async getPolicies(ctx) {
         const { body } = await policiesBody(ctx)
         return { status: 200, body, headers: { ETag: etag(body.version) } }

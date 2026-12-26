@@ -31,6 +31,7 @@ import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
+import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
 import steps from '../../components/steps.module.css'
 
 // Stránka leadu (UX 6.3): pruh stavů, akce podle stavu, diskvalifikace, znovuotevření a konverze.
@@ -329,6 +330,7 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
           </>
         ) : null}
       </dl>
+      <CustomFieldsSection entity="lead" values={lead.custom} />
       {writable ? (
         <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}

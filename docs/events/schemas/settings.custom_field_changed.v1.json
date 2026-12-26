@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/settings.custom_field_changed.v1.json",
+  "title": "settings.custom_field_changed",
+  "description": "Vlastní pole založeno, změněno, archivováno nebo obnoveno (ADR-197, ADR-198). Nese klíč, entitu, typ, druh změny a názvy změněných vlastností, ne popisky, volby ani výchozí hodnotu. Odběratel si aktuální schéma přečte z GET /v1/custom-fields/schemas/{entity}. Agregátem je pole, aggregate_version je verze metadat pole. Producent nastavení.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "settings.custom_field_changed"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "custom_field"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "field_id",
+        "entity",
+        "key",
+        "type",
+        "change",
+        "status",
+        "changed_properties"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "field_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "entity": {
+          "enum": [
+            "account",
+            "contact",
+            "lead",
+            "deal"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "long_text",
+            "number",
+            "money",
+            "date",
+            "datetime",
+            "boolean",
+            "picklist",
+            "multi_picklist",
+            "user",
+            "record"
+          ]
+        },
+        "change": {
+          "enum": [
+            "created",
+            "updated",
+            "archived",
+            "restored"
+          ]
+        },
+        "status": {
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "changed_properties": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]+$"
+          },
+          "description": "Názvy změněných vlastností metadat bez hodnot"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "type": "settings.custom_field_changed",
+      "version": 1,
+      "occurred_at": "2026-12-26T09:30:00Z",
+      "producer": "crm",
+      "aggregate_type": "custom_field",
+      "aggregate_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+      "aggregate_version": 1,
+      "correlation_id": "req-1",
+      "causation_id": null,
+      "actor": {
+        "type": "user",
+        "id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f"
+      },
+      "data": {
+        "field_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
+        "entity": "account",
+        "key": "obor",
+        "type": "picklist",
+        "change": "created",
+        "status": "active",
+        "changed_properties": [
+          "entity",
+          "key",
+          "type",
+          "label",
+          "options"
+        ]
+      }
+    }
+  ]
+}

@@ -29,6 +29,7 @@ import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
+import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
 import styles from './Deal.module.css'
 
 // Stránka obchodu: souhrn, pruh fází, karty Podrobnosti a Historie (UX 6, 6.4).
@@ -65,7 +66,7 @@ function ResolverDealDetail({ deal, pipeline }: { deal: Deal; pipeline: Pipeline
       <StageBar deal={deal} pipeline={pipeline} selected={null} onSelect={() => undefined} interactive={false} />
       <section aria-labelledby="deal-details-title">
         <h2 id="deal-details-title">{t('record.tab_details')}</h2>
-        <DealFields deal={deal} pipeline={pipeline} />
+        <DealDetails deal={deal} pipeline={pipeline} />
       </section>
     </article>
   )
@@ -427,7 +428,7 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   }
   return (
     <>
-      <DealFields deal={deal} pipeline={pipeline} />
+      <DealDetails deal={deal} pipeline={pipeline} />
       {can('crm:deals:write') ? (
         <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}
@@ -486,6 +487,16 @@ function DealFields({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
         </>
       ) : null}
     </dl>
+  )
+}
+
+// Podrobnosti obchodu se sekcí Další údaje na konci (P2).
+function DealDetails({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+  return (
+    <>
+      <DealFields deal={deal} pipeline={pipeline} />
+      <CustomFieldsSection entity="deal" values={deal.custom} />
+    </>
   )
 }
 

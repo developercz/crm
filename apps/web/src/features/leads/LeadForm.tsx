@@ -8,6 +8,8 @@ import { OwnerField } from '../../components/fields'
 import { normalizePhone } from '../contacts/phone'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { CustomFieldInputs } from '../customFields/CustomFieldInputs'
+import { useCustomForm } from '../customFields/useCustomForm'
 
 export const SOURCES = ['manual', 'web', 'eshop', 'import', 'referral'] as const
 
@@ -17,15 +19,19 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
   const { user } = useSession()
   const { lead } = props
   const fieldErrors = props.error instanceof ApiError ? props.error.fieldErrors() : {}
+  const custom = useCustomForm('lead', lead ? (lead.custom ?? {}) : undefined)
   const submit = (data: FormData) => {
+    const collected = custom.collect(data)
+    if (!collected) return
+    const extra = collected.custom ? { custom: collected.custom } : {}
     // Telefon v kontraktu je E.164 jako u kontaktu, aby z leadu šel při konverzi založit kontakt (ADR-128).
     const v = (k: string) => (k === 'phone' ? (normalizePhone(String(data.get(k) ?? '')) ?? '') : String(data.get(k) ?? '').trim())
     if (!lead) {
       const opt = (k: 'first_name' | 'company_name' | 'email' | 'phone') => (v(k) ? { [k]: v(k) } : {})
-      props.onCreate?.({ last_name: v('last_name'), source: v('source') as LeadCreate['source'], owner_id: v('owner_id'), ...opt('first_name'), ...opt('company_name'), ...opt('email'), ...opt('phone') })
+      props.onCreate?.({ last_name: v('last_name'), source: v('source') as LeadCreate['source'], owner_id: v('owner_id'), ...opt('first_name'), ...opt('company_name'), ...opt('email'), ...opt('phone'), ...extra })
       return
     }
-    const changes: LeadUpdate = {}
+    const changes: LeadUpdate = { ...extra }
     if (v('first_name') !== (lead.first_name ?? '')) changes.first_name = v('first_name')
     if (v('last_name') !== (lead.last_name ?? '')) changes.last_name = v('last_name')
     if (v('company_name') !== (lead.company_name ?? '')) changes.company_name = v('company_name')
@@ -92,6 +98,7 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
         </Select>
       )}
       <OwnerField defaultOwner={lead?.owner_id ?? user.id} />
+      <CustomFieldInputs fields={custom.fields} limits={custom.limits} {...(lead ? { current: lead.custom ?? {} } : {})} errors={{ ...fieldErrors, ...custom.errors }} create={!lead} />
       <div className={ui.actions}>
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}

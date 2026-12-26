@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { ToggleButton, ToggleButtonGroup } from 'react-aria-components'
 import type { ReportCell, ReportColumn, ReportDisplay, ReportRefValue, ReportResult } from '../../api/types'
 import { localized, useI18n, type I18n } from '../../i18n/I18n'
-import { columnLabel, periodLabel } from './labels'
+import { columnLabel, enumLabel, periodLabel } from './labels'
 import { ReportVisual } from './ReportVisual'
 import styles from './Reports.module.css'
 
@@ -40,7 +40,7 @@ export function cellText(i18n: I18n, entity: string, col: ReportColumn, cell: Re
     case 'boolean':
       return i18n.t('reports.bool', { value: String(cell) })
     case 'enum':
-      return i18n.t(`reports.enum.${entity}.${col.field}`, { value: String(cell) })
+      return enumLabel(i18n.t, entity, col.field ?? '', String(cell))
     default:
       // Příjmení po výmazu nese značku, zobrazí se přeložený text (ADR-186).
       if (col.personal && cell === 'anonymized') return <span className={styles.muted}>{i18n.t('common.anonymized')}</span>

@@ -204,7 +204,7 @@ export function checkSchemaRefs(sources: Source[], tables: string[], registry: {
 // ---------- zápis nastavení oznamuje změnu (ADR-136) ----------
 
 // Tabulky, jejichž změna musí zneplatnit cache ve všech podech (ADR-136).
-export const SETTINGS_TABLES = ['platform.role_permissions', 'settings.policies', 'platform.feature_flags']
+export const SETTINGS_TABLES = ['platform.role_permissions', 'settings.policies', 'platform.feature_flags', 'platform.custom_fields']
 
 const WRITE_METHODS = new Set(['insertInto', 'updateTable', 'deleteFrom', 'mergeInto', 'replaceInto'])
 

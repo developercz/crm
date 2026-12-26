@@ -6,6 +6,8 @@ import { useT } from '../../i18n/I18n'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { CustomFieldInputs } from '../customFields/CustomFieldInputs'
+import { useCustomForm } from '../customFields/useCustomForm'
 
 // Úprava firmy jedním uložením celého formuláře, protože PATCH nese If-Match celého záznamu (UX 6).
 // Posílají se jen změněná pole. IČO a DIČ spravuje ERP a jsou jen pro čtení (ADR-55).
@@ -14,13 +16,17 @@ export function AccountForm(props: { account: Account; pending: boolean; error: 
   const { users } = useUsers()
   const { account } = props
   const fieldErrors = props.error instanceof ApiError ? props.error.fieldErrors() : {}
+  const custom = useCustomForm('account', account.custom ?? {})
   return (
     <Form
       validationErrors={fieldErrors}
       onSubmit={(e) => {
         e.preventDefault()
         const data = new FormData(e.currentTarget)
+        const collected = custom.collect(data)
+        if (!collected) return
         const changes: AccountUpdate = {}
+        if (collected.custom) changes.custom = collected.custom
         const name = String(data.get('name')).trim()
         const owner = String(data.get('owner_id'))
         if (name !== account.name) changes.name = name
@@ -44,6 +50,7 @@ export function AccountForm(props: { account: Account; pending: boolean; error: 
           <ListBox items={users}>{(u) => <ListBoxItem id={u.id}>{u.display_name}</ListBoxItem>}</ListBox>
         </Popover>
       </Select>
+      <CustomFieldInputs fields={custom.fields} limits={custom.limits} current={account.custom ?? {}} errors={{ ...fieldErrors, ...custom.errors }} create={false} />
       <div className={ui.actions}>
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}

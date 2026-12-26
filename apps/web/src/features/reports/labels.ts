@@ -1,20 +1,49 @@
 import { useQuery } from '@tanstack/react-query'
 import { useApi } from '../../api/ApiContext'
 import type { Report, ReportCatalog, ReportColumn } from '../../api/types'
-import type { I18n } from '../../i18n/I18n'
+import { localized, useI18n, type I18n } from '../../i18n/I18n'
 import { entityOf, type FilterDraft } from './model'
 
 type T = (key: string, params?: Record<string, string | number>) => string
 
+// Popisky vlastních polí z katalogu (ADR-199) v jazyce uživatele. Vlastní pole nejsou v katalogu textů, popisek a volby nese
+// katalog z API. Registr plní useReportCatalog při každém novém katalogu nebo změně jazyka, popisky polí a voleb pak čtou
+// fieldLabel a enumLabel stejně jako u pevných polí.
+const customLabels = new Map<string, { label: string; options: Map<string, string> }>()
+
+function registerCustom(catalog: ReportCatalog, locale: string) {
+  for (const e of catalog.entities) {
+    for (const f of e.fields) {
+      if (!f.custom) continue
+      customLabels.set(`${e.entity}.${f.key}`, { label: localized(f.custom.label, f.custom.label_translations, locale), options: new Map(f.custom.options.map((o) => [o.code, localized(o.label, o.label_translations, locale)])) })
+    }
+  }
+}
+
 // Katalog reportů zúžený podle oprávnění a zapnutých modulů (ADR-183). Mění se jen se změnou oprávnění nebo modulů.
 export function useReportCatalog(enabled = true) {
   const api = useApi()
-  return useQuery({ queryKey: ['reports', 'catalog'], enabled, queryFn: () => api.get<ReportCatalog>('/v1/reports/catalog'), staleTime: 300_000 })
+  const { locale } = useI18n()
+  return useQuery({
+    queryKey: ['reports', 'catalog'],
+    enabled,
+    queryFn: () => api.get<ReportCatalog>('/v1/reports/catalog'),
+    staleTime: 300_000,
+    select: (catalog) => {
+      registerCustom(catalog, locale)
+      return catalog
+    },
+  })
 }
 
-// Popisky entit a polí jsou v katalogu textů pod klíči z kontraktu (ReportCatalog).
+// Popisky entit a polí jsou v katalogu textů pod klíči z kontraktu (ReportCatalog), vlastní pole z katalogu z API.
 export const entityLabel = (t: T, entity: string) => t(`reports.entity.${entity}`)
-export const fieldLabel = (t: T, entity: string, key: string) => t(`reports.field.${entity}.${key}`)
+export const fieldLabel = (t: T, entity: string, key: string) => customLabels.get(`${entity}.${key}`)?.label ?? t(`reports.field.${entity}.${key}`)
+// Popisek hodnoty výčtu, u vlastního číselníku popisek volby.
+export function enumLabel(t: T, entity: string, key: string, value: string) {
+  const custom = customLabels.get(`${entity}.${key}`)
+  return custom ? (custom.options.get(value) ?? value) : t(`reports.enum.${entity}.${key}`, { value })
+}
 
 // Pole filtru, přes odkaz jako Firma › Stav (ADR-187).
 export function filterFieldLabel(t: T, catalog: ReportCatalog | undefined, entity: string, f: Pick<FilterDraft, 'field' | 'refField'>) {

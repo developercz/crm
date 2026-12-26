@@ -9,6 +9,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { ownerInactiveCondition, requireActiveUsers } from '../../platform/users.js'
 import { resolveLegalEntity } from './legal-entities.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
+import { withCustomFields } from '../../platform/custom-fields.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
 export const ACCOUNT_SORT: SortSpec = { columns: { name: { ref: 'name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
@@ -54,11 +55,14 @@ function assertWritable(row: Row) {
 
 // Založení firmy, volá ho i konverze leadu (ADR-66).
 // Bez zadaného subjektu dostane firma výchozí subjekt, konverze předá subjekt leadu (ADR-176).
-export async function insertAccount(ctx: RequestContext, b: { name: string; ico?: string; owner_id: string; custom?: object; legal_entity_id?: string }): Promise<Row> {
+// Vlastní pole se ověří podle metadat a dostanou výchozí hodnoty. Založení systémem (konverze) povinná pole nevynucuje,
+// protože uživatel hodnoty zadat nemohl (ADR-197).
+export async function insertAccount(ctx: RequestContext, b: { name: string; ico?: string; owner_id: string; custom?: Record<string, unknown>; legal_entity_id?: string }, opts: { system?: boolean } = {}): Promise<Row> {
   const tx = ctx.db as Tx
   const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, null)
   // Vlastník musí být známý aktivní uživatel (ADR-138).
   await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
+  const custom = await ctx.customFields.prepare('account', 'create', b.custom, {}, { enforceRequired: !opts.system })
   const id = randomUUID()
   const row = (await tx
     .insertInto('core.accounts')
@@ -72,7 +76,7 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
       owner_id: b.owner_id,
       status: 'active',
       merged_into_id: null,
-      custom: JSON.stringify(b.custom ?? {}),
+      custom: JSON.stringify(custom.values),
       version: 1,
     })
     .returningAll()
@@ -96,7 +100,7 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
     action: 'account.created',
     entityType: 'account',
     entityId: id,
-    changedFields: Object.keys(b),
+    changedFields: withCustomFields(Object.keys(b), custom.changed),
     correlationId: ctx.correlationId,
   })
     return row
@@ -192,7 +196,14 @@ export const accountOperations: Record<string, OperationHandler> = {
     if (b.owner_id !== undefined && b.owner_id !== row.owner_id) changes.owner_id = b.owner_id
     // Ověřuje se jen nový vlastník. Úprava jiného pole firmy s neaktivním vlastníkem projde (ADR-138, ADR-150).
     if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
-    if (b.custom !== undefined && JSON.stringify(b.custom) !== JSON.stringify(row.custom)) changes.custom = JSON.stringify(b.custom)
+    let customChanged: string[] = []
+    if (b.custom !== undefined) {
+      const custom = await ctx.customFields.prepare('account', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>)
+      if (custom.changed.length) {
+        changes.custom = JSON.stringify(custom.values)
+        customChanged = custom.changed
+      }
+    }
     const changed = Object.keys(changes)
     if (!changed.length) return { status: 200, body: toAccount(row), headers: { ETag: etag(row.version) } }
     const version = row.version + 1
@@ -217,7 +228,7 @@ export const accountOperations: Record<string, OperationHandler> = {
       action: 'account.updated',
       entityType: 'account',
       entityId: row.id,
-      changedFields: changed,
+      changedFields: withCustomFields(changed, customChanged),
       correlationId: ctx.correlationId,
     })
     return { status: 200, body: toAccount(updated), headers: { ETag: etag(version) } }

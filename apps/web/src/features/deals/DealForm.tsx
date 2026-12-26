@@ -7,6 +7,8 @@ import { AmountField } from './fields'
 import { OwnerField } from '../../components/fields'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
+import { CustomFieldInputs } from '../customFields/CustomFieldInputs'
+import { useCustomForm } from '../customFields/useCustomForm'
 
 // Úprava obchodu jedním uložením, posílají se jen změněná pole (UX 6). Fáze se mění pruhem fází.
 // Částku lze měnit jen u otevřeného obchodu bez položek, s položkami je jejich součtem (ADR-53).
@@ -16,13 +18,17 @@ export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; 
   const { deal } = props
   const amountLocked = deal.has_line_items === true || deal.status !== 'open'
   const fieldErrors = props.error instanceof ApiError ? props.error.fieldErrors() : {}
+  const custom = useCustomForm('deal', deal.custom ?? {})
   return (
     <Form
       validationErrors={fieldErrors}
       onSubmit={(e) => {
         e.preventDefault()
         const data = new FormData(e.currentTarget)
+        const collected = custom.collect(data)
+        if (!collected) return
         const changes: DealUpdate = {}
+        if (collected.custom) changes.custom = collected.custom
         const name = String(data.get('name')).trim()
         if (name !== deal.name) changes.name = name
         if (!amountLocked) {
@@ -55,6 +61,7 @@ export function DealForm(props: { deal: Deal; pending: boolean; error: unknown; 
         <FieldError className={ui.fieldError} />
       </TextField>
       <OwnerField defaultOwner={deal.owner_id ?? ''} />
+      <CustomFieldInputs fields={custom.fields} limits={custom.limits} current={deal.custom ?? {}} errors={{ ...fieldErrors, ...custom.errors }} create={false} />
       <div className={ui.actions}>
         <Button className={ui.button} onPress={props.onCancel}>
           {t('common.cancel')}

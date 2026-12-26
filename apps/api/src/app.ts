@@ -23,6 +23,8 @@ import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, ty
 import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.js'
 import type { InboundQuota } from './platform/quota.js'
 import { DailyQuota } from './platform/quota-daily.js'
+import { CustomFieldCache, activeUserIds, customFieldsContext, recordRefResolvers, type CustomEntity } from './platform/custom-fields.js'
+import type { ReportLookup } from './platform/reports.js'
 
 export type AppDeps = {
   contract: Contract
@@ -47,6 +49,8 @@ export type AppDeps = {
   logStream?: { write(line: string): void }
   // Pool pro dotazy reportů (ADR-185). Bez něj reporty čtou z primární databáze přes db.
   analytics?: AnalyticsDb
+  // Cache metadat vlastních polí, kterou zneplatňuje posluchač změn nastavení (ADR-136, ADR-197). Bez ní vlastní cache instance.
+  customFields?: CustomFieldCache
 }
 
 // Nejdelší validationToken, který se odrazí zpět (Graph). Návrh 1024 znaků čeká na ověření v dokumentaci Graph.
@@ -75,7 +79,7 @@ const header = (req: FastifyRequest, name: string): string | undefined => {
 
 export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
   // Pool reportů je jeden na instanci aplikace (pod), bez samostatného poolu primární databáze (ADR-185, ADR-191).
-  const deps: AppDeps = { ...input, analytics: input.analytics ?? { db: input.db, replica: false, poolMax: DEFAULT_REPORTS_POOL_MAX } }
+  const deps: AppDeps = { ...input, analytics: input.analytics ?? { db: input.db, replica: false, poolMax: DEFAULT_REPORTS_POOL_MAX }, customFields: input.customFields ?? new CustomFieldCache(input.db) }
   const dailyQuota = new DailyQuota({ db: deps.db, policies: deps.policies, ...(deps.metrics ? { metrics: deps.metrics } : {}) })
   const registryErrors = [
     ...checkRegistry(deps.modules),
@@ -505,11 +509,23 @@ async function handle(
       }
       return false
     }
-    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners'>): RequestContext => {
+    // Entity, jejichž custom obsluha ověřila (ADR-196).
+    const prepared = new Set<CustomEntity>()
+    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields'>): RequestContext => {
       const full = ctx as RequestContext
       full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
       full.mergeParticipants = mergeParticipants(full)
+      const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
+      full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels }, prepared)
       return full
+    }
+    // Operace s x-custom-fields nesmí uložit custom bez ověření podle metadat. Chyba vrátí transakci a odpoví 500 (ADR-196).
+    const requirePrepared = () => {
+      const cf = op.customFields
+      const body = req.body as { custom?: unknown } | undefined
+      if (cf && body && typeof body === 'object' && body.custom !== undefined && !prepared.has(cf.entity)) {
+        throw new Error(`Operace ${op.operationId} neověřila vlastní pole ${cf.entity}`)
+      }
     }
     if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
 
@@ -524,6 +540,7 @@ async function handle(
         if (stored) return replayed(await replay(stored))
       }
       const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
+      if (result.status < 400) requirePrepared()
       if (k) {
         // checkReplays při startu zaručuje opakování každé operace s klíčem idempotence (ADR-142).
         const headers = storedHeaders(op.responseHeaders[String(result.status)] ?? [], result.headers)
@@ -570,6 +587,17 @@ async function handle(
       }
     })
   }
+}
+
+// Popisky záznamů podle druhu z registru modulů, pro odkazy vlastních polí (ADR-198).
+const lookupCache = new WeakMap<ModuleDefinition[], Map<string, ReportLookup>>()
+function lookupsOf(modules: ModuleDefinition[]): Map<string, ReportLookup> {
+  let m = lookupCache.get(modules)
+  if (!m) {
+    m = new Map(modules.flatMap((x) => (x.reportLookups ?? []).map((l) => [l.kind, l] as const)))
+    lookupCache.set(modules, m)
+  }
+  return m
 }
 
 // Velikost poolu reportů bez samostatného poolu, stejná jako výchozí REPORTS_POOL_MAX (ADR-185).

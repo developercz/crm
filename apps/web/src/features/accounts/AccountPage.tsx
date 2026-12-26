@@ -24,6 +24,7 @@ import { TaskList } from '../tasks/TaskList'
 import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
+import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
 import styles from '../../components/record.module.css'
 
 // Stránka firmy: souhrn, karty Podrobnosti a Související (UX 6, 6.1).
@@ -161,6 +162,7 @@ function Details({ account }: { account: Account }) {
         <dt>{t('common.owner')}</dt>
         <dd>{nameOf(account.owner_id)}</dd>
       </dl>
+      <CustomFieldsSection entity="account" values={account.custom} />
       {writable ? (
         <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
           {t('common.edit')}

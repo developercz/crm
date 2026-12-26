@@ -1,0 +1,45 @@
+/* Sekce Další údaje ve formuláři a na detailu záznamu (P2). Vlastní vzhled podle tokenů (UX 14). */
+.fieldset {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) 0 0;
+  min-width: 0;
+}
+
+.legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.money {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.money > :first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.section {
+  margin-top: var(--space-4);
+}
+
+.section h2 {
+  font-size: var(--font-size-md);
+  margin: 0 0 var(--space-2);
+}
+
+.archived {
+  color: var(--color-text-muted);
+}

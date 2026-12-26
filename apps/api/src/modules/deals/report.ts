@@ -38,6 +38,7 @@ export const dealReport: ReportSource = {
     conversionDate: (today) => sql<string>`(case when (s.is_won or s.is_lost) and d.closed_at is not null then d.closed_at else ${today}::date end)`,
   },
   legalEntityField: 'legal_entity_id',
+  custom: sql.ref('d.custom'),
 }
 
 export const dealLookup: ReportLookup = {
@@ -46,6 +47,10 @@ export const dealLookup: ReportLookup = {
   async labels(db, ids, owners) {
     const rows = await db.selectFrom('deals.deals').select(['id', 'name', 'owner_id']).where('id', 'in', ids).execute()
     return new Map(rows.map((r) => [r.id, owners === null || owners.includes(r.owner_id) ? { label: r.name } : { label: null, restricted: true }]))
+  },
+  // Obchod se nearchivuje ani neslučuje, odkaz smí mířit i na uzavřený (ADR-198).
+  async active(db, ids) {
+    return new Set((await db.selectFrom('deals.deals').select('id').where('id', 'in', ids).execute()).map((r) => r.id))
   },
 }
 

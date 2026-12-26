@@ -30,9 +30,10 @@ import type { UserDirectory } from '../src/platform/keycloak.js'
 import { InboundQuota, RedisQuotaStore } from '../src/platform/quota.js'
 import { OutboundGateway, type OutboundDeps } from '../src/platform/outbound.js'
 import { redisUrl } from './redis-helpers.js'
+import { CustomFieldCache } from '../src/platform/custom-fields.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.46.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.47.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
@@ -206,6 +207,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     const quota = new InboundQuota({ store: quotaStore, policies, realtimeClients: ['crm-web'], metrics })
     const features = new FeatureFlags(db, featureDefinitions(appModules, contract.featureCatalog), cacheSeconds)
     const analytics = opts.analytics?.(runtime.url)
+    const customFields = new CustomFieldCache(db, cacheSeconds)
     const app = await buildApp({
       contract,
       db,
@@ -224,8 +226,9 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
       inbound: { host: INBOUND_HOST, sources: [], bodyLimitBytes: 4096, secrets: {}, ...(opts.inboundConfig ?? {}) },
       quota,
       ...(analytics ? { analytics } : {}),
+      customFields,
     })
-    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features) : null
+    const listener = o.settingsListener ? new SettingsListener(runtime.url, { metrics, ...o.settingsListener }).register(permissions, stored, features, customFields) : null
     await listener?.start()
     return {
       app,

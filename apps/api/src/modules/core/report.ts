@@ -24,6 +24,7 @@ export const accountReport: ReportSource = {
   },
   scope: ownerScope('a.owner_id'),
   legalEntityField: 'legal_entity_id',
+  custom: sql.ref('a.custom'),
 }
 
 export const contactReport: ReportSource = {
@@ -45,6 +46,7 @@ export const contactReport: ReportSource = {
   },
   scope: ownerScope('c.owner_id'),
   legalEntityField: 'legal_entity_id',
+  custom: sql.ref('c.custom'),
 }
 
 const inScope = (owners: string[] | null, owner: string) => owners === null || owners.includes(owner)
@@ -55,6 +57,10 @@ export const accountLookup: ReportLookup = {
   async labels(db, ids, owners) {
     const rows = await db.selectFrom('core.accounts').select(['id', 'name', 'owner_id']).where('id', 'in', ids).execute()
     return new Map(rows.map((r) => [r.id, inScope(owners, r.owner_id) ? { label: r.name } : { label: null, restricted: true }]))
+  },
+  // Nový odkaz z vlastního pole jen na aktivní nesloučenou firmu (ADR-172, ADR-198).
+  async active(db, ids) {
+    return new Set((await db.selectFrom('core.accounts').select('id').where('id', 'in', ids).where('status', '=', 'active').where('merged_into_id', 'is', null).execute()).map((r) => r.id))
   },
 }
 
@@ -71,6 +77,11 @@ export const contactLookup: ReportLookup = {
         return [r.id, { label: [r.first_name, r.last_name].filter(Boolean).join(' ') }]
       }),
     )
+  },
+  // Nový odkaz jen na aktivní kontakt, ne sloučený, anonymizovaný ani zamčený výmazem (ADR-98, ADR-170, ADR-172, ADR-198).
+  async active(db, ids) {
+    const rows = await db.selectFrom('core.contacts').select('id').where('id', 'in', ids).where('status', '=', 'active').where('merged_into_id', 'is', null).where('anonymized_at', 'is', null).where('erasure_pending', '=', false).execute()
+    return new Set(rows.map((r) => r.id))
   },
 }
 

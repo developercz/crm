@@ -12,6 +12,7 @@ import { CZ_CALENDAR, fakeCalendars } from './fakeCalendars'
 import { fakeFx } from './fakeFx'
 import { fakeReports, type ReportRecord } from './fakeReports'
 import { zonedInput } from '../src/i18n/format'
+import { fakeCustomFieldSeed, fakeCustomFields } from './fakeCustomFields'
 
 export { MESSAGES }
 
@@ -347,6 +348,37 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   // Stažené soubory exportu (ADR-193) a uživatelé označení jako neaktivní v Keycloaku (ADR-138).
   const downloads: { path: string; filename: string; type: string; text: string }[] = []
   const inactiveUsers = new Set<string>(opts.inactiveUsers ?? [])
+  // Vlastní pole ukázky (ADR-196 až ADR-199): Obor u firmy a osobní údaj Datum narození u kontaktu.
+  const customFields = fakeCustomFields(
+    {
+      me: SELF,
+      can: (p) => user.permissions!.includes(p),
+      policy: <T,>(key: string) => policies.values[key] as T,
+      userActive: (id) => users.some((u) => u.id === id) && !inactiveUsers.has(id),
+      record: (entity, id) => {
+        if (entity === 'account') {
+          const a = accounts.find((x) => x.id === id)
+          return a ? { inScope: a.owner_id === SELF || a.owner_id === ME, active: a.status === 'active', label: a.name } : undefined
+        }
+        if (entity === 'contact') {
+          const c = contacts.find((x) => x.id === id)
+          return c ? { inScope: true, active: c.status === 'active' && !c.anonymized_at, label: [c.first_name, c.last_name].filter(Boolean).join(' '), ...(c.anonymized_at ? { anonymized: true } : {}) } : undefined
+        }
+        if (entity === 'lead') {
+          const l = leads.find((x) => x.id === id)
+          return l ? { inScope: true, active: !l.anonymized_at, label: [l.first_name, l.last_name].filter(Boolean).join(' ') } : undefined
+        }
+        const d = deals.find((x) => x.id === id)
+        return d ? { inScope: dealInScope(d), active: true, label: d.name } : undefined
+      },
+    },
+    fakeCustomFieldSeed(OTHER),
+  )
+  const OBOR = ['energetika', 'it', 'strojirenstvi']
+  accounts.forEach((a, i) => {
+    if (i < 6) a.custom = { obor: OBOR[i % 3]! }
+  })
+  if (contacts[0]) contacts[0].custom = { datum_narozeni: '1984-05-17' }
   // Obsah nahraných souborů podle URL nahrání. S blobDownloads (ukázka v prohlížeči) ho stažení vydá jako adresu blob:,
   // jinak testy dostanou adresu s3.test.
   const blobDownloads = opts.blobDownloads ?? false
@@ -579,13 +611,15 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   // Reporty nad sémantickou vrstvou (ADR-183 až ADR-186). Záznamy ukázky převedené na pole katalogu, rozsah dat
   // přihlášeného jako obchodník (vlastní záznamy, lead bez vlastníka), popisky z dat ukázky a přepočet přes kurzy ukázky.
   const stageById = (id: string) => pipelines.flatMap((p) => p.stages).find((s) => s.id === id)
+  // Vlastní pole jsou v katalogu reportů pod klíčem cf_<klíč> (ADR-199).
+  const cf = (x: { custom?: Record<string, unknown> }) => Object.fromEntries(Object.entries(x.custom ?? {}).map(([k, v]) => [`cf_${k}`, v]))
   const reportRecords: Record<string, () => ReportRecord[]> = {
-    account: () => accounts.map((a) => ({ id: a.id, name: a.name, ico: a.ico, status: a.status, owner_id: a.owner_id, legal_entity_id: a.legal_entity_id, created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' })),
-    contact: () => contacts.map((c) => ({ id: c.id, first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, account_id: c.account_id, status: c.status, master_source: c.master_source, owner_id: c.owner_id, legal_entity_id: c.legal_entity_id, anonymized: !!c.anonymized_at, created_at: '2026-11-02T09:00:00Z' })),
-    lead: () => leads.filter((l) => !l.merged_into_id).map((l) => ({ id: l.id, first_name: l.first_name, last_name: l.last_name, company_name: l.company_name, email: l.email, phone: l.phone, source: l.source, status: l.status, owner_id: l.owner_id, legal_entity_id: l.legal_entity_id, disqualification_reason_code: l.disqualification_reason_code, first_response_due_at: l.first_response_due_at, anonymized: !!l.anonymized_at, created_at: '2026-11-03T09:00:00Z' })),
+    account: () => accounts.map((a) => ({ ...cf(a), id: a.id, name: a.name, ico: a.ico, status: a.status, owner_id: a.owner_id, legal_entity_id: a.legal_entity_id, created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' })),
+    contact: () => contacts.map((c) => ({ ...cf(c), id: c.id, first_name: c.first_name, last_name: c.last_name, email: c.email, phone: c.phone, account_id: c.account_id, status: c.status, master_source: c.master_source, owner_id: c.owner_id, legal_entity_id: c.legal_entity_id, anonymized: !!c.anonymized_at, created_at: '2026-11-02T09:00:00Z' })),
+    lead: () => leads.filter((l) => !l.merged_into_id).map((l) => ({ ...cf(l), id: l.id, first_name: l.first_name, last_name: l.last_name, company_name: l.company_name, email: l.email, phone: l.phone, source: l.source, status: l.status, owner_id: l.owner_id, legal_entity_id: l.legal_entity_id, disqualification_reason_code: l.disqualification_reason_code, first_response_due_at: l.first_response_due_at, anonymized: !!l.anonymized_at, created_at: '2026-11-03T09:00:00Z' })),
     deal: () =>
       deals.map((d) => ({
-        id: d.id, name: d.name, account_id: d.account_id, primary_contact_id: d.primary_contact_id ?? null, pipeline_id: d.pipeline_id, stage_id: d.stage_id, status: d.status, forecast_category: d.forecast_category,
+        ...cf(d), id: d.id, name: d.name, account_id: d.account_id, primary_contact_id: d.primary_contact_id ?? null, pipeline_id: d.pipeline_id, stage_id: d.stage_id, status: d.status, forecast_category: d.forecast_category,
         currency: d.amount.currency, amount: d.amount.amount, list_amount: d.list_amount?.amount ?? null, actual_amount: d.actual_amount?.amount ?? null, probability: String(d.probability), expected_close_date: d.expected_close_date,
         closed_at: d.closed_at, owner_id: d.owner_id, legal_entity_id: d.legal_entity_id, loss_reason_code: d.loss_reason_code, on_hold: d.on_hold, on_hold_until: d.on_hold_until, has_line_items: false, reopened_count: '0',
         created_at: '2026-11-05T09:00:00Z', __currency: d.amount.currency, __status: d.status,
@@ -596,6 +630,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   const OWNER_FIELD: Record<string, string> = { account: 'owner_id', contact: 'owner_id', lead: 'owner_id', deal: 'owner_id', activity: 'actor_id', task: 'assignee_id' }
   const reports = fakeReports({
     me: SELF,
+    customFields: () => customFields.fields,
     can: (p) => user.permissions!.includes(p),
     enabled: (m) => features.find((f) => f.key === `module.${m}`)?.enabled !== false,
     records: (entity) => reportRecords[entity]!(),
@@ -656,6 +691,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path.startsWith('/v1/exchange-rates') || path === '/v1/exchange-rate-runs' || path === '/v1/currency-conversion' || path.startsWith('/v1/settings/exchange-rates/')) {
         const handled = fx.get(path, query)
+        if (handled !== undefined) return handled as T
+      }
+      if (path.startsWith('/v1/settings/custom-fields') || path.startsWith('/v1/custom-fields/')) {
+        const handled = customFields.get(path, query)
         if (handled !== undefined) return handled as T
       }
       if (path.startsWith('/v1/reports') || path.startsWith('/v1/dashboards')) {
@@ -960,6 +999,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         discountRules.push(r)
         return structuredClone(r) as T
       }
+      if (path === '/v1/settings/custom-fields') return customFields.post(path, body) as T
       if (path === '/v1/pipelines') {
         const b = body as Pipeline
         const created: Pipeline = { ...b, id: '50000000-0000-4000-8000-000000000099', version: 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `52000000-0000-4000-8000-00000000000${i}` })) }
@@ -1135,10 +1175,11 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return presentProcess(x) as T
       }
       if (path === '/v1/leads') {
-        const b = body as Partial<Lead>
+        const b = body as Partial<Lead> & { custom?: Record<string, unknown> }
+        const custom = customFields.apply('lead', 'create', b.custom as never)
         // Lead jen s údaji z požadavku, bez výchozích hodnot vzorového leadu.
         const { company_name: _company, first_name: _first, ...base } = lead(L(9), { email: null })
-        const created: Lead = { ...base, ...b }
+        const created: Lead = { ...base, ...b, custom }
         leads.unshift(created)
         return { lead: { ...created }, duplicate_candidate_ids: [L(2)] } as T
       }
@@ -1162,7 +1203,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         // Kontakt bez zadaného subjektu převezme subjekt firmy, bez firmy výchozí subjekt jako v API.
         const b = body as { account_id?: string; legal_entity_id?: string }
         const legal_entity_id = b.legal_entity_id ?? accounts.find((a) => a.id === b.account_id)?.legal_entity_id ?? LEGAL_ENTITY
-        const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, legal_entity_id, ...(body as object) }
+        const custom = customFields.apply('contact', 'create', (body as Contact).custom as never)
+        const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, legal_entity_id, ...(body as object), custom }
         contacts.unshift(c)
         return { ...c } as T
       }
@@ -1174,8 +1216,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return { ...c } as T
       }
       if (path === '/v1/deals') {
-        const b = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string }
-        requireCurrency('amount', b.amount.currency)
+        const raw = body as { name: string; account_id: string; pipeline_id: string; stage_id: string; amount: Deal['amount']; owner_id: string; custom?: Record<string, unknown> }
+        requireCurrency('amount', raw.amount.currency)
+        const b = { ...raw, custom: customFields.apply('deal', 'create', raw.custom as never) }
         const account = accounts.find((a) => a.id === b.account_id)
         const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: account?.name ?? null, legal_entity_id: account?.legal_entity_id ?? LEGAL_ENTITY })
         deals.unshift(created)
@@ -1201,8 +1244,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
       if (sm) return changeStage(sm[1]!, body as { stage_id: string; closed_at?: string; loss_reason_code?: string; reason?: string }, (o as { ifMatch: number }).ifMatch) as T
       if (path === '/v1/accounts') {
-        const b = body as { name: string; ico?: string; owner_id: string }
-        const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: b.owner_id, status: 'active', version: 1 }
+        const b = body as { name: string; ico?: string; owner_id: string; custom?: Record<string, unknown> }
+        const custom = customFields.apply('account', 'create', b.custom as never)
+        const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: b.owner_id, status: 'active', version: 1, custom }
         accounts.unshift(a)
         return a as T
       }
@@ -1242,6 +1286,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         Object.assign(policies, { changed_by: SELF, changed_at: '2026-12-03T12:00:00Z', version: policies.version + 1 })
         return structuredClone(policies) as T
       }
+      if (path.startsWith('/v1/settings/custom-fields/')) return customFields.patch(path, body, o.ifMatch) as T
+      // Vlastní pole záznamu se slučují s uloženými a ověřují jako v API (ADR-196).
+      const withCustom = (entity: 'account' | 'contact' | 'lead' | 'deal', current: { custom?: Record<string, unknown> }) => {
+        const b = body as { custom?: Record<string, unknown> }
+        return b.custom === undefined ? body : { ...b, custom: customFields.apply(entity, 'update', b.custom as never, (current.custom ?? {}) as never) }
+      }
       const rc = path.match(/^\/v1\/settings\/reason-codes\/([^/]+)\/([^/]+)$/)
       if (rc) {
         const c = reasonCodes.find((x) => x.list === rc[1] && x.code === rc[2])!
@@ -1258,13 +1308,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const l = leads.find((x) => `/v1/leads/${x.id}` === path)
       if (l) {
         if (o.ifMatch !== l.version) throw apiProblem(412, 'precondition-failed')
-        Object.assign(l, body, { version: l.version + 1 })
+        Object.assign(l, withCustom('lead', l), { version: l.version + 1 })
         return { ...l } as T
       }
       const c = contacts.find((x) => `/v1/contacts/${x.id}` === path)
       if (c) {
         if (o.ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
-        Object.assign(c, body, { version: c.version + 1 })
+        Object.assign(c, withCustom('contact', c), { version: c.version + 1 })
         return { ...c } as T
       }
       const d = deals.find((x) => `/v1/deals/${x.id}` === path)
@@ -1272,12 +1322,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (o.ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         const b = body as Partial<Deal>
         if (b.amount && (b.amount.currency !== d.amount.currency || b.amount.amount !== d.amount.amount)) requireCurrency('amount', b.amount.currency)
-        Object.assign(d, body, { version: d.version + 1 })
+        Object.assign(d, withCustom('deal', d), { version: d.version + 1 })
         return { ...d } as T
       }
       const a = accounts.find((x) => `/v1/accounts/${x.id}` === path)!
       if (o.ifMatch !== a.version) throw apiProblem(412, 'precondition-failed')
-      Object.assign(a, body, { version: a.version + 1 })
+      Object.assign(a, withCustom('account', a), { version: a.version + 1 })
       return { ...a } as T
     },
     async versioned<T>(method: 'GET' | 'POST', path: string, opts: { body?: unknown; idempotencyKey?: string; ifMatch?: number } = {}) {
@@ -1449,5 +1499,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, customFields, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

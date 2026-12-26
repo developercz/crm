@@ -1,7 +1,7 @@
 import type { ReportCell, ReportColumn, ReportDisplay, ReportRefValue, ReportResult } from '../../api/types'
 import { localized, type I18n } from '../../i18n/I18n'
 import { addDays } from '../../i18n/format'
-import { periodLabel } from './labels'
+import { enumLabel, periodLabel } from './labels'
 
 // Převod výsledku reportu na data grafu (ADR-189). Graf je jen jiná podoba téhož výsledku: kategorie jsou skupiny první
 // úrovně, řady skupiny druhé úrovně a hodnota je zvolený výpočet. Výsledek, který by graf nezobrazil srozumitelně (koláč
@@ -40,7 +40,7 @@ export function groupText(i18n: I18n, entity: string, col: ReportColumn, cell: R
     return localized(cell.label, cell.label_translations, i18n.locale)
   }
   if (col.type === 'period') return periodLabel(i18n, String(cell), col.period ?? 'day')
-  if (col.type === 'enum') return i18n.t(`reports.enum.${entity}.${col.field}`, { value: String(cell) })
+  if (col.type === 'enum') return enumLabel(i18n.t, entity, col.field ?? '', String(cell))
   if (col.type === 'boolean') return i18n.t('reports.bool', { value: String(cell) })
   if (col.type === 'date') return i18n.date(String(cell))
   if (col.type === 'number') return i18n.number(String(cell))
