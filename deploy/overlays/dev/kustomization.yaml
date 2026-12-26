@@ -35,10 +35,10 @@ configMapGenerator:
 images:
   - name: crm-api
     newName: ghcr.io/developercz/crm-api
-    digest: sha256:2c915aecdabc78a1ac9aa232507ba149a716888e752b39b27f8fd0ebab64be9b
+    digest: sha256:9c1fed4a5f086448609673a257cbe98d8a592214c629068833d0c38ba047c9dd
   - name: crm-web
     newName: ghcr.io/developercz/crm-web
-    digest: sha256:ddfc2662e4f819bb0a5641226a6937342450a233c195ce59c12be1c9ba6929ed
+    digest: sha256:328745ecb2d0c8a5c1a1763d169017c3d02ddace491c09595da77ceee29584d5
 patches:
   # Značka prostředí databáze. Zapíše se při prvním běhu migrací a neshoda pak migrace zastaví (ADR-140).
   - target: { kind: Job, name: crm-api-migrate }
