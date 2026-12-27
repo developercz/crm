@@ -57,7 +57,7 @@ const outbound = new OutboundGateway({
   maxReplicas: config.quota.maxReplicas,
   log: (message, err) => quotaLog(message, err),
 })
-const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx })
+const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx, recordFields: contract.recordFields })
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)

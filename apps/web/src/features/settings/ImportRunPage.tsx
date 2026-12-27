@@ -150,7 +150,48 @@ function RunDetail({ run, refreshing, onRefresh }: { run: ImportRun; refreshing:
           </tbody>
         </table>
       </div>
+      {run.mode === 'dry_run' && run.status !== 'queued' ? <RuleViolations run={run} /> : null}
       {run.status !== 'queued' ? <Issues run={run} /> : null}
+    </>
+  )
+}
+
+// Přehled porušení validačních pravidel ve zkušebním běhu (ADR-204). Import pravidla nevynucuje a záznamy převede, přehled
+// jen říká, kolik převedených záznamů bude potřebovat úpravu. Nese jen název pravidla a počet, žádné hodnoty záznamů.
+function RuleViolations({ run }: { run: ImportRun }) {
+  const t = useT()
+  const i18n = useI18n()
+  return (
+    <>
+      <h3 id="import-rules-title">{t('import.rule_violations')}</h3>
+      <p className={ui.hint}>{t('import.rule_violations_hint')}</p>
+      {!run.rule_violations.length ? (
+        <p className={ui.hint}>{t(run.status === 'running' ? 'import.rule_violations_pending' : 'import.rule_violations_none')}</p>
+      ) : (
+        <div className={ui.tableContainer} role="region" aria-labelledby="import-rules-title" tabIndex={0}>
+          <table className={ui.table} aria-labelledby="import-rules-title">
+            <thead>
+              <tr>
+                <th scope="col">{t('import.rule_name')}</th>
+                <th scope="col">{t('import.rule_entity')}</th>
+                <th scope="col">{t('import.rule_count')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {run.rule_violations.map((v) => (
+                <tr key={v.rule_id}>
+                  <th scope="row">{v.name ?? t('import.rule_removed')}</th>
+                  <td>{t('import.rule_entity_value', { entity: v.entity })}</td>
+                  <td>{i18n.number(v.count)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p>
+        <Link to="/settings/validation-rules">{t('import.rule_violations_link')}</Link>
+      </p>
     </>
   )
 }

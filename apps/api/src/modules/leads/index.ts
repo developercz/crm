@@ -15,7 +15,8 @@ import { CORE_ERASURE_PHASE, accountForWrite, accountNames, contactForWrite, ins
 import { deadlineAt, type TimeBasis } from '../../platform/business-time.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { requireAllowedCurrency } from '../../platform/money.js'
-import { withCustomFields } from '../../platform/custom-fields.js'
+import { mergeCustomValues, withCustomFields, type MergeChoice } from '../../platform/custom-fields.js'
+import { changesBetween, recordCustomValueChanges } from '../../platform/custom-value-history.js'
 import { mappedCustomValues } from '../../platform/conversion-mapping.js'
 import { firstOpenStage, insertDeal, teamPipeline } from '../deals/index.js'
 import { convertedDealsPort } from '../deals/ports.js'
@@ -145,9 +146,9 @@ async function firstResponseDue(tx: Tx, policies: Pick<PolicyReader, 'get'>, now
 export type ImportedLeadStatus = 'new' | 'contacted' | 'qualified' | 'disqualified'
 export async function importLead(
   w: ImportWriter,
-  b: { first_name: string | null; last_name: string; company_name: string | null; email: string | null; phone: string | null; owner_id: string | null; status: ImportedLeadStatus; disqualification_reason_code: string | null },
+  b: { first_name: string | null; last_name: string; company_name: string | null; email: string | null; phone: string | null; owner_id: string | null; status: ImportedLeadStatus; disqualification_reason_code: string | null; custom?: Record<string, unknown> },
   origin: RecordOrigin,
-): Promise<{ result: 'created' | 'existing'; id: string }> {
+): Promise<{ result: 'created'; id: string; view: () => Promise<Record<string, unknown>> } | { result: 'existing'; id: string }> {
   const existing = await w.tx.selectFrom('leads.leads').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
   if (existing) return { result: 'existing', id: existing.id }
   if (b.owner_id) await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
@@ -157,7 +158,7 @@ export async function importLead(
   }
   const now = new Date()
   const id = randomUUID()
-  await w.tx
+  const row = await w.tx
     .insertInto('leads.leads')
     .values({
       id,
@@ -179,14 +180,16 @@ export async function importLead(
       converted_account_id: null,
       converted_contact_id: null,
       converted_deal_id: null,
+      custom: JSON.stringify(b.custom ?? {}),
       version: 1,
       created_at: now,
       updated_at: now,
       ...originColumns(origin),
     })
-    .execute()
-  await auditImported(w, 'lead.imported', 'lead', id, Object.keys(b).filter((k) => b[k as keyof typeof b] !== null))
-  return { result: 'created', id }
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await auditImported(w, 'lead.imported', 'lead', id, withCustomFields(Object.keys(b).filter((k) => b[k as keyof typeof b] !== null), Object.keys(b.custom ?? {})))
+  return { result: 'created', id, view: async () => toLead(row) }
 }
 
 // Leady podle původu ve zdroji, sloučené převedené na přeživší (ADR-68).
@@ -237,7 +240,7 @@ export async function leadMatches(db: Db | Tx, id: string): Promise<{ id: string
 
 // Sloučení leadů (ADR-68, ADR-82). Konvertovaný, anonymizovaný, sloučený nebo zamčený lead sloučit nelze (ADR-171).
 // Přeživší si ponechá stav a vlastníka, prázdná pole doplní ze sloučeného.
-export async function mergeLeads(ctx: RequestContext, survivorId: string, mergedId: string) {
+export async function mergeLeads(ctx: RequestContext, survivorId: string, mergedId: string, choices?: Record<string, MergeChoice>) {
   const tx = ctx.db as Tx
   const ids = survivorId < mergedId ? [survivorId, mergedId] : [mergedId, survivorId]
   const rows = []
@@ -254,6 +257,11 @@ export async function mergeLeads(ctx: RequestContext, survivorId: string, merged
   await tx.updateTable('leads.leads').set({ merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const fills: Record<string, unknown> = {}
   for (const k of ['first_name', 'company_name', 'email', 'phone', 'owner_id'] as const) if (s[k] === null && m[k] !== null) fills[k] = m[k]
+  // Vlastní pole přeživšího a historie se zdrojem merge (ADR-205, ADR-207).
+  const before = (s.custom ?? {}) as Record<string, unknown>
+  const custom = await mergeCustomValues(tx, ctx.policies, 'lead', before, (m.custom ?? {}) as Record<string, unknown>, choices)
+  await recordCustomValueChanges(tx, { entity: 'lead', recordId: s.id, changes: changesBetween(before, custom.values, custom.changed), source: 'merge', actorId: ctx.principal.id })
+  if (custom.changed.length) fills.custom = JSON.stringify(custom.values)
   const version = s.version + 1
   await tx.updateTable('leads.leads').set({ ...fills, version, updated_at: new Date() }).where('id', '=', s.id).execute()
   await ctx.events.write(tx, { type: 'lead.merged', aggregateType: 'lead', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
@@ -427,7 +435,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
         let customChanged: string[] = []
         if (b.custom !== undefined) {
-          const custom = await ctx.customFields.prepare('lead', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>)
+          const custom = await ctx.customFields.prepare('lead', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>, { recordId: row.id })
           if (custom.changed.length) {
             changes.custom = JSON.stringify(custom.values)
             customChanged = custom.changed

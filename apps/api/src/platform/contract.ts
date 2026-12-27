@@ -167,7 +167,10 @@ export function checkPermissionRules(doc: Doc): string[] {
 const CUSTOM_ENTITIES = ['account', 'contact', 'lead', 'deal']
 
 export type RecordEntity = 'account' | 'contact' | 'lead' | 'deal'
-export type StandardRecordField = { key: string; type: 'string' | 'enum' | 'boolean' | 'ref' | 'user' | 'number' | 'money' | 'date' | 'datetime'; values?: string[]; form: 'edit' | 'create' | 'none'; createRequired: boolean }
+// Druh odkazovaného záznamu u pole typu ref pro výběr záznamu v editoru pravidel (ADR-209).
+export const RECORD_REF_KINDS = ['account', 'contact', 'lead', 'deal', 'stage', 'pipeline', 'legal_entity'] as const
+export type RecordRefKind = (typeof RECORD_REF_KINDS)[number]
+export type StandardRecordField = { key: string; type: 'string' | 'enum' | 'boolean' | 'ref' | 'user' | 'number' | 'money' | 'date' | 'datetime'; values?: string[]; ref?: RecordRefKind; form: 'edit' | 'create' | 'none'; createRequired: boolean }
 export type RecordFieldCatalog = Record<RecordEntity, StandardRecordField[]>
 
 const RECORD_FIELD_TYPES = ['string', 'enum', 'boolean', 'ref', 'user', 'number', 'money', 'date', 'datetime']
@@ -183,12 +186,14 @@ export function readRecordFields(doc: Doc): RecordFieldCatalog {
     if (!fields || typeof fields !== 'object') throw new Error(`x-record-fields: chybí entita ${entity}`)
     out[entity] = Object.entries<Doc>(fields).map(([key, f]) => {
       if (!/^[a-z][a-z0-9_]{0,59}$/.test(key)) throw new Error(`x-record-fields.${entity}: neplatný klíč ${key}`)
-      for (const k of Object.keys(f)) if (!['type', 'values', 'form', 'create_required'].includes(k)) throw new Error(`x-record-fields.${entity}.${key}: neznámá položka ${k}`)
+      for (const k of Object.keys(f)) if (!['type', 'values', 'ref', 'form', 'create_required'].includes(k)) throw new Error(`x-record-fields.${entity}.${key}: neznámá položka ${k}`)
       if (!RECORD_FIELD_TYPES.includes(f.type)) throw new Error(`x-record-fields.${entity}.${key}: neznámý typ ${String(f.type)}`)
       if ((f.type === 'enum') !== Array.isArray(f.values)) throw new Error(`x-record-fields.${entity}.${key}: values jen a vždy u enum`)
+      if ((f.type === 'ref') !== (f.ref !== undefined)) throw new Error(`x-record-fields.${entity}.${key}: ref jen a vždy u typu ref`)
+      if (f.ref !== undefined && !(RECORD_REF_KINDS as readonly string[]).includes(f.ref)) throw new Error(`x-record-fields.${entity}.${key}: neznámý druh odkazu ${String(f.ref)}`)
       if (!['edit', 'create', 'none'].includes(f.form)) throw new Error(`x-record-fields.${entity}.${key}: neznámý form ${String(f.form)}`)
       if (f.create_required && f.form === 'none') throw new Error(`x-record-fields.${entity}.${key}: povinné při založení musí jít zadat`)
-      return { key, type: f.type, ...(f.values ? { values: f.values.map(String) } : {}), form: f.form, createRequired: f.create_required === true }
+      return { key, type: f.type, ...(f.values ? { values: f.values.map(String) } : {}), ...(f.ref ? { ref: f.ref as RecordRefKind } : {}), form: f.form, createRequired: f.create_required === true }
     })
   }
   for (const k of Object.keys(root)) if (!CUSTOM_ENTITIES.includes(k)) throw new Error(`x-record-fields: neznámá entita ${k}`)

@@ -1,5 +1,6 @@
 import { sql } from 'kysely'
 import { personalCustomKeys, withoutKeys } from '../../platform/custom-fields.js'
+import { anonymizeCustomValueHistory } from '../../platform/custom-value-history.js'
 import { replayById, type ModuleDefinition, type PortResolver } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
 import { dealOperations } from './deals.js'
@@ -80,7 +81,7 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
       const fromContacts = await dealIdsOfContacts(tx, scope.contactIds)
       const fromLeads = await ports.get(convertedDealsPort)(tx, scope.leadIds)
       const ids = [...new Set([...fromContacts, ...fromLeads])]
-      if (!ids.length) return { deals: 0, deal_history: 0, deal_custom: 0 }
+      if (!ids.length) return { deals: 0, deal_history: 0, deal_custom: 0, deal_custom_history: 0 }
       const deals = await tx
         .updateTable('deals.deals')
         .set((eb) => ({ loss_note: null, hold_reason: null, version: eb('version', '+', 1), updated_at: new Date() }))
@@ -99,7 +100,9 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
             .where(sql<boolean>`custom ?| ${personal}::text[]`)
             .executeTakeFirst()
         : { numUpdatedRows: 0n }
-      return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows), deal_custom: Number(custom.numUpdatedRows) }
+      // Historie vlastních polí obchodů: hodnoty polí s osobním údajem včetně archivovaných, ostatní zůstávají (ADR-207).
+      const customHistory = await anonymizeCustomValueHistory(tx, 'deal', ids, personal)
+      return { deals: Number(deals.numUpdatedRows), deal_history: Number(history.numUpdatedRows), deal_custom: Number(custom.numUpdatedRows), deal_custom_history: customHistory }
     },
     // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
     replays: {

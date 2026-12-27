@@ -71,6 +71,39 @@ describe('adaptér HubSpot (ADR-143)', () => {
     expect(hs.requests.map((r) => r.path)).toEqual(['/account-info/2026-09/details', '/crm/pipelines/2026-09/deals', '/crm/properties/2026-09/contacts/hs_lead_status', '/crm/owners/2026-09', '/crm/owners/2026-09'])
   })
 
+  it('vlastnosti z mapování vlastních polí: firmy, kontakty a leady z kontaktů zvlášť, obchody, katalog na vyžádání bez skrytých (ADR-204, ADR-160)', async () => {
+    hs.objects.companies = [{ id: '1', properties: { name: 'Alfa', hubspot_owner_id: null, industry: ' TECH ', ico_cz: null } }]
+    hs.objects.contacts = [
+      { id: '10', properties: { lastname: 'Kontakt', vip: 'true', lifecyclestage: 'customer' } },
+      { id: '11', properties: { lastname: 'Lead', budget_band: 'B', lifecyclestage: 'lead' } },
+    ]
+    const a = adapter()
+    const opts = (customProperties: Record<string, string[]>) => ({ signal: signal(), icoProperty: 'ico_cz', activitiesSince: '2000-01-01', minRemainingApiRequests: null, customProperties })
+    const accounts = await a.readPage('accounts', null, opts({ accounts: ['industry', 'ico_cz'] }))
+    expect(accounts.records[0]).toMatchObject({ custom: { industry: 'TECH', ico_cz: null } })
+    expect(hs.requests.at(-1)!.query.properties).toBe('name,hubspot_owner_id,ico_cz,industry')
+    const contacts = await a.readPage('contacts', null, opts({ contacts: ['vip'], leads: ['budget_band'] }))
+    expect(contacts.records).toEqual([expect.objectContaining({ id: '10', custom: { vip: 'true' } })])
+    const leads = await a.readPage('leads', null, opts({ contacts: ['vip'], leads: ['budget_band'] }))
+    expect(leads.records).toEqual([expect.objectContaining({ id: '11', custom: { budget_band: 'B' } })])
+    expect(hs.requests.at(-1)!.query.properties).toContain('budget_band')
+    // Bez mapování záznam custom nemá.
+    expect((await a.readPage('accounts', null, opts({}))).records[0]).not.toHaveProperty('custom')
+    hs.properties = {
+      companies: [{ name: 'industry', label: 'Odvětví', type: 'enumeration', options: [{ label: 'Technologie', value: 'TECH' }, { label: 'Staré', value: 'OLD', hidden: true }] }, { name: 'secret', label: 'Skryté', type: 'string', hidden: true }],
+      contacts: [{ name: 'vip', label: 'VIP', type: 'bool' }],
+      deals: [],
+    }
+    expect((await a.catalog(signal())).properties).toBeUndefined()
+    const c = await a.catalog(signal(), { pool: 'realtime', properties: true })
+    expect(c.properties).toEqual({
+      accounts: [{ name: 'industry', label: 'Odvětví', type: 'enumeration', options: [{ value: 'TECH', label: 'Technologie' }] }],
+      contacts: [{ name: 'vip', label: 'VIP', type: 'bool', options: [] }],
+      leads: [{ name: 'vip', label: 'VIP', type: 'bool', options: [] }],
+      deals: [],
+    })
+  })
+
   it('firmy po stránkách s kurzorem, jen nearchivované, s vlastností IČO z mapování', async () => {
     hs.objects.companies = [1, 2, 3].map((i) => ({ id: String(i), properties: { name: ` Firma ${i} `, hubspot_owner_id: '501', ico_cz: i === 1 ? '12345678' : null } }))
     const a = adapter()

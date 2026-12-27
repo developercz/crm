@@ -307,6 +307,7 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
       <LayoutDetail
         entity="lead"
         values={lead.custom}
+        recordId={lead.access === 'resolver' ? undefined : lead.id}
         items={{
           first_name: { label: t('contacts.field_first_name'), value: lead.first_name ?? '—' },
           last_name: { label: t('contacts.field_last_name'), value: lead.anonymized_at ? t('common.anonymized') : (lead.last_name ?? '—') },

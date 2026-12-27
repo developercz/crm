@@ -112,15 +112,16 @@ export async function insertAccount(ctx: RequestContext, b: { name: string; ico?
 // Nepublikuje account.created, import posílá jen událost o dokončení běhu. erp_id import nikdy nezapisuje (ADR-24, ADR-55).
 export async function importAccount(
   w: ImportWriter,
-  b: { name: string; ico?: string | null; owner_id: string },
+  b: { name: string; ico?: string | null; owner_id: string; custom?: Record<string, unknown> },
   origin: RecordOrigin,
-): Promise<{ result: 'created'; id: string; icoHolderId: string | null } | { result: 'existing'; id: string }> {
+): Promise<{ result: 'created'; id: string; icoHolderId: string | null; view: () => Promise<Record<string, unknown>> } | { result: 'existing'; id: string }> {
   const existing = await w.tx.selectFrom('core.accounts').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
   if (existing) return { result: 'existing', id: existing.id }
   await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
   const holder = b.ico ? await w.tx.selectFrom('core.accounts').select('id').where('ico', '=', b.ico).where('status', '=', 'active').executeTakeFirst() : undefined
   const id = randomUUID()
-  await w.tx
+  // Hodnoty vlastních polí ověřil modul import podle metadat (ADR-204), výchozí hodnoty import nedoplňuje.
+  const row = await w.tx
     .insertInto('core.accounts')
     .values({
       id,
@@ -132,13 +133,15 @@ export async function importAccount(
       owner_id: b.owner_id,
       status: 'active',
       merged_into_id: null,
-      custom: '{}',
+      custom: JSON.stringify(b.custom ?? {}),
       version: 1,
       ...originColumns(origin),
     })
-    .execute()
-  await auditImported(w, 'account.imported', 'account', id, Object.keys(b).filter((k) => !(k === 'ico' && holder)))
-  return { result: 'created', id, icoHolderId: holder?.id ?? null }
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await auditImported(w, 'account.imported', 'account', id, withCustomFields(Object.keys(b).filter((k) => !(k === 'ico' && holder)), Object.keys(b.custom ?? {})))
+  // Stav záznamu ve tvaru odpovědi API pro přehled porušení pravidel ve zkušebním běhu (ADR-204).
+  return { result: 'created', id, icoHolderId: holder?.id ?? null, view: async () => toAccount(row) }
 }
 
 // Firmy podle původu ve zdroji. Sloučená firma se převede na přeživší, aby se na ni navázaly kontakty a obchody (ADR-68).
@@ -201,7 +204,7 @@ export const accountOperations: Record<string, OperationHandler> = {
     if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
     let customChanged: string[] = []
     if (b.custom !== undefined) {
-      const custom = await ctx.customFields.prepare('account', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>)
+      const custom = await ctx.customFields.prepare('account', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>, { recordId: row.id })
       if (custom.changed.length) {
         changes.custom = JSON.stringify(custom.values)
         customChanged = custom.changed

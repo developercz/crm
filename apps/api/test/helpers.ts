@@ -33,7 +33,7 @@ import { redisUrl } from './redis-helpers.js'
 import { CustomFieldCache } from '../src/platform/custom-fields.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.48.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.49.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
@@ -140,7 +140,7 @@ export const testErasureJournal = S3_ENDPOINT ? testJournal() : noErasureJournal
 export const testJournalReader = (bucket = TEST_JOURNAL_BUCKET): ErasureJournalReader => s3ErasureJournalReader(journalConfig(bucket))
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/messages')
 export const MESSAGES = loadShippedMessages(MESSAGES_DIR, 'cs-CZ')
-export const modules = createModules({ storage: testStorage, erasureJournal: testErasureJournal, messages: MESSAGES })
+export const modules = createModules({ storage: testStorage, erasureJournal: testErasureJournal, messages: MESSAGES, recordFields: contract.recordFields })
 export const ports = portsOf(modules)
 
 export const INBOUND_HOST = 'inbound.test'
@@ -184,6 +184,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
             storage: testStorage,
             erasureJournal: opts.erasureJournal ?? testErasureJournal,
             messages: MESSAGES,
+            recordFields: contract.recordFields,
             ...(opts.inbound ? { inbound: opts.inbound } : {}),
             ...(opts.importConfig ? { import: opts.importConfig, outbound } : {}),
             ...(opts.fx ? { outbound, fx: { cnbBaseUrl: 'https://cnb.test/kurzy/', requestTimeoutMs: 2000 }, ...(opts.fx.now ? { fxNow: opts.fx.now } : {}) } : {}),

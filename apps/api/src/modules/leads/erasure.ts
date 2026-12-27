@@ -1,12 +1,13 @@
 import type { Db, Tx } from '../../platform/db.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { ErasureHandler } from '../../platform/modules.js'
+import { anonymizeCustomValueHistory } from '../../platform/custom-value-history.js'
 import { ANONYMIZED } from '../core/index.js'
 import { dealIdsOfContacts } from '../deals/index.js'
 
 // Modul leadů vlastní subjekt lead, anonymizuje v poslední fázi (ADR-67). Opakování přeskočí hotové leady.
 export const eraseLeads: ErasureHandler = async (tx, scope) => {
-  if (!scope.leadIds.length) return { leads: 0 }
+  if (!scope.leadIds.length) return { leads: 0, lead_custom_history: 0 }
   const done = await tx
     .updateTable('leads.leads')
     .set((eb) => ({ first_name: null, last_name: ANONYMIZED, company_name: null, email: null, phone: null, disqualification_note: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
@@ -17,7 +18,9 @@ export const eraseLeads: ErasureHandler = async (tx, scope) => {
   for (const l of done) {
     await writeAudit(tx, { actorType: 'system', actorId: null, action: 'lead.anonymized', entityType: 'lead', entityId: l.id, changedFields: ['first_name', 'last_name', 'company_name', 'email', 'phone', 'disqualification_note', 'custom'], correlationId: scope.requestId })
   }
-  return { leads: done.length }
+  // Hodnoty historie vlastních polí všech zahrnutých leadů, i dříve anonymizovaných, opakování nic nezmění (ADR-207).
+  const history = await anonymizeCustomValueHistory(tx, 'lead', scope.leadIds)
+  return { leads: done.length, lead_custom_history: history }
 }
 
 // ---------- veřejné API pro modul soukromí a obchody (ADR-35) ----------

@@ -30,11 +30,11 @@ export const newGroup = (mode: 'all' | 'any' = 'all'): GroupDraft => ({ kind: 'g
 
 export const newRuleDraft = (): RuleDraft => ({ name: '', description: '', active: true, operations: ['create', 'update'], root: newGroup(), error_field: '', message: '', message_translations: {} })
 
-// Operátory nabízené editorem. U odkazu na záznam (firma, fáze, pipeline) editor nabízí jen operátory bez hodnoty,
-// protože výběr konkrétního záznamu by potřeboval hledání. API přijme i ostatní operátory, například z integrace.
-export function editorOperators(f: Pick<RecordField, 'type'> | undefined): readonly Operator[] {
+// Operátory nabízené editorem. U odkazu se známým druhem záznamu editor nabídne výběr záznamu hledáním nebo ze seznamu
+// a pravidlo uloží jen id (ADR-209). Odkaz bez druhu by šlo zadat jen jako id, proto má jen operátory bez hodnoty.
+export function editorOperators(f: Pick<RecordField, 'type' | 'ref'> | undefined): readonly Operator[] {
   if (!f) return []
-  if (f.type === 'ref') return NO_VALUE
+  if (f.type === 'ref' && !f.ref) return NO_VALUE
   return OPERATORS_BY_TYPE[f.type]
 }
 

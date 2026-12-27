@@ -1,6 +1,16 @@
 import type { RequestContext } from '../../platform/modules.js'
 import type { Tx } from '../../platform/db.js'
 import { msg, problems } from '../../platform/problem.js'
+import { mergeCustomValues, type MergeChoice } from '../../platform/custom-fields.js'
+import { changesBetween, recordCustomValueChanges } from '../../platform/custom-value-history.js'
+
+// Vlastní pole přeživšího po sloučení a zápis změn do historie se zdrojem merge (ADR-205, ADR-207).
+async function mergedCustom(ctx: RequestContext, entity: 'account' | 'contact', survivorId: string, s: unknown, m: unknown, choices: Record<string, MergeChoice> | undefined) {
+  const before = (s ?? {}) as Record<string, unknown>
+  const r = await mergeCustomValues(ctx.db, ctx.policies, entity, before, (m ?? {}) as Record<string, unknown>, choices)
+  await recordCustomValueChanges(ctx.db, { entity, recordId: survivorId, changes: changesBetween(before, r.values, r.changed), source: 'merge', actorId: ctx.principal.id })
+  return r.changed.length ? { custom: JSON.stringify(r.values) } : {}
+}
 
 // Prázdná pole přeživšího se doplní ze sloučeného záznamu (ADR-68).
 const fill = <T extends Record<string, unknown>>(survivor: T, merged: T, keys: (keyof T)[]): object => {
@@ -19,7 +29,7 @@ async function lockPair<T extends { id: string }>(load: (id: string) => Promise<
 }
 
 // Sloučení firem (ADR-68, ADR-82). Firmy s různým erp_id nebo IČO sloučit nelze. Má-li erp_id jen jedna, musí přežít ona.
-export async function mergeAccounts(ctx: RequestContext, survivorId: string, mergedId: string) {
+export async function mergeAccounts(ctx: RequestContext, survivorId: string, mergedId: string, choices?: Record<string, MergeChoice>) {
   const tx = ctx.db as Tx
   const [s, m] = await lockPair((id) => tx.selectFrom('core.accounts').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(), survivorId, mergedId)
   for (const r of [s, m]) if (r.status !== 'active' || r.merged_into_id) throw problems.conflict(msg('api.core.firma_je_archivovana_nebo'))
@@ -28,14 +38,15 @@ export async function mergeAccounts(ctx: RequestContext, survivorId: string, mer
   if (m.erp_id && !s.erp_id) throw problems.validation([{ field: 'survivor', message: msg('api.core.prezit_musi_firma_sparovana') }])
   await tx.updateTable('core.accounts').set({ status: 'archived', merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const version = s.version + 1
-  await tx.updateTable('core.accounts').set({ ...fill(s, m, ['ico', 'dic']), version, updated_at: new Date() }).where('id', '=', s.id).execute()
+  const custom = await mergedCustom(ctx, 'account', s.id, s.custom, m.custom, choices)
+  await tx.updateTable('core.accounts').set({ ...fill(s, m, ['ico', 'dic']), ...custom, version, updated_at: new Date() }).where('id', '=', s.id).execute()
   await tx.updateTable('core.contacts').set({ account_id: s.id }).where('account_id', '=', m.id).execute()
   await ctx.events.write(tx, { type: 'account.merged', aggregateType: 'account', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
 }
 
 // Sloučení kontaktů. Anonymizovaný, archivovaný, sloučený nebo zamčený kontakt sloučit nelze (ADR-68, ADR-83).
 // Anonymizovaný vrací 409 subject-anonymized jako každý zápis k anonymizovanému kontaktu (ADR-170, ADR-171).
-export async function mergeContacts(ctx: RequestContext, survivorId: string, mergedId: string) {
+export async function mergeContacts(ctx: RequestContext, survivorId: string, mergedId: string, choices?: Record<string, MergeChoice>) {
   const tx = ctx.db as Tx
   const [s, m] = await lockPair((id) => tx.selectFrom('core.contacts').selectAll().where('id', '=', id).forUpdate().executeTakeFirst(), survivorId, mergedId)
   for (const r of [s, m]) {
@@ -45,6 +56,7 @@ export async function mergeContacts(ctx: RequestContext, survivorId: string, mer
   }
   await tx.updateTable('core.contacts').set({ status: 'archived', merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const version = s.version + 1
-  await tx.updateTable('core.contacts').set({ ...fill(s, m, ['first_name', 'email', 'phone', 'account_id']), version, updated_at: new Date() }).where('id', '=', s.id).execute()
+  const custom = await mergedCustom(ctx, 'contact', s.id, s.custom, m.custom, choices)
+  await tx.updateTable('core.contacts').set({ ...fill(s, m, ['first_name', 'email', 'phone', 'account_id']), ...custom, version, updated_at: new Date() }).where('id', '=', s.id).execute()
   await ctx.events.write(tx, { type: 'contact.merged', aggregateType: 'contact', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
 }

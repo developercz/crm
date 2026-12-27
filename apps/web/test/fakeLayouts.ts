@@ -17,12 +17,14 @@ type Deps = {
   today(): string
 }
 
-type StandardField = { type: RecordField['type']; values?: string[]; form: RecordField['form']; create_required?: boolean }
+type StandardField = { type: RecordField['type']; values?: string[]; ref?: RecordField['ref']; form: RecordField['form']; create_required?: boolean }
 const STANDARD = catalog.recordFields as unknown as Record<CustomFieldEntity, { fields: Record<string, StandardField> }>
 const READ: Record<CustomFieldEntity, string> = { account: 'crm:accounts:read', contact: 'crm:contacts:read', lead: 'crm:leads:read', deal: 'crm:deals:read' }
 const invalid = (errors: FieldText[]) => apiProblem(422, 'validation', undefined, errors)
 
 export const RULE_OBOR = 'af000000-0000-4000-8000-000000000001'
+
+export const RULE_STAGE = 'af000000-0000-4000-8000-000000000002'
 
 export function fakeLayouts(deps: Deps) {
   const now = '2026-12-26T10:00:00Z'
@@ -43,6 +45,23 @@ export function fakeLayouts(deps: Deps) {
       changed_by: deps.me,
       changed_at: now,
     },
+    // Pravidlo nad odkazem na fázi, která už neexistuje: editor ji ukáže jako nedostupný záznam (ADR-209).
+    {
+      id: RULE_STAGE,
+      entity: 'deal',
+      name: 'Stará fáze',
+      description: null,
+      active: false,
+      operations: ['update'],
+      condition: { field: 'stage_id', op: 'eq', value: '40000000-0000-4000-8000-0000000000ff' },
+      error_field: 'stage_id',
+      message: 'Tuto fázi už nepoužívejte',
+      message_translations: {},
+      version: 1,
+      created_at: now,
+      changed_by: deps.me,
+      changed_at: now,
+    },
   ]
   const layouts: PageLayout[] = []
   let mapping: LeadConversionMapping = { items: [], version: 1, changed_by: null, changed_at: null }
@@ -54,7 +73,7 @@ export function fakeLayouts(deps: Deps) {
 
   function recordFields(entity: CustomFieldEntity): RecordField[] {
     return [
-      ...Object.entries(STANDARD[entity].fields).map(([key, f]) => ({ key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), form: f.form, create_required: f.create_required === true })),
+      ...Object.entries(STANDARD[entity].fields).map(([key, f]) => ({ key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), ...(f.ref ? { ref: f.ref } : {}), form: f.form, create_required: f.create_required === true })),
       ...deps
         .customFields()
         .filter((d) => d.entity === entity)
@@ -63,6 +82,7 @@ export function fakeLayouts(deps: Deps) {
           source: 'custom' as const,
           type: customFieldConditionType(d.type),
           ...(d.type === 'picklist' || d.type === 'multi_picklist' ? { values: d.options.map((o) => o.code) } : {}),
+          ...(d.type === 'record' && d.ref_entity ? { ref: d.ref_entity } : {}),
           form: 'edit' as const,
           create_required: false,
           archived: d.status === 'archived',

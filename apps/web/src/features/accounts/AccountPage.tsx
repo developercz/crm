@@ -155,6 +155,7 @@ function Details({ account }: { account: Account }) {
       <LayoutDetail
         entity="account"
         values={account.custom}
+        recordId={account.id}
         items={{
           name: { label: t('accounts.field_name'), value: account.name },
           ico: { label: t('accounts.field_ico'), value: account.ico ?? '—' },

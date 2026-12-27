@@ -1,4 +1,4 @@
-import type { ImportLeadStageMapping, ImportMapping, ImportMappingWrite, ImportObject, ImportRun, ImportRunCreate, ImportRunScope, ImportSourceCatalog, Pipeline } from '../../api/types'
+import type { CustomField, CustomFieldEntity, ImportCustomFieldMapping, ImportLeadStageMapping, ImportMapping, ImportMappingWrite, ImportObject, ImportRun, ImportRunCreate, ImportRunScope, ImportSourceCatalog, Pipeline } from '../../api/types'
 
 // Pravidla obrazovek importu (ADR-143, ADR-146, ADR-147). Úplnost mapování počítá stejně jako kontrola před během v API,
 // aby UI upozornilo na nemapované položky dřív, než je ohlásí zkušební běh nebo než zastaví ostrý běh.
@@ -10,11 +10,18 @@ export const LEAD_STATUSES: LeadStatus[] = ['new', 'contacted', 'qualified', 'di
 // Klíč položky zdroje: pipeline a fáze. Fáze se stejným id může být ve více pipeline.
 export const sourceKey = (pipelineId: string, stageId: string) => `${pipelineId}\u0000${stageId}`
 
+// Mapování vlastností zdroje na vlastní pole (ADR-204). valueMap je hodnota zdroje na kód volby číselníku.
+export type CustomObject = ImportCustomFieldMapping['object']
+export const CUSTOM_OBJECTS: CustomObject[] = ['accounts', 'contacts', 'leads', 'deals']
+export const CUSTOM_OBJECT_ENTITY: Record<CustomObject, CustomFieldEntity> = { accounts: 'account', contacts: 'contact', leads: 'lead', deals: 'deal' }
+export type CustomMappingDraft = { object: CustomObject; property: string; field: string; valueMap: Record<string, string> }
+
 export type MappingDraft = {
   deals: Record<string, string>
   leads: Record<string, { status: LeadStatus; reason: string | null }>
   owners: Record<string, string>
   ico: string
+  custom: CustomMappingDraft[]
 }
 
 export function toDraft(m: ImportMapping): MappingDraft {
@@ -23,6 +30,7 @@ export function toDraft(m: ImportMapping): MappingDraft {
     leads: Object.fromEntries(m.lead_stages.map((x) => [sourceKey(x.source_pipeline_id, x.source_stage_id), { status: x.status, reason: x.disqualification_reason_code ?? null }])),
     owners: Object.fromEntries(m.owners.map((x) => [x.source_owner_id, x.user_id])),
     ico: m.ico_property ?? '',
+    custom: (m.custom_fields ?? []).map((c) => ({ object: c.object, property: c.source_property, field: c.field_key, valueMap: Object.fromEntries((c.value_map ?? []).map((v) => [v.source_value, v.code])) })),
   }
 }
 
@@ -38,7 +46,34 @@ export function toWrite(d: MappingDraft): ImportMappingWrite {
     lead_stages: Object.entries(d.leads).map(([k, v]) => ({ ...split(k), status: v.status, ...(v.status === 'disqualified' ? { disqualification_reason_code: v.reason } : {}) })),
     owners: Object.entries(d.owners).map(([source_owner_id, user_id]) => ({ source_owner_id, user_id })),
     ico_property: d.ico.trim() || null,
+    custom_fields: d.custom
+      .filter((c) => c.property && c.field)
+      .map((c) => {
+        const valueMap = Object.entries(c.valueMap).filter(([, code]) => code).map(([source_value, code]) => ({ source_value, code }))
+        return { object: c.object, source_property: c.property, field_key: c.field, ...(valueMap.length ? { value_map: valueMap } : {}) }
+      }),
   }
+}
+
+// Chyby mapování vlastních polí se stejnými cestami jako API (ADR-204): cílové pole musí existovat a být aktivní, každé
+// cílové pole má nejvýš jeden zdroj a mapa hodnot je jen u číselníku s aktivními volbami. Rozpracovaný řádek bez vlastnosti
+// nebo pole se neukládá, proto chybu nemá.
+export function customMappingErrors(d: MappingDraft, fields: Partial<Record<CustomFieldEntity, CustomField[]>>): Map<string, string> {
+  const errors = new Map<string, string>()
+  const seen = new Set<string>()
+  d.custom.forEach((c, i) => {
+    if (!c.property || !c.field) return
+    const entity = CUSTOM_OBJECT_ENTITY[c.object]
+    const f = fields[entity]?.find((x) => x.key === c.field)
+    const at = `custom_fields[${i}]`
+    if (!f || f.status !== 'active') return void errors.set(`${at}.field_key`, 'import.custom_field_unknown')
+    if (seen.has(`${entity}:${c.field}`)) errors.set(`${at}.field_key`, 'import.custom_field_twice')
+    seen.add(`${entity}:${c.field}`)
+    const codes = Object.values(c.valueMap).filter(Boolean)
+    if (codes.length && f.type !== 'picklist' && f.type !== 'multi_picklist') errors.set(`${at}.value_map`, 'import.custom_value_map_picklist')
+    else if (codes.some((code) => !f.options.some((o) => o.code === code && o.active))) errors.set(`${at}.value_map`, 'import.custom_value_map_inactive')
+  })
+  return errors
 }
 
 export const sameDraft = (a: MappingDraft, b: MappingDraft) => JSON.stringify(toWrite(a)) === JSON.stringify(toWrite(b))

@@ -3,6 +3,7 @@ import { sql } from 'kysely'
 import type { Db, Tx } from './db.js'
 import type { EventInput, EventWriter } from './events.js'
 import type { PolicyReader } from './policies.js'
+import { customValueHistoryRetentionJob } from './custom-value-history.js'
 import { writeAudit } from './audit.js'
 import type { FeatureReader } from './features.js'
 import type { ModuleDefinition } from './modules.js'
@@ -196,6 +197,7 @@ export const housekeepingJob: Job & { module: string } = {
 export function jobsOf(modules: ModuleDefinition[], platformJobs: AnyJob[] = []): ModuleJob[] {
   return [
     housekeepingJob,
+    customValueHistoryRetentionJob,
     ...platformJobs.map((j) => ({ ...j, module: 'platform' })),
     ...modules.flatMap((m) => (m.jobs ?? []).map((j) => ({ ...j, module: m.id }))),
   ]

@@ -21,6 +21,8 @@ const OIDS: Record<ReportFieldType, number[]> = {
   money: [1700],
   date: [1082],
   datetime: [1184],
+  // Jen vlastní pole vícenásobného číselníku jako jsonb (ADR-206).
+  multi_enum: [3802],
 }
 
 // Architektonický test sémantické vrstvy (ADR-183, ADR-185).

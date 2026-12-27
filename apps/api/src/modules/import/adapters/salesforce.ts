@@ -2,7 +2,7 @@ import { sign } from 'node:crypto'
 import type { SalesforceSourceConfig } from '../../../platform/config.js'
 import type { OutboundCall, OutboundGateway } from '../../../platform/outbound.js'
 import { CsvError, csvRecords } from './csv.js'
-import { SourceError, type CatalogCall, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourceRecord } from './types.js'
+import { SourceError, type CatalogCall, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourceProperty, type SourcePropertyObject, type SourceRecord } from './types.js'
 
 // Adaptér Salesforce (ADR-143, C7). Přihlášení tokem OAuth 2.0 JWT bearer aplikace pro externí klienty s certifikátem,
 // bez interaktivního přihlášení a bez sdíleného tajemství. Token platí za integračního uživatele jen pro čtení.
@@ -32,7 +32,8 @@ export type SalesforceOptions = SalesforceSourceConfig & {
 }
 
 type Row = Record<string, string | null>
-type Plan = { sobject: string; operation: 'query' | 'queryAll'; soql: (o: ReadOptions, fields: Set<string> | null) => string; describe: boolean; toRecord: (r: Row, o: ReadOptions) => SourceRecord }
+// custom je druh záznamu pro vlastnosti z mapování vlastních polí (ADR-204). Plán s vlastnostmi je vždy ověří proti describe.
+type Plan = { sobject: string; operation: 'query' | 'queryAll'; soql: (o: ReadOptions, fields: Set<string> | null) => string; describe: boolean; custom?: SourcePropertyObject; toRecord: (r: Row, o: ReadOptions) => SourceRecord }
 
 const defaultSleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -88,7 +89,13 @@ const date = (v: string | null | undefined) => {
 const bool = (v: string | null | undefined) => (v === 'true' ? true : v === 'false' ? false : null)
 const ids = (...values: (string | null | undefined)[]) => [...new Set(values.map(salesforceId18).filter((x): x is string => !!x))]
 // Bulk API 2.0 nepodporuje vazby rodiče na potomky ani složená pole, proto jen jednoduchá pole záznamu.
-const select = (fields: string[], sobject: string, where: string[]) => `SELECT ${fields.join(', ')} FROM ${sobject}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`
+// Pole se ve výběru neopakují, protože vlastnost z mapování smí být i pole, které adaptér čte sám.
+const select = (fields: string[], sobject: string, where: string[]) => `SELECT ${[...new Set(fields)].join(', ')} FROM ${sobject}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`
+const customFields = (o: ReadOptions, object: SourcePropertyObject) => o.customProperties?.[object] ?? []
+const customOf = (r: Row, o: ReadOptions, object: SourcePropertyObject): { custom?: Record<string, string | null> } => {
+  const names = customFields(o, object)
+  return names.length ? { custom: Object.fromEntries(names.map((n) => [n, text(r[n])])) } : {}
+}
 // Pole IČO zadává admin v mapování. Do SOQL smí jen platný název pole, jinak by šlo dotaz rozšířit.
 const SOQL_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,79}$/
 
@@ -113,8 +120,9 @@ const PLANS: Record<ImportObject, Plan[]> = {
       operation: 'query',
       describe: true,
       // Osobní firmy (Person Accounts) se bez rozhodnutí vlastníka nepřevádějí (zadání C7.5).
-      soql: (o, f) => select(['Id', 'Name', 'OwnerId', ...(o.icoProperty ? [o.icoProperty] : [])], 'Account', f?.has('IsPersonAccount') ? ['IsPersonAccount = false'] : []),
-      toRecord: (r, o) => ({ kind: 'accounts', ...base('Account', r), name: text(r.Name), ico: o.icoProperty ? text(r[o.icoProperty]) : null }),
+      custom: 'accounts',
+      soql: (o, f) => select(['Id', 'Name', 'OwnerId', ...(o.icoProperty ? [o.icoProperty] : []), ...customFields(o, 'accounts')], 'Account', f?.has('IsPersonAccount') ? ['IsPersonAccount = false'] : []),
+      toRecord: (r, o) => ({ kind: 'accounts', ...base('Account', r), name: text(r.Name), ico: o.icoProperty ? text(r[o.icoProperty]) : null, ...customOf(r, o, 'accounts') }),
     },
   ],
   contacts: [
@@ -122,8 +130,9 @@ const PLANS: Record<ImportObject, Plan[]> = {
       sobject: 'Contact',
       operation: 'query',
       describe: true,
-      soql: (_o, f) => select(['Id', 'FirstName', 'LastName', 'Email', 'Phone', 'MobilePhone', 'AccountId', 'OwnerId'], 'Contact', f?.has('IsPersonAccount') ? ['IsPersonAccount = false'] : []),
-      toRecord: (r) => ({
+      custom: 'contacts',
+      soql: (o, f) => select(['Id', 'FirstName', 'LastName', 'Email', 'Phone', 'MobilePhone', 'AccountId', 'OwnerId', ...customFields(o, 'contacts')], 'Contact', f?.has('IsPersonAccount') ? ['IsPersonAccount = false'] : []),
+      toRecord: (r, o) => ({
         kind: 'contacts',
         ...base('Contact', r),
         firstName: text(r.FirstName),
@@ -131,6 +140,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
         email: text(r.Email),
         phone: text(r.Phone) ?? text(r.MobilePhone),
         links: { accounts: ids(r.AccountId), contacts: [], deals: [], leads: [] },
+        ...customOf(r, o, 'contacts'),
       }),
     },
   ],
@@ -140,9 +150,10 @@ const PLANS: Record<ImportObject, Plan[]> = {
       sobject: 'Lead',
       operation: 'query',
       describe: false,
-      soql: () =>
-        select(['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId'], 'Lead', []),
-      toRecord: (r) => ({
+      custom: 'leads',
+      soql: (o) =>
+        select(['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId', ...customFields(o, 'leads')], 'Lead', []),
+      toRecord: (r, o) => ({
         kind: 'leads',
         ...base('Lead', r),
         pipelineId: LEAD_PIPELINE,
@@ -150,6 +161,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
         links: { accounts: [], contacts: [], deals: [], leads: [] },
         person: { firstName: text(r.FirstName), lastName: text(r.LastName), email: text(r.Email), phone: text(r.Phone) ?? text(r.MobilePhone), companyName: text(r.Company) },
         converted: r.IsConverted === 'true' ? { contactId: salesforceId18(r.ConvertedContactId), accountId: salesforceId18(r.ConvertedAccountId), dealId: salesforceId18(r.ConvertedOpportunityId) } : null,
+        ...customOf(r, o, 'leads'),
       }),
     },
   ],
@@ -159,8 +171,9 @@ const PLANS: Record<ImportObject, Plan[]> = {
       sobject: 'Opportunity',
       operation: 'query',
       describe: true,
-      soql: (_o, f) => select(['Id', 'Name', 'Amount', 'CloseDate', 'StageName', 'IsClosed', 'IsWon', 'AccountId', 'OwnerId', ...(f?.has('CurrencyIsoCode') ? ['CurrencyIsoCode'] : [])], 'Opportunity', ['IsClosed = false']),
-      toRecord: (r) => ({
+      custom: 'deals',
+      soql: (o, f) => select(['Id', 'Name', 'Amount', 'CloseDate', 'StageName', 'IsClosed', 'IsWon', 'AccountId', 'OwnerId', ...(f?.has('CurrencyIsoCode') ? ['CurrencyIsoCode'] : []), ...customFields(o, 'deals')], 'Opportunity', ['IsClosed = false']),
+      toRecord: (r, o) => ({
         kind: 'deals',
         ...base('Opportunity', r),
         name: text(r.Name),
@@ -172,6 +185,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
         closed: bool(r.IsClosed),
         won: bool(r.IsWon),
         links: { accounts: ids(r.AccountId), contacts: [], deals: [], leads: [] },
+        ...customOf(r, o, 'deals'),
       }),
     },
   ],
@@ -390,14 +404,28 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
     if (lastRemaining !== null && lastRemaining < options.minRemainingApiRequests) throw new SourceError('source_api_reserve', false)
   }
 
-  async function describedFields(sobject: string, c: OutboundCall): Promise<Set<string>> {
-    const d = await json<{ fields?: { name?: string }[] }>('GET', `${dataPath}/sobjects/${sobject}/describe`, {}, c)
+  type DescribedField = { name?: string; label?: string; type?: string; picklistValues?: { value?: string; label?: string; active?: boolean }[] }
+  async function described(sobject: string, c: OutboundCall): Promise<DescribedField[]> {
+    const d = await json<{ fields?: DescribedField[] }>('GET', `${dataPath}/sobjects/${sobject}/describe`, {}, c)
     if (!Array.isArray(d.fields)) throw new SourceError('source_bad_response', false)
-    return new Set(d.fields.map((f) => f.name).filter((n): n is string => !!n))
+    return d.fields
+  }
+  async function describedFields(sobject: string, c: OutboundCall): Promise<Set<string>> {
+    return new Set((await described(sobject, c)).map((f) => f.name).filter((n): n is string => !!n))
+  }
+  // Vlastnosti pro mapování na vlastní pole (ADR-204). Složená pole (adresa, poloha) Bulk API nečte, proto se nenabízejí.
+  async function sourceProperties(sobject: string, c: OutboundCall): Promise<SourceProperty[]> {
+    return (await described(sobject, c))
+      .filter((f) => f.name && SOQL_FIELD.test(f.name) && !['address', 'location', 'base64'].includes(f.type ?? ''))
+      .map((f) => ({ name: f.name!, label: f.label ?? f.name!, type: f.type ?? 'string', options: (f.picklistValues ?? []).filter((v) => v.value && v.active !== false).map((v) => ({ value: v.value!, label: v.label ?? v.value! })) }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'cs'))
   }
 
   async function createJob(plan: Plan, options: ReadOptions, c: OutboundCall): Promise<string> {
-    const fields = plan.describe ? await describedFields(plan.sobject, c) : null
+    const custom = plan.custom ? customFields(options, plan.custom) : []
+    const fields = plan.describe || custom.length ? await describedFields(plan.sobject, c) : null
+    // Vlastnosti z mapování musí být platný název pole viditelný integračnímu uživateli, jinak by úloha selhala až ve zdroji.
+    if (custom.some((n) => !SOQL_FIELD.test(n) || !fields!.has(n))) throw new SourceError('source_query_rejected', false)
     if (plan.sobject === 'Account' && options.icoProperty) {
       // Pole IČO musí existovat a být integračnímu uživateli viditelné, jinak by úloha selhala až ve zdroji.
       if (!SOQL_FIELD.test(options.icoProperty) || !fields!.has(options.icoProperty)) throw new SourceError('source_query_rejected', false)
@@ -453,7 +481,11 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
       const users = await query<{ Id: string; Name: string | null; Email: string | null; IsActive: boolean }>('SELECT Id, Name, Email, IsActive FROM User ORDER BY Name', c)
       // Vlastníkem leadu a úkolu může být fronta.
       const queues = await query<{ Id: string; Name: string | null; Email: string | null }>("SELECT Id, Name, Email FROM Group WHERE Type = 'Queue' ORDER BY Name", c)
+      const props = how?.properties
+        ? { accounts: await sourceProperties('Account', c), contacts: await sourceProperties('Contact', c), leads: await sourceProperties('Lead', c), deals: await sourceProperties('Opportunity', c) }
+        : undefined
       return {
+        ...(props ? { properties: props } : {}),
         accountId: salesforceId18(org.Id)!,
         currency: org.DefaultCurrencyIsoCode ?? null,
         dealPipelines: [

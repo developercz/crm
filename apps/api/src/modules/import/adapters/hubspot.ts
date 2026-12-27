@@ -1,5 +1,5 @@
 import type { OutboundCall, OutboundGateway } from '../../../platform/outbound.js'
-import { SourceError, type CatalogCall, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourcePipeline, type SourceRecord } from './types.js'
+import { SourceError, type CatalogCall, type ImportAdapter, type ImportObject, type ReadOptions, type SourceCatalog, type SourceLinks, type SourcePage, type SourcePipeline, type SourceProperty, type SourceRecord } from './types.js'
 
 // Adaptér HubSpot (ADR-143). Čte jen pro čtení tokenem aplikace v hlavičce Authorization: Bearer. Token vydá soukromá aplikace
 // účtu, od 26. 10. 2026 aplikace se statickým tokenem na nové vývojářské platformě, starší soukromé aplikace dál fungují.
@@ -93,6 +93,21 @@ function links(o: HubSpotObject): SourceLinks {
     return [...new Set(ordered.map((r) => String(r.id)))]
   }
   return { accounts: ids('companies'), contacts: ids('contacts'), deals: ids('deals'), leads: ids('contacts') }
+}
+
+// Surové hodnoty vlastností z mapování vlastních polí (ADR-204). Prázdná hodnota je null.
+function customOf(o: HubSpotObject, names: string[] | undefined): { custom?: Record<string, string | null> } {
+  if (!names?.length) return {}
+  return { custom: Object.fromEntries(names.map((n) => [n, text(o.properties[n])])) }
+}
+
+type HubSpotProperty = { name?: string; label?: string; type?: string; hidden?: boolean; archived?: boolean; calculated?: boolean; options?: { label?: string; value?: string; hidden?: boolean }[] }
+// Vlastnosti objektu pro mapování. Skryté a archivované vlastnosti se nenabízejí.
+function properties(list: HubSpotProperty[]): SourceProperty[] {
+  return list
+    .filter((p) => p.name && !p.hidden && !p.archived)
+    .map((p) => ({ name: p.name!, label: p.label ?? p.name!, type: p.type ?? 'string', options: (p.options ?? []).filter((o) => o.value && !o.hidden).map((o) => ({ value: o.value!, label: o.label ?? o.value! })) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'cs'))
 }
 
 function pipeline(p: { id: string; label: string; archived?: boolean; stages?: { id: string; label: string; archived?: boolean; metadata?: Record<string, string> }[] }): SourcePipeline {
@@ -208,7 +223,19 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
           after = page.paging?.next?.after ?? null
         } while (after)
       }
+      let props: SourceCatalog['properties']
+      if (how?.properties) {
+        const read = async (object: string) => {
+          const b = await call<{ results?: HubSpotProperty[] }>(`/crm/properties/${HUBSPOT_API_VERSION}/${object}`, {}, c)
+          if (!Array.isArray(b.results)) throw new SourceError('source_bad_response', false)
+          return properties(b.results)
+        }
+        const contacts = await read('contacts')
+        // Lead HubSpotu je kontakt ve fázi lead, vlastnosti má stejné (ADR-160).
+        props = { accounts: await read('companies'), contacts, leads: contacts, deals: await read('deals') }
+      }
       return {
+        ...(props ? { properties: props } : {}),
         accountId: String(account.portalId),
         currency: account.companyCurrency ?? null,
         dealPipelines: ((deals.results ?? []) as Parameters<typeof pipeline>[0][]).map(pipeline),
@@ -231,22 +258,25 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
     async readPage(object: ImportObject, cursor: string | null, options: ReadOptions): Promise<SourcePage> {
       const c: OutboundCall = { signal: options.signal, pool: 'bulk', ...(options.deadline !== undefined ? { deadline: options.deadline } : {}) }
       if (object === 'accounts') {
-        const b = await list('companies', cursor, options.icoProperty ? [options.icoProperty] : [], c)
-        return { records: b.results.map((o) => ({ kind: 'accounts', object: 'companies', id: String(o.id), ownerId: owner(o), name: text(o.properties.name), ico: options.icoProperty ? text(o.properties[options.icoProperty]) : null })), next: next(b) }
+        const cp = options.customProperties?.accounts ?? []
+        const b = await list('companies', cursor, [...new Set([...(options.icoProperty ? [options.icoProperty] : []), ...cp])], c)
+        return { records: b.results.map((o) => ({ kind: 'accounts', object: 'companies', id: String(o.id), ownerId: owner(o), name: text(o.properties.name), ico: options.icoProperty ? text(o.properties[options.icoProperty]) : null, ...customOf(o, cp) })), next: next(b) }
       }
       // Kontakty a leady čtou stejný seznam kontaktů a dělí ho podle fáze životního cyklu (ADR-160). Seznam kontaktů
       // filtrovat neumí a vyhledávání má nižší limity a strop počtu výsledků, proto se kontakty čtou dvakrát.
       if (object === 'contacts') {
-        const b = await list('contacts', cursor, [], c)
+        const cp = options.customProperties?.contacts ?? []
+        const b = await list('contacts', cursor, cp, c)
         return {
           records: b.results
             .filter((o) => !isLead(o))
-            .map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), links: links(o) })),
+            .map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), links: links(o), ...customOf(o, cp) })),
           next: next(b),
         }
       }
       if (object === 'leads') {
-        const b = await list('contacts', cursor, [], c)
+        const cp = options.customProperties?.leads ?? []
+        const b = await list('contacts', cursor, cp, c)
         return {
           records: b.results.filter(isLead).map((o) => {
             const l = links(o)
@@ -260,13 +290,15 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
               links: { accounts: l.accounts, contacts: [], deals: [], leads: [] },
               person: { firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), companyName: text(o.properties.company) },
               converted: null,
+              ...customOf(o, cp),
             }
           }),
           next: next(b),
         }
       }
       if (object === 'deals') {
-        const b = await list('deals', cursor, [], c)
+        const cp = options.customProperties?.deals ?? []
+        const b = await list('deals', cursor, cp, c)
         return {
           records: b.results.map((o) => ({
             kind: 'deals',
@@ -282,6 +314,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
             closed: null,
             won: null,
             links: links(o),
+            ...customOf(o, cp),
           })),
           next: next(b),
         }

@@ -460,3 +460,28 @@
   color: var(--color-text-muted);
   padding-inline: var(--space-1);
 }
+
+/* Mapování vlastních polí v importu (ADR-204). Řádek se na úzké obrazovce zalomí (WCAG 1.4.10). */
+.mappingList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.mappingItem {
+  border: 1px solid var(--color-surface-sunken);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  min-inline-size: 0;
+}
+.mappingRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: end;
+}
+.mappingRow .cellSelect {
+  flex: 1 1 12rem;
+  min-inline-size: min(12rem, 100%);
+}

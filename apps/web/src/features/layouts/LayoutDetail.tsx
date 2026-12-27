@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { CustomFieldEntity, CustomValues } from '../../api/types'
 import { useI18n } from '../../i18n/I18n'
 import { CustomFieldsSection, CustomValueRow } from '../customFields/CustomFieldsSection'
+import { CustomFieldHistory } from '../customFields/CustomFieldHistory'
 import { useCustomFieldSchema } from '../customFields/hooks'
 import { detailFields } from '../customFields/model'
 import { useEffectiveLayout } from './hooks'
@@ -14,7 +15,8 @@ export type DetailItems = Record<string, { label: string; value: ReactNode }>
 // Podrobnosti záznamu v sekcích rozložení přihlášeného (ADR-202). Stránka předá pole, která umí ukázat, v pořadí bez
 // rozložení. Pole, které rozložení nemá, se neukáže, ale API ho dál vrací, rozložení není ochrana dat. Vlastní pole mimo
 // rozložení ukáže sekce Další údaje.
-export function LayoutDetail({ entity, items, values }: { entity: CustomFieldEntity; items: DetailItems; values: CustomValues | undefined }) {
+// recordId zapne historii změn vlastních polí záznamu (ADR-207).
+export function LayoutDetail({ entity, items, values, recordId }: { entity: CustomFieldEntity; items: DetailItems; values: CustomValues | undefined; recordId?: string }) {
   const { locale } = useI18n()
   const layout = useEffectiveLayout(entity)
   const schema = useCustomFieldSchema(entity)
@@ -54,6 +56,7 @@ export function LayoutDetail({ entity, items, values }: { entity: CustomFieldEnt
         )
       })}
       <CustomFieldsSection entity={entity} values={values} placed={placedCustom} />
+      {recordId ? <CustomFieldHistory entity={entity} recordId={recordId} /> : null}
     </>
   )
 }

@@ -4,6 +4,7 @@ import { implement, refById, type ErasureRecord, type MergeEntity, type ModuleDe
 import { leadDuplicatesPort } from '../leads/ports.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
+import type { MergeChoice } from '../../platform/custom-fields.js'
 import { msg, problems } from '../../platform/problem.js'
 import { decodeCursor, encodeCursor, etag, requireVersion } from '../../platform/http.js'
 import { clearAuditReasons, writeAudit } from '../../platform/audit.js'
@@ -404,8 +405,13 @@ export const dedupeModule: ModuleDefinition = {
       if (!(await inScope(ctx, entity, [c.candidate_id, c.record_id]))) throw problems.notFound()
       requireVersion(ctx.ifMatch, c.version)
       if (c.status !== 'open') throw problems.conflict(msg('api.dedupe.shoda_je_uz_rozhodnuta'))
-      const b = ctx.body
+      const b = ctx.body as { decision: 'accept' | 'reject'; survivor?: 'candidate' | 'record'; custom_fields?: Record<string, MergeChoice> }
       let resolution: Record<string, unknown> | null = null
+      // Volba hodnot vlastních polí platí jen pro sloučení (ADR-205).
+      const mergeChosen = b.decision === 'accept' && (await ctx.policies.get<string>('dedupe_accept_action')) !== 'link'
+      if (b.custom_fields !== undefined && Object.keys(b.custom_fields).length && (!mergeChosen || !c.record_id)) {
+        throw problems.validation([{ field: 'custom_fields', message: msg('api.dedupe.volba_poli_jen_pri_slouceni') }])
+      }
       if (b.decision === 'accept') {
         if (!ctx.principal.has(WRITE[entity])) throw problems.forbidden([WRITE[entity]])
         if (!c.record_id) throw problems.validation([{ field: 'decision', message: msg('api.dedupe.shoda_bez_noveho_zaznamu') }])
@@ -417,9 +423,9 @@ export const dedupeModule: ModuleDefinition = {
           if (b.survivor === 'record' && !c.record_id) throw problems.validation([{ field: 'survivor', message: msg('api.dedupe.record_jen_s_record') }])
           const survivor = b.survivor === 'record' ? c.record_id : c.candidate_id
           const merged = survivor === c.record_id ? c.candidate_id : c.record_id
-          if (entity === 'account') await mergeAccounts(ctx, survivor, merged)
-          else if (entity === 'contact') await mergeContacts(ctx, survivor, merged)
-          else await mergeLeads(ctx, survivor, merged)
+          if (entity === 'account') await mergeAccounts(ctx, survivor, merged, b.custom_fields)
+          else if (entity === 'contact') await mergeContacts(ctx, survivor, merged, b.custom_fields)
+          else await mergeLeads(ctx, survivor, merged, b.custom_fields)
           await ctx.mergeParticipants(entity, merged, survivor)
           resolution = { action: 'merged', survivor_id: survivor, merged_id: merged, link_id: null }
         }

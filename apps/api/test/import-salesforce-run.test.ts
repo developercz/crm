@@ -135,6 +135,7 @@ describe.skipIf(!DATABASE_URL)('běh importu ze Salesforce (ADR-143, C7)', () =>
         Account: ['Id', 'Name', 'OwnerId', 'ICO__c'],
         Contact: ['Id', 'FirstName', 'LastName', 'Email', 'Phone', 'MobilePhone', 'AccountId', 'OwnerId'],
         Opportunity: ['Id', 'Name', 'Amount', 'CloseDate', 'StageName', 'IsClosed', 'IsWon', 'AccountId', 'OwnerId'],
+        Lead: ['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId'],
       },
       pageSize: 2,
     })
@@ -175,6 +176,8 @@ describe.skipIf(!DATABASE_URL)('běh importu ze Salesforce (ADR-143, C7)', () =>
     const catalog = await req('GET', '/v1/import/sources/salesforce/catalog', 'admin')
     expect(catalog.statusCode).toBe(200)
     expect(contract.validateSchema('ImportSourceCatalog', catalog.json())).toEqual([])
+    // Vlastnosti objektů pro mapování vlastních polí z describe (ADR-204).
+    expect(catalog.json().properties.accounts.map((p: { name: string }) => p.name)).toContain('ICO__c')
     expect(catalog.json().deal_pipelines[0].stages[2]).toEqual({ id: 'Closed Won', label: 'Closed Won', archived: false, closed: true, won: true, probability: 1 })
     expect(JSON.stringify(catalog.json())).not.toContain(sf.accessToken)
     const wrong = await req('POST', '/v1/import/runs', 'admin', { source: 'salesforce', mode: 'dry_run', scope: { min_remaining_api_requests: -1 } })

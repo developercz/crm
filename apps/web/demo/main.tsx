@@ -13,6 +13,8 @@ const PERMISSIONS = [
   'crm:deals:read', 'crm:deals:write', 'crm:deals:reopen', 'crm:processes:read', 'crm:processes:write', 'crm:processes:manage',
   'crm:attachments:read', 'crm:attachments:write', 'crm:activities:read', 'crm:activities:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:settings:admin', 'crm:settings:fields', 'crm:users:read', 'crm:audit:read',
   'crm:privacy:request', 'crm:privacy:approve', 'crm:reports:read', 'crm:reports:write', 'crm:reports:share', 'crm:reports:export',
+  // Historie změn vlastních polí bez hodnot osobních údajů a fronta duplicit se sloučením vlastních polí (ADR-205, ADR-207).
+  'crm:custom_fields:history', 'crm:dedupe:decide',
 ]
 const params = new URLSearchParams(window.location.search)
 // Úvodní stránku určí aplikace podle oprávnění, Jana začíná ve Firmách a posuzovatelka v Ke zpracování (ADR-174).

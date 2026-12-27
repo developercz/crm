@@ -11,6 +11,7 @@ import type { PolicyReader } from './policies.js'
 import { fromCents, toCents } from './money.js'
 import type { LookupLabel, ReportLookup } from './reports.js'
 import type { Principal } from './permissions.js'
+import { changesBetween, recordCustomValueChanges } from './custom-value-history.js'
 
 // Vlastní pole firem, kontaktů, leadů a obchodů (ADR-196 až ADR-198). Metadata jsou v platform.custom_fields a spravuje je modul
 // nastavení jen přes funkce tohoto souboru, stejně jako feature flagy (ADR-137, ADR-139). Hodnoty drží modul vlastnící entitu
@@ -618,12 +619,14 @@ export type CustomFieldsContext = {
   definitions(entity?: CustomEntity): Promise<CustomFieldDef[]>
   // Popisky odkazovaných záznamů jen v rozsahu dat a s oprávněním ke čtení entity, jinak restricted (ADR-192, ADR-198).
   refLabels(entity: CustomEntity, ids: string[]): Promise<Map<string, LookupLabel>>
-  prepare(entity: CustomEntity, mode: 'create' | 'update', input: Record<string, unknown> | undefined, current: Record<string, unknown>, opts?: { enforceRequired?: boolean }): Promise<PrepareResult>
+  // V režimu update zapíše změny hodnot do historie vlastních polí záznamu recordId v téže transakci (ADR-207). Úprava bez
+  // recordId je chyba obsluhy, ne vstupu, proto vyhodí chybu serveru.
+  prepare(entity: CustomEntity, mode: 'create' | 'update', input: Record<string, unknown> | undefined, current: Record<string, unknown>, opts?: { enforceRequired?: boolean; recordId?: string }): Promise<PrepareResult>
   // Hodnoty, které by pole entity přijala jako novou hodnotu, a klíče odmítnutých, pro přenos při konverzi leadu (ADR-203).
   filterValid(entity: CustomEntity, values: Record<string, unknown>): Promise<{ accepted: Record<string, unknown>; rejected: string[] }>
 }
 
-export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps & { labels: CustomFieldsContext['refLabels'] }, prepared: Set<CustomEntity>): CustomFieldsContext {
+export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps & { labels: CustomFieldsContext['refLabels']; actorId: string }, prepared: Set<CustomEntity>): CustomFieldsContext {
   return {
     refLabels: deps.labels,
     async definitions(entity) {
@@ -631,26 +634,31 @@ export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps &
       return entity ? all.filter((d) => d.entity === entity) : all
     },
     async prepare(entity, mode, input, current, opts) {
+      if (mode === 'update' && !opts?.recordId) throw new Error(`Úprava vlastních polí ${entity} bez id záznamu nezapíše historii`)
       const r = await prepareCustomValues(deps, entity, mode, input, current, opts)
+      if (mode === 'update') await recordCustomValueChanges(deps.db, { entity, recordId: opts!.recordId!, changes: changesBetween(current, r.values, r.changed), source: 'user', actorId: deps.actorId })
       prepared.add(entity)
       return r
     },
-    async filterValid(entity, values) {
-      const accepted: Record<string, unknown> = {}
-      const rejected: string[] = []
-      // Každá hodnota se ověří samostatně stejnou funkcí jako zápis, aby jedna nepřijatá hodnota nezahodila ostatní.
-      for (const [key, value] of Object.entries(values)) {
-        try {
-          await prepareCustomValues(deps, entity, 'update', { [key]: value }, {})
-          accepted[key] = value
-        } catch (e) {
-          if (e instanceof ProblemError && e.status === 422) rejected.push(key)
-          else throw e
-        }
-      }
-      return { accepted, rejected }
-    },
+    filterValid: (entity, values) => filterCustomValues(deps, entity, values),
   }
+}
+
+// Hodnoty, které by pole entity přijala jako novou hodnotu, a klíče odmítnutých (konverze leadu ADR-203, import ADR-204).
+// Každá hodnota se ověří samostatně stejnou funkcí jako zápis, aby jedna nepřijatá hodnota nezahodila ostatní.
+export async function filterCustomValues(deps: PrepareDeps, entity: CustomEntity, values: Record<string, unknown>): Promise<{ accepted: Record<string, unknown>; rejected: string[] }> {
+  const accepted: Record<string, unknown> = {}
+  const rejected: string[] = []
+  for (const [key, value] of Object.entries(values)) {
+    try {
+      const r = await prepareCustomValues(deps, entity, 'update', { [key]: value }, {})
+      if (key in r.values) accepted[key] = r.values[key]
+    } catch (e) {
+      if (e instanceof ProblemError && e.status === 422) rejected.push(key)
+      else throw e
+    }
+  }
+  return { accepted, rejected }
 }
 
 // Kontrola a popisky odkazů na záznamy z popisků modulů, které entitu vlastní (ReportLookup, ADR-183). Záznam bez oprávnění ke
@@ -682,4 +690,46 @@ export async function activeUserIds(db: Db | Tx, ids: string[]): Promise<Set<str
 // Názvy změněných polí pro audit: místo custom klíče změněných vlastních polí, bez hodnot (ADR-198).
 export function withCustomFields(fields: string[], customChanged: string[]): string[] {
   return [...fields.filter((f) => f !== 'custom'), ...customChanged.map((k) => `custom.${k}`)]
+}
+
+// ---------- sloučení duplicit (ADR-205) ----------
+
+export type MergeChoice = 'survivor' | 'merged'
+
+// Hodnoty vlastních polí přeživšího po sloučení. Bez volby dostane přeživší hodnotu sloučeného záznamu u každého pole, které
+// sám nemá (stejně jako pevná pole podle ADR-68), s volbou rozhoduje uživatel u jednotlivých polí. Hodnoty se kopírují
+// uložené, bez nového ověření, protože sloučení nezadává nové údaje (ADR-201). Volba neznámého pole nebo pole bez hodnoty
+// u obou záznamů vrací 422 u custom_fields.<klíč>. Výsledek nad custom_values_max_bytes, který velikost přeživšího zvětší,
+// vrací 422 u custom_fields, protože politika chrání velikost záznamu i při sloučení.
+export async function mergeCustomValues(
+  db: Db | Tx,
+  policies: Pick<PolicyReader, 'get'>,
+  entity: CustomEntity,
+  survivor: Record<string, unknown>,
+  merged: Record<string, unknown>,
+  choices: Record<string, MergeChoice> = {},
+): Promise<{ values: Record<string, unknown>; changed: string[] }> {
+  const defs = await loadCustomFields(db, entity, true)
+  const known = new Set(defs.map((d) => d.key))
+  const errors: FieldError[] = []
+  for (const key of Object.keys(choices)) {
+    if (!known.has(key)) errors.push({ field: `custom_fields.${key}`, message: msg('api.custom_fields.nezname_pole') })
+    else if (survivor[key] === undefined && merged[key] === undefined) errors.push({ field: `custom_fields.${key}`, message: msg('api.dedupe.pole_nema_hodnotu') })
+  }
+  if (errors.length) throw problems.validation(errors)
+  const values: Record<string, unknown> = { ...survivor }
+  for (const key of new Set([...Object.keys(survivor), ...Object.keys(merged)])) {
+    const choice = choices[key]
+    if (choice === 'merged') {
+      if (merged[key] === undefined) delete values[key]
+      else values[key] = merged[key]
+    } else if (choice === undefined && survivor[key] === undefined && merged[key] !== undefined) values[key] = merged[key]
+  }
+  const changed = [...new Set([...Object.keys(survivor), ...Object.keys(values)])].filter((k) => !same(survivor[k], values[k]))
+  if (changed.length) {
+    const max = await policies.get<number>('custom_values_max_bytes')
+    const size = Buffer.byteLength(JSON.stringify(values))
+    if (size > max && size > Buffer.byteLength(JSON.stringify(survivor))) throw problems.validation([{ field: 'custom_fields', message: msg('api.custom_fields.hodnoty_jsou_prilis_velke', { max }) }])
+  }
+  return { values, changed }
 }

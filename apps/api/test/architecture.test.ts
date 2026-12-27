@@ -258,6 +258,9 @@ describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
     expect(findDestructive('ALTER TABLE a ALTER COLUMN b TYPE int')).not.toEqual([])
     expect(findDestructive('ALTER TABLE a RENAME TO b')).not.toEqual([])
     expect(findDestructive('-- drop table je jen v komentáři\nCREATE TABLE a (id int)')).toEqual([])
+    // Index za provozu a migrace mimo transakci zatím nejsou podporované, zastaví se dřív než v databázi (ADR-210).
+    expect(findDestructive('CREATE INDEX CONCURRENTLY a ON b (c)')).not.toEqual([])
+    expect(findDestructive('-- crm:no-transaction\nCREATE INDEX a ON b (c)')).not.toEqual([])
   })
 })
 

@@ -8,8 +8,8 @@ import type { CustomFieldDef } from './custom-fields.js'
 // který entitu vlastní, protože jen on smí číst své schéma (ADR-35, ADR-139). Modul reports zdroje skládá, sám žádnou
 // tabulku jiného modulu nezná.
 
-export type ReportFieldType = 'string' | 'enum' | 'boolean' | 'ref' | 'user' | 'number' | 'money' | 'date' | 'datetime'
-export const REPORT_FIELD_TYPES: ReportFieldType[] = ['string', 'enum', 'boolean', 'ref', 'user', 'number', 'money', 'date', 'datetime']
+export type ReportFieldType = 'string' | 'enum' | 'boolean' | 'ref' | 'user' | 'number' | 'money' | 'date' | 'datetime' | 'multi_enum'
+export const REPORT_FIELD_TYPES: ReportFieldType[] = ['string', 'enum', 'boolean', 'ref', 'user', 'number', 'money', 'date', 'datetime', 'multi_enum']
 export type ReportOperator =
   | 'eq' | 'ne' | 'in' | 'not_in' | 'gt' | 'gte' | 'lt' | 'lte' | 'between' | 'contains' | 'starts_with'
   | 'is_empty' | 'is_not_empty' | 'is_current_user' | 'in_team' | 'in_period'
@@ -86,6 +86,8 @@ export function readReportCatalog(doc: Doc, permissions: Set<string>): ReportCat
       if (f.label !== undefined && (f.label !== 'context' || f.type !== 'ref')) errors.push(`${at}: label context jen u typu ref`)
       if (f.personal && f.groupable) errors.push(`${at}: osobní údaj nejde seskupit`)
       if (f.type === 'money' && f.groupable) errors.push(`${at}: částku nejde seskupit`)
+      // multi_enum mají jen vlastní pole vícenásobného číselníku doplněná z metadat (ADR-206).
+      if (f.type === 'multi_enum') errors.push(`${at}: typ multi_enum mají jen vlastní pole`)
       if (f.filter_through !== undefined && (f.filter_through !== true || f.type !== 'ref' || key === 'id')) errors.push(`${at}: filter_through jen jako true u odkazu, ne u id`)
       fields.set(key, {
         key,
@@ -213,9 +215,13 @@ export function checkReportSources(catalog: ReportCatalog, modules: { id: string
 // ---------- vlastní pole v reportech (ADR-199) ----------
 
 export const CUSTOM_PREFIX = 'cf_'
-// Typy vlastních polí, které reporty umí. Částka s vlastní měnou, vícenásobný číselník a dlouhý text přijdou v P5.
-const CUSTOM_REPORT_TYPES: Partial<Record<CustomFieldDef['type'], ReportFieldType>> = {
+// Typy vlastních polí v reportech (ADR-199, ADR-206). Dlouhý text je text, který nejde seskupit, částka nese vlastní měnu
+// v každé hodnotě a vícenásobný číselník je typ multi_enum s polem kódů.
+const CUSTOM_REPORT_TYPES: Record<CustomFieldDef['type'], ReportFieldType> = {
   text: 'string',
+  long_text: 'string',
+  money: 'money',
+  multi_picklist: 'multi_enum',
   number: 'number',
   date: 'date',
   datetime: 'datetime',
@@ -242,10 +248,10 @@ export function withCustomFields(catalog: ReportCatalog, defs: CustomFieldDef[],
       type,
       ref: type === 'user' ? 'user' : type === 'ref' ? d.refEntity : null,
       label: 'scoped',
-      values: type === 'enum' ? d.options.map((o) => o.code) : null,
+      values: type === 'enum' || type === 'multi_enum' ? d.options.map((o) => o.code) : null,
       permission: e.permission,
       personal: d.personal,
-      groupable: !d.personal,
+      groupable: !d.personal && d.type !== 'long_text' && d.type !== 'money' && d.type !== 'multi_picklist',
       filterThrough: type === 'ref' && catalog.entities.has(d.refEntity!),
       custom: { key: d.key, def: d },
     })
@@ -258,6 +264,10 @@ export function fieldExpr(source: ReportSource, f: CatalogField): RawBuilder<unk
   if (!f.custom) return source.fields[f.key]!
   const value = sql`(${source.custom!} ->> ${f.custom.key})`
   switch (f.type) {
+    case 'money':
+      return sql`((${source.custom!} -> ${f.custom.key}) ->> 'amount')::numeric`
+    case 'multi_enum':
+      return sql`(${source.custom!} -> ${f.custom.key})`
     case 'number':
       return sql`${value}::numeric`
     case 'boolean':
@@ -272,4 +282,17 @@ export function fieldExpr(source: ReportSource, f: CatalogField): RawBuilder<unk
     default:
       return value
   }
+}
+
+// Měna peněžního pole: u vlastního pole měna uložená v hodnotě, u pevného pole měna zdroje (ADR-186, ADR-206).
+export function fieldCurrencyExpr(source: ReportSource, f: CatalogField): RawBuilder<string> | null {
+  if (f.type !== 'money') return null
+  if (f.custom) return sql<string>`((${source.custom!} -> ${f.custom.key}) ->> 'currency')`
+  return source.money?.currency ?? null
+}
+
+// Datum přepočtu peněžního pole: datum zdroje (u obchodu datum uzavření, u otevřeného dnešek), u entity bez peněz zdroje
+// dnešek, tedy poslední dostupný kurz jako u otevřeného obchodu (ADR-177, ADR-206).
+export function fieldConversionDate(source: ReportSource, today: string): RawBuilder<string> {
+  return source.money ? source.money.conversionDate(today) : sql<string>`${today}::date`
 }

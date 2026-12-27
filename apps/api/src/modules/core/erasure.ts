@@ -1,13 +1,14 @@
 import type { Db, Tx } from '../../platform/db.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { ErasureHandler } from '../../platform/modules.js'
+import { anonymizeCustomValueHistory } from '../../platform/custom-value-history.js'
 
 // Značka místo příjmení. Rozhraní podle anonymized_at zobrazí přeložený popisek (ADR-96).
 export const ANONYMIZED = 'anonymized'
 
 // Jádro vlastní kontakty, proto anonymizuje až v poslední fázi (ADR-67). Opakování přeskočí hotové kontakty.
 export const eraseContacts: ErasureHandler = async (tx, scope) => {
-  if (!scope.contactIds.length) return { contacts: 0 }
+  if (!scope.contactIds.length) return { contacts: 0, contact_custom_history: 0 }
   const done = await tx
     .updateTable('core.contacts')
     .set((eb) => ({ first_name: null, last_name: ANONYMIZED, email: null, phone: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
@@ -18,7 +19,9 @@ export const eraseContacts: ErasureHandler = async (tx, scope) => {
   for (const c of done) {
     await writeAudit(tx, { actorType: 'system', actorId: null, action: 'contact.anonymized', entityType: 'contact', entityId: c.id, changedFields: ['first_name', 'last_name', 'email', 'phone', 'custom'], correlationId: scope.requestId })
   }
-  return { contacts: done.length }
+  // Hodnoty historie vlastních polí všech zahrnutých kontaktů, i dříve anonymizovaných, opakování nic nezmění (ADR-207).
+  const history = await anonymizeCustomValueHistory(tx, 'contact', scope.contactIds)
+  return { contacts: done.length, contact_custom_history: history }
 }
 
 // ---------- veřejné API pro modul soukromí (ADR-35) ----------

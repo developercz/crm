@@ -14,6 +14,7 @@ import { allSettingsPorts, currencyCatalogPort } from './ports.js'
 import type { ReportLookup } from '../../platform/reports.js'
 import { createCustomField, customFieldView, customLimits, customValuesSchema, getCustomField, loadCustomFields, updateCustomField, type CustomEntity, type CustomFieldDef, type CustomFieldChange } from '../../platform/custom-fields.js'
 import { replayById } from '../../platform/modules.js'
+import { listCustomValueHistory } from '../../platform/custom-value-history.js'
 import { createValidationRule, getValidationRule, loadValidationRules, recordFieldViews, ruleLimits, updateValidationRule, validationRuleView, type ValidationRuleDef } from '../../platform/validation-rules.js'
 import { loadMapping, mappingView, replaceMapping } from '../../platform/conversion-mapping.js'
 import { createPageLayout, effectiveLayout, getPageLayout, listPageLayouts, pageLayoutView, updatePageLayout, type PageLayoutDef } from './layouts.js'
@@ -280,6 +281,35 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
           return { id, label: l.label, ...(l.anonymized ? { anonymized: true } : {}) }
         })
         return { status: 200, headers: { 'Cache-Control': 'no-store' }, body: { items } }
+      },
+
+      // Historie změn hodnot vlastních polí záznamu (ADR-207). Oprávnění ke čtení entity a rozsah dat jako čtení záznamu,
+      // záznam mimo rozsah nebo neexistující vrací 404. Hodnoty polí s osobním údajem jen s crm:custom_fields:history_personal.
+      async listCustomFieldHistory(ctx) {
+        const entity = ctx.params.entity as CustomEntity
+        requireEntityRead(ctx, entity)
+        const id = String(ctx.params.id).toLowerCase()
+        const label = (await ctx.customFields.refLabels(entity, [id])).get(id)
+        if (!label || label.restricted) throw problems.notFound()
+        const page = await listCustomValueHistory(ctx.db, entity, id, ctx.query.limit, ctx.query.cursor)
+        if (!page) throw problems.validation([{ field: 'cursor', message: msg('api.platform.neplatny_kurzor') }])
+        const personal = new Set((await loadCustomFields(ctx.db, entity)).filter((d) => d.personal).map((d) => d.key))
+        const seePersonal = ctx.principal.has('crm:custom_fields:history_personal')
+        const items = page.items.map((r) => {
+          const restricted = personal.has(r.fieldKey) && !seePersonal && !r.anonymized
+          return {
+            id: r.id,
+            field_key: r.fieldKey,
+            old_value: restricted ? null : r.oldValue,
+            new_value: restricted ? null : r.newValue,
+            value_restricted: restricted,
+            anonymized: r.anonymized,
+            source: r.source,
+            actor_id: r.actorId,
+            changed_at: r.changedAt.toISOString(),
+          }
+        })
+        return { status: 200, headers: { 'Cache-Control': 'no-store' }, body: { items, next_cursor: page.nextCursor } }
       },
 
       // ---------- validační pravidla (ADR-200, ADR-201) ----------

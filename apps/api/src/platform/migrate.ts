@@ -35,6 +35,9 @@ const FORBIDDEN = [
   /\balter\s+column\s+\S+\s+(type|set\s+not\s+null)\b/i,
   /\brename\s+(to|column)\b/i,
   /\btruncate\b/i,
+  // Index za provozu (CREATE INDEX CONCURRENTLY) potřebuje migraci mimo transakci, která zatím není podporovaná. Soubor by
+  // v transakci selhal až v databázi, proto ho kontrola zastaví dřív (ADR-208, ADR-210).
+  /\bconcurrently\b/i,
 ]
 
 // Jednorázové výjimky z pravidla aditivních migrací. Platí jen pro uvedený soubor s přesně tímto kontrolním součtem,
@@ -53,6 +56,8 @@ export function destructiveException(f: MigrationFile): DestructiveException | n
 }
 
 export function findDestructive(sql: string): string[] {
+  // Značka mimo transakci je komentář, proto se hledá před odstraněním komentářů (ADR-210).
+  if (/^\s*--\s*crm:no-transaction\b/im.test(sql)) return ['crm:no-transaction']
   const code = sql.replace(/--.*$/gm, '')
   return FORBIDDEN.filter((re) => re.test(code)).map((re) => re.source)
 }
