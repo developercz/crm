@@ -22,6 +22,9 @@ import { createInboundModule } from './inbound/index.js'
 import { createImportModule } from './import/index.js'
 import { createFxModule } from './fx/index.js'
 import { createReportsModule } from './reports/index.js'
+import { createConfigModule } from './config/index.js'
+import type { ConfigPackageDeps } from '../platform/config-package.js'
+import { PLATFORM_ANONYMIZATION } from '../platform/anonymize.js'
 import { inboundStorePort, type InboundSource } from '../platform/inbound.js'
 import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
@@ -40,6 +43,7 @@ export const platformModule: ModuleDefinition = {
   ports: [policyStorePort, teamMembershipPort, inboundStorePort, currencyConversionPort],
   personalData: false,
   erasurePhase: null,
+  anonymization: PLATFORM_ANONYMIZATION,
   operations: {},
 }
 
@@ -62,6 +66,9 @@ export type ModuleDeps = {
   fxNow?: () => number
   // Standardní pole entit z x-record-fields pro přehled porušení pravidel ve zkušebním běhu importu (ADR-204).
   recordFields?: RecordFieldCatalog
+  // Schéma balíčku konfigurace, verze kontraktu a název prostředí pro export a import konfigurace (ADR-211).
+  // Bez něj modul config každý balíček odmítne.
+  configPackage?: ConfigPackageDeps
 }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
@@ -88,7 +95,9 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     createFxModule({ ...(deps.fx ? { config: deps.fx } : {}), ...(deps.outbound ? { outbound: deps.outbound } : {}), ...(deps.fxNow ? { now: deps.fxNow } : {}) }),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112), reporty zdroje entit a popisky (ADR-183). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  const all = [...domain, createSearchModule(domain), createReportsModule(domain, ports), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
+  const withReports = [...domain, createSearchModule(domain), createReportsModule(domain, ports), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
+  // Balíček konfigurace skládá druhy položek modulů, které konfiguraci vlastní (ADR-211).
+  const all = [...withReports, createConfigModule(withReports, deps.configPackage ?? null)]
   // Porty se rozlišují zpožděně z vazeb celého registru (ADR-139).
   ports.fill(all)
   return all

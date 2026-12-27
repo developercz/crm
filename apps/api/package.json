@@ -10,6 +10,7 @@
     "migrate": "node dist/migrate-cli.js",
     "replay": "node dist/replay-cli.js",
     "reapply-erasures": "node dist/reapply-erasures-cli.js",
+    "anonymize-sandbox": "node dist/anonymize-cli.js",
     "erasure-journal": "node dist/erasure-journal-cli.js",
     "perf:reports": "vitest run --config vitest.perf.config.ts"
   },

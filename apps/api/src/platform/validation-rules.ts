@@ -370,3 +370,15 @@ export async function validationRuleNames(db: Db | Tx, ids: string[]): Promise<M
   const rows = await db.selectFrom('platform.validation_rules').select(['id', 'name']).where('id', 'in', ids).execute()
   return new Map(rows.map((r) => [r.id, r.name]))
 }
+
+// Stabilní klíče pravidel pro balíček konfigurace (ADR-211): config_key, jinak id. Vrací id na klíč.
+export async function validationRuleKeys(db: Db | Tx): Promise<Map<string, string>> {
+  const rows = await db.selectFrom('platform.validation_rules').select(['id', 'config_key']).execute()
+  return new Map(rows.map((r) => [r.id, r.config_key ?? r.id]))
+}
+
+// Klíč pravidla založeného importem převezme klíč ze zdrojového prostředí.
+export async function setValidationRuleKey(tx: Tx, id: string, key: string): Promise<void> {
+  if (key === id) return
+  await tx.updateTable('platform.validation_rules').set({ config_key: key }).where('id', '=', id).execute()
+}

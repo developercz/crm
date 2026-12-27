@@ -134,6 +134,16 @@ export function createOrgModule(ports: PortResolver): ModuleDefinition {
     implements: [implement(teamMembershipPort, teamMembers)],
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'org.assignments.reason': 'text',
+      },
+      safe: [
+        'org.teams.name',
+        'org.teams.status',
+      ],
+    },
     // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
     replays: {
       createOrgAssignment: replayById('getOrgAssignment'),

@@ -307,6 +307,25 @@ export const dedupeModule: ModuleDefinition = {
   implements: [implement(leadDuplicatesPort, leadDuplicates)],
   personalData: true,
   erasurePhase: 1,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {
+      'dedupe.candidates.incoming': 'json_strings',
+    },
+    safe: [
+      'dedupe.candidates.entity_type',
+      'dedupe.candidates.resolution',
+      'dedupe.candidates.status',
+      'dedupe.deferred_pairs.entity_type',
+      'dedupe.erasure_locks.record_type',
+      'dedupe.erasure_results.cause',
+      'dedupe.record_links.entity_type',
+      'dedupe.record_links.removal_cause',
+      'dedupe.record_links.removal_reason_code',
+      'dedupe.record_links.source',
+      'dedupe.record_links.status',
+    ],
+  },
   // Příchozí údaje kandidátů k zahrnutým záznamům se smažou a otevření kandidáti uzavřou, anonymizovaný záznam sloučit nelze (ADR-83).
   // Fáze zároveň zapíše zámky zahrnutých záznamů, kdyby odběratel privacy.erasure_lock_acquired ještě neproběhl, takže detekce
   // po této fázi shodu odloží (ADR-95). Opakování po obnově ze zálohy zámky nezakládá, žádost je už ukončená.

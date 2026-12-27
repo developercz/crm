@@ -488,6 +488,27 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
     // Žádosti nesou jen identifikátory a kódy, osobní údaje nedrží (ADR-59).
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'privacy.erasure_requests.decision_comment': 'text',
+        'privacy.erasure_requests.ticket_ref': 'opaque',
+        'privacy.erasure_requests.withdrawal': 'json_strings',
+      },
+      safe: [
+        'privacy.erasure_requests.included_records',
+        'privacy.erasure_requests.reason_code',
+        'privacy.erasure_requests.status',
+        'privacy.erasure_requests.subject_type',
+        'privacy.journal_checks.check_name',
+        'privacy.journal_checks.problems',
+        'privacy.locked_records.record_type',
+        'privacy.module_runs.counts',
+        'privacy.module_runs.error_code',
+        'privacy.module_runs.module_id',
+        'privacy.module_runs.status',
+      ],
+    },
     eventHandlers: [moduleFinished(plan), journalHandler],
     jobs: [phaseTimeoutJob(plan), decisionOverdueJob, planSyncJob(plan), journalMigrateJob(journal), journalCheckJob(journal)],
     gauges: [overdueGauge, ...journalCheckGauges],

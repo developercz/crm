@@ -308,6 +308,26 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
     personalData: true,
     // Modul vlastní subjekt lead, proto poslední fáze výmazu spolu s jádrem (ADR-67).
     erasurePhase: CORE_ERASURE_PHASE,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'leads.leads.company_name': 'company',
+        'leads.leads.custom': { custom: 'lead' },
+        'leads.leads.disqualification_note': 'text',
+        'leads.leads.email': 'email',
+        'leads.leads.first_name': 'first_name',
+        'leads.leads.last_name': 'last_name',
+        'leads.leads.phone': 'phone',
+      },
+      safe: [
+        'leads.leads.disqualification_reason_code',
+        'leads.leads.origin_id',
+        'leads.leads.origin_object',
+        'leads.leads.origin_system',
+        'leads.leads.source',
+        'leads.leads.status',
+      ],
+    },
     erase: eraseLeads,
     eventHandlers: [firstContact],
     // Odkazy z konverze na sloučenou firmu nebo kontakt se přepojí na přeživší (ADR-82).

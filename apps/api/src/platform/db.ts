@@ -157,6 +157,7 @@ export type Database = {
     created_at: Timestamp
     changed_by: string | null
     changed_at: Timestamp | null
+    config_key: string | null
   }
   'platform.custom_value_history': {
     id: Generated<string>
@@ -176,6 +177,15 @@ export type Database = {
     version: number
     changed_by: string | null
     changed_at: Timestamp | null
+  }
+  'platform.anonymization_runs': {
+    id: string
+    finished_at: Timestamp
+    status: 'verified'
+    tables: number
+    columns: number
+    rows: number
+    violations: Json
   }
   'platform.feature_flags': {
     key: string
@@ -284,6 +294,7 @@ export type Database = {
     created_at: Timestamp
     changed_by: string | null
     changed_at: Timestamp | null
+    config_key: string | null
   }
   'settings.page_layout_roles': {
     entity: string
@@ -333,6 +344,7 @@ export type Database = {
     updated_at: Timestamp
     changed_by: string | null
     changed_at: Timestamp | null
+    config_key: string | null
   }
   'deals.stages': {
     id: string
@@ -346,6 +358,7 @@ export type Database = {
     is_lost: boolean
     archived: boolean
     gates: Json
+    config_key: string | null
   }
   'deals.deals': {
     id: string
@@ -466,6 +479,7 @@ export type Database = {
     updated_at: Timestamp
     changed_by: string | null
     changed_at: Timestamp | null
+    config_key: string | null
   }
   'processes.approval_steps': {
     process_id: string
@@ -855,6 +869,7 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
+    config_key: string | null
   }
   'reports.dashboards': {
     id: string
@@ -871,6 +886,43 @@ export type Database = {
     version: number
     created_at: Timestamp
     updated_at: Timestamp
+    config_key: string | null
+  }
+  'config.imports': {
+    id: string
+    status: 'previewed' | 'pending_approval' | 'applied' | 'rejected' | 'withdrawn' | 'expired'
+    file_name: string | null
+    package: Json
+    package_fingerprint: string
+    format_version: number
+    contract_version: string
+    source_environment: string | null
+    target_fingerprint: string
+    items: Json
+    skipped: Json
+    summary: Json
+    requires_approval: boolean
+    approval_reasons: ColumnType<string[], string[] | undefined, string[]>
+    overwrite: ColumnType<string[], string[] | undefined, string[]>
+    reason: string | null
+    created_by: string
+    created_at: Timestamp
+    requested_by: string | null
+    requested_at: Timestamp | null
+    expires_at: Timestamp | null
+    decided_by: string | null
+    decided_at: Timestamp | null
+    decision_comment: string | null
+    applied_by: string | null
+    applied_at: Timestamp | null
+    version: number
+  }
+  'config.item_state': {
+    kind: string
+    key: string
+    fingerprint: string
+    import_id: string
+    applied_at: Timestamp
   }
   'org.assignments': {
     id: string

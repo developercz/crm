@@ -368,6 +368,21 @@ Mapování vlastních polí v importu, přehled porušení pravidel, výběr zá
 | 26.7 | alena.adminova | Žádost o výmaz sloučeného kontaktu ze 26.5, schválit druhým adminem. | Výmaz se přesměruje na přeživší, oba kontakty mají prázdná vlastní pole a historie ukazuje „hodnoty odstraněny výmazem osobních údajů“. |
 | 26.8 | alena.adminova | Politiky, Uchování historie vlastních polí na 30 dnů. | Úloha úklidu při dalším běhu smaže starší historii, novější zůstane. |
 
+## 27. Konfigurace mezi prostředími
+
+Balíček konfigurace, náhled rozdílů, konflikty, schválení a historie (ADR-211, ADR-212). Předpoklad: dvě lokální prostředí nebo jedna databáze, ve které se mezi exportem a importem konfigurace ručně změní, dva uživatelé s rolí admin.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 27.1 | alena.adminova | Nastavení, Konfigurace, Stáhnout balíček konfigurace. | Stáhne se soubor JSON s položkami všech druhů, zpráva uvede počet položek a vynechané druhy. Soubor neobsahuje jméno, e-mail ani id žádného uživatele či záznamu. Audit `config.exported`. |
+| 27.2 | alena.adminova | Změnit popisek vlastního pole Obor v nastavení. Nahrát balíček z 27.1. | Náhled ukáže Obor jako konflikt Změněno v tomto prostředí od posledního importu s detailem změny popisku. Tlačítko Použít balíček je zakázané. |
+| 27.3 | alena.adminova | Zaškrtnout Přepsat změnu u Oboru, vyplnit důvod, Použít balíček. | Import je Použito, Obor má popisek z balíčku. Stejný balíček nahraný znovu je celý Beze změny. |
+| 27.4 | alena.adminova | V souboru změnit typ pole Obor na text, nahrát. | API balíček odmítne, protože nesouhlasí otisk. Balíček exportovaný z prostředí, kde má pole jiný typ, ukáže Nepovolená změna a použít nejde. |
+| 27.5 | alena.adminova | V prostředí zdroje přidat roli sales oprávnění Nákupní ceny a marže, stáhnout balíček, nahrát v cíli a použít. | Položka role ukáže citlivé oprávnění, import čeká na schválení. Alena ho schválit nemůže, může ho stáhnout. |
+| 27.6 | petr.spravce | Otevřít čekající import, Schválit a použít. | Import je Použito, roli sales přibylo oprávnění, alert CrmSensitiveAccessGranted a upozornění adminů po prvním požadavku obchodníka. Audit nese Petra jako aktéra. |
+| 27.7 | alena.adminova | Politiky, Schválení importu konfigurace na U každého balíčku se změnou. Nahrát balíček se změnou číselníku a použít. | Import čeká na schválení s důvodem politiky. |
+| 27.8 | ondrej.obchodnik | Otevřít /settings/config. | Oddíl Konfigurace v navigaci není, adresa vrátí zprávu o chybějícím oprávnění. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

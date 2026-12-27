@@ -5,6 +5,7 @@ import { contactOperations } from './contacts.js'
 import { legalEntityOperations, userEntityTimeZone } from './legal-entities.js'
 import { userEntityTimeZonePort } from '../org/ports.js'
 import { calendarOperations } from './calendars.js'
+import { calendarConfigKind, coreConfigRefs } from './config.js'
 import { eraseContacts } from './erasure.js'
 import { accountSearch, contactSearch } from './search.js'
 import { accountLookup, accountReport, contactLookup, contactReport, legalEntityLookup } from './report.js'
@@ -21,6 +22,48 @@ export const coreModule: ModuleDefinition = {
   implements: [implement(userEntityTimeZonePort, userEntityTimeZone)],
   personalData: true,
   erasurePhase: CORE_ERASURE_PHASE,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {
+      'core.accounts.ico': 'tax_id',
+      'core.accounts.custom': { custom: 'account' },
+      'core.accounts.dic': 'tax_id',
+      'core.accounts.name': 'company',
+      'core.contacts.custom': { custom: 'contact' },
+      'core.contacts.email': 'email',
+      'core.contacts.first_name': 'first_name',
+      'core.contacts.last_name': 'last_name',
+      'core.contacts.phone': 'phone',
+    },
+    safe: [
+      'core.legal_entities.country',
+      'core.legal_entities.currency',
+      'core.work_calendars.country',
+      'core.accounts.erp_id',
+      'core.accounts.origin_id',
+      'core.accounts.origin_object',
+      'core.accounts.origin_system',
+      'core.accounts.status',
+      'core.contacts.master_source',
+      'core.contacts.origin_id',
+      'core.contacts.origin_object',
+      'core.contacts.origin_system',
+      'core.contacts.status',
+      'core.legal_entities.default_locale',
+      'core.legal_entities.name',
+      'core.legal_entities.status',
+      'core.legal_entities.time_zone',
+      'core.work_calendars.code',
+      'core.work_calendars.holidays',
+      'core.work_calendars.name',
+      'core.work_calendars.name_translations',
+      'core.work_calendars.region',
+      'core.work_calendars.status',
+      'core.work_calendars.weekdays',
+      'core.work_calendars.work_end',
+      'core.work_calendars.work_start',
+    ],
+  },
   erase: eraseContacts,
   search: [accountSearch, contactSearch],
   reportSources: [accountReport, contactReport],
@@ -34,6 +77,9 @@ export const coreModule: ModuleDefinition = {
     createWorkCalendar: replayById('getWorkCalendar'),
   },
   operations: { ...accountOperations, ...contactOperations, ...legalEntityOperations, ...calendarOperations },
+  // Pracovní kalendáře v balíčku konfigurace (ADR-211).
+  configKinds: [calendarConfigKind],
+  configRefs: coreConfigRefs,
 }
 
 // Veřejné API jádra pro ostatní moduly (ADR-35). Jiné moduly do schématu core nepíšou.

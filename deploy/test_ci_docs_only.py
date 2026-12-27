@@ -13,7 +13,7 @@ class DocsOnly(unittest.TestCase):
         self.assertTrue(docs.docs_only(['docs/adr/adr-register.md', 'docs/plan/zadani/README.md', 'CLAUDE.md']))
 
     def test_kontrakt_neni_dokumentace(self):
-        self.assertFalse(docs.docs_only(['docs/adr/adr-register.md', 'docs/api/crm-openapi-v1.49.yaml']))
+        self.assertFalse(docs.docs_only(['docs/adr/adr-register.md', 'docs/api/crm-openapi-v1.50.yaml']))
 
     def test_schema_udalosti_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/events/schemas/deal.created.v1.json']))
@@ -28,6 +28,12 @@ class DocsOnly(unittest.TestCase):
         self.assertFalse(docs.docs_only(['docs/provoz/definice/pravni-kontrola-pilot.json']))
         self.assertFalse(docs.docs_only(['docs/provoz/definice/predprodej-pilot.json']))
         self.assertTrue(docs.docs_only(['docs/provoz/docusign-pilot.md']))
+
+    def test_balicek_konfigurace_neni_dokumentace(self):
+        # Schéma balíčku kopíruje image a balíčky v config/ kontrolují testy API (ADR-211).
+        self.assertFalse(docs.docs_only(['docs/config/config-package.v1.schema.json']))
+        self.assertFalse(docs.docs_only(['config/staging/konfigurace.json']))
+        self.assertFalse(docs.docs_only(['config/README.md']))
 
     def test_kod_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/plan/backlog-po-revizi.md', 'apps/api/src/app.ts']))

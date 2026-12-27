@@ -15,6 +15,8 @@ const PERMISSIONS = [
   'crm:privacy:request', 'crm:privacy:approve', 'crm:reports:read', 'crm:reports:write', 'crm:reports:share', 'crm:reports:export',
   // Historie změn vlastních polí bez hodnot osobních údajů a fronta duplicit se sloučením vlastních polí (ADR-205, ADR-207).
   'crm:custom_fields:history', 'crm:dedupe:decide',
+  // Konfigurace mezi prostředími: stažení a nahrání balíčku (ADR-211).
+  'crm:settings:config_export', 'crm:settings:config_import',
 ]
 const params = new URLSearchParams(window.location.search)
 // Úvodní stránku určí aplikace podle oprávnění, Jana začíná ve Firmách a posuzovatelka v Ke zpracování (ADR-174).

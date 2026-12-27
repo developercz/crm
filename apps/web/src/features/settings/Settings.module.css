@@ -485,3 +485,34 @@
   flex: 1 1 12rem;
   min-inline-size: min(12rem, 100%);
 }
+
+/* Konfigurace mezi prostředími (ADR-211). Položky náhledu rozdílů jako karty, které se na úzké obrazovce zalamují
+   (WCAG 1.4.10). Hodnoty změn se zalamují kdekoli, aby dlouhý JSON nevytvořil vodorovný posuvník stránky. */
+.configItems {
+  list-style: none;
+  padding: 0;
+  margin-block: var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+}
+.configItem {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.configItem[data-action='conflict'] {
+  border-inline-start: 4px solid var(--color-danger);
+}
+.configItemHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.configValue {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

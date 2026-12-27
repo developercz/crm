@@ -8,6 +8,7 @@ import { sql } from 'kysely'
 import { approvalsPort, gateEvaluatorPort, gateStatusPort, type GateEvaluator, type GateStatusReader } from '../deals/ports.js'
 import { leadProcessesPort, type LeadProcesses } from '../leads/ports.js'
 import { erasureDealIds } from '../leads/index.js'
+import { processesConfigKinds } from './config.js'
 import { definitionOperations, QUEUE_PERMISSIONS, type SignatureAvailability } from './definitions.js'
 import { allProcessPorts } from './ports.js'
 import { ERASED_REASON, cancelErased, cancelInstance, instanceOperations, reassignInactiveAssignee, toInstance, type Instance, type ProcessCtx } from './instances.js'
@@ -183,7 +184,10 @@ const inactiveUser: Handler = {
 // signatureAvailable je true jen se zapnutým konektorem DocuSign v konfiguraci nasazení (ADR-144). Bez něj nejde uložit
 // definici s fází signature a spustit právní kontrolu podle ní. Definice bez fáze signature funguje vždy.
 export function createProcessesModule(ports: PortResolver, { signatureAvailable }: SignatureAvailability): ModuleDefinition {
+  const definitions = definitionOperations({ signatureAvailable })
   return {
+    // Definice podprocesů a pravidla slev v balíčku konfigurace (ADR-211).
+    configKinds: processesConfigKinds({ ...definitions, ...ruleOperations }),
     id: 'processes',
     category: 'domain',
     dependsOn: ['platform', 'org', 'settings', 'core', 'leads', 'deals'],
@@ -194,6 +198,47 @@ export function createProcessesModule(ports: PortResolver, { signatureAvailable 
     // Komentáře v historii mohou obsahovat osobní údaje, anonymizují se ve fázi před vlastníkem subjektu (ADR-89, ADR-98).
     personalData: true,
     erasurePhase: 3,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'processes.approval_steps.comment': 'text',
+        'processes.history.comment': 'text',
+      },
+      safe: [
+        'processes.approval_steps.approver_kind',
+        'processes.approval_steps.approver_role',
+        'processes.approval_steps.assignment_cause',
+        'processes.approval_steps.decision',
+        'processes.approval_steps.triggered_by',
+        'processes.definition_versions.attachable_to',
+        'processes.definition_versions.name',
+        'processes.definition_versions.resolver_roles',
+        'processes.definition_versions.stages',
+        'processes.definitions.attachable_to',
+        'processes.definitions.name',
+        'processes.definitions.name_translations',
+        'processes.definitions.resolver_roles',
+        'processes.definitions.stages',
+        'processes.definitions.type',
+        'processes.discount_rules.approver',
+        'processes.discount_rules.combine',
+        'processes.discount_rules.config_key',
+        'processes.discount_rules.min_discount_amounts',
+        'processes.history.assignment_cause',
+        'processes.history.change_type',
+        'processes.history.decision',
+        'processes.history.envelope_status',
+        'processes.history.from_parent',
+        'processes.instances.approval_rules',
+        'processes.instances.approval_snapshot',
+        'processes.instances.assignee_role',
+        'processes.instances.deadline_calendar',
+        'processes.instances.parent_type',
+        'processes.instances.policy_snapshot',
+        'processes.instances.status',
+        'processes.instances.type',
+      ],
+    },
     // Komentáře u procesů zahrnutého leadu, procesů přenesených z něj konverzí a procesů s from_parent zahrnutého leadu (ADR-89, ADR-98).
     // Patří sem i podprocesy obchodů zasažených výmazem: obchodu s hlavním kontaktem z výmazu a obchodu z konverze,
     // včetně podprocesů založených až po konverzi (ADR-98, ADR-128).
@@ -246,7 +291,7 @@ export function createProcessesModule(ports: PortResolver, { signatureAvailable 
       decideApproval: replayById('getProcess'),
       createDiscountRule: replayById('getDiscountRule'),
     },
-    operations: { ...definitionOperations({ signatureAvailable }), ...instanceOperations({ ports, signatureAvailable }), ...ruleOperations, ...approvalOperations },
+    operations: { ...definitions, ...instanceOperations({ ports, signatureAvailable }), ...ruleOperations, ...approvalOperations },
     scopeExceptions,
     jobs: [slaJob],
     // Podprocesy sloučeného leadu přejdou na přeživší. Aktivní podproces stejného typu jako na přeživším se zruší (ADR-82).

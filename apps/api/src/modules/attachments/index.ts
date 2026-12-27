@@ -178,6 +178,21 @@ export function createAttachmentsModule(storage: ObjectStorage): ModuleDefinitio
     // Přílohy subjektu se anonymizují ve fázi před vlastníkem subjektu (ADR-59, ADR-67).
     personalData: true,
     erasurePhase: 2,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'attachments.attachments.filename': 'filename',
+      },
+      safe: [
+        'attachments.attachments.sha256',
+        'attachments.attachments.mime',
+        'attachments.attachments.parent_type',
+        'attachments.attachments.source',
+        'attachments.attachments.status',
+        'attachments.attachments.storage_key',
+        'attachments.attachments.upload_key',
+      ],
+    },
     // Přílohy zahrnutého kontaktu, leadu a jejich aktivit: soubor se smaže z úložiště, metadata zůstanou bez názvu (ADR-59, ADR-107).
     // Smazání neexistujícího objektu je v S3 bez chyby, takže opakování je bezpečné.
     async erase(tx, scope) {

@@ -136,6 +136,12 @@ jobs:
           check-jsonschema --check-metaschema docs/provoz/schemas/*.json
           python -c "import json; s = json.load(open('docs/provoz/schemas/erasure-journal-entry.v1.json')); json.dump(s['examples'][0], open('/tmp/erasure-journal-example.json', 'w'))"
           check-jsonschema --schemafile docs/provoz/schemas/erasure-journal-entry.v1.json /tmp/erasure-journal-example.json
+      # Schéma balíčku konfigurace a balíčky uložené v config/ (ADR-211, ADR-212). Otisky a verzi kontraktu ověří testy API.
+      - name: Schéma balíčku konfigurace
+        run: |
+          check-jsonschema --check-metaschema docs/config/config-package.v1.schema.json
+          files=$(find config -name '*.json' 2>/dev/null)
+          if [ -n "$files" ]; then check-jsonschema --schemafile docs/config/config-package.v1.schema.json $files; fi
 
   deploy:
     needs: changes

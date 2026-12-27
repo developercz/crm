@@ -17,6 +17,7 @@ import { replayById } from '../../platform/modules.js'
 import { listCustomValueHistory } from '../../platform/custom-value-history.js'
 import { createValidationRule, getValidationRule, loadValidationRules, recordFieldViews, ruleLimits, updateValidationRule, validationRuleView, type ValidationRuleDef } from '../../platform/validation-rules.js'
 import { loadMapping, mappingView, replaceMapping } from '../../platform/conversion-mapping.js'
+import { settingsConfigKinds } from './config.js'
 import { createPageLayout, effectiveLayout, getPageLayout, listPageLayouts, pageLayoutView, updatePageLayout, type PageLayoutDef } from './layouts.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
@@ -205,7 +206,7 @@ async function currencyErrors(ctx: RequestContext, ports: PortResolver, incoming
 }
 
 export function createSettingsModule(ports: PortResolver): ModuleDefinition {
-  return {
+  const module: ModuleDefinition = {
     id: 'settings',
     category: 'platform',
     dependsOn: ['platform', 'i18n', 'org'],
@@ -215,6 +216,27 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
     reportLookups: [reasonLookup('deal_loss'), reasonLookup('lead_disqualification')],
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {},
+      safe: [
+        'settings.mail_visibility.reason',
+        'settings.mail_visibility.scope_type',
+        'settings.page_layout_roles.entity',
+        'settings.page_layout_roles.role',
+        'settings.page_layouts.config_key',
+        'settings.page_layouts.entity',
+        'settings.page_layouts.name',
+        'settings.page_layouts.roles',
+        'settings.page_layouts.sections',
+        'settings.page_layouts.status',
+        'settings.policies.values',
+        'settings.reason_codes.code',
+        'settings.reason_codes.label',
+        'settings.reason_codes.label_translations',
+        'settings.reason_codes.list',
+      ],
+    },
     replays: {
       createCustomField: replayById('getCustomField'),
       createValidationRule: replayById('getValidationRule'),
@@ -608,4 +630,7 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
       },
     },
   }
+  // Druhy položek balíčku konfigurace zapisují přes operace modulu (ADR-211).
+  module.configKinds = settingsConfigKinds(module.operations)
+  return module
 }

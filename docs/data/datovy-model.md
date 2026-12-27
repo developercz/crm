@@ -29,7 +29,8 @@ ADR-35 (`docs/adr/adr-register.md:20`) a `CLAUDE.md:30` určují schéma v Postg
 | notifications | notifications (doménový) | 1 | žádná |
 | privacy | privacy (doménový) | 3 | řídí výmaz |
 | fx | fx (konektor, ADR-177) | 4 | žádná |
-| reports | reports (rozšíření, ADR-183 až ADR-186) | 1 | žádná, definice nenesou osobní údaje |
+| reports | reports (rozšíření, ADR-183 až ADR-186) | 2 | žádná, definice nenesou osobní údaje |
+| config | config (rozšíření, ADR-211, ADR-212) | 2 | žádná, balíček nenese osobní údaje |
 
 Moduly audit a search nemají vlastní migrace (`migrations: null` v `apps/api/src/modules/audit/index.ts:31` a `apps/api/src/modules/search/index.ts:24`). Auditní tabulka leží ve schématu platform. Fáze výmazu jsou v registru (`erasurePhase`), jádro a leady mají fázi 5 přes `CORE_ERASURE_PHASE` (`apps/api/src/modules/core/index.ts`), audit fázi 4 přes `AUDIT_ERASURE_PHASE` (`apps/api/src/modules/audit/index.ts`).
 
@@ -318,6 +319,19 @@ Migrace: `apps/api/migrations/reports/0001_reports.sql` (R1, ADR-184), `0002_das
 | dashboards | nástěnka (dashboard): rozložení komponent nad uloženými reporty a výchozí filtr, viditelnost jako u reportů (ADR-190) | id, name, name_translations, description, visibility, team_id, filter (jsonb podle DashboardFilter: období, tým, vlastník, subjekt, záznam), components (jsonb pole DashboardComponent: id, report_id, x, y, w, h, period_field), created_by (autor), owned_by (vlastník, ADR-194), status (active, archived), version, created_at, updated_at | id | žádné (report_id na reports.reports hlídá API při uložení, report se nemaže, jen archivuje) | jen PK | dashboards_private (created_by), dashboards_owner_private (coalesce(owned_by, created_by)), dashboards_team (team_id), dashboards_company (name), všechny částečné jen pro aktivní | ne | ne, filtr nese jen id týmu, uživatele, subjektu a záznamu. CHECK: team_id právě u visibility team, components je pole nejvýš 20 položek |
 
 Reporty indexy v jiných schématech nepřidaly. Filtr rozsahu dat používá `deals_owner`, `activities_actor` a vlastnické sloupce ostatních tabulek, relativní období ořezává partition aktivit. Měření a plány dotazů jsou v `docs/data/vykon-reportu.md`.
+
+### 2.20 config
+
+Migrace: `apps/api/migrations/config/0001_config.sql` (K1, ADR-211, ADR-212). Import balíčků konfigurace mezi prostředími, vypínatelný kill switchem `module.config`. Balíček nenese data záznamů, osobní údaje, tajemství ani uživatele, proto modul nemá fázi výmazu. Položky konfigurace zapisují moduly, které je vlastní, přes své operace. Modul config čte a zapisuje jen svoje dvě tabulky.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| imports | nahraný balíček s náhledem rozdílů, výběrem přepsání a stavem (previewed, pending_approval, applied, rejected, withdrawn, expired). Úklid podle politiky `config_import_retention_days` úlohou `config.import_retention`, vypršení čekajícího po 7 dnech úlohou `config.import_approval_expiry` | id, status, file_name, package (jsonb), package_fingerprint, format_version, contract_version, source_environment, target_fingerprint (otisk stavu cíle při náhledu), items (jsonb náhled po položkách), skipped, summary, requires_approval, approval_reasons, overwrite (text[] druh/klíč), reason, created_by, created_at, requested_by, requested_at, expires_at, decided_by, decided_at, decision_comment, applied_by, applied_at, version | id | žádné | jen PK, kontroly stavu, otisků a délek | config_imports_created (created_at sestupně, id sestupně)<br>config_imports_pending (expires_at) WHERE status pending_approval | ne | ne. reason a decision_comment jsou důvody změny konfigurace bez osobních údajů jako u žádostí o změnu rolí, sandbox je anonymizuje jako bezpečné kódy podle klasifikace |
+| item_state | otisk položky po posledním importu. Rozdíl proti aktuálnímu otisku znamená změnu v cíli od posledního importu, tedy konflikt changed_in_target | kind, key, fingerprint, import_id (bez FK, úklid historie stav nemaže), applied_at | kind, key | žádné | jen PK, kontrola otisku | žádné | ne | ne |
+
+Stabilní klíče položek konfigurace (ADR-211) přidaly aditivně nulovatelný sloupec `config_key` s jedinečným výrazovým indexem nad `coalesce(config_key, id::text)` do tabulek `platform.validation_rules` (migrace platform 0022), `settings.page_layouts` (settings 0006), `deals.pipelines` a `deals.stages` (deals 0010, u fází jedinečný v pipeline), `processes.discount_rules` (processes 0008), `reports.reports` a `reports.dashboards` (reports 0004). Fáze definice podprocesu nese klíč ve vlastnosti `key` uvnitř JSON `processes.definitions.stages`. Sloupec plní jen import, položka založená v prostředí má klíč podle svého id.
+
+Anonymizace kopie databáze pro sandbox (ADR-213) zapisuje úspěšný ověřený běh do `platform.anonymization_runs` (migrace platform 0023): id, finished_at, status (jen verified), tables, columns, rows, violations (prázdné pole). API s `CRM_REQUIRE_ANONYMIZED=true` bez řádku nenastartuje. Klasifikaci textových a JSON sloupců každého schématu (osobní se strategií nebo bezpečný) nese registr modulů v `anonymization` a schéma platform `PLATFORM_ANONYMIZATION` (`apps/api/src/platform/anonymize.ts`). Test `apps/api/test/anonymize.test.ts` selže na sloupci bez klasifikace.
 
 ## 3. ER diagramy
 

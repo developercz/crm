@@ -15,6 +15,12 @@ export type Config = {
   oidcJwksUrl: string
   contractPath: string
   eventsSchemaDir: string
+  // Schéma balíčku konfigurace a název prostředí v exportovaném balíčku, například staging (ADR-211). Název je jen popisek
+  // pro náhled rozdílů, ne id ani adresa prostředí.
+  configPackageSchemaPath: string
+  environmentName: string | null
+  // Sandbox s kopií produkčních dat: API nenastartuje nad databází bez ověřené anonymizace (ADR-213).
+  requireAnonymized: boolean
   // Texty UI dodané nasazením a jejich zdrojový jazyk (ADR-96, ADR-108).
   messagesDir: string
   sourceLocale: string
@@ -348,6 +354,14 @@ export function loadErasureToolConfig(env: NodeJS.ProcessEnv = process.env): Era
   }
 }
 
+// Název prostředí pro balíček konfigurace (ADR-211): krátký kód, například dev, staging nebo prod.
+function environmentName(env: NodeJS.ProcessEnv): string | null {
+  const v = env.CRM_ENVIRONMENT?.trim()
+  if (!v) return null
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(v)) throw new Error('CRM_ENVIRONMENT musí být krátký kód prostředí z malých písmen, číslic a pomlček')
+  return v
+}
+
 // Konfigurace jen z prostředí. Tajemství přichází přes ExternalSecrets, nikdy z gitu (ADR-30).
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const oidcIssuer = required(env, 'OIDC_ISSUER').replace(/\/$/, '')
@@ -369,8 +383,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.49.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.50.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
+    configPackageSchemaPath: resolve(env.CONFIG_PACKAGE_SCHEMA_PATH ?? '../../docs/config/config-package.v1.schema.json'),
+    environmentName: environmentName(env),
+    requireAnonymized: env.CRM_REQUIRE_ANONYMIZED === 'true',
     messagesDir: resolve(env.MESSAGES_DIR ?? '../../i18n/messages'),
     sourceLocale: env.SOURCE_LOCALE ?? 'cs-CZ',
     validateEvents: env.VALIDATE_EVENTS === 'true',

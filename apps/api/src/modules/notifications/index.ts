@@ -125,6 +125,15 @@ export const notificationsModule: ModuleDefinition = {
   migrations: 'notifications',
   personalData: false,
   erasurePhase: null,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {},
+    safe: [
+      'notifications.notifications.details',
+      'notifications.notifications.entity_type',
+      'notifications.notifications.kind',
+    ],
+  },
   eventHandlers: [notify],
   jobs: [retentionJob],
   replays: {
