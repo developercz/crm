@@ -25,7 +25,7 @@ import { RecordLinks } from '../links/RecordLinks'
 import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
-import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
+import { LayoutDetail } from '../layouts/LayoutDetail'
 import record from '../../components/record.module.css'
 
 // Stránka kontaktu (UX 6.2). Kontakt s běžící žádostí o výmaz je zamčený a nenabízí žádné akce (ADR-83, ADR-89).
@@ -179,23 +179,19 @@ function ContactDetail({ contact }: { contact: Contact }) {
               </>
             ) : (
               <>
-                <dl className={record.fields}>
-                  <dt>{t('contacts.field_first_name')}</dt>
-                  <dd>{contact.anonymized_at ? '—' : (contact.first_name ?? '—')}</dd>
-                  <dt>{t('contacts.field_last_name')}</dt>
-                  <dd>{contact.anonymized_at ? t('common.anonymized') : (contact.last_name ?? '—')}</dd>
-                  <dt>{t('contacts.field_email')}</dt>
-                  <dd>{contact.email ?? '—'}</dd>
-                  <dt>{t('contacts.field_phone')}</dt>
-                  <dd>{contact.phone ?? '—'}</dd>
-                  <dt>{t('deals.field_account')}</dt>
-                  <dd>{accountName ?? '—'}</dd>
-                  <dt>{t('contacts.field_source')}</dt>
-                  <dd>{t('contacts.source', { source: contact.master_source ?? 'crm' })}</dd>
-                  <dt>{t('common.owner')}</dt>
-                  <dd>{nameOf(contact.owner_id)}</dd>
-                </dl>
-                <CustomFieldsSection entity="contact" values={contact.custom} />
+                <LayoutDetail
+                  entity="contact"
+                  values={contact.custom}
+                  items={{
+                    first_name: { label: t('contacts.field_first_name'), value: contact.anonymized_at ? '—' : (contact.first_name ?? '—') },
+                    last_name: { label: t('contacts.field_last_name'), value: contact.anonymized_at ? t('common.anonymized') : (contact.last_name ?? '—') },
+                    email: { label: t('contacts.field_email'), value: contact.email ?? '—' },
+                    phone: { label: t('contacts.field_phone'), value: contact.phone ?? '—' },
+                    account_id: { label: t('deals.field_account'), value: accountName ?? '—' },
+                    master_source: { label: t('contacts.field_source'), value: t('contacts.source', { source: contact.master_source ?? 'crm' }) },
+                    owner_id: { label: t('common.owner'), value: nameOf(contact.owner_id) },
+                  }}
+                />
                 {writable ? (
                   <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
                     {t('common.edit')}

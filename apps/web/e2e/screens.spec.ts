@@ -47,6 +47,9 @@ const SETTINGS: [string, string | RegExp][] = [
   ['/settings/privacy', 'Soukromí'],
   ['/settings/reason-codes', 'Číselníky'],
   ['/settings/custom-fields', 'Vlastní pole'],
+  ['/settings/validation-rules', 'Validační pravidla'],
+  ['/settings/page-layouts', 'Rozložení stránek'],
+  ['/settings/lead-conversion', 'Přenos při konverzi'],
   ['/settings/pipelines', 'Pipeline'],
   ['/settings/pipelines/50000000-0000-4000-8000-000000000001', /Prodej/],
   ['/settings/pipelines/new', /Nová pipeline/],
@@ -146,6 +149,27 @@ test('filtr nástěnky s pevným obdobím', async ({ page }) => {
   await page.getByRole('button', { name: /Období/ }).first().click()
   await page.getByRole('option', { name: 'Pevné období od do' }).click()
   await expect(page.getByLabel(/^Od/)).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+// Editory validačního pravidla a rozložení stránky (ADR-200, ADR-202) bez porušení WCAG 2.2 AA a s reflow při 320 CSS px.
+test('dialog validačního pravidla a editor rozložení', async ({ page }) => {
+  await open(page, '/settings/validation-rules', 'Nastavení')
+  await page.getByRole('button', { name: 'Upravit pravidlo Obor u firmy' }).click()
+  const rule = page.getByRole('dialog', { name: /Upravit pravidlo/ })
+  await expect(rule.getByRole('group', { name: 'Hlavní skupina podmínek' })).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await rule.getByRole('button', { name: 'Zrušit' }).click()
+  await open(page, '/settings/page-layouts', 'Nastavení')
+  await page.getByRole('button', { name: 'Přidat rozložení' }).click()
+  const layout = page.getByRole('dialog', { name: /Nové rozložení/ })
+  await expect(layout.getByRole('region', { name: 'Náhled' })).toBeVisible()
   await expectAccessible(page)
   await page.setViewportSize({ width: 320, height: 640 })
   await expectReflow(page)

@@ -231,7 +231,9 @@ export const contactOperations: Record<string, OperationHandler> = {
 
   async createContact(ctx) {
     const row = await insertContact(ctx, ctx.body)
-    return { status: 201, body: await presentOne(ctx.db, row), headers: { ETag: etag(1) } }
+    const body = await presentOne(ctx.db, row)
+    await ctx.validationRules.check('contact', 'create', null, body)
+    return { status: 201, body, headers: { ETag: etag(1) } }
   },
 
   async getContact(ctx) {
@@ -261,20 +263,26 @@ export const contactOperations: Record<string, OperationHandler> = {
       }
     }
     const changed = Object.keys(changes)
-    if (!changed.length) return { status: 200, body: await presentOne(ctx.db, row), headers: { ETag: etag(row.version) } }
+    if (!changed.length) {
+      ctx.validationRules.unchanged('contact')
+      return { status: 200, body: await presentOne(ctx.db, row), headers: { ETag: etag(row.version) } }
+    }
     const version = row.version + 1
+    const before = await presentOne(ctx.db, row)
     const updated = await tx
       .updateTable('core.contacts')
       .set({ ...changes, version, updated_at: new Date() })
       .where('id', '=', row.id)
       .returningAll()
       .executeTakeFirstOrThrow()
+    const after = await presentOne(ctx.db, updated)
+    await ctx.validationRules.check('contact', 'update', before, after)
     // Událost nese jen názvy polí, ne hodnoty, protože jde o osobní údaje (ADR-61).
     await recordChange(ctx, {
       event: { type: 'contact.updated', aggregateType: 'contact', aggregateId: row.id, aggregateVersion: version, data: { contact_id: row.id, changed_fields: changed } },
       audit: { action: 'contact.updated', entityType: 'contact', entityId: row.id, changedFields: withCustomFields(changed, customChanged) },
     })
-    return { status: 200, body: await presentOne(ctx.db, updated), headers: { ETag: etag(version) } }
+    return { status: 200, body: after, headers: { ETag: etag(version) } }
   },
 
   async archiveContact(ctx) {

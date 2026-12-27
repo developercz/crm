@@ -19,8 +19,9 @@ export function useCustomForm(entity: CustomFieldEntity, current?: CustomValues)
     limits,
     errors,
     clear: () => setErrors({}),
-    collect(data: FormData): { custom: CustomValuesInput | undefined } | null {
-      const r = collectCustom(fields, data, i18n, limits, current)
+    // layoutRequired jsou klíče polí povinných podle rozložení stránky, povinnost platí jen v UI (ADR-202).
+    collect(data: FormData, layoutRequired?: ReadonlySet<string>): { custom: CustomValuesInput | undefined } | null {
+      const r = collectCustom(fields, data, i18n, limits, current, layoutRequired)
       setErrors(r.errors)
       return Object.keys(r.errors).length ? null : { custom: r.custom }
     },

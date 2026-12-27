@@ -14,6 +14,9 @@ import { allSettingsPorts, currencyCatalogPort } from './ports.js'
 import type { ReportLookup } from '../../platform/reports.js'
 import { createCustomField, customFieldView, customLimits, customValuesSchema, getCustomField, loadCustomFields, updateCustomField, type CustomEntity, type CustomFieldDef, type CustomFieldChange } from '../../platform/custom-fields.js'
 import { replayById } from '../../platform/modules.js'
+import { createValidationRule, getValidationRule, loadValidationRules, recordFieldViews, ruleLimits, updateValidationRule, validationRuleView, type ValidationRuleDef } from '../../platform/validation-rules.js'
+import { loadMapping, mappingView, replaceMapping } from '../../platform/conversion-mapping.js'
+import { createPageLayout, effectiveLayout, getPageLayout, listPageLayouts, pageLayoutView, updatePageLayout, type PageLayoutDef } from './layouts.js'
 
 type ReasonCode = Selectable<Database['settings.reason_codes']>
 export type ReasonList = 'lead_disqualification' | 'deal_loss'
@@ -87,6 +90,8 @@ const POLICIES_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000001'
 
 // Pevný identifikátor agregátu feature flagů (ADR-75, ADR-137, katalog událostí).
 const FEATURE_FLAGS_AGGREGATE = '6f1c2a00-0000-4000-8000-000000000003'
+// Pevný identifikátor záznamu auditu mapování konverze, konfigurace má jediný řádek (ADR-203).
+const CONVERSION_MAPPING_ID = '6f1c2a00-0000-4000-8000-000000000004'
 
 // Oprávnění ke čtení entity, jejíž schéma vlastních polí nebo popisky odkazů se čtou (ADR-198).
 const ENTITY_READ: Record<CustomEntity, string> = { account: 'crm:accounts:read', contact: 'crm:contacts:read', lead: 'crm:leads:read', deal: 'crm:deals:read' }
@@ -111,6 +116,18 @@ async function recordFieldChange(ctx: RequestContext, d: CustomFieldDef, change:
   })
   await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: `settings.custom_field_${change}`, entityType: 'custom_field', entityId: d.id, changedFields: changed, correlationId: ctx.correlationId })
 }
+
+// Audit změny validačního pravidla, rozložení a mapování konverze. Nese jen názvy změněných vlastností, ne podmínky ani texty.
+async function auditSettings(ctx: RequestContext, action: string, entityType: string, entityId: string, changed: string[]) {
+  await writeAudit(ctx.db as Tx, { actorType: 'user', actorId: ctx.principal.id, action, entityType, entityId, changedFields: changed, correlationId: ctx.correlationId })
+}
+
+async function checkSectionTranslations(ctx: RequestContext, sections: { label_translations?: Record<string, string> }[] | undefined) {
+  for (const [i, s] of (sections ?? []).entries()) await checkTranslations(ctx, `sections.${i}.label_translations`, s.label_translations)
+}
+
+const ruleBody = (d: ValidationRuleDef) => ({ body: validationRuleView(d), headers: { ETag: etag(d.version) } })
+const layoutBody = (d: PageLayoutDef) => ({ body: pageLayoutView(d), headers: { ETag: etag(d.version) } })
 
 async function checkFieldTranslations(ctx: RequestContext, b: { label_translations?: Record<string, string>; help_text_translations?: Record<string, string>; options?: { label_translations?: Record<string, string> }[] }) {
   await checkTranslations(ctx, 'label_translations', b.label_translations)
@@ -199,6 +216,8 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
     erasurePhase: null,
     replays: {
       createCustomField: replayById('getCustomField'),
+      createValidationRule: replayById('getValidationRule'),
+      createPageLayout: replayById('getPageLayout'),
       createReasonCode: { ref: (body) => ({ resourceId: body.code, resultIds: { list: body.list } }), read: readReasonCode },
       setMailVisibility: {
         ref: (body) => ({ resourceId: body.scope_type === 'company' ? MAIL_VISIBILITY_COMPANY : body.scope_id, resultIds: { scope_type: body.scope_type } }),
@@ -261,6 +280,101 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
           return { id, label: l.label, ...(l.anonymized ? { anonymized: true } : {}) }
         })
         return { status: 200, headers: { 'Cache-Control': 'no-store' }, body: { items } }
+      },
+
+      // ---------- validační pravidla (ADR-200, ADR-201) ----------
+      async listValidationRules(ctx) {
+        const rules = await loadValidationRules(ctx.db, ctx.query.entity as CustomEntity | undefined)
+        return { status: 200, body: { items: rules.map(validationRuleView) } }
+      },
+
+      async getValidationRule(ctx) {
+        const d = await getValidationRule(ctx.db, ctx.params.id)
+        if (!d) throw problems.notFound()
+        return { status: 200, ...ruleBody(d) }
+      },
+
+      async createValidationRule(ctx) {
+        await checkTranslations(ctx, 'message_translations', ctx.body.message_translations)
+        const d = await createValidationRule(ctx.db as Tx, ctx.body, ctx.principal.id, { policies: ctx.policies, catalog: ctx.recordFields })
+        await auditSettings(ctx, 'settings.validation_rule_created', 'validation_rule', d.id, Object.keys(ctx.body))
+        return { status: 201, ...ruleBody(d) }
+      },
+
+      async updateValidationRule(ctx) {
+        await checkTranslations(ctx, 'message_translations', ctx.body.message_translations)
+        const r = await updateValidationRule(ctx.db as Tx, ctx.params.id, ctx.body, ctx.ifMatch, ctx.principal.id, { policies: ctx.policies, catalog: ctx.recordFields })
+        if (r.changed.length) await auditSettings(ctx, 'settings.validation_rule_updated', 'validation_rule', r.def.id, r.changed)
+        return { status: 200, ...ruleBody(r.def) }
+      },
+
+      // Aktivní pravidla pro okamžitou zpětnou vazbu ve formuláři (ADR-200).
+      async getValidationRuleSet(ctx) {
+        const entity = ctx.params.entity as CustomEntity
+        requireEntityRead(ctx, entity)
+        const rules = await loadValidationRules(ctx.db, entity, true)
+        const limits = await ruleLimits(ctx.policies)
+        return {
+          status: 200,
+          body: {
+            entity,
+            today: await ctx.policies.today(),
+            rules: rules.map((r) => ({ id: r.id, operations: r.operations, condition: r.condition, error_field: r.errorField, message: r.message, message_translations: r.messageTranslations })),
+            limits: { max_nodes: limits.maxNodes, max_depth: limits.maxDepth, max_list: limits.maxList },
+          },
+        }
+      },
+
+      async getRecordFields(ctx) {
+        const entity = ctx.params.entity as CustomEntity
+        requireEntityRead(ctx, entity)
+        return { status: 200, body: { entity, fields: recordFieldViews(ctx.recordFields, entity, await ctx.customFields.definitions(entity)) } }
+      },
+
+      // ---------- rozložení stránek (ADR-202) ----------
+      async listPageLayouts(ctx) {
+        return { status: 200, body: { items: (await listPageLayouts(ctx.db, ctx.query.entity as CustomEntity | undefined)).map(pageLayoutView) } }
+      },
+
+      async getPageLayout(ctx) {
+        const d = await getPageLayout(ctx.db, ctx.params.id)
+        if (!d) throw problems.notFound()
+        return { status: 200, ...layoutBody(d) }
+      },
+
+      async createPageLayout(ctx) {
+        await checkSectionTranslations(ctx, ctx.body.sections)
+        const r = await createPageLayout(ctx.db as Tx, ctx.body, ctx.principal.id, { policies: ctx.policies, catalog: ctx.recordFields })
+        await auditSettings(ctx, 'settings.page_layout_created', 'page_layout', r.def.id, Object.keys(ctx.body))
+        for (const id of r.undefaulted) await auditSettings(ctx, 'settings.page_layout_updated', 'page_layout', id, ['is_default'])
+        return { status: 201, ...layoutBody(r.def) }
+      },
+
+      async updatePageLayout(ctx) {
+        await checkSectionTranslations(ctx, ctx.body.sections)
+        const r = await updatePageLayout(ctx.db as Tx, ctx.params.id, ctx.body, ctx.ifMatch, ctx.principal.id, { policies: ctx.policies, catalog: ctx.recordFields })
+        if (r.changed.length) await auditSettings(ctx, 'settings.page_layout_updated', 'page_layout', r.def.id, r.changed)
+        for (const id of r.undefaulted) await auditSettings(ctx, 'settings.page_layout_updated', 'page_layout', id, ['is_default'])
+        return { status: 200, ...layoutBody(r.def) }
+      },
+
+      async getEffectivePageLayout(ctx) {
+        const entity = ctx.params.entity as CustomEntity
+        requireEntityRead(ctx, entity)
+        const t = await ctx.localization.translator(await ctx.localization.locale(ctx.principal.id))
+        return { status: 200, body: await effectiveLayout(ctx.db, ctx.recordFields, entity, ctx.principal.roles, t(msg('api.page_layouts.vychozi_sekce'))) }
+      },
+
+      // ---------- přenos vlastních polí při konverzi leadu (ADR-203) ----------
+      async getLeadConversionMapping(ctx) {
+        const m = await loadMapping(ctx.db)
+        return { status: 200, body: mappingView(m), headers: { ETag: etag(m.version) } }
+      },
+
+      async replaceLeadConversionMapping(ctx) {
+        const r = await replaceMapping(ctx.db as Tx, ctx.body.items, ctx.ifMatch, ctx.principal.id)
+        if (r.changed) await auditSettings(ctx, 'settings.lead_conversion_mapping_updated', 'lead_conversion_mapping', CONVERSION_MAPPING_ID, ['items'])
+        return { status: 200, body: mappingView(r.mapping), headers: { ETag: etag(r.mapping.version) } }
       },
 
       async getPolicies(ctx) {

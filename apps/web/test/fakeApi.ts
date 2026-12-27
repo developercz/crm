@@ -13,6 +13,7 @@ import { fakeFx } from './fakeFx'
 import { fakeReports, type ReportRecord } from './fakeReports'
 import { zonedInput } from '../src/i18n/format'
 import { fakeCustomFieldSeed, fakeCustomFields } from './fakeCustomFields'
+import { fakeLayouts } from './fakeLayouts'
 
 export { MESSAGES }
 
@@ -374,6 +375,16 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     },
     fakeCustomFieldSeed(OTHER),
   )
+  // Validační pravidla, rozložení a mapování konverze (ADR-200 až ADR-203) se stejným vyhodnocením jako API.
+  const layouts = fakeLayouts({
+    me: SELF,
+    roles: () => user.roles ?? [],
+    can: (p) => user.permissions!.includes(p),
+    policy: <T,>(key: string) => policies.values[key] as T,
+    customFields: () => customFields.fields,
+    locale: () => user.effective_locale ?? 'cs-CZ',
+    today: () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
+  })
   const OBOR = ['energetika', 'it', 'strojirenstvi']
   accounts.forEach((a, i) => {
     if (i < 6) a.custom = { obor: OBOR[i % 3]! }
@@ -593,7 +604,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       // Titulek, detail a texty bran z katalogu textů jako v API (gatesProblem, ADR-110).
       throw apiProblem(409, 'invalid-transition', { key: 'api.deals.gates_unmet' }, unmet.map((g) => ({ field: 'gates', key: 'api.deals.gate_unmet', params: { process_type: g.process_type, required_outcome: g.required_outcome } })))
     }
-    Object.assign(d, {
+    const next = {
       stage_id: to.id,
       status: toStatus,
       probability: to.probability,
@@ -601,7 +612,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       actual_amount: toStatus === 'won' ? d.amount : null,
       loss_reason_code: toStatus === 'lost' ? b.loss_reason_code : null,
       version: d.version + 1,
-    })
+    }
+    layouts.check('deal', 'transition', { ...d }, { ...d, ...next })
+    Object.assign(d, next)
     const entries = history.get(id) ?? []
     entries.push({ id: entries.length + 1, occurred_at: '2026-12-03T09:00:00Z', actor_id: SELF, change_type: toStatus === 'open' ? (from.is_won || from.is_lost ? 'reopened' : 'stage_changed') : 'closed', cause: 'user', from_stage_id: from.id, to_stage_id: to.id, transient: false })
     history.set(id, entries)
@@ -695,6 +708,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path.startsWith('/v1/settings/custom-fields') || path.startsWith('/v1/custom-fields/')) {
         const handled = customFields.get(path, query)
+        if (handled !== undefined) return handled as T
+      }
+      if (/^\/v1\/(settings\/)?(validation-rules|page-layouts|record-fields|lead-conversion-mapping)/.test(path)) {
+        const handled = layouts.get(path, query)
         if (handled !== undefined) return handled as T
       }
       if (path.startsWith('/v1/reports') || path.startsWith('/v1/dashboards')) {
@@ -1000,6 +1017,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return structuredClone(r) as T
       }
       if (path === '/v1/settings/custom-fields') return customFields.post(path, body) as T
+      if (path === '/v1/settings/validation-rules' || path === '/v1/settings/page-layouts') return layouts.post(path, body) as T
       if (path === '/v1/pipelines') {
         const b = body as Pipeline
         const created: Pipeline = { ...b, id: '50000000-0000-4000-8000-000000000099', version: 1, stages: b.stages.map((st, i) => ({ ...st, id: st.id ?? `52000000-0000-4000-8000-00000000000${i}` })) }
@@ -1180,6 +1198,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         // Lead jen s údaji z požadavku, bez výchozích hodnot vzorového leadu.
         const { company_name: _company, first_name: _first, ...base } = lead(L(9), { email: null })
         const created: Lead = { ...base, ...b, custom }
+        layouts.check('lead', 'create', null, created)
         leads.unshift(created)
         return { lead: { ...created }, duplicate_candidate_ids: [L(2)] } as T
       }
@@ -1190,13 +1209,18 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (ls[2] === 'convert') {
           const b = body as { account_id?: string; contact_id?: string; create_deal?: boolean; deal_amount?: Deal['amount'] }
           if (b.create_deal && b.deal_amount) requireCurrency('deal_amount', b.deal_amount.currency)
-          Object.assign(l, { status: 'converted', converted_account_id: b.account_id ?? accounts[0]!.id, converted_contact_id: b.contact_id ?? contacts[0]!.id, converted_deal_id: b.create_deal ? deals[0]!.id : null, version: l.version + 1 })
-          return { lead: { ...l }, account_id: l.converted_account_id, contact_id: l.converted_contact_id, deal_id: l.converted_deal_id } as T
+          const next = { status: 'converted' as const, converted_account_id: b.account_id ?? accounts[0]!.id, converted_contact_id: b.contact_id ?? contacts[0]!.id, converted_deal_id: b.create_deal ? deals[0]!.id : null, version: l.version + 1 }
+          // Konverze je přechod leadu, pravidla nové firmy, kontaktu a obchodu se nevyhodnocují (ADR-201).
+          layouts.check('lead', 'transition', { ...l }, { ...l, ...next })
+          Object.assign(l, next)
+          return { lead: { ...l }, account_id: l.converted_account_id, contact_id: l.converted_contact_id, deal_id: l.converted_deal_id, transferred_process_ids: [], cancelled_process_ids: [], custom_fields_not_transferred: [] } as T
         }
         const b = body as { status: string; reason_code?: string }
         if (!(LEAD_TRANSITIONS[l.status] ?? []).includes(b.status)) throw apiProblem(409, 'invalid-transition', { key: 'api.leads.prechod_neni_povolen', params: { from: l.status, to: b.status } })
         if (b.status === 'disqualified' && !b.reason_code) throw apiProblem(422, 'validation', undefined, [{ field: 'reason_code', key: 'api.leads.povinne_pro_disqualified' }])
-        Object.assign(l, { status: b.status, disqualification_reason_code: b.status === 'disqualified' ? b.reason_code : null, version: l.version + 1 })
+        const next = { status: b.status, disqualification_reason_code: b.status === 'disqualified' ? b.reason_code : null, version: l.version + 1 }
+        layouts.check('lead', 'transition', { ...l }, { ...l, ...next })
+        Object.assign(l, next)
         return { ...l } as T
       }
       if (path === '/v1/contacts') {
@@ -1205,6 +1229,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const legal_entity_id = b.legal_entity_id ?? accounts.find((a) => a.id === b.account_id)?.legal_entity_id ?? LEGAL_ENTITY
         const custom = customFields.apply('contact', 'create', (body as Contact).custom as never)
         const c: Contact = { id: '20000000-0000-4000-8000-000000000099', status: 'active', version: 1, master_source: 'crm', erasure_pending: false, anonymized_at: null, legal_entity_id, ...(body as object), custom }
+        layouts.check('contact', 'create', null, c)
         contacts.unshift(c)
         return { ...c } as T
       }
@@ -1221,6 +1246,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const b = { ...raw, custom: customFields.apply('deal', 'create', raw.custom as never) }
         const account = accounts.find((a) => a.id === b.account_id)
         const created = deal('30000000-0000-4000-8000-000000000099', b.name, { ...b, account_name: account?.name ?? null, legal_entity_id: account?.legal_entity_id ?? LEGAL_ENTITY })
+        layouts.check('deal', 'create', null, created)
         deals.unshift(created)
         return { ...created } as T
       }
@@ -1229,7 +1255,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const d = deals.find((x) => x.id === hm[1])!
         if ((o as { ifMatch: number }).ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { on_hold: boolean; on_hold_until?: string }
-        Object.assign(d, { on_hold: b.on_hold, on_hold_until: b.on_hold ? b.on_hold_until : null, version: d.version + 1 })
+        const next = { on_hold: b.on_hold, on_hold_until: b.on_hold ? (b.on_hold_until ?? null) : null, version: d.version + 1 }
+        layouts.check('deal', 'update', { ...d }, { ...d, ...next })
+        Object.assign(d, next)
         return { ...d } as T
       }
       const pcm = path.match(/^\/v1\/deals\/(.+)\/pipeline$/)
@@ -1238,7 +1266,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if ((o as { ifMatch: number }).ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         const b = body as { pipeline_id: string; stage_id: string }
         const to = pipelines.find((p) => p.id === b.pipeline_id)!.stages.find((s) => s.id === b.stage_id)!
-        Object.assign(d, { pipeline_id: b.pipeline_id, stage_id: to.id, probability: to.probability, forecast_category: to.forecast_category, version: d.version + 1 })
+        const next = { pipeline_id: b.pipeline_id, stage_id: to.id, probability: to.probability, forecast_category: to.forecast_category, version: d.version + 1 }
+        layouts.check('deal', 'transition', { ...d }, { ...d, ...next })
+        Object.assign(d, next)
         return { ...d } as T
       }
       const sm = path.match(/^\/v1\/deals\/(.+)\/stage$/)
@@ -1247,6 +1277,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const b = body as { name: string; ico?: string; owner_id: string; custom?: Record<string, unknown> }
         const custom = customFields.apply('account', 'create', b.custom as never)
         const a: Account = { id: '10000000-0000-4000-8000-999999999999', name: b.name, ico: b.ico ?? null, erp_id: null, dic: null, legal_entity_id: LEGAL_ENTITY, owner_id: b.owner_id, status: 'active', version: 1, custom }
+        layouts.check('account', 'create', null, a)
         accounts.unshift(a)
         return a as T
       }
@@ -1287,6 +1318,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return structuredClone(policies) as T
       }
       if (path.startsWith('/v1/settings/custom-fields/')) return customFields.patch(path, body, o.ifMatch) as T
+      if (path.startsWith('/v1/settings/validation-rules/') || path.startsWith('/v1/settings/page-layouts/')) return layouts.patch(path, body, o.ifMatch) as T
+      // Úprava záznamu: vlastní pole podle metadat a validační pravidla nad stavem po zápisu, beze změny se nic nevyhodnocuje.
+      const update = <R extends object>(entity: 'account' | 'contact' | 'lead' | 'deal', current: R, changes: object) => {
+        const after = { ...current, ...changes }
+        if (JSON.stringify(after) !== JSON.stringify(current)) layouts.check(entity, 'update', { ...current } as Record<string, unknown>, after as Record<string, unknown>)
+        Object.assign(current, changes, { version: (current as { version: number }).version + 1 })
+      }
       // Vlastní pole záznamu se slučují s uloženými a ověřují jako v API (ADR-196).
       const withCustom = (entity: 'account' | 'contact' | 'lead' | 'deal', current: { custom?: Record<string, unknown> }) => {
         const b = body as { custom?: Record<string, unknown> }
@@ -1308,13 +1346,13 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const l = leads.find((x) => `/v1/leads/${x.id}` === path)
       if (l) {
         if (o.ifMatch !== l.version) throw apiProblem(412, 'precondition-failed')
-        Object.assign(l, withCustom('lead', l), { version: l.version + 1 })
+        update('lead', l, withCustom('lead', l) as object)
         return { ...l } as T
       }
       const c = contacts.find((x) => `/v1/contacts/${x.id}` === path)
       if (c) {
         if (o.ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
-        Object.assign(c, withCustom('contact', c), { version: c.version + 1 })
+        update('contact', c, withCustom('contact', c) as object)
         return { ...c } as T
       }
       const d = deals.find((x) => `/v1/deals/${x.id}` === path)
@@ -1322,12 +1360,12 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (o.ifMatch !== d.version) throw apiProblem(412, 'precondition-failed')
         const b = body as Partial<Deal>
         if (b.amount && (b.amount.currency !== d.amount.currency || b.amount.amount !== d.amount.amount)) requireCurrency('amount', b.amount.currency)
-        Object.assign(d, withCustom('deal', d), { version: d.version + 1 })
+        update('deal', d, withCustom('deal', d) as object)
         return { ...d } as T
       }
       const a = accounts.find((x) => `/v1/accounts/${x.id}` === path)!
       if (o.ifMatch !== a.version) throw apiProblem(412, 'precondition-failed')
-      Object.assign(a, withCustom('account', a), { version: a.version + 1 })
+      update('account', a, withCustom('account', a) as object)
       return { ...a } as T
     },
     async versioned<T>(method: 'GET' | 'POST', path: string, opts: { body?: unknown; idempotencyKey?: string; ifMatch?: number } = {}) {
@@ -1399,6 +1437,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = imports.put(path, body, o, SELF)
         if (handled !== NOT_HANDLED) return handled as T
       }
+      if (path === '/v1/settings/lead-conversion-mapping') return layouts.put(path, body, o.ifMatch) as T
       if (path.startsWith('/v1/settings/calendars')) {
         const handled = calendars.put(path, body as Record<string, unknown>, o.ifMatch)
         if (handled !== undefined) return handled as T
@@ -1499,5 +1538,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, customFields, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, customFields, layouts, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

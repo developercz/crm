@@ -1,0 +1,23 @@
+{
+  "name": "@crm/conditions",
+  "private": true,
+  "type": "module",
+  "description": "Jazyk podmínek validačních pravidel a automatizace (ADR-200). Stejná statická kontrola a vyhodnocení v API i ve webu. Bez závislostí.",
+  "exports": {
+    ".": {
+      "crm-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

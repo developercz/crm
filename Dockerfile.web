@@ -11,8 +11,11 @@ COPY tools/ci/install-pnpm.sh tools/ci/
 RUN sh tools/ci/install-pnpm.sh .
 COPY apps/web/package.json apps/web/
 COPY tools/api-types/package.json tools/api-types/
+COPY packages/conditions/package.json packages/conditions/
 RUN pnpm install --frozen-lockfile --filter @crm/web...
 COPY tools/api-types tools/api-types
+# Jazyk podmínek sdílený s API (ADR-200). Web ho čte ze zdrojového TypeScriptu přes podmínku exportu source.
+COPY packages/conditions packages/conditions
 COPY docs/api docs/api
 COPY apps/web apps/web
 # config.json dodá každé prostředí ConfigMapou. Vývojová konfigurace se do image nedostane.

@@ -149,6 +149,12 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
       ico_property: 'ico_cz',
     })
     expect(mapping.statusCode).toBe(200)
+    // Aktivní validační pravidla, která by odmítla každé založení firmy, kontaktu, leadu i obchodu. Import je nevyhodnocuje
+    // (ADR-201), takže všechny ostatní testy běhu musí projít beze změny.
+    for (const [entity, field] of [['account', 'name'], ['contact', 'last_name'], ['lead', 'last_name'], ['deal', 'name']] as const) {
+      const r = await req('POST', '/v1/settings/validation-rules', 'admin', { entity, name: `Vše ${entity}`, operations: ['create'], condition: { field, op: 'is_not_empty' }, error_field: field, message: 'Zakládat ručně nejde' })
+      expect(r.statusCode, r.body).toBe(201)
+    }
   })
   afterAll(async () => {
     await t?.close()
@@ -250,6 +256,16 @@ describe.skipIf(!DATABASE_URL)('běh importu z HubSpotu (ADR-143, ADR-146, ADR-1
     const audit = JSON.stringify(await t.db.selectFrom('platform.audit_events').selectAll().where('occurred_at', '>=', new Date(live.created_at)).execute())
     for (const p of PERSONAL) expect(audit).not.toContain(p)
     expect(audit).toContain('import.run_completed')
+  })
+
+  it('import nevyhodnocuje validační pravidla, uživatelský zápis je vyhodnotí (ADR-201)', async () => {
+    const rules = (await req('GET', '/v1/settings/validation-rules', 'admin')).json().items as { active: boolean }[]
+    expect(rules.filter((r) => r.active)).toHaveLength(4)
+    const accounts = (await req('GET', '/v1/accounts?limit=200', 'admin')).json().items as { origin: unknown }[]
+    expect(accounts.filter((a) => a.origin !== null).length).toBeGreaterThan(0)
+    const manual = await req('POST', '/v1/accounts', 'sales', { name: 'Ruční', owner_id: SALES })
+    expect(manual.statusCode).toBe(422)
+    expect(manual.json().errors).toEqual([{ field: 'name', message: 'Zakládat ručně nejde' }])
   })
 
   it('opakovaný běh nic nezdvojí a vše započte jako existující', async () => {

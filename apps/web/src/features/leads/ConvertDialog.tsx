@@ -12,6 +12,7 @@ import { AccountPicker, ContactPicker } from '../../components/fields'
 import { useDealCurrencies } from '../deals/currencies'
 import ui from '../../components/ui.module.css'
 import styles from './Lead.module.css'
+import { useFieldLabels } from '../layouts/labels'
 
 type Choice = 'new' | 'existing'
 const TEAM_PIPELINE = 'team'
@@ -49,15 +50,24 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
     queryFn: () => api.get<Page<ProcessInstance>>('/v1/processes', { parent_type: 'lead', parent_id: lead.id, limit: 50 }),
   })
   const idempotencyKey = useRef(crypto.randomUUID())
+  // Hodnoty vlastních polí, které cílová pole při přenosu podle mapování nepřijala (ADR-203). Dialog je ukáže před odchodem.
+  const [notTransferred, setNotTransferred] = useState<{ fields: string[]; to: string } | null>(null)
+  const labels = { account: useFieldLabels('account'), contact: useFieldLabels('contact'), deal: useFieldLabels('deal') }
   const convert = useMutation({
     mutationFn: (body: LeadConvert) =>
-      api.post<{ lead: Lead; account_id: string; contact_id: string; deal_id?: string | null }>(`/v1/leads/${lead.id}/convert`, body, { idempotencyKey: idempotencyKey.current, ifMatch: lead.version }),
+      api.post<{ lead: Lead; account_id: string; contact_id: string; deal_id?: string | null; custom_fields_not_transferred?: { entity: 'account' | 'contact' | 'deal'; key: string }[] }>(`/v1/leads/${lead.id}/convert`, body, { idempotencyKey: idempotencyKey.current, ifMatch: lead.version }),
     onSuccess: async (r) => {
       idempotencyKey.current = crypto.randomUUID()
       queryClient.setQueryData(['lead', lead.id], r.lead)
       for (const k of [['leads'], ['accounts'], ['contacts'], ['deals']]) await queryClient.invalidateQueries({ queryKey: k })
+      const to = r.deal_id ? `/deals/${r.deal_id}` : `/accounts/${r.account_id}`
+      const skipped = r.custom_fields_not_transferred ?? []
+      if (skipped.length) {
+        setNotTransferred({ to, fields: skipped.map((n) => `${t('conversion_mapping.target', { entity: n.entity })}: ${labels[n.entity].label(`custom.${n.key}`)}`) })
+        return
+      }
       onClose()
-      navigate(r.deal_id ? `/deals/${r.deal_id}` : `/accounts/${r.account_id}`)
+      navigate(to)
     },
   })
   const parsedAmount = amount.trim() ? i18n.parseAmount(amount) : null
@@ -79,6 +89,24 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
       <Modal className={ui.modal}>
         <Dialog className={ui.dialog}>
           <Heading slot="title">{t('leads.convert_title')}</Heading>
+          {notTransferred ? (
+            <>
+              <p role="status">{t('leads.not_transferred', { fields: i18n.list(notTransferred.fields) })}</p>
+              <div className={ui.actions}>
+                <Button
+                  className={`${ui.button} ${ui.primary}`}
+                  autoFocus
+                  onPress={() => {
+                    onClose()
+                    navigate(notTransferred.to)
+                  }}
+                >
+                  {t('common.continue')}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
           {/* Změna kroku se oznámí čtečce, fokus zůstává na tlačítku Další (WCAG 4.1.3). */}
           <p className={ui.hint} role="status">
             {t('leads.convert_step', { step, total: 3 })}
@@ -196,6 +224,8 @@ export function ConvertDialog({ lead, policy, onClose }: { lead: Lead; policy: s
               </Button>
             )}
           </div>
+            </>
+          )}
         </Dialog>
       </Modal>
     </ModalOverlay>

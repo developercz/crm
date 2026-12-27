@@ -29,7 +29,7 @@ import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
-import { CustomFieldsSection } from '../customFields/CustomFieldsSection'
+import { LayoutDetail } from '../layouts/LayoutDetail'
 import styles from './Deal.module.css'
 
 // Stránka obchodu: souhrn, pruh fází, karty Podrobnosti a Historie (UX 6, 6.4).
@@ -438,7 +438,8 @@ function Details({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   )
 }
 
-function DealFields({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
+// Podrobnosti obchodu v sekcích rozložení přihlášeného, vlastní pole mimo rozložení v sekci Další údaje (ADR-202).
+function DealDetails({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const t = useT()
   const i18n = useI18n()
   const { nameOf } = useUsers()
@@ -447,56 +448,35 @@ function DealFields({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
   const money = (m: Deal['amount'] | null | undefined) => (m ? i18n.money(m.amount, m.currency) : '—')
   const reason = reasons.codes.find((c) => c.code === deal.loss_reason_code)
   return (
-    <dl className={record.fields}>
-      <dt>{t('deals.field_name')}</dt>
-      <dd>{deal.name}</dd>
-      <dt>{t('deals.field_account')}</dt>
-      <dd>{deal.account_name ?? '—'}</dd>
-      <dt>{t('deals.field_pipeline')}</dt>
-      <dd>{localized(pipeline.name, pipeline.name_translations, i18n.locale)}</dd>
-      <dt>{t('deals.field_stage')}</dt>
-      <dd>{stage ? localized(stage.name, stage.name_translations, i18n.locale) : '—'}</dd>
-      <dt>{t('deals.field_amount')}</dt>
-      <dd>{money(deal.amount)}</dd>
-      <dt>{t('deals.field_list_amount')}</dt>
-      <dd>{money(deal.list_amount)}</dd>
-      <dt>{t('deals.field_discount')}</dt>
-      <dd>{deal.discount_percent === null || deal.discount_percent === undefined ? '—' : t('deals.percent', { value: deal.discount_percent / 100 })}</dd>
-      <dt>{t('deals.field_probability')}</dt>
-      <dd>{t('deals.percent', { value: deal.probability ?? 0 })}</dd>
-      <dt>{t('deals.field_forecast')}</dt>
-      <dd>{t('deals.forecast', { category: deal.forecast_category ?? 'pipeline' })}</dd>
-      <dt>{t('deals.field_expected_close')}</dt>
-      <dd>{deal.expected_close_date ? i18n.date(deal.expected_close_date) : '—'}</dd>
-      <dt>{t('common.owner')}</dt>
-      <dd>{nameOf(deal.owner_id)}</dd>
-      {deal.status !== 'open' ? (
-        <>
-          <dt>{t('deals.field_closed_at')}</dt>
-          <dd>{deal.closed_at ? i18n.date(deal.closed_at) : '—'}</dd>
-          <dt>{t('deals.field_actual_amount')}</dt>
-          <dd>{money(deal.actual_amount)}</dd>
-        </>
-      ) : null}
-      {deal.status === 'lost' ? (
-        <>
-          <dt>{t('deals.field_loss_reason')}</dt>
-          <dd>{reason ? localized(reason.label, reason.label_translations, i18n.locale) : (deal.loss_reason_code ?? '—')}</dd>
-          <dt>{t('deals.field_loss_note')}</dt>
-          <dd>{deal.loss_note ?? '—'}</dd>
-        </>
-      ) : null}
-    </dl>
-  )
-}
-
-// Podrobnosti obchodu se sekcí Další údaje na konci (P2).
-function DealDetails({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
-  return (
-    <>
-      <DealFields deal={deal} pipeline={pipeline} />
-      <CustomFieldsSection entity="deal" values={deal.custom} />
-    </>
+    <LayoutDetail
+      entity="deal"
+      values={deal.custom}
+      items={{
+        name: { label: t('deals.field_name'), value: deal.name },
+        account_id: { label: t('deals.field_account'), value: deal.account_name ?? '—' },
+        pipeline_id: { label: t('deals.field_pipeline'), value: localized(pipeline.name, pipeline.name_translations, i18n.locale) },
+        stage_id: { label: t('deals.field_stage'), value: stage ? localized(stage.name, stage.name_translations, i18n.locale) : '—' },
+        amount: { label: t('deals.field_amount'), value: money(deal.amount) },
+        list_amount: { label: t('deals.field_list_amount'), value: money(deal.list_amount) },
+        discount_percent: { label: t('deals.field_discount'), value: deal.discount_percent === null || deal.discount_percent === undefined ? '—' : t('deals.percent', { value: deal.discount_percent / 100 }) },
+        probability: { label: t('deals.field_probability'), value: t('deals.percent', { value: deal.probability ?? 0 }) },
+        forecast_category: { label: t('deals.field_forecast'), value: t('deals.forecast', { category: deal.forecast_category ?? 'pipeline' }) },
+        expected_close_date: { label: t('deals.field_expected_close'), value: deal.expected_close_date ? i18n.date(deal.expected_close_date) : '—' },
+        owner_id: { label: t('common.owner'), value: nameOf(deal.owner_id) },
+        ...(deal.status !== 'open'
+          ? {
+              closed_at: { label: t('deals.field_closed_at'), value: deal.closed_at ? i18n.date(deal.closed_at) : '—' },
+              actual_amount: { label: t('deals.field_actual_amount'), value: money(deal.actual_amount) },
+            }
+          : {}),
+        ...(deal.status === 'lost'
+          ? {
+              loss_reason_code: { label: t('deals.field_loss_reason'), value: reason ? localized(reason.label, reason.label_translations, i18n.locale) : (deal.loss_reason_code ?? '—') },
+              loss_note: { label: t('deals.field_loss_note'), value: deal.loss_note ?? '—' },
+            }
+          : {}),
+      }}
+    />
   )
 }
 

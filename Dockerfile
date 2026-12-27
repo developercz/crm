@@ -13,9 +13,13 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY tools/ci/install-pnpm.sh tools/ci/
 RUN sh tools/ci/install-pnpm.sh .
 COPY apps/api/package.json apps/api/
-RUN pnpm install --frozen-lockfile --filter @crm/api
+COPY packages/conditions/package.json packages/conditions/
+RUN pnpm install --frozen-lockfile --filter @crm/api...
+COPY packages/conditions packages/conditions
 COPY apps/api apps/api
-RUN pnpm --filter @crm/api build \
+# Sdílený jazyk podmínek (ADR-200) se sestaví před API, deploy ho přibalí do node_modules jako sestavený dist.
+RUN pnpm --filter @crm/conditions build \
+ && pnpm --filter @crm/api build \
  && pnpm --filter @crm/api deploy --prod --legacy /out
 
 FROM ${RUNTIME_IMAGE} AS runtime
@@ -35,7 +39,7 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/api/dist ./dist
 COPY apps/api/migrations ./migrations
-COPY docs/api/crm-openapi-v1.47.yaml ./contract/crm-openapi.yaml
+COPY docs/api/crm-openapi-v1.48.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
 COPY docs/provoz/schemas/erasure-journal-entry.v1.json ./contract/erasure-journal-entry.v1.json
 COPY i18n/messages ./i18n/messages

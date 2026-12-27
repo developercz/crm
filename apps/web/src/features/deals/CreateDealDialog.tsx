@@ -14,8 +14,10 @@ import { AccountPicker, OwnerField } from '../../components/fields'
 import { openStages } from './stages'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
-import { CustomFieldInputs } from '../customFields/CustomFieldInputs'
 import { useCustomForm } from '../customFields/useCustomForm'
+import { LayoutFields, type StandardInputs } from '../layouts/LayoutFields'
+import { useFormLayout } from '../layouts/useFormLayout'
+import { useRuleCheck, useStableErrors } from '../layouts/useRuleCheck'
 
 // Fáze, ve kterých smí obchod vzniknout: otevřené fáze před první fází s branou, protože brána platí
 // pro svou fázi i všechny pozdější (ADR-72).
@@ -52,13 +54,69 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
   })
   const fieldErrors = create.error instanceof ApiError ? create.error.fieldErrors() : {}
   const custom = useCustomForm('deal')
-  const submit = (data: FormData) => {
-    const collected = custom.collect(data)
-    if (!collected) return
+  const rules = useRuleCheck('deal', 'create', null)
+  const standard: StandardInputs = {
+    name: () => (
+      <TextField name="name" isRequired maxLength={200} className={ui.field} autoFocus>
+        <Label>{t('deals.field_name')}</Label>
+        <Input />
+        <FieldError className={ui.fieldError} />
+      </TextField>
+    ),
+    ...(accountId ? {} : { account_id: () => <AccountPicker value={account} onChange={setAccount} /> }),
+    pipeline_id: () => (
+      <Select name="pipeline_id" isRequired selectedKey={pipeline?.id ?? null} onSelectionChange={(k) => setPipelineId(String(k))} className={ui.field}>
+        <Label>{t('deals.field_pipeline')}</Label>
+        <Button>
+          <SelectValue />
+        </Button>
+        <Popover className={ui.popover}>
+          <ListBox className={ui.listBox}>
+            {pipelines.map((p) => (
+              <ListBoxItem key={p.id} id={p.id} className={ui.option}>
+                {localized(p.name, p.name_translations, locale)}
+              </ListBoxItem>
+            ))}
+          </ListBox>
+        </Popover>
+      </Select>
+    ),
+    stage_id: () => (
+      <Select key={pipeline?.id} name="stage_id" isRequired defaultSelectedKey={stages[0]?.id} className={ui.field}>
+        <Label>{t('deals.field_stage')}</Label>
+        <Button>
+          <SelectValue />
+        </Button>
+        <span className={ui.hint}>{t('deals.create_stage_hint')}</span>
+        <Popover className={ui.popover}>
+          <ListBox className={ui.listBox}>
+            {stages.map((s) => (
+              <ListBoxItem key={s.id} id={s.id} className={ui.option}>
+                {localized(s.name, s.name_translations, locale)}
+              </ListBoxItem>
+            ))}
+          </ListBox>
+        </Popover>
+      </Select>
+    ),
+    amount: () => <AmountField />,
+    expected_close_date: ({ required }) => (
+      <TextField name="expected_close_date" type="date" isRequired={required} className={ui.field}>
+        <Label>{t('deals.field_expected_close')}</Label>
+        <Input />
+        <FieldError className={ui.fieldError} />
+      </TextField>
+    ),
+    owner_id: () => <OwnerField defaultOwner={user.id} />,
+  }
+  const layout = useFormLayout('deal', Object.keys(standard), custom.fields)
+  const build = (data: FormData): DealCreate | null => {
+    const collected = custom.collect(data, layout.requiredCustom)
+    if (!collected) return null
     const amount = i18n.parseAmount(String(data.get('amount')))
-    if (!pipeline || !account || !amount) return
+    if (!pipeline || !account || !amount) return null
     const close = String(data.get('expected_close_date') ?? '')
-    create.mutate({
+    return {
       name: String(data.get('name')).trim(),
       account_id: account,
       pipeline_id: pipeline.id,
@@ -67,65 +125,28 @@ export function CreateDealDialog({ isOpen, onOpenChange, accountId }: { isOpen: 
       owner_id: String(data.get('owner_id')),
       ...(close ? { expected_close_date: close } : {}),
       ...(collected.custom ? { custom: collected.custom } : {}),
-    })
+    }
   }
+  const submit = (data: FormData) => {
+    const body = build(data)
+    if (!body || !rules.check(body)) return
+    create.mutate(body)
+  }
+  const errors = useStableErrors({ ...fieldErrors, ...custom.errors, ...rules.errors })
   return (
     <ModalOverlay className={ui.overlay} isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
       <Modal className={ui.modal}>
         <Dialog className={ui.dialog}>
           <Heading slot="title">{t('deals.create_title')}</Heading>
           <Form
-            validationErrors={fieldErrors}
+            validationErrors={errors}
             onSubmit={(e) => {
               e.preventDefault()
               submit(new FormData(e.currentTarget))
             }}
           >
             {create.error && !Object.keys(fieldErrors).length ? <ProblemAlert error={create.error} listErrors /> : null}
-            <TextField name="name" isRequired maxLength={200} className={ui.field} autoFocus>
-              <Label>{t('deals.field_name')}</Label>
-              <Input />
-              <FieldError className={ui.fieldError} />
-            </TextField>
-            {accountId ? null : <AccountPicker value={account} onChange={setAccount} />}
-            <Select name="pipeline_id" isRequired selectedKey={pipeline?.id ?? null} onSelectionChange={(k) => setPipelineId(String(k))} className={ui.field}>
-              <Label>{t('deals.field_pipeline')}</Label>
-              <Button>
-                <SelectValue />
-              </Button>
-              <Popover className={ui.popover}>
-                <ListBox className={ui.listBox}>
-                  {pipelines.map((p) => (
-                    <ListBoxItem key={p.id} id={p.id} className={ui.option}>
-                      {localized(p.name, p.name_translations, locale)}
-                    </ListBoxItem>
-                  ))}
-                </ListBox>
-              </Popover>
-            </Select>
-            <Select key={pipeline?.id} name="stage_id" isRequired defaultSelectedKey={stages[0]?.id} className={ui.field}>
-              <Label>{t('deals.field_stage')}</Label>
-              <Button>
-                <SelectValue />
-              </Button>
-              <span className={ui.hint}>{t('deals.create_stage_hint')}</span>
-              <Popover className={ui.popover}>
-                <ListBox className={ui.listBox}>
-                  {stages.map((s) => (
-                    <ListBoxItem key={s.id} id={s.id} className={ui.option}>
-                      {localized(s.name, s.name_translations, locale)}
-                    </ListBoxItem>
-                  ))}
-                </ListBox>
-              </Popover>
-            </Select>
-            <AmountField />
-            <TextField name="expected_close_date" type="date" className={ui.field}>
-              <Label>{t('deals.field_expected_close')}</Label>
-              <Input />
-            </TextField>
-            <OwnerField defaultOwner={user.id} />
-            <CustomFieldInputs fields={custom.fields} limits={custom.limits} errors={{ ...fieldErrors, ...custom.errors }} create />
+            <LayoutFields layout={layout} standard={standard} custom={custom} errors={errors} create onFieldChange={(form) => rules.recheck(build(new FormData(form)))} />
             <div className={ui.actions}>
               <Button className={ui.button} slot="close">
                 {t('common.cancel')}
