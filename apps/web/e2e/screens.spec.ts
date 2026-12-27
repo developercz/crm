@@ -60,6 +60,9 @@ const SETTINGS: [string, string | RegExp][] = [
   ['/settings/definitions/71000000-0000-4000-8000-000000000003', /Právní kontrola/],
   ['/settings/roles', 'Role a oprávnění'],
   ['/settings/features', 'Moduly a funkce'],
+  // Konfigurace mezi prostředími s historií a import čekající na schválení (ADR-211, ADR-212).
+  ['/settings/config', 'Konfigurace'],
+  ['/settings/config/imports/c0f10000-0000-4000-8000-000000000002', 'Náhled importu konfigurace'],
   ['/settings/org', 'Organizace'],
   ['/settings/calendars', 'Pracovní kalendáře'],
   ['/settings/calendars/c0000000-0000-4000-8000-000000000101', /Kalendář Německo, Bavorsko/],

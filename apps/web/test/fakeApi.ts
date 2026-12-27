@@ -14,6 +14,7 @@ import { fakeReports, type ReportRecord } from './fakeReports'
 import { zonedInput } from '../src/i18n/format'
 import { fakeCustomFieldSeed, fakeCustomFields } from './fakeCustomFields'
 import { fakeLayouts } from './fakeLayouts'
+import { fakeConfig } from './fakeConfig'
 
 export { MESSAGES }
 
@@ -210,6 +211,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   // Závislosti modulů podle registru API, dependsOn i implementace portů (ADR-155).
   const REQUIRES: Record<string, string[]> = {
     access: ['platform', 'processes'],
+    config: ['platform'],
     activities: ['core', 'deals', 'leads', 'org', 'platform', 'settings'],
     attachments: ['activities', 'core', 'deals', 'leads', 'platform', 'processes'],
     audit: ['platform'],
@@ -376,6 +378,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     fakeCustomFieldSeed(OTHER),
   )
   // Validační pravidla, rozložení a mapování konverze (ADR-200 až ADR-203) se stejným vyhodnocením jako API.
+  const config = fakeConfig({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p) })
   const layouts = fakeLayouts({
     me: SELF,
     roles: () => user.roles ?? [],
@@ -706,6 +709,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = imports.get(path, query)
         if (handled !== NOT_HANDLED) return handled as T
       }
+      if (path.startsWith('/v1/settings/config/')) {
+        const handled = config.get(path)
+        if (handled !== NOT_HANDLED) return handled as T
+      }
       if (path.startsWith('/v1/settings/calendars')) {
         const handled = calendars.get(path, query)
         if (handled !== undefined) return handled as T
@@ -903,6 +910,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path.startsWith('/v1/import/')) {
         const handled = imports.post(path, body, o as { ifMatch?: number })
+        if (handled !== NOT_HANDLED) return handled as T
+      }
+      if (path.startsWith('/v1/settings/config/')) {
+        const handled = config.post(path, body as Record<string, unknown>, o as { ifMatch?: number })
         if (handled !== NOT_HANDLED) return handled as T
       }
       if (path.startsWith('/v1/settings/calendars')) {
@@ -1566,5 +1577,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, customFields, layouts, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, customFields, layouts, config, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

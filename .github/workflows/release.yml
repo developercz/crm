@@ -16,6 +16,8 @@ on:
       - 'docs/api/**'
       - 'docs/events/schemas/**'
       - 'docs/provoz/schemas/**'
+      # Schéma balíčku konfigurace, kterým API ověřuje nahrané balíčky (ADR-211).
+      - 'docs/config/**'
       - 'i18n/messages/**'
       - 'package.json'
       - 'pnpm-workspace.yaml'

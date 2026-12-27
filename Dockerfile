@@ -32,6 +32,7 @@ ENV PATH=/nodejs/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
     CONTRACT_PATH=/app/contract/crm-openapi.yaml \
     EVENTS_SCHEMA_DIR=/app/contract/events \
     ERASURE_JOURNAL_SCHEMA_PATH=/app/contract/erasure-journal-entry.v1.json \
+    CONFIG_PACKAGE_SCHEMA_PATH=/app/contract/config-package.v1.schema.json \
     MESSAGES_DIR=/app/i18n/messages \
     MIGRATIONS_DIR=/app/migrations
 WORKDIR /app
@@ -39,9 +40,10 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/api/dist ./dist
 COPY apps/api/migrations ./migrations
-COPY docs/api/crm-openapi-v1.49.yaml ./contract/crm-openapi.yaml
+COPY docs/api/crm-openapi-v1.50.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
 COPY docs/provoz/schemas/erasure-journal-entry.v1.json ./contract/erasure-journal-entry.v1.json
+COPY docs/config/config-package.v1.schema.json ./contract/config-package.v1.schema.json
 COPY i18n/messages ./i18n/messages
 # Uživatel nonroot (65532) z distroless bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.
 USER 65532:65532

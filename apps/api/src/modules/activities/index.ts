@@ -137,6 +137,26 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
   erasurePhase: 2,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {
+      'activities.activities.body_snippet': 'text',
+      'activities.activities.external_id': 'opaque',
+      'activities.activities.subject': 'text',
+      'activities.connector_keys.external_id': 'opaque',
+    },
+    safe: [
+      'activities.activities.kind',
+      'activities.activities.origin_id',
+      'activities.activities.origin_object',
+      'activities.activities.origin_system',
+      'activities.activities.source_system',
+      'activities.connector_keys.source_system',
+      'activities.origin_keys.origin_id',
+      'activities.origin_keys.origin_object',
+      'activities.origin_keys.origin_system',
+    ],
+  },
   // Předmět a úryvek aktivit zahrnutého kontaktu nebo leadu (ADR-27, ADR-59). Záznam aktivity zůstává kvůli průběhu obchodu.
   // Změna jde přímo podle odkazů, takže projde partitionované indexy odkazů a nehledá každé id ve všech partition (ADR-140).
   // Klíče konektorů se nemění, nesou jen zdroj, externí id, id a čas a brání opětovnému založení zprávy (ADR-98).

@@ -172,6 +172,19 @@ export const tasksModule: ModuleDefinition = {
   // Název úkolu je volný text a může nést osobní údaje subjektu. Anonymizuje se ve fázi před vlastníkem subjektu (ADR-89, ADR-128).
   personalData: true,
   erasurePhase: 2,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {
+      'tasks.tasks.title': 'text',
+    },
+    safe: [
+      'tasks.tasks.origin_id',
+      'tasks.tasks.origin_object',
+      'tasks.tasks.origin_system',
+      'tasks.tasks.source_ref',
+      'tasks.tasks.status',
+    ],
+  },
   // Úkoly zahrnutého leadu a obchodů zasažených výmazem. Úkol zůstává kvůli průběhu, název nahradí značka.
   async erase(tx, scope) {
     const dealIds = await erasureDealIds(tx, scope)

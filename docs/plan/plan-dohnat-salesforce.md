@@ -92,6 +92,11 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 **Úkoly:** K1 export, import a rozdíl (8 až 12), K2 verze a návrat (5 až 8), K3 sandbox s anonymizací (7 až 15).
 
+**Stav 27. 12. 2026 (větev feat/konfigurace-k1-k2):**
+- K1 hotovo podle ADR-211 a ADR-212 (kontrakt v1.50): balíček se schématem a stabilními klíči, náhled rozdílů se zkušebním zápisem, konflikty, aplikace v jedné transakci, schválení druhou osobou u citlivých oprávnění a podle politiky, historie s uchováním, balíčky v gitu kontrolované v CI, oddíl Konfigurace ve webu. Postup v `docs/provoz/konfigurace.md`.
+- Sandbox (zadání K2, v tabulce úkol K3) podle ADR-213: nástroj anonymizace kopie databáze s klasifikací sloupců v registru modulů a ověřením hotový a otestovaný, overlay, job obnovy a realm jen navržené v `docs/provoz/sandbox.md`, čekají na infrastrukturu a stanovisko právníka.
+- Verze konfigurace v CRM s návratem (původní K2) zůstává otevřená. Balíček s historií importů a otisky je jejím základem.
+
 ## 5. Dokončení integrací (I)
 
 **Cíl:** integrace, které firma skutečně používá, plus otevřené rozhraní pro ostatní.

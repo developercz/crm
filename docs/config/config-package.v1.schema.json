@@ -1,0 +1,1276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/config-package.v1.json",
+  "title": "Balíček konfigurace CRM, formát 1",
+  "description": "Balíček konfigurace mezi prostředími (ADR-211). Nenese data záznamů, osobní údaje, tajemství, uživatele a jejich role, kurzy ani audit. Položka má stabilní klíč nezávislý na id prostředí, odkaz na jinou položku je objekt s $ref a key.",
+  "type": "object",
+  "required": [
+    "format",
+    "format_version",
+    "contract_version",
+    "exported_at",
+    "source",
+    "modules",
+    "kinds",
+    "items",
+    "skipped",
+    "fingerprint"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "crm-config-package"
+    },
+    "format_version": {
+      "const": 1
+    },
+    "contract_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "exported_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "environment"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z][a-z0-9-]{0,39}$"
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      }
+    },
+    "kinds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/kind"
+      }
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "key",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/kind"
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "reason": {
+            "enum": [
+              "environment_reference",
+              "forbidden",
+              "not_company"
+            ]
+          }
+        }
+      }
+    },
+    "fingerprint": {
+      "$ref": "#/$defs/sha256"
+    }
+  },
+  "$defs": {
+    "kind": {
+      "enum": [
+        "role",
+        "feature_flag",
+        "policy",
+        "work_calendar",
+        "reason_code",
+        "custom_field",
+        "pipeline",
+        "process_definition",
+        "discount_rule",
+        "validation_rule",
+        "page_layout",
+        "lead_conversion_mapping",
+        "report",
+        "dashboard"
+      ]
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "translations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$"
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "kind",
+        "key",
+        "status",
+        "data",
+        "fingerprint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "data": {
+          "type": "object"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "role"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_role"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "feature_flag"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_feature_flag"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "policy"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_policy"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "work_calendar"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_work_calendar"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "reason_code"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_reason_code"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "custom_field"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_custom_field"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "pipeline"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_pipeline"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "process_definition"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_process_definition"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "discount_rule"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_discount_rule"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "validation_rule"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_validation_rule"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "page_layout"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_page_layout"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "lead_conversion_mapping"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_lead_conversion_mapping"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "report"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_report"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "dashboard"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/data_dashboard"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "data_role": {
+      "type": "object",
+      "required": [
+        "permissions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^crm:[a-z0-9_]+:[a-z0-9_]+$"
+          }
+        }
+      }
+    },
+    "data_feature_flag": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "data_policy": {
+      "type": "object",
+      "required": [
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "value": {}
+      }
+    },
+    "data_work_calendar": {
+      "type": "object",
+      "required": [
+        "name",
+        "name_translations",
+        "country",
+        "region",
+        "extends",
+        "weekdays",
+        "work_start",
+        "work_end",
+        "holidays"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "name_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "country": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "region": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extends": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "$ref",
+                "key"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "$ref": {
+                  "const": "work_calendar"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              }
+            }
+          ]
+        },
+        "weekdays": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          }
+        },
+        "work_start": {
+          "type": "string"
+        },
+        "work_end": {
+          "type": "string"
+        },
+        "holidays": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "data_reason_code": {
+      "type": "object",
+      "required": [
+        "list",
+        "code",
+        "label",
+        "label_translations",
+        "order"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "list": {
+          "enum": [
+            "lead_disqualification",
+            "deal_loss"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,49}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "label_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "order": {
+          "type": "integer"
+        }
+      }
+    },
+    "data_custom_field": {
+      "type": "object",
+      "required": [
+        "entity",
+        "key",
+        "type",
+        "label"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "enum": [
+            "account",
+            "contact",
+            "lead",
+            "deal"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,39}$"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "long_text",
+            "number",
+            "money",
+            "date",
+            "datetime",
+            "boolean",
+            "picklist",
+            "multi_picklist",
+            "user",
+            "record"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "label_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "help_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "help_text_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "default_value": {
+          "not": {
+            "$ref": "#/$defs/uuid"
+          }
+        },
+        "personal": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "label"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "label_translations": {
+                "$ref": "#/$defs/translations"
+              },
+              "active": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "max_length": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "scale": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ref_entity": {
+          "enum": [
+            "account",
+            "contact",
+            "lead",
+            "deal",
+            null
+          ]
+        }
+      }
+    },
+    "data_pipeline": {
+      "type": "object",
+      "required": [
+        "name",
+        "name_translations",
+        "stages"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "name_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "name",
+              "probability",
+              "forecast_category",
+              "order",
+              "is_won",
+              "is_lost",
+              "archived",
+              "gates"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/key"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "name_translations": {
+                "$ref": "#/$defs/translations"
+              },
+              "probability": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "forecast_category": {
+                "enum": [
+                  "pipeline",
+                  "best_case",
+                  "commit",
+                  "omitted",
+                  "closed"
+                ]
+              },
+              "order": {
+                "type": "integer"
+              },
+              "is_won": {
+                "type": "boolean"
+              },
+              "is_lost": {
+                "type": "boolean"
+              },
+              "archived": {
+                "type": "boolean"
+              },
+              "gates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "process_type",
+                    "required_outcome"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "process_type": {
+                      "enum": [
+                        "presales",
+                        "discount_approval",
+                        "legal_review"
+                      ]
+                    },
+                    "required_outcome": {
+                      "enum": [
+                        "completed",
+                        "approved"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "data_process_definition": {
+      "type": "object",
+      "required": [
+        "type",
+        "name",
+        "name_translations",
+        "attachable_to",
+        "resolver_roles",
+        "stages"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "presales",
+            "discount_approval",
+            "legal_review"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "name_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "attachable_to": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "lead",
+              "deal"
+            ]
+          }
+        },
+        "resolver_roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "sales",
+              "manager",
+              "service",
+              "readonly",
+              "bi",
+              "legal"
+            ]
+          }
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "name",
+              "order",
+              "completion",
+              "can_reject",
+              "terminal_outcome",
+              "assignee_role",
+              "sla_hours"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/key"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "name_translations": {
+                "$ref": "#/$defs/translations"
+              },
+              "order": {
+                "type": "integer"
+              },
+              "completion": {
+                "enum": [
+                  "manual",
+                  "signature"
+                ]
+              },
+              "can_reject": {
+                "type": "boolean"
+              },
+              "terminal_outcome": {
+                "enum": [
+                  "none",
+                  "completed",
+                  "approved",
+                  "rejected",
+                  "cancelled"
+                ]
+              },
+              "assignee_role": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "admin",
+                      "sales",
+                      "manager",
+                      "service",
+                      "readonly",
+                      "bi",
+                      "legal"
+                    ]
+                  }
+                ]
+              },
+              "sla_hours": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "data_discount_rule": {
+      "type": "object",
+      "required": [
+        "level",
+        "combine",
+        "min_discount_percent",
+        "min_discount_amounts",
+        "max_margin_percent",
+        "approver",
+        "sla_hours"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "combine": {
+          "enum": [
+            "any",
+            "all"
+          ]
+        },
+        "min_discount_percent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min_discount_amounts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "properties": {
+              "amount": {
+                "type": "string"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              }
+            }
+          }
+        },
+        "max_margin_percent": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "approver": {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "manager_level",
+                "role"
+              ]
+            },
+            "manager_level": {
+              "type": "integer"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "admin",
+                "sales",
+                "manager",
+                "service",
+                "readonly",
+                "bi",
+                "legal"
+              ]
+            }
+          }
+        },
+        "sla_hours": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "data_validation_rule": {
+      "type": "object",
+      "required": [
+        "entity",
+        "name",
+        "description",
+        "operations",
+        "condition",
+        "error_field",
+        "message",
+        "message_translations"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "enum": [
+            "account",
+            "contact",
+            "lead",
+            "deal"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "create",
+              "update",
+              "transition"
+            ]
+          }
+        },
+        "condition": {
+          "type": "object"
+        },
+        "error_field": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "message_translations": {
+          "$ref": "#/$defs/translations"
+        }
+      }
+    },
+    "data_page_layout": {
+      "type": "object",
+      "required": [
+        "entity",
+        "name",
+        "is_default",
+        "roles",
+        "priority",
+        "sections"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "enum": [
+            "account",
+            "contact",
+            "lead",
+            "deal"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "is_default": {
+          "type": "boolean"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "sales",
+              "manager",
+              "service",
+              "readonly",
+              "bi",
+              "legal"
+            ]
+          }
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "data_lead_conversion_mapping": {
+      "type": "object",
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "lead_field",
+              "target_entity",
+              "target_field"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "lead_field": {
+                "type": "string"
+              },
+              "target_entity": {
+                "enum": [
+                  "account",
+                  "contact",
+                  "deal"
+                ]
+              },
+              "target_field": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "data_report": {
+      "type": "object",
+      "required": [
+        "name",
+        "name_translations",
+        "description",
+        "definition"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "name_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "definition": {
+          "type": "object",
+          "required": [
+            "entity",
+            "kind"
+          ]
+        }
+      }
+    },
+    "data_dashboard": {
+      "type": "object",
+      "required": [
+        "name",
+        "name_translations",
+        "description",
+        "filter",
+        "components"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "name_translations": {
+          "$ref": "#/$defs/translations"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter": {
+          "type": "object"
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": [
+              "report",
+              "x",
+              "y",
+              "w",
+              "h",
+              "period_field"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "report": {
+                "type": "object",
+                "required": [
+                  "$ref",
+                  "key"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "$ref": {
+                    "const": "report"
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                }
+              },
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              },
+              "w": {
+                "type": "integer"
+              },
+              "h": {
+                "type": "integer"
+              },
+              "period_field": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

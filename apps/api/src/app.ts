@@ -515,13 +515,25 @@ async function handle(
     const prepared = new Set<CustomEntity>()
     // Entity, jejichž validační pravidla obsluha vyhodnotila (ADR-201).
     const checked = new Set<CustomEntity>()
-    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields' | 'validationRules'>): RequestContext => {
+    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields' | 'validationRules' | 'asOperation'>): RequestContext => {
       const full = ctx as RequestContext
       full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
       full.mergeParticipants = mergeParticipants(full)
       const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
       full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels, actorId: principal.id }, prepared)
       full.validationRules = validationRulesContext({ db: full.db, policies: deps.policies, catalog: deps.contract.recordFields, locale: () => deps.localization.locale(principal.id) }, checked)
+      // Odvozený kontext vychází z kontextu, na kterém se metoda volá, aby zůstaly jeho úpravy, například čtení oprávnění rolí v transakci importu.
+      full.asOperation = function (this: RequestContext | undefined, operationId, input) {
+        const from = this ?? full
+        const other = deps.contract.operations.get(operationId)
+        if (!other || other.inbound) throw new Error(`Operace ${operationId} není v kontraktu`)
+        deps.permissions.authorize(other, principal)
+        if (other.bodySchema && input.body !== undefined) {
+          const errors = deps.contract.validateBody(operationId, input.body)
+          if (errors.length) throw problems.validation(errors)
+        }
+        return { ...from, op: other, params: input.params ?? {}, query: {}, body: input.body, ifMatch: input.ifMatch ?? null }
+      }
       return full
     }
     // Operace s x-custom-fields nesmí uložit custom bez ověření podle metadat. Chyba vrátí transakci a odpoví 500 (ADR-196).

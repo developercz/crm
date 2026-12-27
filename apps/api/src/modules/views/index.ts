@@ -85,6 +85,20 @@ export const viewsModule: ModuleDefinition = {
   migrations: 'views',
   personalData: false,
   erasurePhase: null,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {
+      'views.views.filters': 'reset_object',
+      'views.views.name': 'text',
+    },
+    safe: [
+      'views.views.columns',
+      'views.views.entity_type',
+      'views.views.name_translations',
+      'views.views.status',
+      'views.views.visibility',
+    ],
+  },
   replays: { createView: replayView, archiveView: replayView },
   operations: {
     async listViews(ctx) {

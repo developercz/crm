@@ -18,6 +18,8 @@ export const SECTIONS: Section[] = [
   { path: 'definitions', key: 'settings.definitions', permission: 'crm:settings:admin' },
   { path: 'roles', key: 'settings.roles', permission: 'crm:settings:admin' },
   { path: 'features', key: 'settings.features', permission: 'crm:settings:admin' },
+  // Konfigurace mezi prostředími (ADR-211). Schvalovatel čekajícího importu potřebuje crm:settings:admin.
+  { path: 'config', key: 'settings.config', permission: ['crm:settings:config_export', 'crm:settings:config_import', 'crm:settings:admin'], module: 'config' },
   { path: 'org', key: 'settings.org', permission: 'crm:settings:admin' },
   { path: 'calendars', key: 'settings.calendars', permission: 'crm:settings:admin' },
   { path: 'import', key: 'settings.import', permission: 'crm:settings:admin', module: 'import' },

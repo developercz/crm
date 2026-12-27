@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { reportsConfigKinds, reportsConfigRefs } from './config.js'
 import type { Selectable } from 'kysely'
 import { refById, type ModuleDefinition, type PortResolver, type ReplayRef, type ReplaySpec, type RequestContext } from '../../platform/modules.js'
 import type { Database, Tx } from '../../platform/db.js'
@@ -96,7 +97,7 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
       ]),
     )
 
-  return {
+  const module: ModuleDefinition = {
     id: 'reports',
     category: 'extension',
     dependsOn: [...new Set(['platform', 'org', 'settings', 'core', ...required])],
@@ -104,6 +105,28 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
     // Definice nenesou osobní údaje: filtr s hodnotou nad osobním údajem se neuloží (ADR-186).
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {},
+      safe: [
+        'reports.dashboards.components',
+        'reports.dashboards.config_key',
+        'reports.dashboards.description',
+        'reports.dashboards.filter',
+        'reports.dashboards.name',
+        'reports.dashboards.name_translations',
+        'reports.dashboards.status',
+        'reports.dashboards.visibility',
+        'reports.reports.config_key',
+        'reports.reports.definition',
+        'reports.reports.description',
+        'reports.reports.entity',
+        'reports.reports.name',
+        'reports.reports.name_translations',
+        'reports.reports.status',
+        'reports.reports.visibility',
+      ],
+    },
     replays: { createReport: replayReport, archiveReport: replayReport, copyReport: replayReport, transferReport: replayReport, ...dashboards.replays },
     admission: { runReport: gate.admission, previewReport: gate.admission, runDashboardComponent: gate.admission, exportReport: exportAdmission(gate.admission) },
     operations: withCustom({
@@ -349,4 +372,8 @@ export function createReportsModule(modules: ModuleDefinition[], ports: PortReso
       },
     }),
   }
+  // Firemní reporty a nástěnky v balíčku konfigurace, zápis přes operace modulu (ADR-211).
+  module.configKinds = reportsConfigKinds(module.operations)
+  module.configRefs = reportsConfigRefs
+  return module
 }

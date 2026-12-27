@@ -301,6 +301,18 @@ export function createFxModule(deps: FxDeps = {}): ModuleDefinition {
     implements: [implement(currencyCatalogPort, latestListCurrencies), implement(currencyConversionPort, conversionFactors)],
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {},
+      safe: [
+        'fx.rates.currency',
+        'fx.daily_runs.error_code',
+        'fx.daily_runs.result',
+        'fx.fetches.error_code',
+        'fx.fetches.status',
+        'fx.lists.source',
+      ],
+    },
     jobs: [cnbDailyJob(client, now), fetchesJob(client, now)],
     gauges: [missingWorkingDaysGauge(now), lastRateAgeGauge(now)],
     replays: { createExchangeRateFetch: replayById('getExchangeRateFetch') },

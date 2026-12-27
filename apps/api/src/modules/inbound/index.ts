@@ -111,6 +111,19 @@ export function createInboundModule(overrides: InboundSource[] = [], base: Inbou
     migrations: 'inbound',
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'inbound.events.extract': 'json_strings',
+      },
+      safe: [
+        'inbound.events.body_hash',
+        'inbound.events.operation_id',
+        'inbound.events.result',
+        'inbound.events.sender_event_id',
+        'inbound.events.source',
+      ],
+    },
     operations: {},
     inboundVerifiers: verifiers,
     implements: [implement(inboundStorePort, store)],

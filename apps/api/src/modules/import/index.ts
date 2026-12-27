@@ -51,6 +51,40 @@ export function createImportModule(config: ImportConfig = NO_IMPORT, outbound?: 
     // Problémy běhů nesou id osoby ve zdroji, proto fáze výmazu před vlastníky subjektu (ADR-67, ADR-107).
     personalData: true,
     erasurePhase: 2,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {},
+      safe: [
+        'import.lead_conversions.account_id',
+        'import.lead_conversions.contact_id',
+        'import.lead_conversions.deal_id',
+        'import.lead_conversions.lead_id',
+        'import.lead_conversions.system',
+        'import.mappings.document',
+        'import.mappings.source',
+        'import.run_issues.code',
+        'import.run_issues.field',
+        'import.run_issues.object',
+        'import.run_issues.severity',
+        'import.run_issues.source_id',
+        'import.run_issues.source_object',
+        'import.run_planned.source_id',
+        'import.run_planned.source_object',
+        'import.runs.counts',
+        'import.runs.current_object',
+        'import.runs.cursor',
+        'import.runs.default_phone_prefix',
+        'import.runs.error_code',
+        'import.runs.mapping',
+        'import.runs.mode',
+        'import.runs.rule_violations',
+        'import.runs.scope',
+        'import.runs.source',
+        'import.runs.source_account_id',
+        'import.runs.status',
+        'import.runs.stop_reason',
+      ],
+    },
     // Smažou se problémy, plánované záznamy a odkazy převedených leadů s id zahrnutých kontaktů a leadů ve zdroji (C7).
     // Původ na kontaktu a leadu zůstává, aby další běh osobu ze zdroje znovu nezaložil (zadání C6, R3). Opakování nic nezmění.
     async erase(tx, scope) {

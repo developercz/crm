@@ -14,6 +14,8 @@ import type { ReportCatalog, ReportLookup, ReportSource } from './reports.js'
 import type { CustomFieldsContext } from './custom-fields.js'
 import type { ValidationRulesContext } from './validation-rules.js'
 import type { RecordFieldCatalog } from './contract.js'
+import type { ConfigKind, ConfigRefResolver } from './config-package.js'
+import type { AnonymizationSpec } from './anonymize.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -61,6 +63,10 @@ export type RequestContext = {
   validationRules: ValidationRulesContext
   // Standardní pole entit z x-record-fields (ADR-200, ADR-202).
   recordFields: RecordFieldCatalog
+  // Kontext jiné operace z kontraktu v téže transakci pro zápis položek balíčku konfigurace (ADR-211). Ověří oprávnění operace
+  // podle kontraktu a tělo jejím schématem stejně jako platforma u požadavku, takže import nikdy nedá víc než ruční změna.
+  // Chybějící oprávnění vyhodí 403, neplatné tělo 422. Volat se smí jen obsluha téhož modulu, který kontext vytvořil.
+  asOperation(operationId: string, input: { params?: Record<string, unknown>; body?: unknown; ifMatch?: number | null }): RequestContext
 }
 
 // Pool pro dotazy reportů (ADR-185). replica true znamená čtecí repliku, která může mít malé zpoždění za primární databází.
@@ -205,6 +211,11 @@ export type ModuleDefinition = {
   implements?: PortBinding[]
   // Přijetí k operacím s omezeným zdrojem podu podle operationId (ADR-191).
   admission?: Record<string, Admission>
+  // Klasifikace textových a JSON sloupců schématu modulu pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization?: AnonymizationSpec
+  // Druhy položek balíčku konfigurace, které modul vlastní, a převod id jeho položek na stabilní klíče (ADR-211).
+  configKinds?: ConfigKind[]
+  configRefs?: ConfigRefResolver[]
   // Opakování operací s klíčem idempotence podle operationId (ADR-142). Každá implementovaná operace s parametrem
   // Idempotency-Key ho musí mít, jinak aplikace nenaběhne (checkReplays).
   replays?: Record<string, ReplaySpec>

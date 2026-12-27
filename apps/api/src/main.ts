@@ -24,6 +24,8 @@ import { InboundQuota, RedisQuotaStore } from './platform/quota.js'
 import { OutboundGateway } from './platform/outbound.js'
 import { DailyQuota, outboundUsageLines } from './platform/quota-daily.js'
 import { CustomFieldCache } from './platform/custom-fields.js'
+import { packageValidator } from './platform/config-package.js'
+import { anonymizationVerified } from './platform/anonymize.js'
 
 const config = loadConfig()
 const contract = loadContract(config.contractPath)
@@ -36,6 +38,8 @@ const erasureJournal = {
   validate: journalValidator(config.erasureJournal.schemaPath),
 }
 const { db } = createDb(config.databaseUrl)
+// Sandbox nesmí zpřístupnit kopii produkce před ověřenou anonymizací (ADR-213).
+if (config.requireAnonymized && !(await anonymizationVerified(db))) throw new Error('Databáze sandboxu nemá ověřenou anonymizaci, API nenastartuje (ADR-213)')
 // Pool reportů (ADR-185): čtecí replika z REPORTS_DATABASE_URL, jinak primární databáze přes samostatný malý pool.
 const analytics = { db: createDb(config.reports.databaseUrl ?? config.databaseUrl, { max: config.reports.poolMax }).db, replica: config.reports.databaseUrl !== null, poolMax: config.reports.poolMax }
 const metrics = new Metrics()
@@ -57,7 +61,9 @@ const outbound = new OutboundGateway({
   maxReplicas: config.quota.maxReplicas,
   log: (message, err) => quotaLog(message, err),
 })
-const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx, recordFields: contract.recordFields })
+// Balíček konfigurace ověřuje schéma z image a nese verzi kontraktu a název prostředí (ADR-211).
+const configPackage = { validate: packageValidator(config.configPackageSchemaPath), contractVersion: contract.version, environment: config.environmentName }
+const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx, recordFields: contract.recordFields, configPackage })
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)

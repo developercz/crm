@@ -1270,6 +1270,28 @@ Oblast Nástěnky (`/dashboards`) je v navigaci za Reporty se stejným oprávně
 
 ---
 
+### 2.22 Konfigurace mezi prostředími (K1, ADR-211, ADR-212)
+
+Oddíl nastavení Konfigurace (`/settings/config`) vidí držitel `crm:settings:config_export`, `crm:settings:config_import` nebo `crm:settings:admin` (schvalovatel), skryje se s vypnutým modulem `config`. Obrazovka a texty jsou vlastní, vzor přenosu sady změn s náhledem a potvrzením je běžný.
+
+**Konfigurace** (`/settings/config`). Úvod s tím, co balíček nese a co nikdy. Stažení balíčku (`crm:settings:config_export`) uloží soubor JSON pod názvem podle dne exportu a ohlásí počet položek a vynechané druhy. Nahrání balíčku (`crm:settings:config_import`) přes výběr souboru zkontroluje, že jde o JSON s formátem balíčku, a otevře náhled. Historie importů v tabulce: Nahráno (čas a kdo), Stav, Balíček (soubor a prostředí zdroje), Rozdíl (počty přidat, změnit, archivovat, konflikty) a odkaz Otevřít.
+
+**Náhled importu** (`/settings/config/imports/:id`). Souhrn (stav, balíček, verze API zdroje, nahráno, rozdíl, použito), vynechané položky, přepínač Jen změny a konflikty (výchozí zapnuto). Položky jako karty, konflikty první: štítek akce, název, druh, důvod, citlivá oprávnění, nepovolené změny s vysvětlením, chyby polí, zaškrtávací pole Přepsat změnu v tomto prostředí u konfliktu, který jde přepsat, a tlačítko Zobrazit změny s tabulkou Vlastnost, Teď, Po importu. Hodnoty jsou JSON konfigurace bez formátování podle jazyka, protože jde o technický rozdíl. Formulář Použití balíčku s důvodem, stavem konfliktů a upozorněním na schválení. Čekající import ukáže žadatele, důvody schválení a vypršení, žadateli stažení, jinému správci Schválit a použít a Zamítnout s komentářem.
+
+```
+┌ Náhled importu konfigurace ───────────────────────────────────────────────┐
+│ Stav: Náhled · Balíček: crm-konfigurace.json (prostředí staging)          │
+│ [x] Jen změny a konflikty            [Přepsat všechny konflikty změn]     │
+│ ┌ Konflikt  Obor podnikání  Vlastní pole  Změněno v tomto prostředí ────┐ │
+│ │ [ ] Přepsat změnu v tomto prostředí     [Zobrazit 1 změnu]            │ │
+│ └───────────────────────────────────────────────────────────────────────┘ │
+│ ┌ Změnit  sales  Oprávnění role  Změněno ve zdroji ─────────────────────┐ │
+│ │ Mění citlivá oprávnění: crm:products:cost. Schvaluje jiný správce.    │ │
+│ └───────────────────────────────────────────────────────────────────────┘ │
+│ Použití balíčku  Důvod změny [..........]                [Použít balíček] │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
 ## 3. Porovnání s docs/ux/ux-ui.md
 
 ### 3.1 Ve specifikaci, v UI chybí
@@ -1396,6 +1418,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Import dat: mapování, zkušební běh, výsledek, ostrý běh | `import.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Kurzy měn: obrazovka, přepočet, ruční stažení a doplnění historie se stavem úlohy, graf bez porušení CSP | `screens.spec.ts`, `exchangeRates.spec.ts` a `csp.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Reporty: seznam, editor, uložený report | `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Konfigurace: oddíl s historií, náhled importu čekajícího na schválení, nahrání balíčku s detailem změn, přepsání konfliktu klávesnicí, použití se schválením a schválení jiným správcem | `screens.spec.ts` a `config.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Reporty: tvorba s filtrem přes odkaz, náhled, uložení, spuštění, rozsah dat odkazované firmy, sdílení s týmem, uložení jako nový | `reports.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Vlastní pole: správa v nastavení, formulář a detail firmy, osobní údaj kontaktu, povinné pole při založení, stránka kontaktu | `customFields.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Validační pravidla, rozložení stránek a přenos při konverzi: okamžitá chyba ve formuláři bez požadavku na API, editor pravidla se skupinou podmínek, editor rozložení s přesunem klávesnicí a přetažením, detail a formulář firmy podle rozložení role, mapování konverze | `validationRules.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |

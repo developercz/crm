@@ -3,6 +3,7 @@ import { personalCustomKeys, withoutKeys } from '../../platform/custom-fields.js
 import { anonymizeCustomValueHistory } from '../../platform/custom-value-history.js'
 import { replayById, type ModuleDefinition, type PortResolver } from '../../platform/modules.js'
 import { pipelineOperations } from './pipelines.js'
+import { dealsConfigRefs, pipelineConfigKind } from './config.js'
 import { dealOperations } from './deals.js'
 import { clearAuditReasons } from '../../platform/audit.js'
 import { allDealPorts, convertedDealsPort } from './ports.js'
@@ -76,6 +77,39 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
     // Obchod nese poznámky a důvody, které mohou obsahovat osobní údaje. Volný text anonymizuje ve své fázi (ADR-89, ADR-98).
     personalData: true,
     erasurePhase: 3,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {
+        'deals.deals.custom': { custom: 'deal' },
+        'deals.deals.hold_reason': 'text',
+        'deals.deals.loss_note': 'text',
+        'deals.deals.name': 'text',
+        'deals.history.reason': 'text',
+      },
+      safe: [
+        'deals.deals.currency',
+        'deals.history.currency',
+        'deals.deals.forecast_category',
+        'deals.deals.loss_reason_code',
+        'deals.deals.origin_id',
+        'deals.deals.origin_object',
+        'deals.deals.origin_system',
+        'deals.history.cause',
+        'deals.history.change_type',
+        'deals.history.forecast_category',
+        'deals.history.from_status',
+        'deals.history.loss_reason_code',
+        'deals.history.to_status',
+        'deals.pipelines.config_key',
+        'deals.pipelines.name',
+        'deals.pipelines.name_translations',
+        'deals.stages.config_key',
+        'deals.stages.forecast_category',
+        'deals.stages.gates',
+        'deals.stages.name',
+        'deals.stages.name_translations',
+      ],
+    },
     // Volný text obchodů, jejichž primary_contact_id je zahrnutý kontakt, a obchodů z konverze zahrnutého leadu (ADR-89, ADR-98).
     async erase(tx, scope) {
       const fromContacts = await dealIdsOfContacts(tx, scope.contactIds)
@@ -113,6 +147,8 @@ export function createDealsModule(ports: PortResolver): ModuleDefinition {
       setDealHold: replayById('getDeal'),
     },
     operations: { ...pipelineOperations, ...dealOperations(ports) },
+    configKinds: [pipelineConfigKind],
+    configRefs: dealsConfigRefs,
     jobs: [holdExpiryJob],
     // Obchody sloučené firmy přejdou na přeživší s historií merged_account a událostí deal.account_changed (ADR-82).
     async mergeParticipant(ctx, entity, mergedId, survivorId) {

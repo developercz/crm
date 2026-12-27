@@ -201,6 +201,16 @@ export function createI18nModule(shipped: ShippedMessages): ModuleDefinition {
     migrations: 'i18n',
     personalData: false,
     erasurePhase: null,
+    // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+    anonymization: {
+      personal: {},
+      safe: [
+        'i18n.locales.code',
+        'i18n.locales.fallback',
+        'i18n.locales.messages',
+        'i18n.locales.name',
+      ],
+    },
     // Opakování založení jazyka (ADR-142). Kontrakt nemá čtení jednoho jazyka, založení i čtení je jen pro správce jazyků,
     // oprávnění ověřila platforma u zápisu. Vrací i vypnutý jazyk, jako ho vrátilo založení.
     replays: {

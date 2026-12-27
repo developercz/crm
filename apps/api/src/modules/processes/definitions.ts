@@ -12,6 +12,8 @@ export type Outcome = 'none' | 'completed' | 'approved' | 'rejected' | 'cancelle
 
 export type StageDef = {
   id: string
+  // Stabilní klíč fáze pro balíček konfigurace (ADR-211). Chybí u fází založených v prostředí, klíčem je pak id.
+  key?: string
   name: string
   name_translations?: Record<string, string>
   order: number
@@ -48,7 +50,7 @@ function toDefinition(d: DefRow) {
     name_translations: d.name_translations ?? {},
     attachable_to: d.attachable_to,
     resolver_roles: d.resolver_roles ?? [],
-    stages: sorted(d.stages as StageDef[]).map((s) => ({ ...s, name_translations: s.name_translations ?? {} })),
+    stages: sorted(d.stages as StageDef[]).map(({ key: _key, ...s }) => ({ ...s, name_translations: s.name_translations ?? {} })),
     version: d.version,
     changed_by: d.changed_by ?? null,
     changed_at: d.changed_at ? new Date(d.changed_at).toISOString() : null,
@@ -111,9 +113,11 @@ async function validate(ctx: RequestContext, type: ProcessType, b: { attachable_
 }
 
 function normalize(b: { stages: Partial<StageDef>[] }, previous: StageDef[]): StageDef[] {
-  const known = new Set(previous.map((s) => s.id))
+  const known = new Map(previous.map((s) => [s.id, s]))
   return b.stages.map((s) => ({
     id: s.id && known.has(s.id) ? s.id : randomUUID(),
+    // Klíč fáze z balíčku konfigurace zůstává i po ruční úpravě definice (ADR-211).
+    ...(s.id && known.get(s.id)?.key ? { key: known.get(s.id)!.key } : {}),
     name: s.name!,
     name_translations: s.name_translations ?? {},
     order: s.order!,

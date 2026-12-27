@@ -11,6 +11,7 @@ import { readRolePermissions, writeRolePermissions } from '../../platform/permis
 import { roleInUse } from '../processes/index.js'
 import { QUEUE_PERMISSIONS } from '../processes/definitions.js'
 import { syncRoleHolders } from '../../platform/users.js'
+import type { ConfigKind } from '../../platform/config-package.js'
 
 type ChangeRow = Selectable<Database['access.role_permission_changes']>
 type Catalog = RequestContext['permissionCatalog']
@@ -122,6 +123,51 @@ const expiryJob: Job = {
   },
 }
 
+// Oprávnění rolí jako položka balíčku konfigurace (ADR-211). Role uživatelům v balíčku nejsou, ty jdou přes Terraform (ADR-90).
+// Citlivá část změny se zapíše hned, protože import s citlivou změnou se aplikuje až po schválení druhou osobou s crm:settings:admin
+// (ADR-78). Ověření oprávnění, katalogu, role admin a fronty role jsou stejná jako u ruční změny.
+const roleConfigKind: ConfigKind = {
+  kind: 'role',
+  order: 1,
+  readOperation: 'listRolePermissions',
+  archivable: false,
+  label: (i) => i.key,
+  async export(ctx) {
+    const items = []
+    for (const role of ROLES) {
+      const { perms } = await roleState(ctx.db, ctx.permissionCatalog, role)
+      items.push({ key: role, status: 'active' as const, data: { permissions: [...perms].sort() } })
+    }
+    return { items, skipped: [] }
+  },
+  async apply(ctx, item, _current, _refs, note) {
+    const role = item.key
+    if (!(ROLES as readonly string[]).includes(role)) throw problems.validation([{ field: 'key', message: msg('api.access.neznama_role', { role }) }])
+    const permissions = item.data.permissions as string[]
+    // Stejné oprávnění jako ruční změna role.
+    ctx.asOperation('replaceRolePermissions', { params: { role }, body: { permissions, reason: note } })
+    const tx = ctx.db as Tx
+    const catalog = ctx.permissionCatalog
+    const unknown = permissions.filter((p) => !catalog.has(p))
+    if (unknown.length) throw problems.validation(unknown.map((p) => ({ field: 'permissions', message: msg('api.access.nezname_opravneni', { p }) })))
+    const wanted = new Set(permissions)
+    if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: msg('api.access.roli_admin_nelze_odebrat') }])
+    const state = await roleState(tx, catalog, role, true)
+    const removed = sortedDiff(state.perms, wanted)
+    const queueRemoved = QUEUE_PERMISSIONS.find((p) => removed.includes(p))
+    if (queueRemoved && (await roleInUse(tx, role))) throw problems.conflict(msg('api.access.roli_pouziva_pravidlo_slev', { p: queueRemoved }))
+    const pending = await tx.selectFrom('access.role_permission_changes').select('id').where('role', '=', role).where('status', '=', 'pending').executeTakeFirst()
+    if (pending) throw problems.conflict(msg('api.access.na_roli_uz_ceka'))
+    if (!removed.length && !sortedDiff(wanted, state.perms).length) return
+    await applyRole(ctx, role, wanted, state.perms, state.version, null, note)
+  },
+  sensitive(ctx, current, next) {
+    const before = new Set((current?.data.permissions ?? []) as string[])
+    const after = new Set((next?.data.permissions ?? []) as string[])
+    return [...sortedDiff(after, before), ...sortedDiff(before, after)].filter((p) => ctx.permissionCatalog.get(p)?.sensitive === true).sort()
+  },
+}
+
 export const accessModule: ModuleDefinition = {
   id: 'access',
   category: 'platform',
@@ -129,7 +175,20 @@ export const accessModule: ModuleDefinition = {
   migrations: 'access',
   personalData: false,
   erasurePhase: null,
+  // Klasifikace sloupců pro anonymizaci kopie databáze v sandboxu (ADR-213).
+  anonymization: {
+    personal: {},
+    safe: [
+      'access.role_permission_changes.added',
+      'access.role_permission_changes.decision_comment',
+      'access.role_permission_changes.reason',
+      'access.role_permission_changes.removed',
+      'access.role_permission_changes.role',
+      'access.role_permission_changes.status',
+    ],
+  },
   jobs: [expiryJob],
+  configKinds: [roleConfigKind],
   // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
   replays: {
     decideRolePermissionChange: replayById('getRolePermissionChange'),
