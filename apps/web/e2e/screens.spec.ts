@@ -28,6 +28,8 @@ const SCREENS: [string, string | RegExp][] = [
   ['/dashboards/a4000000-0000-4000-8000-000000000201/edit', /Úprava nástěnky/],
   ['/reports?visibility=inactive', 'Reporty'],
   ['/dashboards/a4000000-0000-4000-8000-000000000201?period=2026-11-01..2026-11-30', 'Přehled obchodu'],
+  // Fronta duplicit s volbou vlastních polí při sloučení (ADR-205).
+  ['/duplicates', 'Duplicity'],
 ]
 
 for (const [path, heading] of SCREENS) {
@@ -65,6 +67,8 @@ const SETTINGS: [string, string | RegExp][] = [
   ['/settings/exchange-rates', 'Kurzy měn'],
   ['/settings/import', 'Import dat'],
   ['/settings/import/sources/hubspot', /HubSpot/],
+  // Zkušební běh s přehledem porušení validačních pravidel (ADR-204).
+  ['/settings/import/runs/a1000000-0000-4000-8000-000000000001', /Zkušební běh ze zdroje HubSpot/],
   ['/settings/mail', 'Náhled e-mailů'],
   ['/settings/audit', 'Audit'],
   ['/settings/languages', 'Jazyky'],
@@ -170,6 +174,28 @@ test('dialog validačního pravidla a editor rozložení', async ({ page }) => {
   await page.getByRole('button', { name: 'Přidat rozložení' }).click()
   const layout = page.getByRole('dialog', { name: /Nové rozložení/ })
   await expect(layout.getByRole('region', { name: 'Náhled' })).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+// Historie změn vlastních polí na detailu a výběr záznamu v editoru pravidel (ADR-207, ADR-209) bez porušení WCAG 2.2 AA
+// a s reflow při 320 CSS px.
+test('historie vlastních polí na detailu a výběr fáze v editoru pravidla', async ({ page }) => {
+  await open(page, '/accounts/10000000-0000-4000-8000-000000000000', 'Firma 00')
+  await page.getByRole('button', { name: 'Historie změn vlastních polí' }).click()
+  await expect(page.getByText(/Strojírenství → Energetika/)).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open(page, '/settings/validation-rules', 'Nastavení')
+  await page.getByRole('tab', { name: 'Obchody' }).click()
+  await page.getByRole('button', { name: 'Upravit pravidlo Stará fáze' }).click()
+  const rule = page.getByRole('dialog', { name: /Stará fáze/ })
+  await expect(rule.getByRole('button', { name: /Hodnota podmínky 1/ })).toContainText('Nedostupný záznam')
   await expectAccessible(page)
   await page.setViewportSize({ width: 320, height: 640 })
   await expectReflow(page)

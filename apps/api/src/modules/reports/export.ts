@@ -78,6 +78,9 @@ export function exportTable(result: Result, name: string, t: Translate, locale: 
         return { t: 'bool', v: v === true }
       case 'enum':
         return text(tr(`reports.enum.${result.entity}.${c.field}`, { value: String(v) }))
+      // Vícenásobný číselník jako kódy voleb oddělené čárkou, buňka zůstává textem (ADR-206).
+      case 'multi_enum':
+        return Array.isArray(v) ? text(v.join(', ')) : null
       default:
         // Příjmení po výmazu nese značku, export ji nahradí přeloženým textem (ADR-186).
         if (c.personal && v === 'anonymized') return text(tr('common.anonymized'))

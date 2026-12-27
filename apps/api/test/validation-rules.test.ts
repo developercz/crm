@@ -88,6 +88,16 @@ describe('kontrakt validačních pravidel a polí záznamu', () => {
     const e = doc()
     e['x-record-fields'].entities.lead.fields.status.values = undefined
     expect(() => readRecordFields(e)).toThrow(/values/)
+    // Pole typu ref nese druh odkazovaného záznamu pro výběr v editoru pravidel (ADR-209).
+    const f = doc()
+    delete f['x-record-fields'].entities.deal.fields.stage_id.ref
+    expect(() => readRecordFields(f)).toThrow(/ref jen a vždy u typu ref/)
+    const g = doc()
+    g['x-record-fields'].entities.deal.fields.stage_id.ref = 'faze'
+    expect(() => readRecordFields(g)).toThrow(/neznámý druh odkazu/)
+    const h = doc()
+    h['x-record-fields'].entities.deal.fields.name.ref = 'account'
+    expect(() => readRecordFields(h)).toThrow(/ref jen a vždy u typu ref/)
   })
 
   it('text pravidla podle jazyka s přechodem na primární jazyk a základní hodnotu', () => {
@@ -419,6 +429,7 @@ describe.skipIf(!DATABASE_URL)('validační pravidla, rozložení a mapování k
       expect(contract.validateSchema('RecordFieldList', fields)).toEqual([])
       expect(fields.fields.find((f: { key: string }) => f.key === 'custom.duvod_vyhry')).toMatchObject({ source: 'custom', type: 'string' })
       expect(fields.fields.find((f: { key: string }) => f.key === 'amount')).toMatchObject({ source: 'standard', type: 'money', form: 'edit', create_required: true })
+      expect(fields.fields.filter((f: { type: string }) => f.type === 'ref').map((f: { key: string; ref: string }) => `${f.key}:${f.ref}`).sort()).toEqual(['account_id:account', 'legal_entity_id:legal_entity', 'pipeline_id:pipeline', 'primary_contact_id:contact', 'stage_id:stage'])
       const legal = await t.signIn(randomUUID(), ['legal'])
       expect((await t.app.inject({ method: 'GET', url: '/v1/validation-rules/lead', headers: { authorization: legal } })).statusCode).toBe(403)
       await deactivate(r)

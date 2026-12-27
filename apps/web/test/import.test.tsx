@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
 import { fakeApi } from './fakeApi'
 import { axeViolations } from './axe'
-import { activitiesDefault, dryRunBody, pollInterval, toDraft, toWrite, unmapped } from '../src/features/settings/importRules'
+import { activitiesDefault, dryRunBody, pollInterval, toDraft, toWrite, customMappingErrors, unmapped } from '../src/features/settings/importRules'
 
 const ADMIN = ['crm:settings:admin', 'crm:users:read', 'crm:accounts:read']
 const renderApp = (fake: ReturnType<typeof fakeApi>, path: string) => render(<App api={fake.api} logout={() => {}} initialPath={path} />)
@@ -47,7 +47,23 @@ describe('pravidla importu (ADR-143, ADR-146)', () => {
     const fake = fakeApi()
     const draft = toDraft(fake.imports.mapping)
     expect(unmapped(fake.imports.catalog, draft)).toEqual({ deals: 1, leads: 1, owners: 2 })
-    expect(toWrite(draft)).toEqual({ deal_stages: fake.imports.mapping.deal_stages, lead_stages: fake.imports.mapping.lead_stages, owners: fake.imports.mapping.owners, ico_property: null })
+    expect(toWrite(draft)).toEqual({ deal_stages: fake.imports.mapping.deal_stages, lead_stages: fake.imports.mapping.lead_stages, owners: fake.imports.mapping.owners, ico_property: null, custom_fields: fake.imports.mapping.custom_fields })
+  })
+
+  it('mapování vlastních polí: rozpracovaný řádek se neukládá, chyby se stejnými cestami jako API (ADR-204)', () => {
+    const fake = fakeApi()
+    const fields = { account: fake.customFields.fields.filter((f) => f.entity === 'account'), contact: fake.customFields.fields.filter((f) => f.entity === 'contact') }
+    const draft = toDraft(fake.imports.mapping)
+    draft.custom.push({ object: 'contacts', property: '', field: '', valueMap: {} })
+    expect(toWrite(draft).custom_fields).toEqual(fake.imports.mapping.custom_fields)
+    draft.custom.push({ object: 'accounts', property: 'numberofemployees', field: 'obor', valueMap: {} }, { object: 'contacts', property: 'x', field: 'neni', valueMap: {} }, { object: 'contacts', property: 'date_of_birth', field: 'datum_narozeni', valueMap: { a: 'b' } })
+    draft.custom[0]!.valueMap = { TECHNOLOGY: 'obchod' }
+    expect(Object.fromEntries(customMappingErrors(draft, fields))).toEqual({
+      'custom_fields[0].value_map': 'import.custom_value_map_inactive',
+      'custom_fields[2].field_key': 'import.custom_field_twice',
+      'custom_fields[3].field_key': 'import.custom_field_unknown',
+      'custom_fields[4].value_map': 'import.custom_value_map_picklist',
+    })
   })
 })
 

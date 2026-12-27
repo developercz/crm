@@ -12,7 +12,8 @@ import { ConflictAlert } from '../../components/ConflictAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { Changed } from './ChangedCell'
 import { sourceState, useImportSources } from './ImportPage'
-import { activitiesDefault, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type LeadStatus, type MappingDraft } from './importRules'
+import { activitiesDefault, CUSTOM_OBJECT_ENTITY, CUSTOM_OBJECTS, customMappingErrors, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type CustomMappingDraft, type CustomObject, type LeadStatus, type MappingDraft } from './importRules'
+import { useCustomFieldSchema } from '../customFields/hooks'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -137,6 +138,8 @@ function MappingEditor(props: {
   const missing = unmapped(catalog, draft)
   const reasonsMissing = missingReasons(draft)
   const icoInvalid = draft.ico.trim() !== '' && !ICO_PATTERN.test(draft.ico.trim())
+  const schemas = { account: useCustomFieldSchema('account'), contact: useCustomFieldSchema('contact'), lead: useCustomFieldSchema('lead'), deal: useCustomFieldSchema('deal') }
+  const customErrors = customMappingErrors(draft, Object.fromEntries(Object.entries(schemas).map(([e, q]) => [e, q.data?.fields ?? []])))
   // Položky mapování, které se netýkají ničeho v aktuálním katalogu zdroje.
   const known = new Set([...catalog.deal_pipelines, ...catalog.lead_pipelines].flatMap((p) => p.stages.map((s) => sourceKey(p.id, s.id))))
   const owners = new Set(catalog.owners.map((o) => o.id))
@@ -194,7 +197,7 @@ function MappingEditor(props: {
       aria-labelledby="import-mapping-title"
       onSubmit={(e) => {
         e.preventDefault()
-        if (dirty && !reasonsMissing && !icoInvalid) save.mutate()
+        if (dirty && !reasonsMissing && !icoInvalid && !customErrors.size) save.mutate()
       }}
     >
       <div className={ui.toolbar}>
@@ -338,6 +341,8 @@ function MappingEditor(props: {
         </table>
       </div>
 
+      <CustomFieldMapping catalog={catalog} draft={draft} setDraft={setDraft} errors={customErrors} />
+
       <TextField value={draft.ico} onChange={(v) => setDraft((d) => ({ ...d, ico: v }))} isInvalid={icoInvalid} maxLength={100} className={ui.field}>
         <Label>{t('import.ico_property')}</Label>
         <Input />
@@ -350,11 +355,103 @@ function MappingEditor(props: {
       {conflict ? <ConflictAlert onReload={() => void reload()} /> : <ProblemAlert error={save.error} listErrors />}
       <div className={ui.actions}>
         {reasonsMissing ? <p className={ui.hint}>{t('import.reason_missing')}</p> : null}
-        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid || customErrors.size > 0}>
           {t('import.save_mapping')}
         </SubmitButton>
       </div>
     </Form>
+  )
+}
+
+// Mapování vlastností zdroje na vlastní pole firem, kontaktů, leadů a obchodů (ADR-204). Vlastnosti nabízí katalog zdroje,
+// cílová pole schéma vlastních polí. U číselníku jde hodnotám zdroje přiřadit kód volby, bez přiřazení platí shodný kód.
+// Hodnotu, kterou pole nepřijme, běh vynechá a ohlásí jako varování, záznam převede bez ní.
+function CustomFieldMapping({ catalog, draft, setDraft, errors }: { catalog: ImportSourceCatalog; draft: MappingDraft; setDraft(update: (d: MappingDraft) => MappingDraft): void; errors: Map<string, string> }) {
+  const t = useT()
+  const i18n = useI18n()
+  const schemas = { account: useCustomFieldSchema('account'), contact: useCustomFieldSchema('contact'), lead: useCustomFieldSchema('lead'), deal: useCustomFieldSchema('deal') }
+  const update = (i: number, patch: Partial<CustomMappingDraft>) => setDraft((d) => ({ ...d, custom: d.custom.map((c, j) => (j === i ? { ...c, ...patch } : c)) }))
+  const remove = (i: number) => setDraft((d) => ({ ...d, custom: d.custom.filter((_, j) => j !== i) }))
+  const add = () => setDraft((d) => ({ ...d, custom: [...d.custom, { object: 'accounts', property: '', field: '', valueMap: {} }] }))
+  const objectOptions = CUSTOM_OBJECTS.map((o) => ({ id: o, label: t('import.object_value', { object: o }) }))
+  return (
+    <section aria-labelledby="import-custom-title">
+      <h3 id="import-custom-title">{t('import.custom_fields')}</h3>
+      <p className={ui.hint}>{t('import.custom_fields_hint', { source: catalog.source })}</p>
+      {!draft.custom.length ? <p className={ui.hint}>{t('import.custom_fields_empty')}</p> : null}
+      <ul className={styles.mappingList}>
+        {draft.custom.map((c, i) => {
+          const entity = CUSTOM_OBJECT_ENTITY[c.object]
+          const fields = (schemas[entity].data?.fields ?? []).filter((f) => f.status === 'active' || f.key === c.field)
+          const props = catalog.properties[c.object] ?? []
+          const property = props.find((p) => p.name === c.property)
+          const target = fields.find((f) => f.key === c.field)
+          const n = i + 1
+          const fieldError = errors.get(`custom_fields[${i}].field_key`)
+          const mapError = errors.get(`custom_fields[${i}].value_map`)
+          const picklist = target && (target.type === 'picklist' || target.type === 'multi_picklist')
+          return (
+            <li key={i} className={styles.mappingItem}>
+              <div className={styles.mappingRow}>
+                <Choice label={t('import.custom_object_for', { n })} value={c.object} onChange={(v) => update(i, { object: v as CustomObject, field: '', valueMap: {} })} options={objectOptions} />
+                <Choice
+                  label={t('import.custom_property_for', { n })}
+                  value={c.property || NONE}
+                  onChange={(v) => update(i, { property: v === NONE ? '' : v, valueMap: {} })}
+                  options={[{ id: NONE, label: t('import.custom_choose_property') }, ...(property || !c.property ? [] : [{ id: c.property, label: c.property }]), ...props.map((p) => ({ id: p.name, label: `${p.label} (${p.name})` }))]}
+                />
+                <Choice
+                  label={t('import.custom_field_for', { n })}
+                  value={c.field || NONE}
+                  onChange={(v) => update(i, { field: v === NONE ? '' : v, valueMap: {} })}
+                  options={[{ id: NONE, label: t('import.custom_choose_field') }, ...fields.map((f) => ({ id: f.key, label: localized(f.label, f.label_translations, i18n.locale) }))]}
+                  invalid={!!fieldError}
+                />
+                <Button className={ui.button} onPress={() => remove(i)}>
+                  {t('import.custom_remove', { n })}
+                </Button>
+              </div>
+              {fieldError ? <p className={ui.fieldError}>{t(fieldError)}</p> : null}
+              {c.property && !property ? <p className={ui.hint}>{t('import.custom_property_missing')}</p> : null}
+              {target ? <p className={ui.hint}>{t('import.custom_type_hint', { type: t('custom_fields.type', { type: target.type }), personal: target.personal ? 'yes' : 'no' })}</p> : null}
+              {picklist && property?.options.length ? (
+                <div className={ui.tableContainer}>
+                  <table className={ui.table}>
+                    <caption className={ui.hint}>{t('import.custom_value_map', { n })}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">{t('import.custom_source_value')}</th>
+                        <th scope="col">{t('import.custom_target_option')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {property.options.map((o) => (
+                        <tr key={o.value}>
+                          <th scope="row">{o.label}</th>
+                          <td>
+                            <Choice
+                              label={t('import.custom_target_option_for', { value: o.label })}
+                              value={c.valueMap[o.value] || NONE}
+                              onChange={(v) => update(i, { valueMap: { ...c.valueMap, [o.value]: v === NONE ? '' : v } })}
+                              options={[{ id: NONE, label: t('import.custom_same_code') }, ...target.options.filter((x) => x.active).map((x) => ({ id: x.code, label: localized(x.label, x.label_translations, i18n.locale) }))]}
+                              invalid={!!mapError}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              {mapError ? <p className={ui.fieldError}>{t(mapError)}</p> : null}
+            </li>
+          )
+        })}
+      </ul>
+      <Button className={ui.button} onPress={add}>
+        {t('import.custom_add')}
+      </Button>
+    </section>
   )
 }
 

@@ -13,14 +13,21 @@ export type SourceStage = { id: string; label: string; archived: boolean; closed
 export type SourcePipeline = { id: string; label: string; archived: boolean; stages: SourceStage[] }
 export type SourceOwner = { id: string; name: string | null; email: string | null; archived: boolean }
 
-// Katalog zdroje pro mapování. Načítá se živě a neukládá se.
-export type SourceCatalog = { accountId: string; currency: string | null; dealPipelines: SourcePipeline[]; leadPipelines: SourcePipeline[]; owners: SourceOwner[] }
+// Vlastnost objektu zdroje pro mapování na vlastní pole (ADR-204). type je typ ve zdroji.
+export type SourceProperty = { name: string; label: string; type: string; options: { value: string; label: string }[] }
+// Druhy záznamů s vlastními poli. U HubSpotu mají leady vlastnosti kontaktů (ADR-160).
+export type SourcePropertyObject = 'accounts' | 'contacts' | 'leads' | 'deals'
+export type SourceProperties = Record<SourcePropertyObject, SourceProperty[]>
+
+// Katalog zdroje pro mapování. Načítá se živě a neukládá se. properties jen na vyžádání (CatalogCall.properties), běh je nepotřebuje.
+export type SourceCatalog = { accountId: string; currency: string | null; dealPipelines: SourcePipeline[]; leadPipelines: SourcePipeline[]; owners: SourceOwner[]; properties?: SourceProperties }
 
 // Vazby záznamu na jiné záznamy zdroje podle druhu. Pořadí je pořadí zdroje, primární vazba první.
 export type SourceLinks = { accounts: string[]; contacts: string[]; deals: string[]; leads: string[] }
 
-// object je název objektu ve zdroji a s id tvoří původ záznamu v CRM.
-type Base = { object: string; id: string; ownerId: string | null }
+// object je název objektu ve zdroji a s id tvoří původ záznamu v CRM. custom nese surové hodnoty vlastností zdroje
+// z mapování vlastních polí (ReadOptions.customProperties) jako text, převod podle metadat dělá modul import (ADR-204).
+type Base = { object: string; id: string; ownerId: string | null; custom?: Record<string, string | null> }
 export type SourceAccount = Base & { kind: 'accounts'; name: string | null; ico: string | null }
 export type SourceContact = Base & { kind: 'contacts'; firstName: string | null; lastName: string | null; email: string | null; phone: string | null; links: SourceLinks }
 // Osoba leadu na záznamu zdroje: kontakt HubSpotu ve fázi životního cyklu lead (ADR-160) nebo Lead Salesforce.
@@ -58,9 +65,10 @@ export type SourceRecord = SourceAccount | SourceContact | SourceLead | SourceDe
 // minRemainingApiRequests je rezerva denního limitu API zdroje (Salesforce), pod kterou adaptér vyhodí source_api_reserve.
 // deadline je konec rozpočtu průchodu pracovníka (ms od epochy). Brána odchozích volání do něj čeká na limit zdroje
 // a potom průchod ukončí bez chyby výjimkou OutboundDeferred (ADR-163).
-export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null; deadline?: number }
+// customProperties jsou vlastnosti zdroje z mapování vlastních polí podle druhu záznamu, adaptér je přečte navíc.
+export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null; deadline?: number; customProperties?: Partial<Record<SourcePropertyObject, string[]>> }
 // Pool volání katalogu: realtime pro operaci API, na kterou čeká admin, bulk pro pracovníka běhu (ADR-163).
-export type CatalogCall = { pool: Pool; deadline?: number }
+export type CatalogCall = { pool: Pool; deadline?: number; properties?: boolean }
 export type SourcePage = { records: SourceRecord[]; next: string | null }
 
 export interface ImportAdapter {

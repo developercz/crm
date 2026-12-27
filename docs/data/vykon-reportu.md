@@ -130,3 +130,33 @@ Měření 26. 12. 2026, větev `feat/vlastni-pole-p3-p4`, kontrakt v1.48. Test `
 | samotné vyhodnocení 20 pravidel v procesu | – | 0,02 / 0,04 ms |
 
 Závěr: 20 aktivních pravidel přidá k zápisu obchodu kolem 0,8 ms v mediánu. Téměř celý rozdíl je jeden indexovaný dotaz na aktivní pravidla entity a načtení metadat vlastních polí v transakci, samotné vyhodnocení jazyka podmínek trvá setiny milisekundy. Výchozí strop 50 aktivních pravidel na entitu (`validation_rules_max_active_per_entity`) drží zápis v jednotkách milisekund, cache pravidel v podu by ušetřila jen jeden dotaz a zatím není potřeba.
+
+## Indexy na vlastní pole (P5, ADR-208)
+
+Měření 27. 12. 2026, větev `feat/vlastni-pole-p5-p6`, kontrakt v1.49. Druhý test v `apps/api/perf/custom-fields.perf.ts` (stejný příkaz `perf:reports`, výstup v `PERF_CUSTOM_OUT`) nad daty po naplnění z předchozí části: 100 000 obchodů s kanálem (číselník), počtem licencí (číslo) a textem, vzácná hodnota kanálu u 100 obchodů. Každé volání API pětkrát, medián a nejhorší čas v ms, plány EXPLAIN ve výstupu. Indexy zakládá test vlastníkem schémat příkazem CREATE INDEX CONCURRENTLY, API na to právo nemá (ADR-131). Prostředí jako výše, Postgres 16 lokálně, data v cache.
+
+| Dotaz reportu | Bez indexu | Výrazové indexy btree | GIN jsonb_path_ops nad custom |
+|---|---|---|---|
+| počet obchodů se vzácnou hodnotou kanálu (100 z 100 000) | 24 / 31 | 6 / 7 | 24 / 29 |
+| počet obchodů s kanálem web (25 %) | 29 / 31 | 14 / 16 | 30 / 33 |
+| tabulka s filtrem bez shody, 50 řádků (celá tabulka) | 68 / 71 | 4 / 4 | 70 / 77 |
+| počet a součet obchodů s licencemi 10 až 12 (rozsah čísla) | 49 / 52 | 6 / 7 | 45 / 50 |
+| tabulka s filtrem kanál web, 50 řádků | 7 / 9 | 6 / 11 | 9 / 14 |
+
+Velikost: výrazový index nad kanálem 0,7 MB, nad licencemi 2,2 MB, GIN nad celým custom 6,3 MB. Založení dvou výrazových indexů CONCURRENTLY trvalo 141 ms, GIN 316 ms. Zápis 2 000 úprav custom jednotlivými příkazy UPDATE: 0,39 ms na úpravu bez indexu, 0,36 ms s výrazovými indexy, 0,38 ms s GIN (rozdíl je v šumu měření, změna hodnoty mimo indexovaný výraz používá HOT update). Přímý dotaz s operátorem @> přes GIN najde vzácnou hodnotu za 0,06 ms, dotazy katalogu s ->> ho ale nepoužijí.
+
+Závěr: nejhorší filtr podle vlastního pole bez indexu je 70 ms na 100 000 obchodech, tedy pod 1 % stropu `report_statement_timeout_ms` (10 000 ms). Výrazový index ho zrychlí na jednotky milisekund, rozdíl je ale v desítkách milisekund a seskupení ani součty přes velkou část tabulky nezrychlí. GIN nad celým custom dotazy reportů nepoužijí. Indexy se proto teď nezakládají, za běhu podle metadat vůbec (ADR-208), a až provoz ukáže filtr podle konkrétního pole nad 1 s, založí se výrazový index migrací modulu s CREATE INDEX CONCURRENTLY (ADR-210).
+
+## Historie změn hodnot vlastních polí (P6, ADR-207)
+
+Měření 27. 12. 2026, větev `feat/vlastni-pole-p5-p6`, kontrakt v1.49. Test `apps/api/perf/custom-value-history.perf.ts` běží stejným příkazem `perf:reports` (výstup v `PERF_HISTORY_OUT`, výchozí `/tmp/custom-value-history-perf.txt`, počet opakování `PERF_HISTORY_RUNS`, výchozí 200, velikost historie `PERF_HISTORY_ROWS`, výchozí 1 000 000). Tabulka historie má předem milion řádků rozložených do dvou let (255 MB s indexy). Po zahřátí se dvěstěkrát střídá úprava názvu obchodu, úprava jednoho vlastního pole a úprava pěti vlastních polí přes API. Prostředí jako výše, jeden pod.
+
+| Operace | Medián / 95. percentil |
+|---|---|
+| úprava názvu obchodu (historie se nezapisuje) | 3,05 / 5,59 ms |
+| úprava jednoho vlastního pole (ověření hodnoty a 1 řádek historie) | 4,02 / 9,20 ms |
+| úprava pěti vlastních polí (ověření hodnot a 5 řádků historie) | 4,19 / 9,42 ms |
+| čtení historie obchodu, 50 položek | 2,03 / 2,73 ms |
+| jeden běh úklidu, dávka 10 000 řádků | 155 ms |
+
+Závěr: zápis historie stojí kolem 0,04 ms na změněné pole (rozdíl mezi jedním a pěti řádky), rozdíl proti úpravě názvu je hlavně ověření hodnot podle metadat (načtení metadat se sdíleným zámkem, které by úprava vlastního pole dělala i bez historie). Čtení historie záznamu jde přes index `custom_value_history_record` a nezávisí na velikosti tabulky. Úklid maže po dávkách 10 000 řádků za stovky milisekund, hodinová úloha tak stačí i na zkrácení uchování o velký objem.

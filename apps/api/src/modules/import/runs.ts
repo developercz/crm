@@ -9,6 +9,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { requireActiveUsers } from '../../platform/users.js'
 import { IMPORT_OBJECTS, type ImportObject } from './adapters/types.js'
 import { loadMapping } from './mapping.js'
+import { validationRuleNames } from '../../platform/validation-rules.js'
 
 export type RunRow = Selectable<Database['import.runs']>
 export type RunStatus = 'queued' | 'running' | 'completed' | 'stopped' | 'failed' | 'cancelled'
@@ -35,7 +36,17 @@ export async function liveRunIds(db: Db | Tx, dryRunIds: string[]): Promise<Map<
   return new Map(rows.map((r) => [r.dry_run_id!, r.id]))
 }
 
-export function toRun(r: RunRow, liveRunId: string | null = null) {
+// Aktuální názvy pravidel z přehledu porušení zkušebních běhů (ADR-204). Pravidlo, které zaniklo, nemá název.
+type Violation = { rule_id: string; entity: string; count: number }
+export async function ruleNames(db: Db | Tx, rows: RunRow[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.flatMap((r) => ((r.rule_violations ?? []) as Violation[]).map((v) => v.rule_id)))]
+  return validationRuleNames(db, ids)
+}
+
+export function toRun(r: RunRow, liveRunId: string | null = null, names: Map<string, string> = new Map()) {
+  const violations = ((r.rule_violations ?? []) as Violation[])
+    .map((v) => ({ rule_id: v.rule_id, entity: v.entity, name: names.get(v.rule_id) ?? null, count: v.count }))
+    .sort((a, b) => a.entity.localeCompare(b.entity) || (a.name ?? '').localeCompare(b.name ?? '', 'cs') || a.rule_id.localeCompare(b.rule_id))
   return {
     id: r.id,
     source: r.source,
@@ -53,6 +64,7 @@ export function toRun(r: RunRow, liveRunId: string | null = null) {
     current_object: r.current_object,
     counts: r.counts,
     issue_count: r.issue_count,
+    rule_violations: r.mode === 'dry_run' ? violations : [],
     created_by: r.created_by,
     created_at: iso(r.created_at),
     started_at: iso(r.started_at),
@@ -180,14 +192,15 @@ export function createRunOperations(enabledSources: () => string[]) {
       const page = rows.slice(0, limit)
       const last = page.at(-1)
       const live = await liveRunIds(ctx.db, page.filter((r) => r.mode === 'dry_run').map((r) => r.id))
-      return { status: 200, body: { items: page.map((r) => toRun(r, live.get(r.id) ?? null)), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
+      const names = await ruleNames(ctx.db, page)
+      return { status: 200, body: { items: page.map((r) => toRun(r, live.get(r.id) ?? null, names)), next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null } }
     },
 
     async getImportRun(ctx: RequestContext) {
       const r = await ctx.db.selectFrom('import.runs').selectAll().where('id', '=', ctx.params.id).executeTakeFirst()
       if (!r) throw problems.notFound()
       const live = r.mode === 'dry_run' ? await liveRunIds(ctx.db, [r.id]) : new Map<string, string>()
-      return { status: 200, body: toRun(r, live.get(r.id) ?? null), headers: { ETag: etag(r.version) } }
+      return { status: 200, body: toRun(r, live.get(r.id) ?? null, await ruleNames(ctx.db, [r])), headers: { ETag: etag(r.version) } }
     },
 
     async listImportRunIssues(ctx: RequestContext) {

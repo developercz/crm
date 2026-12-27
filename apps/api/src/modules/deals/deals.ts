@@ -305,9 +305,9 @@ export async function insertDeal(
 // aktivní a kontakt není zamčený výmazem (ADR-98). Obchod se stejným původem se nezakládá znovu.
 export async function importDeal(
   w: ImportWriter,
-  b: { name: string; account_id: string; primary_contact_id: string | null; pipeline_id: string; stage_id: string; amount: Money; expected_close_date: string | null; owner_id: string },
+  b: { name: string; account_id: string; primary_contact_id: string | null; pipeline_id: string; stage_id: string; amount: Money; expected_close_date: string | null; owner_id: string; custom?: Record<string, unknown> },
   origin: RecordOrigin,
-): Promise<{ result: 'created'; id: string; gated: boolean } | { result: 'existing'; id: string }> {
+): Promise<{ result: 'created'; id: string; gated: boolean; view: () => Promise<Record<string, unknown>> } | { result: 'existing'; id: string }> {
   const tx = w.tx
   const existing = await tx.selectFrom('deals.deals').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
   if (existing) return { result: 'existing', id: existing.id }
@@ -355,6 +355,7 @@ export async function importDeal(
       on_hold_until: null,
       hold_reason: null,
       has_line_items: false,
+      custom: JSON.stringify(b.custom ?? {}),
       version: 1,
       ...originColumns(origin),
     })
@@ -387,8 +388,8 @@ export async function importDeal(
       to_pipeline_id: null,
     } as never)
     .execute()
-  await auditImported(w, gated ? 'deal.imported_gated_stage' : 'deal.imported', 'deal', id, Object.keys(b).filter((k) => b[k as keyof typeof b] !== null))
-  return { result: 'created', id, gated }
+  await auditImported(w, gated ? 'deal.imported_gated_stage' : 'deal.imported', 'deal', id, withCustomFields(Object.keys(b).filter((k) => b[k as keyof typeof b] !== null), Object.keys(b.custom ?? {})))
+  return { result: 'created', id, gated, view: () => present(tx, deal, stage) }
 }
 
 // Obchody podle původu ve zdroji, pro navázání převedených aktivit a úkolů.
@@ -552,7 +553,7 @@ export function dealOperations(ports: PortResolver): Record<string, OperationHan
       // Vlastní pole: obchod je nemá v historii ani v událostech, mění se jen hodnoty a audit (ADR-198).
       let customChanged: string[] = []
       if (b.custom !== undefined) {
-        const custom = await ctx.customFields.prepare('deal', 'update', b.custom, (deal.custom ?? {}) as Record<string, unknown>)
+        const custom = await ctx.customFields.prepare('deal', 'update', b.custom, (deal.custom ?? {}) as Record<string, unknown>, { recordId: deal.id })
         if (custom.changed.length) {
           changes.custom = JSON.stringify(custom.values)
           changed.push('custom')

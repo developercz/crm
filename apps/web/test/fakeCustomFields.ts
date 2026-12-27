@@ -1,4 +1,4 @@
-import type { CustomField, CustomFieldCreate, CustomFieldEntity, CustomFieldUpdate, CustomValue, CustomValues, CustomValuesInput } from '../src/api/types'
+import type { CustomField, CustomFieldCreate, CustomFieldEntity, CustomFieldHistoryEntry, CustomFieldUpdate, CustomValue, CustomValues, CustomValuesInput } from '../src/api/types'
 import { apiProblem, forbidden, type FieldText } from './problem'
 
 // Vlastní pole ukázky (ADR-196 až ADR-199). Pravidla zápisu metadat i hodnot odpovídají API se stejnými cestami chyb
@@ -61,6 +61,32 @@ export function fakeCustomFieldSeed(changedBy: string): CustomField[] {
 export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
   const fields = seed.map((f) => structuredClone(f))
   let nextId = 10
+  // Historie změn hodnot (ADR-207): změněná pole při úpravě a sloučení, nejnovější první, s maskováním osobních údajů.
+  const history: (CustomFieldHistoryEntry & { entity: CustomFieldEntity; record_id: string })[] = []
+  let historyId = 1
+  function recordChanges(entity: CustomFieldEntity, recordId: string, before: CustomValues = {}, after: CustomValues = {}, source: 'user' | 'merge' = 'user', at = new Date().toISOString()) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (same(before[key], after[key])) continue
+      history.push({ id: historyId++, entity, record_id: recordId, field_key: key, old_value: before[key] ?? null, new_value: after[key] ?? null, value_restricted: false, anonymized: false, source, actor_id: deps.me, changed_at: at })
+    }
+  }
+  // Sloučení vlastních polí jako mergeCustomValues v API (ADR-205): bez volby doplní prázdná pole přeživšího.
+  function merge(entity: CustomFieldEntity, survivor: CustomValues = {}, merged: CustomValues = {}, choices: Record<string, 'survivor' | 'merged'> = {}): CustomValues {
+    const errors: FieldText[] = []
+    for (const key of Object.keys(choices)) {
+      if (!fields.some((f) => f.entity === entity && f.key === key)) errors.push({ field: `custom_fields.${key}`, key: 'api.custom_fields.nezname_pole' })
+      else if (survivor[key] === undefined && merged[key] === undefined) errors.push({ field: `custom_fields.${key}`, key: 'api.dedupe.pole_nema_hodnotu' })
+    }
+    if (errors.length) throw invalid(errors)
+    const out: CustomValues = { ...survivor }
+    for (const key of new Set([...Object.keys(survivor), ...Object.keys(merged)])) {
+      if (choices[key] === 'merged') {
+        if (merged[key] === undefined) delete out[key]
+        else out[key] = merged[key]!
+      } else if (!choices[key] && survivor[key] === undefined && merged[key] !== undefined) out[key] = merged[key]!
+    }
+    return out
+  }
 
   const limits = () => ({ text: deps.policy<number>('custom_text_max_length'), long: deps.policy<number>('custom_long_text_max_length') })
   const textLimit = (f: CustomField) => {
@@ -191,6 +217,9 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
   return {
     fields,
     apply,
+    history,
+    recordChanges,
+    merge,
     get(path: string, query?: Record<string, unknown>): unknown {
       if (path === '/v1/settings/custom-fields') {
         requireAdmin()
@@ -212,6 +241,27 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
           fields: fields.filter((f) => f.entity === entity).sort((a, b) => a.position - b.position).map((f) => structuredClone(f)),
           values_schema: { type: 'object' },
           limits: { values_max_bytes: deps.policy<number>('custom_values_max_bytes'), text_max_length: limits().text, long_text_max_length: limits().long },
+        }
+      }
+      const hist = path.match(/^\/v1\/custom-fields\/history\/([a-z]+)\/([^/]+)$/)
+      if (hist) {
+        const entity = hist[1] as CustomFieldEntity
+        if (!deps.can('crm:custom_fields:history')) throw forbidden('crm:custom_fields:history')
+        if (!deps.can(READ[entity])) throw forbidden(READ[entity])
+        const r = deps.record(entity, hist[2]!)
+        if (!r || !r.inScope) throw apiProblem(404, 'not-found')
+        const personal = new Set(fields.filter((f) => f.entity === entity && f.personal).map((f) => f.key))
+        const seePersonal = deps.can('crm:custom_fields:history_personal')
+        const all = history.filter((h) => h.entity === entity && h.record_id === hist[2]).sort((a, b) => b.id - a.id)
+        const start = query?.cursor ? all.findIndex((h) => String(h.id) === query.cursor) + 1 : 0
+        const limit = Number(query?.limit ?? 50)
+        const slice = all.slice(start, start + limit)
+        return {
+          items: slice.map(({ entity: _e, record_id: _r, ...h }) => {
+            const restricted = personal.has(h.field_key) && !seePersonal && !h.anonymized
+            return { ...structuredClone(h), value_restricted: restricted, old_value: restricted ? null : h.old_value, new_value: restricted ? null : h.new_value }
+          }),
+          next_cursor: start + limit < all.length ? String(slice.at(-1)!.id) : null,
         }
       }
       if (path === '/v1/custom-fields/ref-labels') {

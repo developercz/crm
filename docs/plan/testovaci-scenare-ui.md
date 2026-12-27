@@ -353,6 +353,21 @@ Validační pravidla, rozložení a mapování konverze (ADR-200 až ADR-203). S
 | 25.9 | marketa.manazerova | Otevřít stejnou firmu. | Manažerka bez přiřazeného rozložení vidí výchozí nebo vestavěné rozložení. |
 | 25.10 | alena.adminova | Přenos při konverzi, Obor leadu na Obor firmy. Jako Ondřej konvertovat lead s Oborem, jehož volba u firmy není aktivní. | Konverze projde, dialog ukáže, že Obor firmy hodnotu nepřijal, hodnota zůstane na leadu. |
 
+## 26. Import, sloučení a historie vlastních polí
+
+Mapování vlastních polí v importu, přehled porušení pravidel, výběr záznamu v editoru pravidel, sloučení vlastních polí a historie změn hodnot (ADR-204 až ADR-209). Předpoklad: pole Obor u firmy a Datum narození (osobní údaj) u kontaktu z oddílu 24, aktivní pravidlo Obor je prázdné na Založení u firem a import s falešným zdrojem HubSpot z oddílu 16.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 26.1 | alena.adminova | Nastavení, Import dat, HubSpot, oddíl Vlastní pole, Přidat mapování: Firmy, Odvětví, Obor, hodnotám zdroje přiřadit volby. Uložit. | Mapování verze se zvýší, audit `import.mapping_replaced` s `custom_fields` bez hodnot. Druhé mapování na stejný Obor editor neuloží. |
+| 26.2 | alena.adminova | Spustit zkušební běh. | Problémy mají varování u `custom.obor` pro hodnoty bez volby, záznamy jsou založené. Oddíl Porušení validačních pravidel ukáže počet firem bez Oboru. Žádná hodnota ze zdroje není v problémech ani přehledu. |
+| 26.3 | alena.adminova | Spustit ostrý běh a otevřít převedenou firmu. | Obor je vyplněný podle mapy hodnot, výchozí hodnota jiného pole se nedoplnila. Úprava firmy bez Oboru se odmítne textem pravidla. |
+| 26.4 | alena.adminova | Validační pravidla, Kontakty, Přidat pravidlo: Firma je rovno, napsat část názvu firmy, vybrat ji. Uložit. Otevřít pravidlo znovu. | Pravidlo uloží jen id firmy, editor ukáže název firmy. Firmu mimo rozsah dat editor nenabídne a uložené id takové firmy ukáže jako Nedostupný záznam. |
+| 26.5 | marketa.manazerova | Duplicity, shoda dvou kontaktů s Datem narození u obou, u pole zvolit hodnotu nového záznamu, Sloučit. | Karta ukáže hodnoty jen jako vyplněno, přeživší má datum sloučeného kontaktu. |
+| 26.6 | ondrej.obchodnik | Upravit Obor firmy dvakrát, na detailu rozbalit Historie změn vlastních polí. | Dvě položky s časem, jménem a změnou stará → nová. Na kontaktu ze 26.5 je položka sloučení duplicit a hodnota Data narození je skrytá. |
+| 26.7 | alena.adminova | Žádost o výmaz sloučeného kontaktu ze 26.5, schválit druhým adminem. | Výmaz se přesměruje na přeživší, oba kontakty mají prázdná vlastní pole a historie ukazuje „hodnoty odstraněny výmazem osobních údajů“. |
+| 26.8 | alena.adminova | Politiky, Uchování historie vlastních polí na 30 dnů. | Úloha úklidu při dalším běhu smaže starší historii, novější zůstane. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

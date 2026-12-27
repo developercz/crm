@@ -113,7 +113,15 @@ describe.skipIf(!DATABASE_URL)('plány dotazů seznamů a výmazu používají i
          FROM generate_series(1, $1) i`,
         [n, known.contact],
       )
+      // Historie změn hodnot vlastních polí (ADR-207): známý záznam má 20 změn, úklid najde jen starší než doba uchování.
+      await c.query(
+        `INSERT INTO platform.custom_value_history (entity, record_id, field_key, new_value, source, changed_at)
+         SELECT 'deal', CASE WHEN i % 1000 = 0 THEN $2::uuid ELSE gen_random_uuid() END, 'pole', to_jsonb(i), 'user', now() - i * interval '1 minute'
+         FROM generate_series(1, $1) i`,
+        [n, known.deal],
+      )
       await c.query('SET session_replication_role = DEFAULT')
+      await c.query('ANALYZE platform.custom_value_history')
       for (const t of ['core.accounts', 'core.contacts', 'leads.leads', 'deals.deals', 'tasks.tasks', 'platform.audit_events', 'processes.instances', 'processes.history', 'dedupe.candidates']) {
         await c.query(`ANALYZE ${t}`)
       }
@@ -213,6 +221,9 @@ describe.skipIf(!DATABASE_URL)('plány dotazů seznamů a výmazu používají i
       params: [known.lead],
       index: 'history_from_parent',
     },
+    { name: 'historie vlastních polí: stránka záznamu od nejnovější', sql: `SELECT * FROM platform.custom_value_history WHERE entity = $1 AND record_id = $2 ORDER BY id DESC LIMIT 51`, params: ['deal', known.deal], index: 'custom_value_history_record' },
+    { name: 'historie vlastních polí: anonymizace záznamů výmazu', sql: `UPDATE platform.custom_value_history SET old_value = NULL, new_value = NULL, anonymized_at = now() WHERE entity = $1 AND record_id IN ($2) AND anonymized_at IS NULL`, params: ['deal', known.deal], index: 'custom_value_history_record' },
+    { name: 'historie vlastních polí: úklid podle doby uchování', sql: `SELECT id FROM platform.custom_value_history WHERE changed_at < now() - make_interval(days => $1) ORDER BY changed_at LIMIT 10000`, params: [7], index: 'custom_value_history_changed' },
     { name: 'kandidáti: výmaz podle record_id nebo candidate_id', sql: `SELECT id FROM dedupe.candidates WHERE entity_type = $1 AND (record_id IN ($2) OR candidate_id IN ($2))`, params: ['contact', known.contact], index: 'candidates_candidate' },
   ]
   for (const l of lookups) {

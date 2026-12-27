@@ -6,7 +6,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { folded } from '../../platform/search.js'
 import { collationFor } from '../../platform/sort.js'
 import { userDisplayNames } from '../../platform/users.js'
-import { currencyConversionPort, factorKey, fieldExpr, referenceIds, type CatalogField, type ConversionFactor, type ConversionPair, type LookupLabel, type ReportLookup, type ReportPeriodUnit, type ReportSource } from '../../platform/reports.js'
+import { currencyConversionPort, factorKey, fieldConversionDate, fieldCurrencyExpr, fieldExpr, referenceIds, type CatalogField, type ConversionFactor, type ConversionPair, type LookupLabel, type ReportLookup, type ReportPeriodUnit, type ReportSource } from '../../platform/reports.js'
 import { legalEntityCurrencies } from '../core/index.js'
 import { teamMemberIds } from '../org/index.js'
 import type { CheckedDefinition, ReportFilter } from './definition.js'
@@ -16,7 +16,7 @@ import type { CheckedDefinition, ReportFilter } from './definition.js'
 // (řádky, mezisoučty a celkový součet se shodují) a se statement_timeout z politiky. Výjimka řešitele (ADR-99) se nepoužije.
 
 export type EvalSources = { sources: Map<string, { module: string; source: ReportSource }>; lookups: Map<string, ReportLookup>; ports: PortResolver }
-type Cell = null | string | number | boolean | { amount: string; currency: string } | RefCell
+type Cell = null | string | number | boolean | string[] | { amount: string; currency: string } | RefCell
 type RefCell = { id: string; label: string | null; label_translations?: Record<string, string>; anonymized?: boolean; restricted?: boolean }
 type Column = { key: string; role: 'field' | 'group' | 'aggregate'; field: string | null; function: string | null; period: string | null; type: string; ref: string | null; personal: boolean }
 type Q = SelectQueryBuilder<any, any, any>
@@ -120,6 +120,14 @@ type FilterContext = { principalId: string; today: string; timeZone: string; tea
 
 function filterExpr(f: CatalogField, e: RawBuilder<unknown>, flt: ReportFilter, c: FilterContext): RawBuilder<boolean> {
   const v = flt.value
+  // Vícenásobný číselník je pole kódů v JSONB: in obsahuje aspoň jeden kód, not_in žádný (ADR-206).
+  if (f.type === 'multi_enum') {
+    const codes = ((v as unknown[] | undefined) ?? []).map(String)
+    if (flt.operator === 'in') return sql<boolean>`(${e} ?| ${codes}::text[])`
+    if (flt.operator === 'not_in') return sql<boolean>`(${e} is null or not (${e} ?| ${codes}::text[]))`
+    if (flt.operator === 'is_empty') return sql<boolean>`${e} is null`
+    return sql<boolean>`${e} is not null`
+  }
   const text = f.type === 'string'
   switch (flt.operator) {
     case 'eq':
@@ -170,14 +178,16 @@ function groupExpr(f: CatalogField, e: RawBuilder<unknown>, period: string | und
 
 // Částka v cílové měně. Jiná měna se přepočte činitelem z fx a zaokrouhlí na setiny matematicky (polovina od nuly)
 // stejně jako convertCents, tedy každý záznam zvlášť před sečtením (ADR-177 bod 5, ADR-186).
+// Každé peněžní pole má vlastní spojení s činiteli (alias), protože vlastní pole typu money nese měnu v hodnotě (ADR-206).
 function converted(e: RawBuilder<unknown>, money: Money | null): RawBuilder<unknown> {
-  if (!money) return e
-  if (!money.joined) return e
+  if (!money?.alias) return e
+  const num = sql.ref(`${money.alias}.num`)
+  const den = sql.ref(`${money.alias}.den`)
   return sql`(case when ${money.currency} = ${money.target} then ${e}
-    else (sign(${e}) * div(abs(${e}) * 100 * fxr.num * 2 + fxr.den, 2 * fxr.den) / 100)::numeric(20, 2) end)`
+    else (sign(${e}) * div(abs(${e}) * 100 * ${num} * 2 + ${den}, 2 * ${den}) / 100)::numeric(20, 2) end)`
 }
 
-type Money = { target: string; currency: RawBuilder<string>; joined: boolean }
+type Money = { target: string; currency: RawBuilder<string>; alias: string | null }
 
 function aggregateExpr(fn: string, f: CatalogField | null, e: RawBuilder<unknown> | null, money: Money | null): RawBuilder<unknown> {
   if (fn === 'count') return sql`count(*)`
@@ -330,29 +340,36 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
     // s předchozím obdobím se připraví zvlášť, protože jiné záznamy mají jiná data přepočtu.
     const prepare = async (filters: ReportFilter[]) => {
       const base = baseFor(filters)
-      let money: Money | null = null
+      const moneyByField = new Map<string, Money>()
       let factors: ConversionFactor[] = []
       let withMoney = base
-      if (target && source.money) {
-        const m = source.money
-        const date = m.conversionDate(today)
-        const pairs = await base()
-          .select([sql<string>`${m.currency}`.as('currency'), sql<string>`to_char(${date}, 'YYYY-MM-DD')`.as('day')])
-          .where(sql<boolean>`${m.currency} <> ${target}`)
-          .groupBy([sql`1`, sql`2`])
-          .execute()
-        const wanted = pairs.map((p) => ({ currency: p.currency as string, date: p.day as string }))
-        if (wanted.length && !fxEnabled) throw new ConversionUnavailable()
-        const found = wanted.length ? await deps.ports.get(currencyConversionPort)(rtx, wanted, target) : { factors: new Map<string, ConversionFactor>(), missing: [] }
-        if (found.missing.length) throw new MissingRate(found.missing.sort((a, b) => (a.date < b.date ? -1 : 1))[0]!)
-        factors = wanted.map((p) => found.factors.get(factorKey(p))!)
-        money = { target, currency: m.currency, joined: wanted.length > 0 }
-        if (wanted.length) {
-          const table = sql`(select * from unnest(${wanted.map((p) => p.currency)}::text[], ${wanted.map((p) => p.date)}::date[], ${factors.map((f) => f.num)}::numeric[], ${factors.map((f) => f.den)}::numeric[]) as u(currency, day, num, den))`
-          withMoney = () => base().leftJoin(table.as('fxr'), (join) => join.on(sql<boolean>`fxr.currency = ${m.currency} and fxr.day = ${date}`))
+      if (target) {
+        const date = fieldConversionDate(source, today)
+        const keys = [...new Set(aggregates.filter((a) => a.field && field(a.field).type === 'money').map((a) => a.field!))]
+        const joins: ((q: Q) => Q)[] = []
+        for (const [i, key] of keys.entries()) {
+          const currency = fieldCurrencyExpr(source, field(key))!
+          const pairs = await base()
+            .select([sql<string>`${currency}`.as('currency'), sql<string>`to_char(${date}, 'YYYY-MM-DD')`.as('day')])
+            .where(sql<boolean>`${currency} <> ${target}`)
+            .groupBy([sql`1`, sql`2`])
+            .execute()
+          const wanted = pairs.map((p) => ({ currency: p.currency as string, date: p.day as string }))
+          if (wanted.length && !fxEnabled) throw new ConversionUnavailable()
+          const found = wanted.length ? await deps.ports.get(currencyConversionPort)(rtx, wanted, target) : { factors: new Map<string, ConversionFactor>(), missing: [] }
+          if (found.missing.length) throw new MissingRate(found.missing.sort((a, b) => (a.date < b.date ? -1 : 1))[0]!)
+          const fieldFactors = wanted.map((p) => found.factors.get(factorKey(p))!)
+          factors = [...factors, ...fieldFactors]
+          const alias = wanted.length ? `fxr${i}` : null
+          moneyByField.set(key, { target, currency, alias })
+          if (alias) {
+            const table = sql`(select * from unnest(${wanted.map((p) => p.currency)}::text[], ${wanted.map((p) => p.date)}::date[], ${fieldFactors.map((f) => f.num)}::numeric[], ${fieldFactors.map((f) => f.den)}::numeric[]) as u(currency, day, num, den))`
+            joins.push((q) => q.leftJoin(table.as(alias), (join) => join.on(sql<boolean>`${sql.ref(`${alias}.currency`)} = ${currency} and ${sql.ref(`${alias}.day`)} = ${date}`)))
+          }
         }
+        if (joins.length) withMoney = () => joins.reduce((q, j) => j(q), base())
       }
-      const aggColumns = aggregates.map((a, i) => ({ alias: `a${i}`, expr: aggregateExpr(a.function, a.field ? field(a.field) : null, a.field ? expr(a.field) : null, money) }))
+      const aggColumns = aggregates.map((a, i) => ({ alias: `a${i}`, expr: aggregateExpr(a.function, a.field ? field(a.field) : null, a.field ? expr(a.field) : null, a.field ? (moneyByField.get(a.field) ?? null) : null) }))
       const totalRow = async () => {
         if (!aggregates.length) return null
         const row = await withMoney().select(aggColumns.map((a) => a.expr.as(a.alias))).executeTakeFirstOrThrow()
@@ -375,7 +392,11 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
         columns.push({ key, role: 'field', field: key, function: null, period: null, type: f.type, ref: f.ref, personal: f.personal })
       })
       let q = base().select([...cols.map((key, i) => expr(key).as(`c${i}`)), expr('id').as('__id')])
-      if (source.money) q = q.select(sql`${source.money.currency}`.as('__currency'))
+      // Měna každého peněžního sloupce, u vlastního pole z hodnoty (ADR-206).
+      cols.forEach((key, i) => {
+        const currency = fieldCurrencyExpr(source, field(key))
+        if (currency) q = q.select(sql`${currency}`.as(`k${i}`))
+      })
       for (const s of def.sort ?? []) q = q.orderBy(sql`${collate(field(s.field!), expr(s.field!))} ${sql.raw(s.direction)} nulls last`)
       q = q.orderBy(sql`${expr('id')} asc`)
       rawRows = await q.limit(rowLimit + 1).execute()
@@ -443,6 +464,8 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
           return { id: String(v), label: null }
         case 'money':
           return { amount: String(v), currency: String(currency) }
+        case 'multi_enum':
+          return Array.isArray(v) ? v.map(String) : null
         case 'number':
           return decimal(v)
         case 'datetime':
@@ -455,7 +478,7 @@ export async function evaluate(ctx: RequestContext, deps: EvalSources, req: Eval
     }
     const rows: { cells: Cell[] }[] = []
     if (def.kind === 'tabular') {
-      for (const r of page) rows.push({ cells: [...def.columns!.map((key, i) => cellOf(field(key), r[`c${i}`], r.__currency)), ...aggregates.map(() => null)] })
+      for (const r of page) rows.push({ cells: [...def.columns!.map((key, i) => cellOf(field(key), r[`c${i}`], r[`k${i}`])), ...aggregates.map(() => null)] })
     } else {
       for (const r of page) {
         rows.push({

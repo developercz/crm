@@ -1,4 +1,4 @@
-import type { Account, CurrencyConversion, Activity, Attachment, Contact, DedupeCandidate, FeatureFlag, LegalEntity, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
+import type { Account, CurrencyConversion, Activity, Attachment, Contact, CustomValues, DedupeCandidate, DedupeDecision, FeatureFlag, LegalEntity, Locale, MailVisibilitySetting, Notification, RecordLink, SavedView, DiscountRule, ErasureRequest, OrgAssignment, Team, TeamWrite, RolePermissionChange, RolePermissions, Task, Deal, DealHistoryEntry, Lead, Pipeline, ProcessDefinition, ProcessDefinitionWrite, ProcessHistoryEntry, ProcessInstance, User } from '../src/api/types'
 
 import { ApiError, type Api, type Query } from '../src/api/client'
 import { MESSAGES, apiProblem, forbidden } from './problem'
@@ -274,7 +274,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   // Tým přihlášeného k dnešku jako team_id v /v1/users/me (ADR-58). Report týmu sdílí manažer se svým týmem (ADR-184).
   Object.assign(user, { team_id: assignments.find((a) => a.user_id === SELF && !a.valid_to)?.team_id ?? null })
   // Import dat (ADR-143): mapuje na otevřené fáze pipeline Prodej, Nabídka má bránu (ADR-147).
-  const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) } })
+  const imports = fakeImport({ me: ME, other: OTHER, stages: { open: S(1), gated: S(2) }, fields: () => customFields.fields })
   const calendars = fakeCalendars(OTHER, ME)
   // Kurzy ČNB (ADR-177). Vypnutý konektor vrací 503 module-disabled jako API.
   const fx = fakeFx({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p), enabled: () => features.find((f) => f.key === 'module.fx')?.enabled !== false, groupCurrency: () => String(policies.values.group_currency ?? 'CZK'), czCalendar: () => calendars.current(CZ_CALENDAR)! })
@@ -390,6 +390,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     if (i < 6) a.custom = { obor: OBOR[i % 3]! }
   })
   if (contacts[0]) contacts[0].custom = { datum_narozeni: '1984-05-17' }
+  // Shoda kontaktů v duplicitách nese datum narození u obou, karta nabídne volbu hodnoty (ADR-205).
+  const dupContact = contacts.find((c) => c.id === C3)
+  if (dupContact) dupContact.custom = { datum_narozeni: '1984-05-18' }
+  // Historie změn vlastních polí první firmy (ADR-207).
+  if (accounts[0]) {
+    customFields.recordChanges('account', accounts[0].id, {}, { obor: 'strojirenstvi' }, 'user', '2026-12-18T09:30:00Z')
+    customFields.recordChanges('account', accounts[0].id, { obor: 'strojirenstvi' }, { obor: 'energetika' }, 'user', '2026-12-22T14:05:00Z')
+  }
   // Obsah nahraných souborů podle URL nahrání. S blobDownloads (ukázka v prohlížeči) ho stažení vydá jako adresu blob:,
   // jinak testy dostanou adresu s3.test.
   const blobDownloads = opts.blobDownloads ?? false
@@ -993,7 +1001,24 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       if (dd) {
         const c = dedupe.find((x) => x.id === Number(dd[1]))!
         if ((o as { ifMatch: number }).ifMatch !== c.version) throw apiProblem(412, 'precondition-failed')
-        Object.assign(c, { status: (body as { decision: string }).decision === 'accept' ? 'accepted' : 'rejected', version: (c.version ?? 1) + 1 })
+        const decision = body as DedupeDecision
+        // Sloučení s vlastními poli (ADR-205): přeživší dostane hodnoty podle volby, sloučený se archivuje.
+        if (decision.custom_fields && Object.keys(decision.custom_fields).length && (decision.decision !== 'accept' || !c.record_id || policies.values.dedupe_accept_action === 'link'))
+          throw apiProblem(422, 'validation', undefined, [{ field: 'custom_fields', key: 'api.dedupe.volba_poli_jen_pri_slouceni' }])
+        if (decision.decision === 'accept' && c.record_id && policies.values.dedupe_accept_action !== 'link') {
+          const list = (c.entity_type === 'account' ? accounts : c.entity_type === 'contact' ? contacts : leads) as { id: string; custom?: CustomValues; status?: string; merged_into_id?: string | null; version: number }[]
+          const survivorId = decision.survivor === 'record' ? c.record_id : c.candidate_id
+          const mergedId = survivorId === c.record_id ? c.candidate_id : c.record_id
+          const s = list.find((x) => x.id === survivorId)
+          const m = list.find((x) => x.id === mergedId)
+          if (s && m) {
+            const next = customFields.merge(c.entity_type, s.custom ?? {}, m.custom ?? {}, decision.custom_fields ?? {})
+            customFields.recordChanges(c.entity_type, s.id, s.custom ?? {}, next, 'merge')
+            Object.assign(s, { custom: next, version: s.version + 1 })
+            Object.assign(m, { ...(c.entity_type === 'lead' ? {} : { status: 'archived' }), merged_into_id: s.id, version: m.version + 1 })
+          }
+        }
+        Object.assign(c, { status: decision.decision === 'accept' ? 'accepted' : 'rejected', version: (c.version ?? 1) + 1 })
         return structuredClone(c) as T
       }
       if (path === '/v1/org/teams') {
@@ -1323,6 +1348,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       const update = <R extends object>(entity: 'account' | 'contact' | 'lead' | 'deal', current: R, changes: object) => {
         const after = { ...current, ...changes }
         if (JSON.stringify(after) !== JSON.stringify(current)) layouts.check(entity, 'update', { ...current } as Record<string, unknown>, after as Record<string, unknown>)
+        // Změny vlastních polí jdou do historie záznamu jako v API (ADR-207).
+        const c = current as { id: string; custom?: CustomValues }
+        if ('custom' in changes) customFields.recordChanges(entity, c.id, c.custom ?? {}, (changes as { custom?: CustomValues }).custom ?? {})
         Object.assign(current, changes, { version: (current as { version: number }).version + 1 })
       }
       // Vlastní pole záznamu se slučují s uloženými a ověřují jako v API (ADR-196).

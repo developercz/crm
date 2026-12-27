@@ -28,6 +28,7 @@ import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
 import { currencyConversionPort } from '../platform/reports.js'
 import type { DocusignConfig, FxConfig, ImportConfig } from '../platform/config.js'
+import type { RecordFieldCatalog } from '../platform/contract.js'
 import type { OutboundGateway } from '../platform/outbound.js'
 
 // Registr modulů (ADR-33). Nový modul se přidá sem a do migrací pod svým id.
@@ -59,6 +60,8 @@ export type ModuleDeps = {
   fx?: FxConfig
   // Hodiny konektoru kurzů, jen pro testy času vyhlášení ČNB.
   fxNow?: () => number
+  // Standardní pole entit z x-record-fields pro přehled porušení pravidel ve zkušebním běhu importu (ADR-204).
+  recordFields?: RecordFieldCatalog
 }
 
 export function createModules(deps: ModuleDeps): ModuleDefinition[] {
@@ -81,7 +84,7 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     viewsModule,
     notificationsModule,
     createInboundModule(deps.inbound),
-    createImportModule(deps.import, deps.outbound),
+    createImportModule(deps.import, deps.outbound, deps.recordFields ?? null),
     createFxModule({ ...(deps.fx ? { config: deps.fx } : {}), ...(deps.outbound ? { outbound: deps.outbound } : {}), ...(deps.fxNow ? { now: deps.fxNow } : {}) }),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112), reporty zdroje entit a popisky (ADR-183). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).

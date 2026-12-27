@@ -110,4 +110,65 @@ describe.skipIf(!DATABASE_URL)('výkon vlastních polí na syntetických datech'
     await owner.query('VACUUM FULL ANALYZE deals.deals')
     await measure('po naplnění vlastních polí')
   })
+
+  // Indexy na vlastní pole (P5, ADR-208). Stejná data jako po naplnění. Měří filtr reportu bez indexu, s výrazovými indexy
+  // btree přesně nad výrazem, který skládá katalog reportů, a s indexem GIN jsonb_path_ops nad celým custom, který dotazy
+  // reportů s ->> nepoužijí, proto se změří i přímý dotaz s @>. Indexy zakládá test vlastníkem schémat, API to nesmí (ADR-131).
+  it('filtr na vlastní pole s indexem a bez', async () => {
+    const RARE = { entity: 'deal', kind: 'summary', aggregates: [{ function: 'count' }], filters: [{ field: 'cf_kanal', operator: 'eq', value: 'vzacny' }] }
+    const COMMON = { entity: 'deal', kind: 'summary', aggregates: [{ function: 'count' }], filters: [{ field: 'cf_kanal', operator: 'eq', value: 'web' }] }
+    const NONE = { entity: 'deal', kind: 'tabular', columns: ['id', 'name'], filters: [{ field: 'cf_kanal', operator: 'eq', value: 'nikdo' }], limit: 50 }
+    const RANGE = { entity: 'deal', kind: 'summary', aggregates: [{ function: 'count' }, { function: 'sum', field: 'amount' }], filters: [{ field: 'cf_licence', operator: 'between', value: ['10', '12'] }] }
+    // Vzácná hodnota u 100 obchodů (0,1 %), aby byl vidět rozdíl selektivního filtru.
+    await owner.query(`UPDATE deals.deals SET custom = custom || '{"kanal": "vzacny"}' WHERE id IN (SELECT id FROM deals.deals ORDER BY id LIMIT 100)`)
+    // Nové volby přes API, aby změnu metadat viděla i cache katalogu reportů (ADR-136).
+    const kanal = (await owner.query(`SELECT id, version FROM platform.custom_fields WHERE key = 'kanal'`)).rows[0]
+    const patched = await t.app.inject({
+      method: 'PATCH',
+      url: `/v1/settings/custom-fields/${kanal.id}`,
+      headers: { authorization: auth.admin!, 'if-match': `"${kanal.version}"` },
+      payload: { options: ['web', 'telefon', 'partner', 'veletrh', 'vzacny', 'nikdo'].map((code) => ({ code, label: code })) },
+    })
+    expect(patched.statusCode, patched.body).toBe(200)
+    await owner.query('VACUUM ANALYZE deals.deals')
+    const phase = async (label: string) => {
+      log(`== indexy: ${label}`)
+      await timed('report počet obchodů se vzácnou hodnotou kanálu (100 z 100 000)', preview('admin', RARE))
+      await timed('report počet obchodů s kanálem web (25 %)', preview('admin', COMMON))
+      await timed('report filtr bez shody, 50 řádků', preview('admin', NONE))
+      await timed('report počet a součet obchodů s licencemi 10 až 12', preview('admin', RANGE))
+      await timed('report filtr obchodů podle kanálu web, 50 řádků', preview('admin', FILTER_KANAL))
+      await explain(`vzácná hodnota, ${label}`, `SELECT count(*) FROM deals.deals d WHERE (d.custom ->> 'kanal') = $1`, ['vzacny'])
+      await explain(`rozsah licencí, ${label}`, `SELECT count(*) FROM deals.deals d WHERE ((d.custom ->> 'licence')::numeric) >= 10 AND ((d.custom ->> 'licence')::numeric) <= 12`, [])
+    }
+    const writes = async (label: string) => {
+      // Dopad indexů na zápis: 2 000 úprav hodnot vlastních polí jednotlivými příkazy UPDATE.
+      const ids = (await owner.query(`SELECT id FROM deals.deals ORDER BY id DESC LIMIT 2000`)).rows.map((r) => r.id as string)
+      const started = performance.now()
+      for (const id of ids) await owner.query(`UPDATE deals.deals SET custom = custom || jsonb_build_object('licence', (random() * 500)::int::text) WHERE id = $1`, [id])
+      log(`zápis 2 000 úprav custom (${label}): ${((performance.now() - started) / ids.length).toFixed(3)} ms na úpravu`)
+    }
+    await phase('bez indexu')
+    await writes('bez indexu')
+    const started = performance.now()
+    await owner.query(`CREATE INDEX CONCURRENTLY deals_cf_kanal ON deals.deals ((custom ->> 'kanal'))`)
+    await owner.query(`CREATE INDEX CONCURRENTLY deals_cf_licence ON deals.deals (((custom ->> 'licence')::numeric))`)
+    log(`založení dvou výrazových indexů CONCURRENTLY: ${(performance.now() - started).toFixed(0)} ms`)
+    await owner.query('ANALYZE deals.deals')
+    const sizes = await owner.query(`SELECT pg_size_pretty(pg_relation_size('deals.deals_cf_kanal')) k, pg_size_pretty(pg_relation_size('deals.deals_cf_licence')) l`)
+    log(`velikost: deals_cf_kanal ${sizes.rows[0].k}, deals_cf_licence ${sizes.rows[0].l}`)
+    await phase('výrazové indexy btree')
+    await writes('výrazové indexy btree')
+    await owner.query('DROP INDEX deals.deals_cf_kanal, deals.deals_cf_licence')
+    const ginStarted = performance.now()
+    await owner.query(`CREATE INDEX CONCURRENTLY deals_custom_gin ON deals.deals USING gin (custom jsonb_path_ops)`)
+    log(`založení GIN jsonb_path_ops CONCURRENTLY: ${(performance.now() - ginStarted).toFixed(0)} ms`)
+    await owner.query('ANALYZE deals.deals')
+    const gin = await owner.query(`SELECT pg_size_pretty(pg_relation_size('deals.deals_custom_gin')) g`)
+    log(`velikost: deals_custom_gin ${gin.rows[0].g}`)
+    await phase('GIN jsonb_path_ops nad celým custom')
+    await explain('vzácná hodnota přes @>, GIN', `SELECT count(*) FROM deals.deals d WHERE d.custom @> $1::jsonb`, ['{"kanal": "vzacny"}'])
+    await writes('GIN jsonb_path_ops')
+    await owner.query('DROP INDEX deals.deals_custom_gin')
+  })
 })

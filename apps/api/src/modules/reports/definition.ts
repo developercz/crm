@@ -44,6 +44,7 @@ function scalarValid(f: CatalogField, v: unknown): boolean {
     case 'string':
       return typeof v === 'string'
     case 'enum':
+    case 'multi_enum':
       return typeof v === 'string' && f.values!.includes(v)
     case 'boolean':
       return typeof v === 'boolean'

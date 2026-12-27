@@ -22,6 +22,8 @@ export type FakeHubSpot = {
   // Možnosti vlastnosti hs_lead_status kontaktu (stavy leadu, ADR-160).
   leadStatuses: FakeOption[]
   owners: FakeOwner[]
+  // Vlastnosti objektů pro mapování vlastních polí (ADR-204) podle objektu (companies, contacts, deals).
+  properties: Record<string, { name: string; label: string; type: string; hidden?: boolean; options?: FakeOption[] }[]>
   pageSize: number
   scripted: Scripted[]
   // Hlavičky limitu, které server pošle s každou odpovědí.
@@ -34,7 +36,7 @@ export type FakeHubSpot = {
 
 const VERSION = '2026-09'
 
-export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects' | 'dealPipelines' | 'leadStatuses' | 'owners' | 'pageSize'>> = {}): Promise<FakeHubSpot> {
+export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects' | 'dealPipelines' | 'leadStatuses' | 'owners' | 'pageSize' | 'properties'>> = {}): Promise<FakeHubSpot> {
   const state: Omit<FakeHubSpot, 'url' | 'close'> = {
     token: 'pat-eu1-test-token',
     portalId: 4242,
@@ -43,6 +45,7 @@ export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects'
     dealPipelines: init.dealPipelines ?? [],
     leadStatuses: init.leadStatuses ?? [],
     owners: init.owners ?? [],
+    properties: init.properties ?? {},
     pageSize: init.pageSize ?? 100,
     scripted: [],
     rateHeaders: { 'X-HubSpot-RateLimit-Interval-Milliseconds': '10000', 'X-HubSpot-RateLimit-Max': '190', 'X-HubSpot-RateLimit-Remaining': '180', 'X-HubSpot-RateLimit-Daily': '625000', 'X-HubSpot-RateLimit-Daily-Remaining': '600000' },
@@ -70,6 +73,8 @@ export async function startFakeHubSpot(init: Partial<Pick<FakeHubSpot, 'objects'
     if (url.pathname === `/crm/pipelines/${VERSION}/deals`) return send(res, 200, { results: state.dealPipelines.map(withTimes) })
     if (url.pathname === `/crm/properties/${VERSION}/contacts/hs_lead_status`)
       return send(res, 200, { name: 'hs_lead_status', label: 'Lead Status', type: 'enumeration', fieldType: 'radio', groupName: 'sales_properties', hidden: false, options: state.leadStatuses.map((o, i) => ({ hidden: false, displayOrder: i, ...o })) })
+    const prop = new RegExp(`^/crm/properties/${VERSION}/([a-z_]+)$`).exec(url.pathname)
+    if (prop) return send(res, 200, { results: (state.properties[prop[1]!] ?? []).map((p) => ({ groupName: 'info', fieldType: 'text', archived: false, hidden: false, ...p })) })
     if (url.pathname === `/crm/owners/${VERSION}`) {
       const archived = query.archived === 'true'
       const all = state.owners.filter((o) => !!o.archived === archived).map((o) => ({ ...o, archived, userId: Number(o.id), type: 'PERSON', teams: [] }))

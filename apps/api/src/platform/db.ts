@@ -158,6 +158,18 @@ export type Database = {
     changed_by: string | null
     changed_at: Timestamp | null
   }
+  'platform.custom_value_history': {
+    id: Generated<string>
+    entity: string
+    record_id: string
+    field_key: string
+    old_value: Json | null
+    new_value: Json | null
+    source: string
+    actor_id: string | null
+    changed_at: ColumnType<Date, Date | undefined, never>
+    anonymized_at: ColumnType<Date | null, Date | null, Date | null>
+  }
   'platform.lead_conversion_mapping': {
     id: number
     items: Json
@@ -607,6 +619,7 @@ export type Database = {
     counts: Json
     issue_count: Generated<number>
     failures: Generated<number>
+    rule_violations: ColumnType<unknown, string | undefined, string>
     created_by: string
     created_at: Timestamp
     started_at: Timestamp | null

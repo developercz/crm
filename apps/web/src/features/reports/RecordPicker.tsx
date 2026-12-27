@@ -12,13 +12,18 @@ import styles from './Reports.module.css'
 // uživatele (ADR-112), uložená definice i filtr dashboardu nesou jen id. Popisek uloženého id se načte až při zobrazení
 // z /v1/reports/ref-labels, takže záznam mimo rozsah, bez oprávnění nebo po výmazu se ukáže jako nedostupný.
 
-export function useRefLabels(kind: PickableRef | null, ids: string[]) {
+// Zdroj popisků: reporty (ADR-192), nebo popisky vlastních polí se stejnými pravidly rozsahu pro editor validačních
+// pravidel, který oprávnění k reportům nevyžaduje (ADR-198, ADR-209).
+export type LabelSource = 'reports' | 'custom-fields'
+const LABEL_PATH: Record<LabelSource, string> = { reports: '/v1/reports/ref-labels', 'custom-fields': '/v1/custom-fields/ref-labels' }
+
+export function useRefLabels(kind: PickableRef | null, ids: string[], source: LabelSource = 'reports') {
   const api = useApi()
   const wanted = [...new Set(ids)].sort()
   const q = useQuery({
-    queryKey: ['reports', 'ref-labels', kind, wanted.join(',')],
+    queryKey: [source, 'ref-labels', kind, wanted.join(',')],
     enabled: !!kind && wanted.length > 0,
-    queryFn: () => api.get<ReportRefLabels>('/v1/reports/ref-labels', { kind: kind!, ids: wanted.join(',') }),
+    queryFn: () => api.get<ReportRefLabels>(LABEL_PATH[source], { kind: kind!, ids: wanted.join(',') }),
     staleTime: 60_000,
   })
   return new Map((q.data?.items ?? []).map((v) => [v.id, v]))
@@ -32,11 +37,11 @@ export function refText(i18n: I18n, v: ReportRefValue | undefined): string {
   return localized(v.label, v.label_translations, i18n.locale)
 }
 
-export function RecordPicker({ kind, label, value, onChange, error, className }: { kind: PickableRef; label: string; value: string | null; onChange(id: string | null): void; error?: string | null; className?: string }) {
+export function RecordPicker({ kind, label, value, onChange, error, className, labelSource = 'reports' }: { kind: PickableRef; label: string; value: string | null; onChange(id: string | null): void; error?: string | null; className?: string; labelSource?: LabelSource }) {
   const i18n = useI18n()
   const { t } = i18n
   const api = useApi()
-  const labels = useRefLabels(kind, value ? [value] : [])
+  const labels = useRefLabels(kind, value ? [value] : [], labelSource)
   const current = value ? labels.get(value) : undefined
   const [text, setText] = useState('')
   // Popisek uloženého id doplní pole, jakmile ho API vrátí, ruční psaní ho přepíše.
@@ -101,10 +106,10 @@ export function RecordPicker({ kind, label, value, onChange, error, className }:
 }
 
 // Více záznamů pro podmínky in a not_in: vybrané jako seznam s odebráním a hledání dalšího.
-export function RecordMultiPicker({ kind, label, value, onChange, error }: { kind: PickableRef; label: string; value: string[]; onChange(ids: string[]): void; error?: string | null }) {
+export function RecordMultiPicker({ kind, label, value, onChange, error, labelSource = 'reports' }: { kind: PickableRef; label: string; value: string[]; onChange(ids: string[]): void; error?: string | null; labelSource?: LabelSource }) {
   const i18n = useI18n()
   const { t } = i18n
-  const labels = useRefLabels(kind, value)
+  const labels = useRefLabels(kind, value, labelSource)
   const [key, setKey] = useState(0)
   return (
     <div className={styles.grow}>
@@ -123,6 +128,7 @@ export function RecordMultiPicker({ kind, label, value, onChange, error }: { kin
       <RecordPicker
         key={key}
         kind={kind}
+        labelSource={labelSource}
         label={t('reports.record_add', { label })}
         value={null}
         error={error ?? null}

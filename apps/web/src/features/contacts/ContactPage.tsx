@@ -182,6 +182,7 @@ function ContactDetail({ contact }: { contact: Contact }) {
                 <LayoutDetail
                   entity="contact"
                   values={contact.custom}
+                  recordId={contact.id}
                   items={{
                     first_name: { label: t('contacts.field_first_name'), value: contact.anonymized_at ? '—' : (contact.first_name ?? '—') },
                     last_name: { label: t('contacts.field_last_name'), value: contact.anonymized_at ? t('common.anonymized') : (contact.last_name ?? '—') },

@@ -153,6 +153,7 @@ export async function startFakeSalesforce(init: Partial<Pick<FakeSalesforce, 'ob
       Account: ['Id', 'Name', 'OwnerId'],
       Contact: ['Id', 'FirstName', 'LastName', 'Email', 'Phone', 'MobilePhone', 'AccountId', 'OwnerId'],
       Opportunity: ['Id', 'Name', 'Amount', 'CloseDate', 'StageName', 'IsClosed', 'IsWon', 'AccountId', 'OwnerId'],
+      Lead: ['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId'],
     },
     stages: init.stages ?? [],
     leadStatuses: init.leadStatuses ?? [],

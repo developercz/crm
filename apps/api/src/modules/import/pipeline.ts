@@ -13,9 +13,14 @@ import { activitiesByOrigin, ensureActivityPartitions, recordSourceActivity } fr
 import { importTask, tasksByOrigin } from '../tasks/index.js'
 import { detectImported } from '../dedupe/index.js'
 import { SourceError, type ImportAdapter, type ImportObject, type SourceCatalog, type SourceLeadConversion, type SourceLinks, type SourcePage, type SourceRecord } from './adapters/types.js'
-import type { MappingDocument } from './mapping.js'
+import { withDefaults, type MappingDocument } from './mapping.js'
 import { publishRunCompleted, type ObjectCounts, type RunCounts, type RunRow, type RunScope } from './runs.js'
 import { normalizeEmail, normalizeIco, snippet, toAmount, toE164 } from './normalize.js'
+import { customPlan, customProperties, customValues, type CustomPlan } from './custom.js'
+import type { CustomObject } from './mapping.js'
+import type { CustomEntity } from '../../platform/custom-fields.js'
+import type { RecordFieldCatalog } from '../../platform/contract.js'
+import { loadRuleSet, violatedRuleIds, type RuleSet } from '../../platform/validation-rules.js'
 
 // Po sobě jdoucí průchody s přechodnou chybou zdroje, po kterých běh selže.
 const MAX_FAILURES = 5
@@ -60,6 +65,81 @@ type PageContext = {
   // Odkazy převedených leadů stránky, zapíší se po stránce v obou režimech.
   conversions: { leadId: string; to: SourceLeadConversion }[]
   dry: boolean
+  // Mapování vlastních polí podle metadat při zpracování stránky a odkazy na záznamy ověřené podle původu (ADR-204).
+  custom: CustomPlan
+  verified: Set<string>
+  // Přehled porušení validačních pravidel ve zkušebním běhu: pravidla entity načtená jednou za stránku a počty (ADR-204).
+  rules: { catalog: RecordFieldCatalog | null; sets: Map<CustomEntity, RuleSet>; today: string; counts: Map<string, { entity: CustomEntity; count: number }> }
+}
+
+const OBJECT_ENTITY: Record<CustomObject, CustomEntity> = { accounts: 'account', contacts: 'contact', leads: 'lead', deals: 'deal' }
+
+// Hodnoty vlastních polí záznamu zdroje. Nepřevedená hodnota je varování u pole custom.<klíč> a záznam se převede bez ní (ADR-204).
+async function customFor(ctx: PageContext, r: SourceRecord, object: CustomObject, currency: string | null): Promise<Record<string, unknown>> {
+  const targets = ctx.custom.get(object)
+  if (!targets?.length || !r.custom) return {}
+  const out = await customValues(
+    ctx.tx,
+    ctx.w.policies,
+    targets,
+    r.custom,
+    {
+      currency,
+      owners: ctx.mapping.owners,
+      record: async (entity, sourceId) => {
+        const kind: keyof SourceLinks = entity === 'account' ? 'accounts' : entity === 'contact' ? 'contacts' : entity === 'lead' ? 'leads' : 'deals'
+        const object = ctx.names[kind]
+        let id: string | null = null
+        if (entity === 'deal') id = (await dealsByOrigin(ctx.tx, ctx.system, object, [sourceId])).get(sourceId) ?? null
+        else {
+          const found =
+            entity === 'account' ? { locked: false, anonymized: false, ...(await accountsByOrigin(ctx.tx, ctx.system, object, [sourceId])).get(sourceId) }
+            : entity === 'contact' ? (await contactsByOrigin(ctx.tx, ctx.system, object, [sourceId])).get(sourceId)
+            : (await leadsByOrigin(ctx.tx, ctx.system, object, [sourceId])).get(sourceId)
+          if (found?.id && found.active && !found.locked && !found.anonymized) id = found.id
+        }
+        if (id) {
+          ctx.verified.add(id)
+          return id
+        }
+        // Ve zkušebním běhu může odkazovaný záznam založit dřívější stránka, kterou běh vrátil zpět.
+        if (ctx.dry && (await ctx.tx.selectFrom('import.run_planned').select('source_id').where('run_id', '=', ctx.run.id).where('source_object', '=', object).where('source_id', '=', sourceId).executeTakeFirst())) return 'deferred'
+        return null
+      },
+    },
+    ctx.verified,
+  )
+  for (const i of out.issues) issue(ctx, r, 'warning', i.field, i.code)
+  return out.values
+}
+
+// Porušená pravidla záznamu, který by zkušební běh založil. Jen počty podle pravidla, žádné hodnoty (ADR-204).
+async function countViolations(ctx: PageContext, entity: CustomEntity, view: () => Promise<Record<string, unknown>>) {
+  if (!ctx.dry) return
+  if (!ctx.rules.catalog) throw new Error('Přehled porušení pravidel ve zkušebním běhu potřebuje katalog polí záznamu z kontraktu')
+  let set = ctx.rules.sets.get(entity)
+  if (!set) {
+    set = await loadRuleSet(ctx.tx, ctx.rules.catalog, entity)
+    ctx.rules.sets.set(entity, set)
+  }
+  if (!set.defs.some((d) => d.operations.includes('create'))) return
+  for (const id of violatedRuleIds(set, 'create', null, await view(), ctx.rules.today)) {
+    const c = ctx.rules.counts.get(id) ?? { entity, count: 0 }
+    c.count++
+    ctx.rules.counts.set(id, c)
+  }
+}
+
+// Počty porušení pravidel uložené u běhu, sloučené s počty stránky.
+export type StoredViolation = { rule_id: string; entity: CustomEntity; count: number }
+function mergeViolations(stored: StoredViolation[], page: Map<string, { entity: CustomEntity; count: number }>): StoredViolation[] {
+  const out = new Map(stored.map((v) => [v.rule_id, { ...v }]))
+  for (const [id, v] of page) {
+    const cur = out.get(id)
+    if (cur) cur.count += v.count
+    else out.set(id, { rule_id: id, entity: v.entity, count: v.count })
+  }
+  return [...out.values()]
 }
 
 const key = (pipelineId: string | null, stageId: string | null) => `${pipelineId ?? ''}\u0000${stageId ?? ''}`
@@ -107,8 +187,10 @@ async function processAccount(ctx: PageContext, r: Extract<SourceRecord, { kind:
   if (r.ico && !ico) issue(ctx, r, 'warning', 'ico', 'api.import.neplatne_ico')
   const ownerId = owner(ctx, r)
   if (!ownerId) return 'failed'
-  const out = await importAccount(ctx.w, { name: r.name, ico, owner_id: ownerId }, origin(ctx, r))
+  const custom = await customFor(ctx, r, 'accounts', ctx.catalog.currency)
+  const out = await importAccount(ctx.w, { name: r.name, ico, owner_id: ownerId, custom }, origin(ctx, r))
   if (out.result === 'existing') return 'existing'
+  await countViolations(ctx, 'account', out.view)
   if (out.icoHolderId) issue(ctx, r, 'warning', 'ico', 'api.import.ico_ma_jina_firma')
   const d = await detectImported(ctx.tx, 'account', out.id, out.icoHolderId ? [{ id: out.icoHolderId, score: 1 }] : [])
   ctx.counts.dedupe_candidates += d.candidates
@@ -127,8 +209,10 @@ async function processContact(ctx: PageContext, r: Extract<SourceRecord, { kind:
   if (account.missing) issue(ctx, r, 'warning', 'account_id', 'api.import.firma_nenalezena')
   const ownerId = owner(ctx, r)
   if (!ownerId) return 'failed'
-  const out = await importContact(ctx.w, { account_id: account.id, first_name: r.firstName, last_name: r.lastName, email, phone, owner_id: ownerId }, origin(ctx, r))
+  const custom = await customFor(ctx, r, 'contacts', ctx.catalog.currency)
+  const out = await importContact(ctx.w, { account_id: account.id, first_name: r.firstName, last_name: r.lastName, email, phone, owner_id: ownerId, custom }, origin(ctx, r))
   if (out.result === 'existing') return 'existing'
+  await countViolations(ctx, 'contact', out.view)
   ctx.counts.dedupe_candidates += (await detectImported(ctx.tx, 'contact', out.id)).candidates
   return 'created'
 }
@@ -162,12 +246,15 @@ async function processLead(ctx: PageContext, r: Extract<SourceRecord, { kind: 'l
   if (p.phone && !phone) issue(ctx, r, 'warning', 'phone', 'api.import.neplatny_telefon')
   const ownerId = owner(ctx, r, true)
   if (ownerId === undefined) return 'failed'
+  // Lead HubSpotu je kontakt ve fázi lead (ADR-160), jeho vlastnosti se mapují na pole leadu podle mapování leads.
+  const custom = await customFor(ctx, r, 'leads', ctx.catalog.currency)
   const out = await importLead(
     ctx.w,
-    { first_name: p.firstName, last_name: p.lastName, company_name: companyName, email, phone, owner_id: ownerId, status: target.status, disqualification_reason_code: target.disqualification_reason_code },
+    { first_name: p.firstName, last_name: p.lastName, company_name: companyName, email, phone, owner_id: ownerId, status: target.status, disqualification_reason_code: target.disqualification_reason_code, custom },
     origin(ctx, r),
   )
   if (out.result === 'existing') return 'existing'
+  await countViolations(ctx, 'lead', out.view)
   ctx.counts.dedupe_candidates += (await detectImported(ctx.tx, 'lead', out.id)).candidates
   return 'created'
 }
@@ -204,6 +291,8 @@ async function processDeal(ctx: PageContext, r: Extract<SourceRecord, { kind: 'd
   const account = firstAccount(ctx, r.links.accounts)
   const ownerId = owner(ctx, r)
   if (!ownerId) return 'failed'
+  // Hodnoty se převedou i u obchodu firmy, kterou založí dřívější stránka zkušebního běhu, aby zkušební běh ukázal jejich problémy.
+  const custom = await customFor(ctx, r, 'deals', currency)
   if (!account.id) {
     if (account.planned) return 'created'
     return issue(ctx, r, 'error', 'account_id', 'api.import.obchod_bez_firmy'), 'failed'
@@ -214,9 +303,10 @@ async function processDeal(ctx: PageContext, r: Extract<SourceRecord, { kind: 'd
   else if (contact) issue(ctx, r, 'warning', 'primary_contact_id', 'api.import.osoba_zamcena_nebo_vymazana')
   const out = await importDeal(
     ctx.w,
-    { name: r.name, account_id: account.id, primary_contact_id: contactId, pipeline_id: pipelineId, stage_id: target.stage_id, amount: { amount, currency }, expected_close_date: r.closeDate, owner_id: ownerId },
+    { name: r.name, account_id: account.id, primary_contact_id: contactId, pipeline_id: pipelineId, stage_id: target.stage_id, amount: { amount, currency }, expected_close_date: r.closeDate, owner_id: ownerId, custom },
     origin(ctx, r),
   )
+  if (out.result === 'created') await countViolations(ctx, 'deal', out.view)
   return out.result
 }
 
@@ -455,7 +545,7 @@ const stagesWhere = (c: SourceCatalog, test: (s: SourceCatalog['dealPipelines'][
 // Každá stránka zdroje je jedna krátká transakce s kurzorem, po pádu podu převezme běh jiný pod od uloženého kurzoru
 // a původ záznamů zaručí, že nic nezdvojí. Zkušební běh dělá stejné zápisy jako ostrý a stránku vrátí zpět.
 // Průchod skončí po timeBudgetSeconds nebo při řízeném ukončení podu, běh pokračuje v dalším průchodu.
-export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: ImportConfig): OwnTransactionJob {
+export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: ImportConfig, recordFields: RecordFieldCatalog | null = null): OwnTransactionJob {
   return {
     name: 'import.runner',
     intervalSeconds: 5,
@@ -471,7 +561,7 @@ export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: Im
         return 0
       }
       try {
-        return await process(ctx, adapter, run, config)
+        return await process(ctx, adapter, run, config, recordFields)
       } catch (e) {
         if (ctx.signal.aborted) return 0
         // Limit zdroje nedovolil další volání v rozpočtu průchodu, nebo je nedostupný Redis kvót. Není to chyba běhu,
@@ -501,10 +591,10 @@ export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: Im
   }
 }
 
-async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initial: RunRow, config: ImportConfig): Promise<number> {
+async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initial: RunRow, config: ImportConfig, recordFields: RecordFieldCatalog | null): Promise<number> {
   const deadline = Date.now() + config.timeBudgetSeconds * 1000
   const scope = initial.scope as RunScope
-  const mapping = initial.mapping as MappingDocument
+  const mapping = withDefaults(initial.mapping as Partial<MappingDocument>)
   // Katalog se čte při každém průchodu, aby fáze přidaná ve zdroji během běhu nezůstala nepoznaná.
   const catalog = await adapter.catalog(ctx.signal, { pool: 'bulk', deadline })
   let run = initial
@@ -539,7 +629,7 @@ async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initi
     const object = run.current_object as ImportObject
     let page: SourcePage
     try {
-      page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null, deadline })
+      page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null, deadline, customProperties: customProperties(mapping) })
     } catch (e) {
       // Zapsané stránky průchodu zůstávají, odložené volání jen ukončí průchod (ADR-163).
       if (e instanceof OutboundDeferred) return processed
@@ -550,7 +640,7 @@ async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initi
       const times = page.records.flatMap((r) => (r.kind === 'activities' && r.occurredAt && r.occurredAt.toISOString().slice(0, 10) >= scope.activities_since ? [r.occurredAt.getTime()] : []))
       if (times.length) await ctx.transaction((jc) => ensureActivityPartitions(jc.tx, new Date(Math.min(...times)), new Date(Math.max(...times))))
     }
-    const result = await ctx.transaction((jc) => applyPage(jc, run, scope, mapping, { ...pageCatalog, stagePipelines }, system, adapter.objectNames, object, page))
+    const result = await ctx.transaction((jc) => applyPage(jc, run, scope, mapping, { ...pageCatalog, stagePipelines }, system, adapter.objectNames, object, page, recordFields))
     if (!result) return processed
     run = result.run
     processed += result.records
@@ -569,6 +659,7 @@ async function applyPage(
   names: ImportAdapter['objectNames'],
   object: ImportObject,
   sourcePage: { records: SourceRecord[]; next: string | null },
+  recordFields: RecordFieldCatalog | null,
 ): Promise<{ run: RunRow; records: number } | null> {
   const tx = jc.tx
   const page = { ...sourcePage, records: await expandConversions(tx, system, sourcePage.records) }
@@ -593,6 +684,9 @@ async function applyPage(
     issues: [],
     conversions: [],
     dry,
+    custom: await customPlan(tx, mapping),
+    verified: new Set(),
+    rules: { catalog: recordFields, sets: new Map(), today: await jc.policies.today(), counts: new Map() },
   }
   const created: SourceRecord[] = []
   await sql`SAVEPOINT import_page`.execute(tx)
@@ -632,6 +726,7 @@ async function applyPage(
   } else await sql`RELEASE SAVEPOINT import_page`.execute(tx)
   await writeConversions(tx, system, ctx.conversions)
   await writeIssues(tx, run.id, ctx.issues)
+  const ruleViolations = mergeViolations(run.rule_violations as StoredViolation[], ctx.rules.counts)
   const nextCounts = { ...counts, [object]: objectCounts }
   let nextObject: ImportObject | null = object
   let cursor = page.next
@@ -639,7 +734,8 @@ async function applyPage(
     const i = scope.objects.indexOf(object)
     nextObject = scope.objects[i + 1] ?? null
   }
-  if (nextObject === null) return { run: await finish(jc, run, 'completed', { counts: nextCounts, issues: ctx.issues.length }), records: page.records.length }
+  if (ctx.rules.counts.size) await tx.updateTable('import.runs').set({ rule_violations: JSON.stringify(ruleViolations) }).where('id', '=', run.id).execute()
+  if (nextObject === null) return { run: await finish(jc, { ...run, rule_violations: ruleViolations }, 'completed', { counts: nextCounts, issues: ctx.issues.length }), records: page.records.length }
   const updated = await tx
     .updateTable('import.runs')
     .set({ counts: JSON.stringify(nextCounts), current_object: nextObject, cursor, issue_count: run.issue_count + ctx.issues.length, failures: 0, version: run.version + 1 })

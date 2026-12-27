@@ -68,9 +68,10 @@ Zdroj zapíná komponenta zdroje v overlay proměnnou `IMPORT_<ZDROJ>_ENABLED=tr
 
 1. Ověřit, že se pilotní uživatelé přihlásili a mají role (seznam `GET /v1/users`).
 2. Přečíst katalog a uložit mapování. Každé otevřené fázi obchodu a každému stavu leadu (u HubSpotu i stavu Bez stavu) přiřadit cíl, vlastníkům (u Salesforce i frontám) uživatele. Uzavřené fáze obchodů se nemapují, uzavřené obchody se nepřevádějí.
-3. Spustit zkušební běh a počkat na stav `completed` (`GET /v1/import/runs/{id}`). Projít problémy (`GET /v1/import/runs/{id}/issues`) a počty. Problémy jsou klíče textů, UI je přeloží. Opravit data ve zdroji nebo mapování a zkušební běh zopakovat.
-4. Spustit ostrý běh s `dry_run_id` dokončeného zkušebního běhu. Po dokončení zkontrolovat počty proti zkušebnímu běhu a frontu deduplikace. Z jednoho zkušebního běhu jde jen jeden ostrý běh.
-5. Běh zastavený kvůli limitu nebo rezervě zdroje nebo nemapované položce spustit znovu přes nový zkušební a ostrý běh. Zapsané záznamy se jen započtou.
+3. Volitelně namapovat vlastnosti zdroje na vlastní pole (oddíl Vlastní pole na obrazovce zdroje, `custom_fields` v mapování, ADR-204). Katalog zdroje nabízí vlastnosti objektů, u číselníku jde hodnotám zdroje přiřadit kód volby, bez přiřazení platí volba se stejným kódem. Cílové pole musí být aktivní a mít nejvýš jeden zdroj. U HubSpotu mají leady vlastnosti kontaktů.
+4. Spustit zkušební běh a počkat na stav `completed` (`GET /v1/import/runs/{id}`). Projít problémy (`GET /v1/import/runs/{id}/issues`) a počty. Problémy jsou klíče textů, UI je přeloží. Opravit data ve zdroji nebo mapování a zkušební běh zopakovat. Varování u pole `custom.<klíč>` znamená hodnotu, kterou vlastní pole nepřijme, záznam se převede bez ní. Přehled `rule_violations` ukáže, kolik převáděných záznamů by porušilo aktivní validační pravidla. Import pravidla nevynucuje, uplatní se až při další úpravě záznamu (ADR-201). Obchody firem, které zkušební běh teprve plánuje, přehled nepočítá, proto je počet dolní odhad.
+5. Spustit ostrý běh s `dry_run_id` dokončeného zkušebního běhu. Po dokončení zkontrolovat počty proti zkušebnímu běhu a frontu deduplikace. Z jednoho zkušebního běhu jde jen jeden ostrý běh.
+6. Běh zastavený kvůli limitu nebo rezervě zdroje nebo nemapované položce spustit znovu přes nový zkušební a ostrý běh. Zapsané záznamy se jen započtou.
 
 Zrušení běhu: `POST /v1/import/runs/{id}/cancel` s If-Match. Okamžité zastavení všech běhů bez nasazení: vypnout modul `import` přes `/v1/settings/features/module.import` (ADR-137). Pracovník pak neběží a běh čeká ve stavu `running`, po zapnutí pokračuje. U Salesforce může čekání trvat déle než sedm dní jen za cenu `source_job_expired`, protože Salesforce smaže úlohu a její výsledky sedm dní po dokončení. Modul `import` závisí na modulech aktivit a úkolů, ty proto nejde vypnout, dokud je import zapnutý (ADR-155).
 
@@ -91,6 +92,11 @@ Zrušení běhu: `POST /v1/import/runs/{id}/cancel` s If-Match. Okamžité zasta
 | `failed`, `source_unavailable` nebo `source_timeout` | zdroj pětkrát po sobě nedostupný | zkontrolovat egress a stav zdroje, spustit znovu |
 | `failed`, `source_bad_response` | odpověď zdroje neodpovídá dokumentaci | předat vývoji |
 | `failed`, `source_account_changed` | údaje ostrého běhu patří jinému účtu nebo organizaci než zkušební běh | spustit zkušební běh s aktuálními údaji |
+| varování `api.import.hodnota_nejde_prevest` u `custom.<klíč>` | hodnotu zdroje nejde převést na typ pole (číslo, den, okamžik, ano a ne) | opravit hodnoty ve zdroji nebo mapovat jinou vlastnost |
+| varování `api.import.hodnota_neni_v_ciselniku` | hodnota zdroje nemá volbu se stejným kódem ani mapování hodnot | doplnit mapu hodnot nebo volbu číselníku |
+| varování `api.import.zaznam_odkazu_nenalezen` | odkaz na záznam zdroje, který import nepřevedl nebo je zamčený či anonymizovaný | převést odkazovaný záznam dřív nebo hodnotu nechat prázdnou |
+| varování `api.import.hodnota_pole_neprevedena` | pole hodnotu nepřijme (neaktivní volba, archivované pole, nepovolená měna, délka nad strop) | upravit pole, politiku nebo mapování |
+| `failed`, `source_query_rejected` u vlastností | Salesforce nezná vlastnost z mapování vlastních polí nebo ji integrační uživatel nevidí | opravit mapování nebo oprávnění k poli |
 | `failed`, `internal` | neočekávaná chyba pětkrát po sobě, detail v logu podu bez osobních údajů | předat vývoji |
 
 Oba adaptéry volají zdroj jen přes bránu odchozích volání v poolu bulk (ADR-163, `docs/provoz/kvoty.md`). Brána sdílí čekání po 429 mezi pody a čeká jen v rozpočtu průchodu pracovníka (`IMPORT_TIME_BUDGET_SECONDS`). Když rozpočet nestačí nebo je nedostupný Redis kvót, průchod skončí bez chyby a další pokračuje od uloženého kurzoru, běh se tím nezastaví ani nezapočítá neúspěch. Katalog zdroje na obrazovce mapování čte API v poolu realtime a při limitu zdroje delším než 2 s vrátí 503 `upstream-throttled`. Denní spotřeba volání je v metrice `crm_outbound_daily_usage{system}`.

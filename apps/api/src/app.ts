@@ -520,7 +520,7 @@ async function handle(
       full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
       full.mergeParticipants = mergeParticipants(full)
       const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
-      full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels }, prepared)
+      full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels, actorId: principal.id }, prepared)
       full.validationRules = validationRulesContext({ db: full.db, policies: deps.policies, catalog: deps.contract.recordFields, locale: () => deps.localization.locale(principal.id) }, checked)
       return full
     }

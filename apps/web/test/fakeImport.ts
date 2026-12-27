@@ -1,4 +1,4 @@
-import type { ImportIssue, ImportMapping, ImportMappingWrite, ImportObject, ImportObjectCounts, ImportRun, ImportSource, ImportSourceCatalog } from '../src/api/types'
+import type { CustomField, ImportIssue, ImportMapping, ImportMappingWrite, ImportObject, ImportObjectCounts, ImportRun, ImportSource, ImportSourceCatalog } from '../src/api/types'
 import type { Query } from '../src/api/client'
 import { apiProblem as problem } from './problem'
 
@@ -8,7 +8,8 @@ export const NOT_HANDLED = Symbol('not-handled')
 // Import dat v paměti pro testy obrazovek a ukázku (ADR-143). Tvar odpovídá kontraktu v1.28. Pracovník běhů je funkce
 // advance, kterou test volá ručně a ukázka v intervalu. Krok posune každý čekající nebo běžící běh o jeden stav.
 // Zdroj je jeden, HubSpot, obrazovky ale berou seznam zdrojů z API.
-export function fakeImport(deps: { me: string; other: string; stages: { open: string; gated: string } }) {
+// Mapování vlastních polí ověřuje proti metadatům vlastních polí ukázky (fields) stejnými pravidly jako API (ADR-204).
+export function fakeImport(deps: { me: string; other: string; stages: { open: string; gated: string }; fields?: () => CustomField[] }) {
   const sources: ImportSource[] = [{ source: 'hubspot', enabled: true, configured: true, mapping_version: 1 }]
   const catalog: ImportSourceCatalog = {
     source: 'hubspot',
@@ -46,6 +47,19 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
         ],
       },
     ],
+    // Vlastnosti objektů pro mapování vlastních polí (ADR-204). Leady HubSpotu mají vlastnosti kontaktů (ADR-160).
+    properties: {
+      accounts: [
+        { name: 'industry', label: 'Odvětví', type: 'enumeration', options: [{ value: 'TECHNOLOGY', label: 'Technologie' }, { value: 'ENERGY', label: 'Energetika' }, { value: 'MACHINERY', label: 'Strojírenství' }, { value: 'RETAIL', label: 'Maloobchod' }] },
+        { name: 'numberofemployees', label: 'Počet zaměstnanců', type: 'number', options: [] },
+      ],
+      contacts: [
+        { name: 'date_of_birth', label: 'Datum narození', type: 'date', options: [] },
+        { name: 'hs_language', label: 'Jazyk', type: 'enumeration', options: [{ value: 'cs', label: 'Čeština' }, { value: 'en', label: 'Angličtina' }] },
+      ],
+      leads: [{ name: 'date_of_birth', label: 'Datum narození', type: 'date', options: [] }],
+      deals: [{ name: 'hs_priority', label: 'Priorita', type: 'enumeration', options: [{ value: 'high', label: 'Vysoká' }, { value: 'low', label: 'Nízká' }] }],
+    },
     owners: [
       { id: '101', name: 'Jana Nováková', email: 'jana@example.cz', archived: false },
       { id: '102', name: 'Petr Svoboda', email: 'petr@example.cz', archived: false },
@@ -69,6 +83,7 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
     ],
     owners: [{ source_owner_id: '101', user_id: deps.me }],
     ico_property: null,
+    custom_fields: [{ object: 'accounts', source_property: 'industry', field_key: 'obor', value_map: [{ source_value: 'TECHNOLOGY', code: 'it' }, { source_value: 'ENERGY', code: 'energetika' }] }],
     changed_by: deps.other,
     changed_at: '2026-12-09T09:00:00Z',
   }
@@ -85,10 +100,11 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
   const scopeOf = (since = '2024-12-21', objects = OBJECTS) => ({ objects, deals: 'open' as const, activities_since: since, attachments: false })
   const run = (id: string, extra: Partial<ImportRun>): ImportRun => ({
     id, source: 'hubspot', mode: 'dry_run', status: 'completed', stop_reason: null, error_code: null, scope: scopeOf(), dry_run_id: null, live_run_id: null, mapping_version: 1,
-    source_account_id: catalog.account_id, default_owner_id: null, default_phone_prefix: '+420', current_object: null, counts: emptyCounts(), issue_count: 0,
+    source_account_id: catalog.account_id, default_owner_id: null, default_phone_prefix: '+420', current_object: null, counts: emptyCounts(), issue_count: 0, rule_violations: [],
     created_by: deps.other, created_at: '2026-12-10T09:00:00Z', started_at: '2026-12-10T09:00:05Z', finished_at: '2026-12-10T09:04:00Z', version: 4, ...extra,
   })
   const R = (n: number) => `a1000000-0000-4000-8000-00000000000${n}`
+  const RULE = '97100000-0000-4000-8000-000000000001'
   const issues = new Map<string, ImportIssue[]>()
   let issueId = 1
   const FIELD_ISSUES: Pick<ImportIssue, 'severity' | 'object' | 'field' | 'code'>[] = [
@@ -98,13 +114,16 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
     { severity: 'warning', object: 'accounts', field: 'ico', code: 'api.import.neplatne_ico' },
     { severity: 'error', object: 'deals', field: 'currency', code: 'api.import.nepodporovana_mena' },
     { severity: 'error', object: 'activities', field: 'links', code: 'api.import.aktivita_bez_zaznamu' },
+    // Nepřevedená hodnota vlastního pole: záznam se převede bez ní (ADR-204).
+    { severity: 'warning', object: 'accounts', field: 'custom.obor', code: 'api.import.hodnota_neni_v_ciselniku' },
   ]
   const fieldIssues = (count: number, severity?: ImportIssue['severity']) =>
     Array.from({ length: count }, (_, i) => FIELD_ISSUES[i % FIELD_ISSUES.length]!)
       .filter((x) => !severity || x.severity === severity)
       .map((x, i) => ({ ...x, id: issueId++, source_id: String(5000 + i), created_at: '2026-12-10T09:02:00Z' }))
   const runs: ImportRun[] = [
-    run(R(1), { counts: structuredClone(FULL), issue_count: 0 }),
+    // Přehled porušení pravidel ve zkušebním běhu jen s počty bez hodnot (ADR-204).
+    run(R(1), { counts: structuredClone(FULL), issue_count: 0, rule_violations: [{ rule_id: RULE, entity: 'account', name: 'Firma s oborem', count: 14 }, { rule_id: '97100000-0000-4000-8000-000000000002', entity: 'deal', name: null, count: 3 }] }),
     run(R(2), { status: 'failed', error_code: 'source_unauthorized', created_at: '2026-12-05T08:00:00Z', started_at: '2026-12-05T08:00:04Z', finished_at: '2026-12-05T08:00:06Z', source_account_id: null, version: 3 }),
   ]
   issues.set(R(1), fieldIssues(8))
@@ -140,7 +159,9 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
       issues.set(r.id, blocking ? [blocking] : found)
       const counts = emptyCounts()
       if (!blocking) for (const o of r.scope.objects ?? OBJECTS) counts[o] = { ...FULL[o] }
+      const violations: ImportRun['rule_violations'] = r.mode === 'dry_run' && !blocking && !mapping.custom_fields.some((c) => c.field_key === 'obor') ? [{ rule_id: RULE, entity: 'account', name: 'Firma s oborem', count: FULL.accounts.created }] : []
       Object.assign(r, {
+        rule_violations: violations,
         status: blocking ? 'stopped' : 'completed',
         stop_reason: blocking ? 'unmapped_stage' : null,
         current_object: null,
@@ -234,13 +255,34 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
     return NOT_HANDLED
   }
 
+  // Pravidla mapování vlastních polí jako v API (ADR-204).
+  const ENTITY = { accounts: 'account', contacts: 'contact', leads: 'lead', deals: 'deal' } as const
+  const customErrors = (items: ImportMapping['custom_fields']) => {
+    const out: { field: string; key: string; params?: Record<string, unknown> }[] = []
+    const seen = new Set<string>()
+    items.forEach((m, i) => {
+      const at = `custom_fields[${i}]`
+      const f = (deps.fields?.() ?? []).find((x) => x.entity === ENTITY[m.object] && x.key === m.field_key)
+      if (!f || f.status !== 'active') return void out.push({ field: `${at}.field_key`, key: 'api.import.cilove_pole_neexistuje' })
+      if (seen.has(`${f.entity}:${f.key}`)) out.push({ field: `${at}.field_key`, key: 'api.import.mapovani_zdvojene' })
+      seen.add(`${f.entity}:${f.key}`)
+      if (m.value_map?.length && f.type !== 'picklist' && f.type !== 'multi_picklist') return void out.push({ field: `${at}.value_map`, key: 'api.import.mapa_hodnot_jen_u_ciselniku' })
+      for (const [j, v] of (m.value_map ?? []).entries()) {
+        if (!f.options.some((o) => o.code === v.code && o.active)) out.push({ field: `${at}.value_map[${j}].code`, key: 'api.custom_fields.volba_neni_aktivni', params: { codes: [v.code] } })
+      }
+    })
+    return out
+  }
+
   const put = (path: string, body: unknown, o: { ifMatch?: number }, me: string): unknown => {
     const map = path.match(/^\/v1\/import\/sources\/([^/]+)\/mapping$/)
     if (!map) return NOT_HANDLED
     if (mapping.version > 0 && o.ifMatch === undefined) throw problem(428, 'precondition-required')
     if (mapping.version > 0 && o.ifMatch !== mapping.version) throw problem(412, 'precondition-failed')
     const b = body as ImportMappingWrite
-    Object.assign(mapping, structuredClone(b), { version: mapping.version + 1, changed_by: me, changed_at: new Date().toISOString() })
+    const errors = customErrors(b.custom_fields ?? [])
+    if (errors.length) throw problem(422, 'validation', undefined, errors)
+    Object.assign(mapping, structuredClone({ ...b, custom_fields: b.custom_fields ?? [] }), { version: mapping.version + 1, changed_by: me, changed_at: new Date().toISOString() })
     sources.find((s) => s.source === map[1])!.mapping_version = mapping.version
     return structuredClone(mapping)
   }

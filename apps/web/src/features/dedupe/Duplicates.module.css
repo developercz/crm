@@ -19,7 +19,8 @@
 
 .compare {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* Na úzké obrazovce jsou záznamy pod sebou (WCAG 1.4.10). */
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
   gap: var(--space-4);
   margin-block-end: var(--space-3);
 }
@@ -36,11 +37,37 @@
 }
 .incoming div {
   display: grid;
-  grid-template-columns: 8rem 1fr;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
+}
+.incoming dd {
+  overflow-wrap: anywhere;
 }
 .incoming dt {
   color: var(--color-text-muted);
 }
 .incoming dd {
   margin: 0;
+}
+
+/* Vlastní pole při sloučení (ADR-205). Řádek se na úzké obrazovce zalomí. */
+.custom h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--font-size-sm);
+}
+.customList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.customRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.customRow span:first-child {
+  color: var(--color-text-muted);
+  min-inline-size: 8rem;
 }

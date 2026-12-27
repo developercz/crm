@@ -110,7 +110,7 @@ export function conditionFields(catalog: RecordFieldCatalog, entity: CustomEntit
 // Pole entity pro editory pravidel a rozložení v odpovědi RecordField.
 export function recordFieldViews(catalog: RecordFieldCatalog, entity: CustomEntity, custom: CustomFieldDef[]) {
   return [
-    ...catalog[entity].map((f) => ({ key: f.key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), form: f.form, create_required: f.createRequired })),
+    ...catalog[entity].map((f) => ({ key: f.key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), ...(f.ref ? { ref: f.ref } : {}), form: f.form, create_required: f.createRequired })),
     ...custom
       .filter((d) => d.entity === entity)
       .map((d) => ({
@@ -118,6 +118,7 @@ export function recordFieldViews(catalog: RecordFieldCatalog, entity: CustomEnti
         source: 'custom' as const,
         type: customFieldConditionType(d.type),
         ...(d.type === 'picklist' || d.type === 'multi_picklist' ? { values: d.options.map((o) => o.code) } : {}),
+        ...(d.type === 'record' && d.refEntity ? { ref: d.refEntity } : {}),
         form: 'edit' as const,
         create_required: false,
         archived: d.status === 'archived',
@@ -338,6 +339,19 @@ export async function checkValidationRules(deps: CheckDeps, entity: CustomEntity
   throw problems.validation(violated.map((r) => ({ field: r.errorField, message: msg('api.validation_rules.porusene_pravidlo', { message: localizedText(r.message, r.messageTranslations, locale) }) })))
 }
 
+// Aktivní pravidla entity s poli pro vyhodnocení mimo požadavek, pro přehled porušení ve zkušebním běhu importu (ADR-204).
+export type RuleSet = { defs: ValidationRuleDef[]; fields: ConditionField[] }
+export async function loadRuleSet(db: Db | Tx, catalog: RecordFieldCatalog, entity: CustomEntity): Promise<RuleSet> {
+  const defs = await loadValidationRules(db, entity, true)
+  return { defs, fields: conditionFields(catalog, entity, await loadCustomFields(db, entity), true) }
+}
+
+// Id pravidel, která by stav záznamu porušil. Nic nevyhazuje, import pravidla nevynucuje (ADR-201).
+export function violatedRuleIds(set: RuleSet, operation: RuleOperation, before: RecordView | null, after: RecordView, today: string): string[] {
+  if (!set.defs.length) return []
+  return violatedRules(set.defs.map((d) => ({ ...d, error_field: d.errorField })), operation, set.fields, flattenRecord(after), before ? flattenRecord(before) : null, { today }).map((r) => r.id)
+}
+
 export function validationRulesContext(deps: CheckDeps, checked: Set<CustomEntity>): ValidationRulesContext {
   return {
     async check(entity, operation, before, after) {
@@ -348,4 +362,11 @@ export function validationRulesContext(deps: CheckDeps, checked: Set<CustomEntit
       checked.add(entity)
     },
   }
+}
+
+// Aktuální názvy pravidel podle id, pro přehled porušení ve zkušebním běhu importu (ADR-204).
+export async function validationRuleNames(db: Db | Tx, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map()
+  const rows = await db.selectFrom('platform.validation_rules').select(['id', 'name']).where('id', 'in', ids).execute()
+  return new Map(rows.map((r) => [r.id, r.name]))
 }

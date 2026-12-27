@@ -11,6 +11,7 @@ import { loadMapping, replaceMapping, toMapping } from './mapping.js'
 import { createRunOperations } from './runs.js'
 import { importRunnerJob } from './pipeline.js'
 import type { OutboundGateway } from '../../platform/outbound.js'
+import type { RecordFieldCatalog } from '../../platform/contract.js'
 
 export const NO_IMPORT: ImportConfig = { enabled: [], sources: {}, timeBudgetSeconds: 60, requestTimeoutMs: 20000 }
 
@@ -35,10 +36,11 @@ export function sourceProblem(e: SourceError) {
 
 function toCatalog(source: string, c: SourceCatalog) {
   const pipelines = (list: SourceCatalog['dealPipelines']) => list.map((p) => ({ id: p.id, label: p.label, archived: p.archived, stages: p.stages.map((s) => ({ ...s })) }))
-  return { source, account_id: c.accountId, currency: c.currency, deal_pipelines: pipelines(c.dealPipelines), lead_pipelines: pipelines(c.leadPipelines), owners: c.owners.map((o) => ({ ...o })) }
+  const empty = { accounts: [], contacts: [], leads: [], deals: [] }
+  return { source, account_id: c.accountId, currency: c.currency, deal_pipelines: pipelines(c.dealPipelines), lead_pipelines: pipelines(c.leadPipelines), owners: c.owners.map((o) => ({ ...o })), properties: c.properties ?? empty }
 }
 
-export function createImportModule(config: ImportConfig = NO_IMPORT, outbound?: OutboundGateway): ModuleDefinition {
+export function createImportModule(config: ImportConfig = NO_IMPORT, outbound?: OutboundGateway, recordFields: RecordFieldCatalog | null = null): ModuleDefinition {
   const enabled = () => config.enabled as string[]
   const adapters = importAdapters(config, outbound)
   return {
@@ -63,7 +65,8 @@ export function createImportModule(config: ImportConfig = NO_IMPORT, outbound?: 
       return { import_issues: issues }
     },
     // Pracovník běhů s vlastními transakcemi pod lease. Kill switch modulu ho zastaví, běh pak čeká ve stavu running (ADR-137).
-    jobs: [importRunnerJob(adapters, config)],
+    // Katalog polí záznamu z kontraktu potřebuje přehled porušení validačních pravidel ve zkušebním běhu (ADR-204).
+    jobs: [importRunnerJob(adapters, config, recordFields)],
     // Opakování se stejným Idempotency-Key vrátí aktuální stav běhu (ADR-142).
     replays: { createImportRun: replayById('getImportRun'), cancelImportRun: replayById('getImportRun') },
     operations: {
@@ -81,7 +84,7 @@ export function createImportModule(config: ImportConfig = NO_IMPORT, outbound?: 
         const adapter = adapters.get(ctx.params.source)
         if (!adapter) throw problems.conflict(msg('api.import.zdroj_neni_zapnuty'))
         try {
-          return { status: 200, body: toCatalog(ctx.params.source, await adapter.catalog(AbortSignal.timeout(config.requestTimeoutMs * 4), { pool: 'realtime' })) }
+          return { status: 200, body: toCatalog(ctx.params.source, await adapter.catalog(AbortSignal.timeout(config.requestTimeoutMs * 4), { pool: 'realtime', properties: true })) }
         } catch (e) {
           if (e instanceof SourceError) throw sourceProblem(e)
           throw e

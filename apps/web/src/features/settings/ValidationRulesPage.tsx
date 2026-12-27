@@ -5,8 +5,9 @@ import { DEFAULT_LIMITS, NO_VALUE, type Operator } from '@crm/conditions'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { CustomFieldEntity, Locale, RecordField, ValidationRule, ValidationRuleOperation } from '../../api/types'
-import { useI18n, useT } from '../../i18n/I18n'
-import { usePolicies, useUsers } from '../../api/hooks'
+import { localized, useI18n, useT } from '../../i18n/I18n'
+import { useLegalEntities, usePipelines, usePolicies, useUsers } from '../../api/hooks'
+import { RecordMultiPicker, RecordPicker } from '../reports/RecordPicker'
 import { ProblemAlert } from '../../components/ProblemAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
@@ -402,7 +403,7 @@ function PredicateEditor({ pred, path, n, onChange, entity, fields, labels, erro
         <Button>
           <SelectValue />
         </Button>
-        {field?.type === 'ref' ? <Text slot="description" className={ui.hint}>{t('validation_rules.ref_hint')}</Text> : null}
+        {field?.type === 'ref' && !field.ref ? <Text slot="description" className={ui.hint}>{t('validation_rules.ref_hint')}</Text> : null}
         <FieldError className={ui.fieldError}>{err('op')}</FieldError>
         <Popover className={ui.popover}>
           <ListBox className={ui.listBox} items={ops.map((o) => ({ id: o }))}>
@@ -425,6 +426,66 @@ function PredicateEditor({ pred, path, n, onChange, entity, fields, labels, erro
   )
 }
 
+// Výběr záznamu pro podmínku nad odkazem (ADR-209). Firma, kontakt, lead a obchod hledáním v rozsahu dat, popisek uloženého
+// id z popisků vlastních polí, takže záznam mimo rozsah nebo po výmazu je nedostupný. Fáze, pipeline a právní subjekt
+// ze seznamu, id, které v seznamu už není, editor ukáže jako nedostupný záznam.
+function RefValue({ kind, list, pred, label, error, onChange }: { kind: NonNullable<RecordField['ref']>; list: boolean; pred: PredDraft; label: string; error: string | null; onChange(p: PredDraft): void }) {
+  const i18n = useI18n()
+  const { t } = i18n
+  const pipelines = usePipelines(kind === 'stage' || kind === 'pipeline')
+  const entities = useLegalEntities()
+  if (kind === 'account' || kind === 'contact' || kind === 'lead' || kind === 'deal') {
+    return list ? (
+      <RecordMultiPicker kind={kind} label={label} value={pred.list} onChange={(ids) => onChange({ ...pred, list: ids })} error={error} labelSource="custom-fields" />
+    ) : (
+      <RecordPicker kind={kind} label={label} value={pred.text || null} onChange={(id) => onChange({ ...pred, text: id ?? '' })} error={error} labelSource="custom-fields" className={ui.field} />
+    )
+  }
+  const loc = (name: string, tr: Record<string, string> | undefined) => localized(name, tr, i18n.locale)
+  const known =
+    kind === 'pipeline'
+      ? pipelines.pipelines.map((p) => ({ id: p.id, name: loc(p.name, p.name_translations) }))
+      : kind === 'stage'
+        ? pipelines.pipelines.flatMap((p) => p.stages.map((s) => ({ id: s.id, name: `${loc(p.name, p.name_translations)} · ${loc(s.name, s.name_translations)}` })))
+        : (entities.data?.items ?? []).map((e) => ({ id: e.id, name: e.name }))
+  const loaded = kind === 'legal_entity' ? !!entities.data : !pipelines.isPending
+  const chosen = list ? pred.list : pred.text ? [pred.text] : []
+  const items = [...known, ...chosen.filter((id) => loaded && !known.some((k) => k.id === id)).map((id) => ({ id, name: t('validation_rules.record_unavailable') }))]
+  if (list) {
+    return (
+      <CheckboxGroup value={pred.list} onChange={(v) => onChange({ ...pred, list: v })} isInvalid={!!error} className={ui.field}>
+        <Label>{label}</Label>
+        <div className={styles.checkRow}>
+          {items.map((o) => (
+            <Checkbox key={o.id} value={o.id} className={ui.checkbox}>
+              {o.name}
+            </Checkbox>
+          ))}
+        </div>
+        <FieldError className={ui.fieldError}>{error}</FieldError>
+      </CheckboxGroup>
+    )
+  }
+  return (
+    <Select selectedKey={pred.text || null} onSelectionChange={(k) => onChange({ ...pred, text: String(k) })} isInvalid={!!error} className={ui.field}>
+      <Label>{label}</Label>
+      <Button>
+        <SelectValue />
+      </Button>
+      <FieldError className={ui.fieldError}>{error}</FieldError>
+      <Popover className={ui.popover}>
+        <ListBox className={ui.listBox} items={items}>
+          {(o) => (
+            <ListBoxItem id={o.id} className={ui.option}>
+              {o.name}
+            </ListBoxItem>
+          )}
+        </ListBox>
+      </Popover>
+    </Select>
+  )
+}
+
 function ValueEditor({ field, pred, path, n, labels, errors, onChange }: { entity: CustomFieldEntity; field: RecordField; pred: PredDraft; path: string; n: number; labels: Labels; errors: Record<string, string>; onChange(p: PredDraft): void }) {
   const i18n = useI18n()
   const { t } = i18n
@@ -435,6 +496,11 @@ function ValueEditor({ field, pred, path, n, labels, errors, onChange }: { entit
   const options =
     field.type === 'user' ? users.map((u) => ({ id: u.id, name: u.display_name })) : (field.values ?? []).map((v) => ({ id: v, name: labels.valueLabel(field, v) }))
   const list = pred.op === 'in' || pred.op === 'not_in'
+  // Odkaz na záznam vybraný hledáním nebo ze seznamu, pravidlo uloží jen id (ADR-209).
+  if (field.type === 'ref' && field.ref) return <RefValue kind={field.ref} list={list} pred={pred} label={label} error={err ?? null} onChange={onChange} />
+  // Uživatel, který v seznamu aktivních už není, zůstane vybraný jako nedostupný záznam.
+  const missingUsers = field.type === 'user' ? (list ? pred.list : pred.text ? [pred.text] : []).filter((id) => users.length && !users.some((u) => u.id === id)) : []
+  options.push(...missingUsers.map((id) => ({ id, name: t('validation_rules.record_unavailable') })))
   if (list && (field.type === 'enum' || field.type === 'multi_enum' || field.type === 'user')) {
     return (
       <CheckboxGroup value={pred.list} onChange={(v) => onChange({ ...pred, list: v })} isInvalid={!!err} className={ui.field}>

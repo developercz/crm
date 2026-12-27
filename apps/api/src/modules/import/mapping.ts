@@ -6,24 +6,34 @@ import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { stageTargets } from '../deals/index.js'
 import { isActiveReasonCode } from '../settings/index.js'
+import { loadCustomFields, type CustomEntity } from '../../platform/custom-fields.js'
 
 export type LeadStatusTarget = 'new' | 'contacted' | 'qualified' | 'disqualified'
+// Druh záznamu zdroje s vlastními poli a cílová entita (ADR-204).
+export type CustomObject = 'accounts' | 'contacts' | 'leads' | 'deals'
+export const CUSTOM_OBJECTS: readonly CustomObject[] = ['accounts', 'contacts', 'leads', 'deals']
+export const CUSTOM_TARGET: Record<CustomObject, CustomEntity> = { accounts: 'account', contacts: 'contact', leads: 'lead', deals: 'deal' }
+export type CustomFieldMapping = { object: CustomObject; source_property: string; field_key: string; value_map?: { source_value: string; code: string }[] }
 export type MappingDocument = {
   deal_stages: { source_pipeline_id: string; source_stage_id: string; stage_id: string }[]
   lead_stages: { source_pipeline_id: string; source_stage_id: string; status: LeadStatusTarget; disqualification_reason_code: string | null }[]
   owners: { source_owner_id: string; user_id: string }[]
   ico_property: string | null
+  custom_fields: CustomFieldMapping[]
 }
 export type StoredMapping = { version: number; document: MappingDocument; changedBy: string | null; changedAt: Date | null }
 
-export const EMPTY_MAPPING: MappingDocument = { deal_stages: [], lead_stages: [], owners: [], ico_property: null }
+export const EMPTY_MAPPING: MappingDocument = { deal_stages: [], lead_stages: [], owners: [], ico_property: null, custom_fields: [] }
+
+// Dokument uložený před mapováním vlastních polí je nemá (ADR-204).
+export const withDefaults = (d: Partial<MappingDocument>): MappingDocument => ({ ...EMPTY_MAPPING, ...d, custom_fields: d.custom_fields ?? [] })
 
 export async function loadMapping(db: Db | Tx, source: string, forUpdate = false): Promise<StoredMapping> {
   let q = db.selectFrom('import.mappings').selectAll().where('source', '=', source)
   if (forUpdate) q = q.forUpdate()
   const row = await q.executeTakeFirst()
   if (!row) return { version: 0, document: EMPTY_MAPPING, changedBy: null, changedAt: null }
-  return { version: row.version, document: row.document as MappingDocument, changedBy: row.changed_by, changedAt: new Date(row.changed_at) }
+  return { version: row.version, document: withDefaults(row.document as Partial<MappingDocument>), changedBy: row.changed_by, changedAt: new Date(row.changed_at) }
 }
 
 export function toMapping(source: string, m: StoredMapping) {
@@ -57,12 +67,39 @@ async function validate(db: Db | Tx, d: MappingDocument): Promise<FieldError[]> 
       if (!m.disqualification_reason_code || !(await isActiveReasonCode(db, 'lead_disqualification', m.disqualification_reason_code))) errors.push({ field, message: msg('api.leads.neznamy_nebo_neaktivni_kod') })
     } else if (m.disqualification_reason_code) errors.push({ field, message: msg('api.import.duvod_jen_u_diskvalifikace') })
   }
+  errors.push(...(await customFieldErrors(db, d.custom_fields)))
   try {
     await requireActiveUsers(db, d.owners.map((m, i) => ({ field: `owners[${i}].user_id`, id: m.user_id })))
   } catch (e) {
     if (!(e instanceof ProblemError) || !e.errors) throw e
     errors.push(...e.errors)
   }
+  return errors
+}
+
+// Mapování vlastních polí (ADR-204). Cílové pole existuje a je aktivní, každé cílové pole má nejvýš jeden zdroj, value_map
+// jen u číselníků s kódy aktivních voleb a hodnotou zdroje nejvýš jednou.
+async function customFieldErrors(db: Db | Tx, items: CustomFieldMapping[]): Promise<FieldError[]> {
+  const errors: FieldError[] = []
+  const defs = await loadCustomFields(db)
+  const seen = new Set<string>()
+  items.forEach((m, i) => {
+    const at = `custom_fields[${i}]`
+    const entity = CUSTOM_TARGET[m.object]
+    const d = defs.find((x) => x.entity === entity && x.key === m.field_key)
+    if (!d || d.status !== 'active') return void errors.push({ field: `${at}.field_key`, message: msg('api.import.cilove_pole_neexistuje') })
+    const target = `${entity}\u0000${m.field_key}`
+    if (seen.has(target)) errors.push({ field: `${at}.field_key`, message: msg('api.import.mapovani_zdvojene') })
+    seen.add(target)
+    const picklist = d.type === 'picklist' || d.type === 'multi_picklist'
+    if (m.value_map?.length && !picklist) return void errors.push({ field: `${at}.value_map`, message: msg('api.import.mapa_hodnot_jen_u_ciselniku') })
+    const values = new Set<string>()
+    for (const [j, v] of (m.value_map ?? []).entries()) {
+      if (values.has(v.source_value)) errors.push({ field: `${at}.value_map[${j}].source_value`, message: msg('api.import.mapovani_zdvojene') })
+      values.add(v.source_value)
+      if (!d.options.some((o) => o.code === v.code && o.active)) errors.push({ field: `${at}.value_map[${j}].code`, message: msg('api.custom_fields.volba_neni_aktivni', { codes: [v.code] }) })
+    }
+  })
   return errors
 }
 
@@ -86,6 +123,7 @@ export async function replaceMapping(ctx: RequestContext, source: string) {
     lead_stages: b.lead_stages.map((m) => ({ source_pipeline_id: m.source_pipeline_id, source_stage_id: m.source_stage_id, status: m.status, disqualification_reason_code: m.disqualification_reason_code ?? null })),
     owners: b.owners.map((m) => ({ source_owner_id: m.source_owner_id, user_id: m.user_id })),
     ico_property: b.ico_property,
+    custom_fields: (b.custom_fields ?? []).map((m) => ({ object: m.object, source_property: m.source_property, field_key: m.field_key, ...(m.value_map?.length ? { value_map: m.value_map.map((v) => ({ source_value: v.source_value, code: v.code })) } : {}) })),
   }
   const errors = await validate(tx, document)
   if (errors.length) throw problems.validation(errors)

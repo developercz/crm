@@ -451,6 +451,7 @@ function DealDetails({ deal, pipeline }: { deal: Deal; pipeline: Pipeline }) {
     <LayoutDetail
       entity="deal"
       values={deal.custom}
+      recordId={deal.access === 'resolver' ? undefined : deal.id}
       items={{
         name: { label: t('deals.field_name'), value: deal.name },
         account_id: { label: t('deals.field_account'), value: deal.account_name ?? '—' },

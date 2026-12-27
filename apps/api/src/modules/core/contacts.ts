@@ -137,9 +137,9 @@ export async function insertContact(
 // aby import vymazanou osobu ze zdroje neobnovil (zadání C6, R3). Nepublikuje contact.created (ADR-143).
 export async function importContact(
   w: ImportWriter,
-  b: { account_id: string | null; first_name: string | null; last_name: string; email: string | null; phone: string | null; owner_id: string },
+  b: { account_id: string | null; first_name: string | null; last_name: string; email: string | null; phone: string | null; owner_id: string; custom?: Record<string, unknown> },
   origin: RecordOrigin,
-): Promise<{ result: 'created' | 'existing'; id: string }> {
+): Promise<{ result: 'created'; id: string; view: () => Promise<Record<string, unknown>> } | { result: 'existing'; id: string }> {
   const existing = await w.tx.selectFrom('core.contacts').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
   if (existing) return { result: 'existing', id: existing.id }
   if (b.account_id) {
@@ -150,7 +150,7 @@ export async function importContact(
   }
   await requireActiveUsers(w.tx, [{ field: 'owner_id', id: b.owner_id }])
   const id = randomUUID()
-  await w.tx
+  const row = await w.tx
     .insertInto('core.contacts')
     .values({
       id,
@@ -166,13 +166,14 @@ export async function importContact(
       merged_into_id: null,
       anonymized_at: null,
       erasure_pending: false,
-      custom: '{}',
+      custom: JSON.stringify(b.custom ?? {}),
       version: 1,
       ...originColumns(origin),
     })
-    .execute()
-  await auditImported(w, 'contact.imported', 'contact', id, Object.keys(b).filter((k) => b[k as keyof typeof b] !== null))
-  return { result: 'created', id }
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  await auditImported(w, 'contact.imported', 'contact', id, withCustomFields(Object.keys(b).filter((k) => b[k as keyof typeof b] !== null), Object.keys(b.custom ?? {})))
+  return { result: 'created', id, view: () => presentOne(w.tx, row) }
 }
 
 // Stav kontaktu pro navázání převedených záznamů. Sloučený kontakt se převede na přeživší (ADR-68).
@@ -256,7 +257,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
     let customChanged: string[] = []
     if (b.custom !== undefined) {
-      const custom = await ctx.customFields.prepare('contact', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>)
+      const custom = await ctx.customFields.prepare('contact', 'update', b.custom, (row.custom ?? {}) as Record<string, unknown>, { recordId: row.id })
       if (custom.changed.length) {
         changes.custom = JSON.stringify(custom.values)
         customChanged = custom.changed

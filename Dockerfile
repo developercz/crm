@@ -39,7 +39,7 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/api/dist ./dist
 COPY apps/api/migrations ./migrations
-COPY docs/api/crm-openapi-v1.48.yaml ./contract/crm-openapi.yaml
+COPY docs/api/crm-openapi-v1.49.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
 COPY docs/provoz/schemas/erasure-journal-entry.v1.json ./contract/erasure-journal-entry.v1.json
 COPY i18n/messages ./i18n/messages

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { salesforceAdapter, salesforceId18, salesforceTime } from '../src/modules/import/adapters/salesforce.js'
-import { SourceError, type ImportObject, type SourceActivity, type SourceDeal, type SourceLead, type SourcePage } from '../src/modules/import/adapters/types.js'
+import { SourceError, type ImportObject, type ReadOptions, type SourceActivity, type SourceDeal, type SourceLead, type SourcePage } from '../src/modules/import/adapters/types.js'
 import { startFakeSalesforce, type FakeSalesforce } from './fake-salesforce.js'
 import { testGateway } from './outbound-helpers.js'
 
@@ -27,7 +27,7 @@ describe('adaptér Salesforce (ADR-143, C7)', () => {
   type Adapter = ReturnType<typeof adapter>
   const options = (over: { ico?: string | null; min?: number | null; since?: string } = {}) => ({ signal: new AbortController().signal, icoProperty: over.ico ?? null, activitiesSince: over.since ?? '2025-01-01', minRemainingApiRequests: over.min === undefined ? null : over.min })
   // Celý druh záznamů přes všechny stránky. Prázdná stránka s kurzorem znamená nedokončenou úlohu.
-  const readAll = async (a: Adapter, object: ImportObject, opts = options()) => {
+  const readAll = async (a: Adapter, object: ImportObject, opts: ReadOptions = options()) => {
     const pages: SourcePage[] = []
     let cursor: string | null = null
     do {
@@ -157,6 +157,29 @@ describe('adaptér Salesforce (ADR-143, C7)', () => {
     expect(results.map((r) => r.query.maxRecords)).toEqual(['500', '500'])
     expect(results[0]!.query.locator).toBeUndefined()
     expect(results[1]!.query.locator).toBeTruthy()
+  })
+
+  it('vlastnosti z mapování vlastních polí: přečtou se navíc bez opakování pole, neznámé pole odmítne dotaz, katalog je nabídne (ADR-204)', async () => {
+    sf.describe.Account = ['Id', 'Name', 'OwnerId', 'Industry', 'Rating__c']
+    sf.describe.Lead = ['Id', 'Status', 'Budget__c']
+    sf.describe.Opportunity = [...sf.describe.Opportunity!, 'Budget__c']
+    sf.objects.Account = [{ Id: '001000000000001AAA', Name: 'Alfa', OwnerId: null, Industry: 'Energy', Rating__c: null }]
+    const custom = { accounts: ['Industry', 'Rating__c', 'Name'] }
+    const { records } = await readAll(adapter(), 'accounts', { ...options(), customProperties: custom })
+    expect(records).toEqual([{ kind: 'accounts', object: 'Account', id: '001000000000001AAA', ownerId: null, name: 'Alfa', ico: null, custom: { Industry: 'Energy', Rating__c: null, Name: 'Alfa' } }])
+    expect(jobBodies()[0]!.query).toBe('SELECT Id, Name, OwnerId, Industry, Rating__c FROM Account')
+    // Lead plán describe nemá, s vlastnostmi z mapování ho přečte a neznámé pole odmítne před založením úlohy.
+    expect((await adapter().readPage('leads', null, { ...options(), customProperties: { leads: ['Neni__c'] } }).catch((e) => e)).code).toBe('source_query_rejected')
+    expect((await adapter().readPage('deals', null, { ...options(), customProperties: { deals: ['Budget__c, Id FROM User'] } }).catch((e) => e)).code).toBe('source_query_rejected')
+    expect(jobBodies()).toHaveLength(1)
+    const describeBefore = sf.requests.filter((r) => r.path.endsWith('/describe')).length
+    // Běh vlastnosti nepotřebuje, katalog je přečte jen na vyžádání (nastavení mapování).
+    expect((await adapter().catalog(new AbortController().signal)).properties).toBeUndefined()
+    expect(sf.requests.filter((r) => r.path.endsWith('/describe')).length).toBe(describeBefore)
+    sf.describe.Contact = [...sf.describe.Contact!]
+    const c = await adapter().catalog(new AbortController().signal, { pool: 'realtime', properties: true })
+    expect(c.properties!.accounts.map((p) => p.name)).toEqual(['Id', 'Industry', 'Name', 'OwnerId', 'Rating__c'])
+    expect(c.properties!.leads.map((p) => p.name)).toEqual(['Budget__c', 'Id', 'Status'])
   })
 
   it('pole IČO, které zdroj nemá nebo není platný název, odmítne dotaz před založením úlohy', async () => {

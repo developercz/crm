@@ -43,3 +43,28 @@
 .archived {
   color: var(--color-text-muted);
 }
+
+/* Historie změn hodnot vlastních polí (ADR-207). */
+.historyHeading {
+  margin: 0;
+  font-size: inherit;
+}
+.history {
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.history li {
+  border-block-end: 1px solid var(--color-surface-sunken);
+  padding-block-end: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.history p {
+  margin: 0;
+}
+.historyMeta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
