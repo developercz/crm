@@ -2,6 +2,7 @@ import { createPrivateKey } from 'node:crypto'
 import { resolve } from 'node:path'
 import { INBOUND_SOURCE_NAMES } from './inbound.js'
 import { MAX_ACCESS_TOKEN_SECONDS } from './auth.js'
+import { SecretBox } from './secret-box.js'
 import type { ErasureJournalStorageConfig, S3Config } from './storage.js'
 
 export type ErasureJournalConfig = ErasureJournalStorageConfig & { schemaPath: string }
@@ -33,6 +34,8 @@ export type Config = {
   settingsCheckSeconds: number
   // Host inbound pro příchozí webhooky, zapnuté zdroje a jejich tajemství ze správce klíčů (ADR-30, ADR-141).
   inbound: { host: string; sources: string[]; bodyLimitBytes: number; secrets: Record<string, string[]> }
+  // Klíče šifrování tajemství odběrů webhooků ze správce klíčů (WEBHOOK_SECRET_KEYS, ADR-30, ADR-218). Bez nich nejde odběr založit.
+  webhookSecretKeys: SecretBox | null
   s3: S3Config
   // Samostatný bucket deníku výmazů s vlastními klíči (ADR-133, ADR-148). API má klíč zapisovače, reapply-erasures klíč čtenáře.
   erasureJournal: ErasureJournalConfig
@@ -383,7 +386,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.50.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.51.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     configPackageSchemaPath: resolve(env.CONFIG_PACKAGE_SCHEMA_PATH ?? '../../docs/config/config-package.v1.schema.json'),
     environmentName: environmentName(env),
@@ -409,5 +412,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     quota: quotaConfig(env),
     fx: fxConfig(env),
     reports: reportsConfig(env),
+    webhookSecretKeys: SecretBox.fromEnv(env.WEBHOOK_SECRET_KEYS),
   }
 }

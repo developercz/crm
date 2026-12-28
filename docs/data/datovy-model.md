@@ -333,6 +333,24 @@ Stabilní klíče položek konfigurace (ADR-211) přidaly aditivně nulovatelný
 
 Anonymizace kopie databáze pro sandbox (ADR-213) zapisuje úspěšný ověřený běh do `platform.anonymization_runs` (migrace platform 0023): id, finished_at, status (jen verified), tables, columns, rows, violations (prázdné pole). API s `CRM_REQUIRE_ANONYMIZED=true` bez řádku nenastartuje. Klasifikaci textových a JSON sloupců každého schématu (osobní se strategií nebo bezpečný) nese registr modulů v `anonymization` a schéma platform `PLATFORM_ANONYMIZATION` (`apps/api/src/platform/anonymize.ts`). Test `apps/api/test/anonymize.test.ts` selže na sloupci bez klasifikace.
 
+### 2.21 integrations
+
+Migrace: `apps/api/migrations/integrations/0001_clients.sql` (I1, ADR-214). Registr integračních klientů, vypínatelný kill switchem `module.integrations` (vypnutý modul odmítne každý požadavek klienta 503). Identitu a tajemství drží Keycloak, CRM tajemství neukládá.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| clients | integrační klient z registru s oprávněními, rozsahem dat a kvótami | id, name, description, keycloak_client_id, status (active, suspended), permissions (text[]), data_scope (own, team, all), legal_entity_id, owner_id, quota_per_minute, quota_burst, daily_limit, service_account_sub (sub účtu služby z prvního tokenu), last_used_at, created_by, created_at, changed_by, changed_at, version | id | legal_entity_id do core.legal_entities (výchozí subjekt jako u záznamů jádra) | keycloak_client_id | clients_owner (owner_id) | ne | ne, název a popis jsou obchodní označení integrace, klasifikované jako bezpečné. Denní spotřeba je v platform.quota_daily_usage pod klíčem in:integration_requests a subjektem id klienta |
+
+### 2.22 webhooks
+
+Migrace: `apps/api/migrations/webhooks/0001_webhooks.sql` (I2, ADR-217 až ADR-219). Odběry a doručení odchozích webhooků, vypínatelné kill switchem `module.webhooks`. Doručení nesou jen identifikátory a kódy, tělo odpovědi příjemce se neukládá.
+
+| Tabulka | Účel | Klíčové sloupce | PK | FK | Unikátní | Indexy | Part. | Osobní údaje a anonymizace |
+|---|---|---|---|---|---|---|---|---|
+| subscriptions | odběr klienta s cílovou adresou a typy událostí | id, client_id, url, event_types (text[]), status (active, paused, suspended, archived), suspended_reason (failing, gone), description, secret_key_id, secret_ciphertext, previous_secret_key_id, previous_secret_ciphertext, previous_secret_expires_at, secret_rotated_at, failing_since, last_success_at, last_failure_at, created_by, created_at, changed_at, version | id | žádné (client_id do integrations.clients bez FK podle ADR-35) | jen PK | subscriptions_client (client_id) částečný bez archivovaných, subscriptions_types (gin event_types) částečný aktivní | ne | ne. Adresa může nést tajný token příjemce a tajemství je šifrované AES-256-GCM klíčem ze správce klíčů, v kopii pro sandbox se obojí nahradí neprůhlednou hodnotou (ADR-213). CHECK: url začíná https:// |
+| deliveries | doručení jedné události jednomu odběru a jeho stav | id, subscription_id, event_id, event_type, event_version, aggregate_type, aggregate_id, aggregate_version, occurred_at, ping, status (pending, retrying, succeeded, dead, skipped, closed), skip_reason, attempts, next_attempt_at, lease_until, last_status_code, last_error_code, last_duration_ms, delivered_at, created_at | id | subscription_id do webhooks.subscriptions | subscription_id, event_id | deliveries_due (next_attempt_at) částečný pending a retrying, deliveries_subscription (subscription_id, created_at desc, id desc), deliveries_dead (subscription_id) částečný dead | ne | ne, jen id záznamu. Úklid podle webhook_delivery_retention_days kromě čekajících a dead. V kopii pro sandbox se vyprázdní |
+| attempts | pokusy o doručení bez těla odpovědi | delivery_id, attempt, started_at, duration_ms, status_code, error_code, outcome | delivery_id, attempt | delivery_id do webhooks.deliveries s ON DELETE CASCADE | jen PK | žádné | ne | ne. CHECK: error_code jen kód [a-z0-9_]. V kopii pro sandbox se vyprázdní |
+
 ## 3. ER diagramy
 
 Plná čára je cizí klíč v databázi. Přerušovaná čára je logická vazba přes uuid bez cizího klíče.

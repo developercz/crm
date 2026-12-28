@@ -383,6 +383,24 @@ Balíček konfigurace, náhled rozdílů, konflikty, schválení a historie (ADR
 | 27.7 | alena.adminova | Politiky, Schválení importu konfigurace na U každého balíčku se změnou. Nahrát balíček se změnou číselníku a použít. | Import čeká na schválení s důvodem politiky. |
 | 27.8 | ondrej.obchodnik | Otevřít /settings/config. | Oddíl Konfigurace v navigaci není, adresa vrátí zprávu o chybějícím oprávnění. |
 
+## 28. Integrace a odchozí webhooky
+
+Integrační klienti, kvóty, odběry, tajemství, doručení a pozastavení (ADR-214 až ADR-219). Předpoklad: lokální Keycloak s důvěrným klientem `zkusebni-integrace` jen s grantem client credentials (docs/provoz/integrace.md), politika Povolené domény webhooků s doménou testovacího příjemce, například webhook.site nebo vlastní server s certifikátem, a klíč WEBHOOK_SECRET_KEYS v lokálním prostředí.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 28.1 | alena.adminova | Nastavení, Integrace, Registrovat klienta `zkusebni-integrace` s oprávněními Čtení firem a Správa vlastních odběrů webhooků, rozsah Záznamy vlastníka klienta, vlastník ondrej.obchodnik. | Klient je v tabulce jako Aktivní, Zatím se nepřihlásil. Citlivá oprávnění se v seznamu nenabízejí. Audit `integration.client_created`. |
+| 28.2 | integrátor (curl) | Získat token grantem client credentials a zavolat GET /v1/integration-clients/me a GET /v1/accounts. | 200, odpověď nese hlavičky RateLimit-Policy a RateLimit. Seznam firem obsahuje jen firmy Ondřeje. Detail klienta ukazuje Svázaný po prvním přihlášení. |
+| 28.3 | integrátor (curl) | Zavolat GET /v1/settings/policies a POST /v1/leads/{id}/convert. | 403 s typem integration-operation-forbidden, v auditu permission.denied s aktérem client. |
+| 28.4 | alena.adminova | Pozastavit klienta. Integrátor zopakuje GET /v1/accounts. | 403 integration-client-suspended. Po Obnovit klienta znovu 200. |
+| 28.5 | alena.adminova | V detailu klienta založit odběr na http adresu, pak na doménu mimo politiku, pak na povolenou https adresu s událostí account.created. | První dvě odmítnutí u pole adresy, třetí založí odběr a jednou ukáže tajemství whsec_. Po obnovení stránky tajemství není vidět. |
+| 28.6 | ondrej.obchodnik, příjemce | Založit firmu. Na příjemci ověřit hlavičky webhook-id, webhook-timestamp, webhook-signature a podpis tajemstvím z 28.5. | Do několika sekund přijde POST s typem account.created a id firmy bez názvu. Podpis sedí. Historie doručení ukáže Doručeno s HTTP kódem a dobou. |
+| 28.7 | petr.svoboda, příjemce | Založit firmu s vlastníkem Petr. | Doručení je Přeskočeno, záznam mimo rozsah dat klienta, příjemce nic nedostane. |
+| 28.8 | alena.adminova | Vyměnit tajemství, založit další firmu. | Nové tajemství se ukáže jednou, doručení nese dva podpisy a ověří ho staré i nové tajemství. |
+| 28.9 | alena.adminova, příjemce | Příjemce vrací 500. Založit firmu a počkat na opakování. Pak Poslat testovací událost. | Doručení přejde na Opakuje se s rostoucím odstupem, po vyčerpání pokusů Nedoručeno a alert CrmWebhookDeadLetter. Doručit znovu po opravě příjemce doručí. Testovací událost má typ webhook.ping. |
+| 28.10 | alena.adminova | Nastavit politiku Automatické pozastavení odběru na 1 hodinu a nechat příjemce hodinu selhávat. | Odběr je Pozastavený automaticky, Ondřej a Alena dostanou upozornění vedoucí na detail odběru, alert CrmWebhookSubscriptionSuspended. Obnovit odběr ho vrátí. |
+| 28.11 | ondrej.obchodnik | Otevřít /settings/integrations. | Oddíl Integrace v navigaci není, adresa vrátí zprávu o chybějícím oprávnění. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

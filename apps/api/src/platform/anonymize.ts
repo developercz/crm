@@ -306,10 +306,13 @@ export async function anonymizeDatabase(db: Db, specs: AnonymizationSpec[], opts
       custom.get(d.entity)!.set(d.key, d)
     }
     const truncated: string[] = []
-    for (const s of specs) for (const t of s.truncate ?? []) {
-      const [schema, table] = t.split('.')
-      await sql`TRUNCATE ${sql.id(schema!, table!)}`.execute(tx)
-      truncated.push(t)
+    // Technické tabulky modulu jedním příkazem, aby šly vyprázdnit i tabulky provázané cizím klíčem uvnitř modulu
+    // (například pokusy doručení webhooků), bez CASCADE, který by vyprázdnil i nevyjmenovanou tabulku.
+    for (const s of specs) {
+      const tables = s.truncate ?? []
+      if (!tables.length) continue
+      await sql`TRUNCATE ${sql.join(tables.map((t) => sql.id(...(t.split('.') as [string, string]))))}`.execute(tx)
+      truncated.push(...tables)
     }
     const byTable = new Map<string, { column: string; strategy: AnonStrategy; jsonb: boolean }[]>()
     for (const s of specs) for (const [c, strategy] of Object.entries(s.personal)) {

@@ -6,7 +6,9 @@ export const ROLES = ['admin', 'sales', 'manager', 'service', 'readonly', 'bi', 
 export type Role = (typeof ROLES)[number]
 
 // clientId je klient, který token vydal (azp). Určuje pool příchozí kvóty, token bez azp patří do poolu bulk (ADR-163).
-export type User = { id: string; roles: Role[]; displayName: string; email: string | null; clientId: string | null }
+// serviceClientId je nárok client_id, který Keycloak dává jen tokenu účtu služby (grant client credentials). Podle něj
+// a podle azp pozná platforma integračního klienta (ADR-214).
+export type User = { id: string; roles: Role[]; displayName: string; email: string | null; clientId: string | null; serviceClientId?: string | null }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -63,6 +65,7 @@ export function createAuthenticator(opts: {
       displayName: claim('name') ?? claim('preferred_username') ?? payload.sub,
       email: claim('email'),
       clientId: claim('azp'),
+      serviceClientId: claim('client_id') ?? claim('clientId'),
     }
   }
 }

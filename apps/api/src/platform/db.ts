@@ -936,6 +936,80 @@ export type Database = {
     created_at: Timestamp
     version: number
   }
+  'integrations.clients': {
+    id: string
+    name: string
+    description: string | null
+    keycloak_client_id: string
+    status: string
+    permissions: string[]
+    data_scope: string
+    legal_entity_id: string
+    owner_id: string
+    quota_per_minute: number | null
+    quota_burst: number | null
+    daily_limit: number | null
+    service_account_sub: string | null
+    last_used_at: Timestamp | null
+    created_by: string
+    created_at: Timestamp
+    changed_by: string | null
+    changed_at: Timestamp | null
+    version: Generated<number>
+  }
+  'webhooks.subscriptions': {
+    id: string
+    client_id: string
+    url: string
+    event_types: string[]
+    status: string
+    suspended_reason: string | null
+    description: string | null
+    secret_key_id: string
+    secret_ciphertext: string
+    previous_secret_key_id: string | null
+    previous_secret_ciphertext: string | null
+    previous_secret_expires_at: Timestamp | null
+    secret_rotated_at: Timestamp | null
+    failing_since: Timestamp | null
+    last_success_at: Timestamp | null
+    last_failure_at: Timestamp | null
+    created_by: string
+    created_at: Timestamp
+    changed_at: Timestamp | null
+    version: Generated<number>
+  }
+  'webhooks.deliveries': {
+    id: string
+    subscription_id: string
+    event_id: string | null
+    event_type: string
+    event_version: number
+    aggregate_type: string | null
+    aggregate_id: string | null
+    aggregate_version: number | null
+    occurred_at: Timestamp
+    ping: Generated<boolean>
+    status: string
+    skip_reason: string | null
+    attempts: Generated<number>
+    next_attempt_at: Timestamp | null
+    lease_until: Timestamp | null
+    last_status_code: number | null
+    last_error_code: string | null
+    last_duration_ms: number | null
+    delivered_at: Timestamp | null
+    created_at: Timestamp
+  }
+  'webhooks.attempts': {
+    delivery_id: string
+    attempt: number
+    started_at: Timestamp
+    duration_ms: number
+    status_code: number | null
+    error_code: string | null
+    outcome: string
+  }
   'org.teams': {
     id: string
     name: string

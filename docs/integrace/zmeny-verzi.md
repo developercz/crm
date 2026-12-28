@@ -1,0 +1,33 @@
+# Změny verzí a zastarávání
+
+Verze kontraktu je v `info.version` souboru [crm-public-api.yaml](crm-public-api.yaml). Cesty API se mezi verzemi nemění (`/v1`).
+
+## Bez upozornění
+
+Tyto změny mohou přijít kdykoli, integrace s nimi musí počítat:
+
+- nová operace, nový nepovinný parametr, nová nepovinná hlavička,
+- nové pole v odpovědi a v doručení webhooku,
+- nová hodnota výčtu v odpovědi (neznámou hodnotu zpracujte jako obecný případ),
+- nový typ chyby se stejným stavovým kódem, nový typ odebíratelné události,
+- změna textů `title`, `detail` a `message`.
+
+## S ohlášením
+
+Změna, která by existující integraci rozbila (odebrání operace, pole nebo hodnoty, nové povinné pole, změna významu), vychází jako nová operace nebo nová verze pole souběžně se starou. Stará operace se označí jako zastaralá:
+
+```
+Deprecation: @1830297600
+Sunset: Wed, 01 Jul 2028 00:00:00 GMT
+Link: <https://crm.example.cz/docs/integrace/zmeny-verzi.md>; rel="deprecation"
+```
+
+- `Deprecation` (RFC 9745) nese okamžik zastarání, `Sunset` (RFC 8594) datum odebrání, nejméně 6 měsíců po zastarání.
+- Ohlášení jde vlastníkům integračních klientů a do changelogu tohoto průvodce.
+- Typ události webhooku se mění novou verzí (`version`) doručovanou souběžně se starou, dokud odběry staré verze nezaniknou.
+
+Dnes žádná operace zastaralá není.
+
+## Changelog
+
+- **1.51 (28. 12. 2026):** první verze API pro integrace a odchozích webhooků.

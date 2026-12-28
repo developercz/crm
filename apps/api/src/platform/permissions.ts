@@ -2,6 +2,7 @@ import { sql, type Selectable } from 'kysely'
 import type { Contract, Operation } from './contract.js'
 import type { Database, Db, Tx } from './db.js'
 import type { Role, User } from './auth.js'
+import type { IntegrationClientRecord } from './integration-clients.js'
 import { problems } from './problem.js'
 import { definePort } from './modules.js'
 import { settingsChanged } from './settings-version.js'
@@ -60,10 +61,15 @@ export const DEFAULT_DATA_SCOPE: Record<Role, DataScope> = {
 
 const SCOPE_ORDER: DataScope[] = ['own', 'team', 'all']
 
+// kind client je integrační klient z registru (ADR-214). Rozsah dat se počítá vůči scopeUserId, u uživatele je to on sám,
+// u klienta jeho vlastník. Bez kind jde o uživatele.
 export type Principal = User & {
   permissions: Set<string>
   scope: DataScope
   has(permission: string): boolean
+  kind?: 'user' | 'client'
+  scopeUserId?: string
+  integrationClient?: IntegrationClientRecord
 }
 
 export class PermissionService {
@@ -115,7 +121,7 @@ export class PermissionService {
     const scope = user.roles
       .map((r) => this.scopes[r])
       .reduce<DataScope>((best, s) => (SCOPE_ORDER.indexOf(s) > SCOPE_ORDER.indexOf(best) ? s : best), 'own')
-    return { ...user, permissions, scope, has: (p) => permissions.has(p) }
+    return { ...user, permissions, scope, has: (p) => permissions.has(p), kind: 'user', scopeUserId: user.id }
   }
 
   // Vyhodnocení fail-closed (ADR-94). Chybějící oprávnění vrací 403.
@@ -136,8 +142,9 @@ export const teamMembershipPort = definePort<TeamMembership>('platform', 'team_m
 // Vlastníci, jejichž záznamy uživatel vidí. Null znamená bez omezení (ADR-28, ADR-104). Moduly ho berou z kontextu požadavku.
 export async function visibleOwners(db: Db | Tx, principal: Principal, today: string, teamMembers: TeamMembership): Promise<string[] | null> {
   if (principal.scope === 'all') return null
-  if (principal.scope === 'own') return [principal.id]
-  return [...new Set([principal.id, ...(await teamMembers(db, principal.id, today))])]
+  const base = principal.scopeUserId ?? principal.id
+  if (principal.scope === 'own') return [base]
+  return [...new Set([base, ...(await teamMembers(db, base, today))])]
 }
 
 // Záznam s daným vlastníkem je v rozsahu dat uživatele. Lead bez vlastníka vidí každý s oprávněním ke čtení (ADR-104).

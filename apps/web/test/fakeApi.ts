@@ -15,6 +15,7 @@ import { zonedInput } from '../src/i18n/format'
 import { fakeCustomFieldSeed, fakeCustomFields } from './fakeCustomFields'
 import { fakeLayouts } from './fakeLayouts'
 import { fakeConfig } from './fakeConfig'
+import { fakeIntegrations } from './fakeIntegrations'
 
 export { MESSAGES }
 
@@ -222,6 +223,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     i18n: ['platform'],
     import: ['activities', 'core', 'deals', 'dedupe', 'leads', 'platform', 'settings', 'tasks'],
     inbound: ['platform'],
+    integrations: ['core', 'platform'],
     leads: ['core', 'deals', 'dedupe', 'org', 'platform', 'processes', 'settings'],
     notifications: ['deals', 'platform', 'processes'],
     org: ['i18n', 'platform'],
@@ -233,6 +235,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     settings: ['i18n', 'org', 'platform'],
     tasks: ['core', 'deals', 'leads', 'platform'],
     views: ['org', 'platform', 'settings'],
+    webhooks: ['integrations', 'org', 'platform'],
   }
   const MODULES = Object.keys(REQUIRES).sort()
   const features: FeatureFlag[] = [
@@ -379,6 +382,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   )
   // Validační pravidla, rozložení a mapování konverze (ADR-200 až ADR-203) se stejným vyhodnocením jako API.
   const config = fakeConfig({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p) })
+  // Integrační klienti a odběry webhooků (ADR-214 až ADR-219).
+  const integrations = fakeIntegrations({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p) })
   const layouts = fakeLayouts({
     me: SELF,
     roles: () => user.roles ?? [],
@@ -713,6 +718,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const handled = config.get(path)
         if (handled !== NOT_HANDLED) return handled as T
       }
+      if (path.startsWith('/v1/settings/integration-clients') || path.startsWith('/v1/webhook-')) {
+        const handled = integrations.get(path, query as Record<string, unknown> | undefined)
+        if (handled !== NOT_HANDLED) return handled as T
+      }
       if (path.startsWith('/v1/settings/calendars')) {
         const handled = calendars.get(path, query)
         if (handled !== undefined) return handled as T
@@ -914,6 +923,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       }
       if (path.startsWith('/v1/settings/config/')) {
         const handled = config.post(path, body as Record<string, unknown>, o as { ifMatch?: number })
+        if (handled !== NOT_HANDLED) return handled as T
+      }
+      if (path.startsWith('/v1/settings/integration-clients') || path.startsWith('/v1/webhook-')) {
+        const handled = integrations.post(path, body as Record<string, unknown>, o as { ifMatch?: number })
         if (handled !== NOT_HANDLED) return handled as T
       }
       if (path.startsWith('/v1/settings/calendars')) {
@@ -1326,6 +1339,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         failNext.delete(`PATCH ${path}`)
         throw fail
       }
+      if (path.startsWith('/v1/settings/integration-clients/') || path.startsWith('/v1/webhook-subscriptions/')) {
+        const handled = integrations.patch(path, body as Record<string, unknown>, o)
+        if (handled !== NOT_HANDLED) return handled as T
+      }
       if (path.startsWith('/v1/reports/') || path.startsWith('/v1/dashboards/')) {
         const handled = reports.patch(path, body, o)
         if (handled !== undefined) return structuredClone(handled) as T
@@ -1577,5 +1594,5 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       return structuredClone(p) as T
     },
   }
-  return { api, customFields, layouts, config, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
+  return { api, customFields, layouts, config, integrations, calls, downloads, inactiveUsers, imports, fx, reports, accounts, contacts, deals, leads, processes, attachments, activities, tasks, uploads, opened, failNext, problem: apiProblem, ME, OTHER, LEAD_MANAGER, LEGAL, SELF }
 }

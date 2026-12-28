@@ -12,6 +12,8 @@ import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platfo
 import { jobsOf } from '../src/platform/scheduler.js'
 import { REDIS_CLIENT_ACCESS, globalFetchUses, redisClientImports, SETTINGS_TABLES, checkImportGraph, checkJournalImports, JOURNAL_ACCESS, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
+import { checkIntegrationRules, INTEGRATION_FORBIDDEN_PREFIXES } from '../src/platform/contract.js'
+import { WEBHOOK_EVENTS } from '../src/modules/webhooks/index.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
   id,
@@ -40,7 +42,7 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
   })
 
   it('migrace závislosti běží dřív', () => {
-    expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'views', 'notifications', 'inbound', 'import', 'fx', 'reports', 'privacy', 'config'])
+    expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'views', 'notifications', 'inbound', 'import', 'fx', 'integrations', 'reports', 'privacy', 'webhooks', 'config'])
   })
 
   it('hledání pokrývá právě typy z kontraktu, každý jedním modulem (ADR-112)', () => {
@@ -603,5 +605,58 @@ describe('opakování podle klíče idempotence (ADR-142)', () => {
     const statements = scheduler.split('\n').filter((l) => l.includes('idempotency_keys'))
     expect(statements.length).toBeGreaterThan(0)
     for (const l of statements) expect(l).toMatch(/DELETE FROM platform\.idempotency_keys/)
+  })
+})
+
+describe('operace pro integrace a odebíratelné události (ADR-215, ADR-217)', () => {
+  it('operace pro integrace nevyžadují citlivé oprávnění, nejsou inbound ani pod zakázanými cestami a klient nemá citlivé oprávnění', () => {
+    const ops = [...contract.operations.values()].filter((o) => o.integrationAccess)
+    expect(ops.length).toBeGreaterThan(20)
+    for (const o of ops) {
+      expect(o.inbound, o.operationId).toBe(false)
+      expect(o.auditDenied, o.operationId).toBeNull()
+      expect(INTEGRATION_FORBIDDEN_PREFIXES.some((p) => o.path.startsWith(p)), o.operationId).toBe(false)
+      expect(o.requiredPermissions.filter((p) => contract.permissions.get(p)!.sensitive), o.operationId).toEqual([])
+    }
+    expect(contract.integrationPermissions.filter((p) => contract.permissions.get(p)!.sensitive)).toEqual([])
+    // Nikdy pro integrace: nastavení, role, výmaz, konfigurace, export reportů, tělo e-mailu, audit a import.
+    for (const id of ['getEmailBody', 'exportReport', 'updatePolicies', 'updateRolePermissions', 'createErasureRequest', 'exportConfig', 'listAudit', 'createImportRun', 'convertLead', 'listIntegrationClients']) {
+      const op = contract.operations.get(id)
+      if (op) expect(op.integrationAccess, id).toBe(false)
+    }
+  })
+
+  it('kontrola pravidel pozná citlivé oprávnění, inbound, zakázanou cestu, neplatnou hodnotu a neznámé rozšíření', () => {
+    const doc = {
+      'x-permission-catalog': { permissions: { 'a:read': {}, 'b:secret': { sensitive: true } } },
+      paths: {
+        '/v1/a': { get: { operationId: 'ok', 'x-integration-access': true, 'x-required-permissions': ['a:read'] } },
+        '/v1/b': { get: { operationId: 'sens', 'x-integration-access': true, 'x-required-permissions': ['b:secret'] } },
+        '/v1/settings/x': { get: { operationId: 'settings', 'x-integration-access': true, 'x-required-permissions': [] } },
+        '/v1/inbound/x': { post: { operationId: 'inb', security: [], 'x-integration-access': true } },
+        '/v1/c': { get: { operationId: 'val', 'x-integration-access': 'ano' }, post: { operationId: 'ext', 'x-integration-scope': 1 } },
+        '/v1/d': { get: { operationId: 'any', 'x-integration-access': true, 'x-required-permissions': [], 'x-required-permissions-any': ['b:secret'] } },
+      },
+    }
+    const r = checkIntegrationRules(doc)
+    expect(r.permissions).toEqual(['a:read'])
+    expect(r.errors).toEqual([
+      'sens: operace pro integrace vyžaduje citlivé oprávnění b:secret',
+      'settings: operace pro integrace pod zakázanou cestou /v1/settings/x',
+      'inb: inbound operace pro integrace',
+      'val: x-integration-access smí mít jen hodnotu true',
+      'ext: neznámé rozšíření x-integration-scope',
+      'any: x-required-permissions-any nejde splnit necitlivým oprávněním',
+    ])
+  })
+
+  it('odebíratelné události modulu webhooks odpovídají x-webhook-events a katalogu událostí', () => {
+    expect(Object.keys(WEBHOOK_EVENTS).sort()).toEqual([...contract.webhookEvents.keys()].sort())
+    const schemas = new Set(readdirSync(EVENTS_DIR))
+    for (const [type, e] of contract.webhookEvents) {
+      expect(WEBHOOK_EVENTS[type], type).toEqual({ version: e.version, record: e.record, permission: e.permission })
+      expect(schemas.has(`${type}.v${e.version}.json`), type).toBe(true)
+      expect(contract.integrationPermissions, type).toContain(e.permission)
+    }
   })
 })

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crm.example.cz/schemas/events/webhook.subscription_suspended.v1.json",
+  "title": "webhook.subscription_suspended",
+  "description": "Odběr odchozích webhooků se automaticky pozastavil po trvalém selhávání doručení (failing) nebo po odpovědi 410 příjemce (gone) (ADR-218). Publikuje úloha webhooks.deliver. Podle ní modul upozornění upozorní vlastníka integračního klienta. Jen identifikátory a kód důvodu, bez adresy odběru. Producent webhooks.",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "webhook.subscription_suspended"
+    },
+    "version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "webhook_subscription"
+    },
+    "actor": {
+      "properties": {
+        "type": {
+          "const": "system"
+        }
+      }
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "subscription_id",
+        "client_id",
+        "owner_id",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "subscription_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "client_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "owner_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "failing",
+            "gone"
+          ]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "7d4f2c1e-0000-4000-8000-000000000001",
+      "type": "webhook.subscription_suspended",
+      "version": 1,
+      "occurred_at": "2026-12-28T10:00:00Z",
+      "producer": "crm",
+      "aggregate_type": "webhook_subscription",
+      "aggregate_id": "7d4f2c1e-0000-4000-8000-000000000002",
+      "aggregate_version": 3,
+      "correlation_id": "7d4f2c1e-0000-4000-8000-000000000003",
+      "causation_id": null,
+      "actor": {
+        "type": "system",
+        "id": null
+      },
+      "data": {
+        "subscription_id": "7d4f2c1e-0000-4000-8000-000000000002",
+        "client_id": "7d4f2c1e-0000-4000-8000-000000000004",
+        "owner_id": "7d4f2c1e-0000-4000-8000-000000000005",
+        "reason": "failing"
+      }
+    }
+  ]
+}

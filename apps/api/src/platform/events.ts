@@ -10,10 +10,11 @@ import type { Principal } from './permissions.js'
 import type { User } from './auth.js'
 import type { FeatureReader } from './features.js'
 import { inboxError, logError } from './errors.js'
+import { actorTypeOf } from './integration-clients.js'
 import { SpanKind } from '@opentelemetry/api'
 import { currentTraceparent, linkFromTraceparent, withSpan } from './tracing.js'
 
-export type Actor = { type: 'user' | 'system' | 'integration'; id: string | null }
+export type Actor = { type: 'user' | 'system' | 'integration' | 'client'; id: string | null }
 
 export type EventInput = {
   type: string
@@ -86,7 +87,8 @@ export class EventWriter {
       aggregate_version: input.aggregateVersion,
       correlation_id: input.correlationId,
       causation_id: input.causationId ?? null,
-      actor: input.actor,
+      // Aktér uživatel s id integračního klienta požadavku je aktér client (ADR-214).
+      actor: { ...input.actor, type: actorTypeOf(input.actor.type, input.actor.id) },
       data: input.data,
     }
     this.schemas?.validate(event)

@@ -62,6 +62,10 @@ const SETTINGS: [string, string | RegExp][] = [
   ['/settings/features', 'Moduly a funkce'],
   // Konfigurace mezi prostředími s historií a import čekající na schválení (ADR-211, ADR-212).
   ['/settings/config', 'Konfigurace'],
+  // Integrační klienti, detail klienta s odběry a detail odběru s historií doručení (ADR-214 až ADR-219).
+  ['/settings/integrations', 'Integrace'],
+  ['/settings/integrations/1a7e0000-0000-4000-8000-000000000001', 'Zapier – marketing'],
+  ['/settings/integrations/subscriptions/5ab50000-0000-4000-8000-000000000004', /Odběr n8n\.firma\.cz/],
   ['/settings/config/imports/c0f10000-0000-4000-8000-000000000002', 'Náhled importu konfigurace'],
   ['/settings/org', 'Organizace'],
   ['/settings/calendars', 'Pracovní kalendáře'],

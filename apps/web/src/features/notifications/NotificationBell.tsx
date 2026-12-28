@@ -25,6 +25,9 @@ export function notificationHref(n: Notification): string {
     // Nový držitel citlivého oprávnění (ADR-165). Audit jeho změn ukáže, co a kdo přidělil. Přístup ověří stránka auditu.
     case 'user':
       return `/settings/audit?${new URLSearchParams({ entity_type: 'user', entity_id: n.entity_id, action: 'user.sensitive_access_changed' })}`
+    // Automaticky pozastavený odběr webhooků (ADR-218). Detail odběru ověří oprávnění crm:integrations:manage.
+    case 'webhook_subscription':
+      return `/settings/integrations/subscriptions/${n.entity_id}`
     default:
       return '/settings/roles'
   }

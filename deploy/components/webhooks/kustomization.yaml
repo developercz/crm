@@ -1,0 +1,17 @@
+# Odchozí webhooky v prostředí (ADR-217, ADR-218). Overlay ho přidá do components, až bude ve správci klíčů pod crm/webhooks
+# klíč šifrování tajemství odběrů ve vlastnosti keys ve tvaru id:base64 32 bajtů (více klíčů oddělených čárkou při rotaci,
+# první šifruje). Bez klíče API odběr nezaloží (503) a doručování neodešle nic. Postup a rotace v docs/provoz/integrace.md.
+# Sandbox komponentu nepoužívá, konektory ven jsou tam vypnuté (ADR-213).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+  - networkpolicy.yaml
+patches:
+  - target: { kind: Deployment, name: crm-api }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: crm-api-webhooks

@@ -352,4 +352,21 @@ export class InboundQuota {
     this.deps.metrics?.quotaCheckDuration(Number(process.hrtime.bigint() - started) / 1e9)
     return result.allowed ? { allowed: true } : { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(result.waitMs / 1000)) }
   }
+
+  // Bucket integračního klienta v poolu bulk podle id klienta z registru s limity klienta nebo politik (ADR-216).
+  // Vrací i zbývající tokeny pro hlavičku RateLimit.
+  async checkClient(clientId: string, limits: { capacity: number; perSecond: number }, cost: number): Promise<{ allowed: boolean; remaining: number; retryAfterSeconds: number }> {
+    const started = process.hrtime.bigint()
+    const bucket: BucketSpec = { key: inboundKey('bulk', `client:${clientId}`), ...limits }
+    let result = this.deps.store ? await this.deps.store.take([bucket], cost) : null
+    let outcome: InboundResult
+    if (result) outcome = result.allowed ? 'allowed' : 'limited'
+    else {
+      result = this.local.take([bucket], cost)
+      outcome = result.allowed ? 'local' : 'limited'
+    }
+    this.deps.metrics?.quotaDecision('bulk', outcome)
+    this.deps.metrics?.quotaCheckDuration(Number(process.hrtime.bigint() - started) / 1e9)
+    return { allowed: result.allowed, remaining: result.remaining, retryAfterSeconds: Math.max(1, Math.ceil(result.waitMs / 1000)) }
+  }
 }

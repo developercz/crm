@@ -17,6 +17,8 @@ const PERMISSIONS = [
   'crm:custom_fields:history', 'crm:dedupe:decide',
   // Konfigurace mezi prostředími: stažení a nahrání balíčku (ADR-211).
   'crm:settings:config_export', 'crm:settings:config_import',
+  // Integrační klienti a odběry webhooků (ADR-214, ADR-217).
+  'crm:integrations:manage',
 ]
 const params = new URLSearchParams(window.location.search)
 // Úvodní stránku určí aplikace podle oprávnění, Jana začíná ve Firmách a posuzovatelka v Ke zpracování (ADR-174).

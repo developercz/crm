@@ -57,6 +57,10 @@ export class Metrics {
   // Přijetí vyhodnocení reportů v podu (ADR-191): ihned, po čekání, nebo odmítnuto po vypršení čekání. A počet běžících.
   private readonly reportAdmissions = new Map<string, number>()
   private reportsRunningNow = 0
+  // Integrační klienti (ADR-214, ADR-216) a odchozí webhooky (ADR-218). Štítky jen kódy, bez id klienta a odběru.
+  private integrationRequests = 0
+  private readonly integrationRejections = new Map<string, number>()
+  private readonly webhookAttempts = new Map<string, number>()
 
   // problem je typ problem+json odpovědi (slug ProblemError), například module-disabled. Podle něj pravidla SLO
   // rozliší záměrně vypnutý modul od selhání (docs/provoz/observabilita-slo.md). Hodnoty jsou z kódu, ne od klienta.
@@ -145,6 +149,19 @@ export class Metrics {
     this.reportsRunningNow = count
   }
 
+  integrationRequest() {
+    this.integrationRequests += 1
+  }
+
+  integrationRejected(reason: string) {
+    inc(this.integrationRejections, `reason="${reason}"`)
+  }
+
+  // Výsledek pokusu o doručení webhooku: succeeded, nebo kód chyby (timeout, http_5xx, blocked_address a další).
+  webhookAttempt(result: string) {
+    inc(this.webhookAttempts, `result="${result}"`)
+  }
+
   render(extra: string[] = []): string {
     const lines = ['# TYPE crm_http_requests_total counter']
     for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
@@ -179,6 +196,11 @@ export class Metrics {
     lines.push('# HELP crm_report_admissions_total Přijetí vyhodnocení reportů v podu: ihned, po čekání na pool, odmítnuto 429', '# TYPE crm_report_admissions_total counter')
     for (const [k, v] of this.reportAdmissions) lines.push(`crm_report_admissions_total{${k}} ${v}`)
     lines.push('# HELP crm_report_evaluations_running Vyhodnocení reportů, která v podu právě běží', '# TYPE crm_report_evaluations_running gauge', `crm_report_evaluations_running ${this.reportsRunningNow}`)
+    lines.push('# TYPE crm_integration_requests_total counter', `crm_integration_requests_total ${this.integrationRequests}`)
+    lines.push('# HELP crm_integration_rejected_total Odmítnuté požadavky integračních klientů podle důvodu', '# TYPE crm_integration_rejected_total counter')
+    for (const [k, v] of this.integrationRejections) lines.push(`crm_integration_rejected_total{${k}} ${v}`)
+    lines.push('# HELP crm_webhook_attempts_total Pokusy o doručení webhooků podle výsledku', '# TYPE crm_webhook_attempts_total counter')
+    for (const [k, v] of this.webhookAttempts) lines.push(`crm_webhook_attempts_total{${k}} ${v}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))

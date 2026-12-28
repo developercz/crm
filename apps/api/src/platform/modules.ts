@@ -41,6 +41,8 @@ export type RequestContext = {
   // maxQuotaCost je nejvyšší x-quota-cost operace, kapacita bucketu poolu nesmí být menší (ADR-163).
   policyCatalog: { keys: string[]; defaultOf(key: string): unknown; maxQuotaCost: number }
   permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
+  // Necitlivá oprávnění operací pro integrace, která lze přiřadit integračnímu klientovi (ADR-215).
+  integrationPermissions: string[]
   // Parametry dotazu operace z kontraktu a jejich validace, například pro filtry uložených pohledů (ADR-121).
   queryParams: { names(operationId: string): string[]; validate(operationId: string, values: Record<string, unknown>): FieldError[] }
   // Spustí účastníky sloučení všech modulů v téže transakci (ADR-68, ADR-82).

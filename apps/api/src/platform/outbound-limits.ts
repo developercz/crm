@@ -3,7 +3,7 @@
 // na tarifu zákazníka se neodhadují, brána je čte z hlaviček odpovědí zdroje. Katalog je horní mez, brána vždy
 // respektuje 429 a Retry-After zdroje. Pravidla firmy (podíl realtime a rezerva pro jiné integrace) jsou politiky.
 
-export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce', 'cnb'] as const
+export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce', 'cnb', 'webhook'] as const
 export type OutboundSystem = (typeof OUTBOUND_SYSTEMS)[number]
 
 // Okno limitu: počet volání za počet sekund.
@@ -84,6 +84,13 @@ export const OUTBOUND_LIMITS: Record<OutboundSystem, SystemLimits> = {
   },
   // ČNB, kurzovní lístek devizového trhu (ADR-177). ČNB limity veřejného textového výstupu nezveřejňuje. Konektor stahuje
   // jeden lístek denně a při doplnění roční soubory, proto jedno souběžné volání na rozsah a jinak jen 429 a Retry-After.
+  // Odchozí webhooky (ADR-218). Rozsah je id odběru. Limity cíle neznáme, příjemce je určuje odpovědí 429 a Retry-After,
+  // dvě souběžná doručení na odběr chrání příjemce před zahlcením při dohánění fronty.
+  webhook: {
+    rates: [],
+    concurrency: 2,
+    source: 'Standard Webhooks, doporučení příjemcům (https://www.standardwebhooks.com, ověřeno 28. 12. 2026)',
+  },
   cnb: {
     rates: [],
     concurrency: 1,

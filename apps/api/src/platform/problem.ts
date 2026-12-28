@@ -36,6 +36,9 @@ export class ProblemError extends Error {
     super(slug)
   }
 
+  // Odmítnutí už je v auditu, platforma ho nezapíše podruhé (ADR-149).
+  audited = false
+
   get title(): Msg {
     return msg(`api.problem.${this.slug.replaceAll('-', '_')}`)
   }

@@ -25,6 +25,8 @@ import type { InboundQuota } from './platform/quota.js'
 import { DailyQuota } from './platform/quota-daily.js'
 import { CustomFieldCache, activeUserIds, customFieldsContext, recordRefResolvers, type CustomEntity } from './platform/custom-fields.js'
 import { validationRulesContext } from './platform/validation-rules.js'
+import { clientPrincipal, INTEGRATION_DAILY_KEY, integrationClientsPort, rateLimitHeaders, runAsClient, type IntegrationClients } from './platform/integration-clients.js'
+import type { Principal } from './platform/permissions.js'
 import type { ReportLookup } from './platform/reports.js'
 
 export type AppDeps = {
@@ -72,6 +74,17 @@ const responseProblem = new WeakMap<FastifyRequest, string>()
 
 // Přihlášený uživatel požadavku pro jazyk chybové odpovědi.
 const requestUser = new WeakMap<FastifyRequest, string>()
+// Požadavek integračního klienta: aktér auditu odmítnutí je client (ADR-214).
+const requestClient = new WeakSet<FastifyRequest>()
+// Hlavičky stavu kvóty integračního klienta, které nese každá jeho odpověď včetně chyb (ADR-216).
+const quotaHeaders = new WeakMap<FastifyRequest, Record<string, string>>()
+
+// Integrační klienti z registru modulu integrations přes volitelný port platformy (ADR-214). Bez implementace v registru
+// každý token účtu služby odmítne s 401 (fail-closed).
+function integrationClientsOf(deps: AppDeps): { clients: IntegrationClients; module: string } | null {
+  if (!deps.modules.some((m) => (m.implements ?? []).some((b) => b.port.id === integrationClientsPort.id))) return null
+  return { clients: deps.ports.get(integrationClientsPort), module: deps.ports.implementer(integrationClientsPort) }
+}
 
 const header = (req: FastifyRequest, name: string): string | undefined => {
   const v = req.headers[name.toLowerCase()]
@@ -152,6 +165,12 @@ export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
     t.span.end()
   }
   app.addHook('onRequestAbort', async (req) => endRequestSpan(req, null))
+
+  // Hlavičky RateLimit-Policy a RateLimit u každé odpovědi integračnímu klientovi, i chybové (ADR-216).
+  app.addHook('onSend', async (req, reply) => {
+    const h = quotaHeaders.get(req)
+    if (h) for (const [k, v] of Object.entries(h)) reply.header(k, v)
+  })
 
   app.addHook('onRequest', async (req) => {
     const given = req.headers['x-request-id']
@@ -387,13 +406,14 @@ async function handleAuditingDenied(
     if (err instanceof TokenLifetimeRejected) await auditTokenRejected(deps, op, req, err)
     const actor = requestUser.get(req)
     if (!(err instanceof ProblemError) || err.status !== 403 || !actor) throw err
+    if (err.audited) throw err
     try {
       const rule = op.auditDenied
       // Id záznamu jde do auditu jen tehdy, když projde schématem parametru z kontraktu.
       const raw = rule ? (req.params as Record<string, unknown>)[rule.entityParam] : undefined
       const valid = rule && raw !== undefined && !deps.contract.validateParams(op.operationId, 'path', req.params as Record<string, unknown>).some((e) => e.field === rule.entityParam)
       await writeAudit(deps.db, {
-        actorType: 'user',
+        actorType: requestClient.has(req) ? 'client' : 'user',
         actorId: actor,
         action: rule?.action ?? 'permission.denied',
         outcome: 'denied',
@@ -420,193 +440,265 @@ async function handle(
 ): Promise<HandlerResult> {
   const user = await deps.authenticate(header(req, 'authorization'))
   requestUser.set(req, user.id)
-  // Kvóta hned po ověření tokenu, před načtením principála, zápisem users.touch, autorizací a auditem 403. Zahlcení tak
-  // nezapisuje do databáze, ani když jde o odmítnuté požadavky, a 429 vzniká před rezervací klíče idempotence (ADR-163).
-  const decision = await deps.quota.check(user, op.quotaCost)
-  if (!decision.allowed) throw problems.rateLimited(decision.retryAfterSeconds)
-  const principal = await deps.permissions.principal(user)
-  requestUser.set(req, principal.id)
-  await deps.users?.touch(principal)
+  const integration = integrationClientsOf(deps)
+  const resolution = integration ? await integration.clients.resolve(deps.db, user) : user.serviceClientId ? { kind: 'unknown' as const, clientId: user.serviceClientId } : { kind: 'user' as const }
+  let principal: Principal
+  if (resolution.kind === 'user') {
+    // Kvóta hned po ověření tokenu, před načtením principála, zápisem users.touch, autorizací a auditem 403. Zahlcení tak
+    // nezapisuje do databáze, ani když jde o odmítnuté požadavky, a 429 vzniká před rezervací klíče idempotence (ADR-163).
+    const decision = await deps.quota.check(user, op.quotaCost)
+    if (!decision.allowed) throw problems.rateLimited(decision.retryAfterSeconds)
+    principal = await deps.permissions.principal(user)
+    requestUser.set(req, principal.id)
+    await deps.users?.touch(principal)
+  } else {
+    principal = await clientRequest(deps, dailyQuota, integration, resolution, user, op, req)
+  }
   deps.permissions.authorize(op, principal)
-  // Kill switch (ADR-137): po ověření tokenu a oprávnění, aby odpověď nic neprozradila nepřihlášenému,
-  // a před validací a transakcí, takže se nerezervuje klíč idempotence a opakování po zapnutí projde.
-  if (!(await deps.features.moduleEnabled(module.id))) throw problems.moduleDisabled(module.id)
+  if (principal.kind === 'client') return runAsClient(principal.id, () => afterAuthorize(principal))
+  return afterAuthorize(principal)
 
-  const params = { ...(req.params as Record<string, unknown>) }
-  const query = { ...(req.query as Record<string, unknown>) }
-  const errors = [
-    ...deps.contract.validateParams(op.operationId, 'path', params),
-    ...deps.contract.validateParams(op.operationId, 'query', query),
-  ]
-  const headers: Record<string, unknown> = {}
-  for (const p of op.parameters.filter((p) => p.in === 'header')) {
-    const value = header(req, p.name)
-    if (value) headers[p.name] = value
-    else if (p.required) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
+  async function afterAuthorize(principal: Principal): Promise<HandlerResult> {
+    // Kill switch (ADR-137): po ověření tokenu a oprávnění, aby odpověď nic neprozradila nepřihlášenému,
+    // a před validací a transakcí, takže se nerezervuje klíč idempotence a opakování po zapnutí projde.
+    if (!(await deps.features.moduleEnabled(module.id))) throw problems.moduleDisabled(module.id)
+
+    const params = { ...(req.params as Record<string, unknown>) }
+    const query = { ...(req.query as Record<string, unknown>) }
+    const errors = [
+      ...deps.contract.validateParams(op.operationId, 'path', params),
+      ...deps.contract.validateParams(op.operationId, 'query', query),
+    ]
+    const headers: Record<string, unknown> = {}
+    for (const p of op.parameters.filter((p) => p.in === 'header')) {
+      const value = header(req, p.name)
+      if (value) headers[p.name] = value
+      else if (p.required) errors.push({ field: p.name, message: msg('api.platform.povinna_hlavicka') })
+    }
+    errors.push(...deps.contract.validateParams(op.operationId, 'header', headers))
+    if (op.bodySchema) {
+      if (req.body === undefined) {
+        if (op.bodyRequired) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
+      } else errors.push(...deps.contract.validateBody(op.operationId, req.body))
+    }
+    if (errors.length) throw problems.validation(errors)
+
+    // Přijetí k operaci s omezeným zdrojem podu (ADR-191) až po validaci a před transakcí, aby čekání na pool reportů
+    // nedrželo spojení hlavního poolu a neplatný požadavek nečekal.
+    const analytics = deps.analytics!
+    const admit = module.admission?.[op.operationId]
+    const release = admit ? await admit({ userId: principal.id, analytics, policies: deps.policies, metrics: deps.metrics ?? null }) : null
+    try {
+      return await execute()
+    } finally {
+      release?.()
+    }
+
+    async function execute(): Promise<HandlerResult> {
+      const base = {
+        op,
+        principal,
+        params,
+        query,
+        body: req.body,
+        ifMatch: parseIfMatch(header(req, 'if-match')),
+        correlationId: String(req.id),
+        events: deps.events,
+        policies: deps.policies,
+        features: { moduleEnabled: (id: string) => deps.features.moduleEnabled(id), featureEnabled: (key: string) => deps.features.featureEnabled(key), definitions: deps.features.definitions },
+        knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
+        roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
+        snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
+        dailyQuota,
+        reportCatalog: deps.contract.reportCatalog,
+        recordFields: deps.contract.recordFields,
+        analytics,
+        localization: deps.localization,
+        policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
+        permissionCatalog: deps.contract.permissions,
+        integrationPermissions: deps.contract.integrationPermissions,
+        queryParams: {
+          names: (operationId: string) => (deps.contract.operations.get(operationId)?.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name),
+          validate: (operationId: string, values: Record<string, unknown>) => deps.contract.validateParams(operationId, 'query', values),
+        },
+      }
+      const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
+        for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
+      }
+      const scopeAllowed = (db: Db | Tx, forOp: Operation = op) => async (entityType: string, id: string) => {
+        if (!forOp.scopeException) return false
+        for (const m of deps.modules) {
+          if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
+            await writeAudit(db, {
+              actorType: 'user',
+              actorId: principal.id,
+              action: 'scope_exception.access',
+              entityType,
+              entityId: id,
+              changedFields: [],
+              correlationId: base.correlationId,
+            })
+            return true
+          }
+        }
+        return false
+      }
+      // Entity, jejichž custom obsluha ověřila (ADR-196).
+      const prepared = new Set<CustomEntity>()
+      // Entity, jejichž validační pravidla obsluha vyhodnotila (ADR-201).
+      const checked = new Set<CustomEntity>()
+      const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields' | 'validationRules' | 'asOperation'>): RequestContext => {
+        const full = ctx as RequestContext
+        full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
+        full.mergeParticipants = mergeParticipants(full)
+        const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
+        full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels, actorId: principal.id }, prepared)
+        full.validationRules = validationRulesContext({ db: full.db, policies: deps.policies, catalog: deps.contract.recordFields, locale: () => deps.localization.locale(principal.id) }, checked)
+        // Odvozený kontext vychází z kontextu, na kterém se metoda volá, aby zůstaly jeho úpravy, například čtení oprávnění rolí v transakci importu.
+        full.asOperation = function (this: RequestContext | undefined, operationId, input) {
+          const from = this ?? full
+          const other = deps.contract.operations.get(operationId)
+          if (!other || other.inbound) throw new Error(`Operace ${operationId} není v kontraktu`)
+          deps.permissions.authorize(other, principal)
+          if (other.bodySchema && input.body !== undefined) {
+            const errors = deps.contract.validateBody(operationId, input.body)
+            if (errors.length) throw problems.validation(errors)
+          }
+          return { ...from, op: other, params: input.params ?? {}, query: {}, body: input.body, ifMatch: input.ifMatch ?? null }
+        }
+        return full
+      }
+      // Operace s x-custom-fields nesmí uložit custom bez ověření podle metadat. Chyba vrátí transakci a odpoví 500 (ADR-196).
+      const requirePrepared = () => {
+        const cf = op.customFields
+        const body = req.body as { custom?: unknown } | undefined
+        if (cf && body && typeof body === 'object' && body.custom !== undefined && !prepared.has(cf.entity)) {
+          throw new Error(`Operace ${op.operationId} neověřila vlastní pole ${cf.entity}`)
+        }
+        // Uživatelský zápis s x-validation-rules musí pravidla vyhodnotit, jinak by je chyba obsluhy tiše obešla (ADR-201).
+        const vr = op.validationRules
+        if (vr && !checked.has(vr.entity)) throw new Error(`Operace ${op.operationId} nevyhodnotila validační pravidla ${vr.entity}`)
+      }
+      if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
+
+      // Klíč idempotence platí jen u operací, které ho kontrakt deklaruje. U ostatních se hlavička nepoužije.
+      const spec = module.replays?.[op.operationId]
+      const key = op.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key') ? header(req, 'idempotency-key') : undefined
+      return deps.db.transaction().execute(async (tx) => {
+        const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
+        if (k) {
+          const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
+          const stored = await reserve(tx, { ...k, hash })
+          if (stored) return replayed(await replay(stored))
+        }
+        const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
+        if (result.status < 400) requirePrepared()
+        if (k) {
+          // checkReplays při startu zaručuje opakování každé operace s klíčem idempotence (ADR-142).
+          const headers = storedHeaders(op.responseHeaders[String(result.status)] ?? [], result.headers)
+          if (result.body instanceof ProblemError) await store(tx, k, { status: result.status, headers, problem: result.body })
+          else await store(tx, k, { status: result.status, headers, ref: spec!.ref(result.body) })
+        }
+        return localized(deps, req, principal.id, result)
+
+        // Opakování vrátí uložený stavový kód a aktuální stav záznamu přes čtení modulu v téže transakci, se stejným
+        // uživatelem, oprávněním a rozsahem dat. Záznam mimo rozsah dat dá 404. Chybová odpověď se sestaví z typu
+        // a klíče textu a přeloží do aktuálního jazyka uživatele (ADR-142).
+        async function replay(stored: StoredOutcome): Promise<HandlerResult> {
+          if (stored.kind === 'legacy') return { status: stored.status, body: stored.body, headers: stored.headers }
+          if (stored.kind === 'problem') {
+            return localized(deps, req, principal.id, { status: stored.status, body: storedProblem(stored), headers: stored.headers })
+          }
+          let current: HandlerResult
+          try {
+            current = await readCurrent(stored.ref)
+          } catch (err) {
+            if (err instanceof ProblemError && err.status === 404) return localized(deps, req, principal.id, { status: 404, body: err })
+            throw err
+          }
+          if (current.status === 404 || current.body instanceof ProblemError) return localized(deps, req, principal.id, current)
+          const etag = current.headers?.ETag
+          return {
+            status: stored.status,
+            body: spec!.compose ? spec!.compose(current.body, stored.ref) : current.body,
+            headers: { ...stored.headers, ...(etag ? { ETag: etag } : {}) },
+          }
+        }
+
+        async function readCurrent(ref: ReplayRef): Promise<HandlerResult> {
+          const read = spec!.read
+          if (typeof read !== 'string') return read(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }), ref)
+          const readOp = deps.contract.operations.get(read)!
+          deps.permissions.authorize(readOp, principal)
+          const readParams = { id: ref.resourceId }
+          const readQuery: Record<string, unknown> = {}
+          // Výchozí hodnoty parametrů dotazu čtecí operace doplní validace kontraktu.
+          deps.contract.validateParams(read, 'query', readQuery)
+          const ctx = withMerge({ ...base, op: readOp, params: readParams, query: readQuery, body: undefined, ifMatch: null, db: tx, scopeAllowed: scopeAllowed(tx, readOp) })
+          return module.operations[read]!(ctx)
+        }
+      })
+    }
   }
-  errors.push(...deps.contract.validateParams(op.operationId, 'header', headers))
-  if (op.bodySchema) {
-    if (req.body === undefined) {
-      if (op.bodyRequired) errors.push({ field: '(tělo)', message: msg('api.platform.povinne_telo') })
-    } else errors.push(...deps.contract.validateBody(op.operationId, req.body))
+}
+
+// Požadavek integračního klienta (ADR-214 až ADR-216). Neznámý klient nebo jiný účet služby vrací 401, pozastavený klient
+// a klient neaktivního vlastníka 403, vše s auditem bez osobních údajů. Vypnutý modul integrations odmítne klienta 503.
+// Kvóta klienta je bucket v poolu bulk podle id klienta s limity klienta nebo politik a denní strop požadavků.
+async function clientRequest(
+  deps: AppDeps,
+  dailyQuota: DailyQuota,
+  integration: { clients: IntegrationClients; module: string } | null,
+  resolution: Exclude<Awaited<ReturnType<IntegrationClients['resolve']>>, { kind: 'user' }>,
+  user: Parameters<IntegrationClients['resolve']>[1],
+  op: Operation,
+  req: FastifyRequest,
+): Promise<Principal> {
+  const correlationId = String(req.id)
+  if (resolution.kind === 'unknown' || resolution.kind === 'subject_mismatch') {
+    // Kvóta i u odmítnutého tokenu, aby zahlcení nezapisovalo audit bez omezení (ADR-163).
+    const decision = await deps.quota.check(user, op.quotaCost)
+    if (!decision.allowed) throw problems.rateLimited(decision.retryAfterSeconds)
+    const clientId = resolution.kind === 'unknown' ? null : resolution.client.id
+    try {
+      await writeAudit(deps.db, { actorType: 'client', actorId: clientId, action: 'auth.client_rejected', outcome: 'denied', entityType: 'operation', entityId: op.operationId, changedFields: [], reason: resolution.kind === 'unknown' ? 'unknown_client' : 'subject_mismatch', correlationId })
+    } catch (err) {
+      req.log.error({ err }, 'zápis auditu odmítnutého klienta selhal')
+    }
+    deps.metrics?.integrationRejected(resolution.kind === 'unknown' ? 'unknown_client' : 'subject_mismatch')
+    throw new ProblemError(401, 'unauthorized', msg('api.integrations.klient_neznamy'))
   }
-  if (errors.length) throw problems.validation(errors)
-
-  // Přijetí k operaci s omezeným zdrojem podu (ADR-191) až po validaci a před transakcí, aby čekání na pool reportů
-  // nedrželo spojení hlavního poolu a neplatný požadavek nečekal.
-  const analytics = deps.analytics!
-  const admit = module.admission?.[op.operationId]
-  const release = admit ? await admit({ userId: principal.id, analytics, policies: deps.policies, metrics: deps.metrics ?? null }) : null
-  try {
-    return await execute()
-  } finally {
-    release?.()
+  const client = resolution.client
+  requestClient.add(req)
+  requestUser.set(req, client.id)
+  if (!integration || !(await deps.features.moduleEnabled(integration.module))) throw problems.moduleDisabled(integration?.module ?? 'integrations')
+  const [perMinute, burst, daily] = await Promise.all([
+    client.quotaPerMinute ?? deps.policies.get<number>('integration_quota_per_minute'),
+    client.quotaBurst ?? deps.policies.get<number>('integration_quota_burst'),
+    client.dailyLimit ?? deps.policies.get<number>('integration_daily_limit'),
+  ])
+  const bucket = { capacity: Math.max(burst, op.quotaCost), perSecond: perMinute / 60 }
+  const decision = await deps.quota.checkClient(client.id, bucket, op.quotaCost)
+  quotaHeaders.set(req, rateLimitHeaders(bucket, decision.remaining))
+  if (!decision.allowed) throw problems.rateLimited(decision.retryAfterSeconds)
+  const deny = async (reason: string, problem: ProblemError) => {
+    await writeAudit(deps.db, { actorType: 'client', actorId: client.id, action: 'permission.denied', outcome: 'denied', entityType: 'operation', entityId: op.operationId, changedFields: [], reason, correlationId })
+    deps.metrics?.integrationRejected(reason)
+    problem.audited = true
+    throw problem
   }
-
-  async function execute(): Promise<HandlerResult> {
-    const base = {
-      op,
-      principal,
-      params,
-      query,
-      body: req.body,
-      ifMatch: parseIfMatch(header(req, 'if-match')),
-      correlationId: String(req.id),
-      events: deps.events,
-      policies: deps.policies,
-      features: { moduleEnabled: (id: string) => deps.features.moduleEnabled(id), featureEnabled: (key: string) => deps.features.featureEnabled(key), definitions: deps.features.definitions },
-      knownUser: (id: string) => knownUser(deps.db, deps.permissions, id),
-      roleHas: (role: string, permission: string) => deps.permissions.roleHas(role, permission),
-      snapshotPolicies: (processType: string) => deps.contract.snapshotPolicies(processType),
-      dailyQuota,
-      reportCatalog: deps.contract.reportCatalog,
-      recordFields: deps.contract.recordFields,
-      analytics,
-      localization: deps.localization,
-      policyCatalog: { keys: deps.contract.policyKeys(), defaultOf: (key: string) => deps.contract.policyDefault(key), maxQuotaCost: deps.contract.maxQuotaCost },
-      permissionCatalog: deps.contract.permissions,
-      queryParams: {
-        names: (operationId: string) => (deps.contract.operations.get(operationId)?.parameters ?? []).filter((p) => p.in === 'query').map((p) => p.name),
-        validate: (operationId: string, values: Record<string, unknown>) => deps.contract.validateParams(operationId, 'query', values),
-      },
-    }
-    const mergeParticipants = (ctx: RequestContext) => async (entity: 'account' | 'contact' | 'lead', mergedId: string, survivorId: string) => {
-      for (const m of deps.modules) if (m.mergeParticipant) await m.mergeParticipant(ctx, entity, mergedId, survivorId)
-    }
-    const scopeAllowed = (db: Db | Tx, forOp: Operation = op) => async (entityType: string, id: string) => {
-      if (!forOp.scopeException) return false
-      for (const m of deps.modules) {
-        if (m.scopeExceptions && (await m.scopeExceptions(db, principal, entityType, id))) {
-          await writeAudit(db, {
-            actorType: 'user',
-            actorId: principal.id,
-            action: 'scope_exception.access',
-            entityType,
-            entityId: id,
-            changedFields: [],
-            correlationId: base.correlationId,
-          })
-          return true
-        }
-      }
-      return false
-    }
-    // Entity, jejichž custom obsluha ověřila (ADR-196).
-    const prepared = new Set<CustomEntity>()
-    // Entity, jejichž validační pravidla obsluha vyhodnotila (ADR-201).
-    const checked = new Set<CustomEntity>()
-    const withMerge = (ctx: Omit<RequestContext, 'mergeParticipants' | 'visibleOwners' | 'customFields' | 'validationRules' | 'asOperation'>): RequestContext => {
-      const full = ctx as RequestContext
-      full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
-      full.mergeParticipants = mergeParticipants(full)
-      const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
-      full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels, actorId: principal.id }, prepared)
-      full.validationRules = validationRulesContext({ db: full.db, policies: deps.policies, catalog: deps.contract.recordFields, locale: () => deps.localization.locale(principal.id) }, checked)
-      // Odvozený kontext vychází z kontextu, na kterém se metoda volá, aby zůstaly jeho úpravy, například čtení oprávnění rolí v transakci importu.
-      full.asOperation = function (this: RequestContext | undefined, operationId, input) {
-        const from = this ?? full
-        const other = deps.contract.operations.get(operationId)
-        if (!other || other.inbound) throw new Error(`Operace ${operationId} není v kontraktu`)
-        deps.permissions.authorize(other, principal)
-        if (other.bodySchema && input.body !== undefined) {
-          const errors = deps.contract.validateBody(operationId, input.body)
-          if (errors.length) throw problems.validation(errors)
-        }
-        return { ...from, op: other, params: input.params ?? {}, query: {}, body: input.body, ifMatch: input.ifMatch ?? null }
-      }
-      return full
-    }
-    // Operace s x-custom-fields nesmí uložit custom bez ověření podle metadat. Chyba vrátí transakci a odpoví 500 (ADR-196).
-    const requirePrepared = () => {
-      const cf = op.customFields
-      const body = req.body as { custom?: unknown } | undefined
-      if (cf && body && typeof body === 'object' && body.custom !== undefined && !prepared.has(cf.entity)) {
-        throw new Error(`Operace ${op.operationId} neověřila vlastní pole ${cf.entity}`)
-      }
-      // Uživatelský zápis s x-validation-rules musí pravidla vyhodnotit, jinak by je chyba obsluhy tiše obešla (ADR-201).
-      const vr = op.validationRules
-      if (vr && !checked.has(vr.entity)) throw new Error(`Operace ${op.operationId} nevyhodnotila validační pravidla ${vr.entity}`)
-    }
-    if (op.method === 'get') return localized(deps, req, principal.id, await fn(withMerge({ ...base, db: deps.db, scopeAllowed: scopeAllowed(deps.db) })))
-
-    // Klíč idempotence platí jen u operací, které ho kontrakt deklaruje. U ostatních se hlavička nepoužije.
-    const spec = module.replays?.[op.operationId]
-    const key = op.parameters.some((p) => p.in === 'header' && p.name === 'Idempotency-Key') ? header(req, 'idempotency-key') : undefined
-    return deps.db.transaction().execute(async (tx) => {
-      const k = key ? { userId: principal.id, operationId: op.operationId, key } : null
-      if (k) {
-        const hash = requestHash({ params, query, body: req.body ?? null, ifMatch: base.ifMatch })
-        const stored = await reserve(tx, { ...k, hash })
-        if (stored) return replayed(await replay(stored))
-      }
-      const result = await fn(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }))
-      if (result.status < 400) requirePrepared()
-      if (k) {
-        // checkReplays při startu zaručuje opakování každé operace s klíčem idempotence (ADR-142).
-        const headers = storedHeaders(op.responseHeaders[String(result.status)] ?? [], result.headers)
-        if (result.body instanceof ProblemError) await store(tx, k, { status: result.status, headers, problem: result.body })
-        else await store(tx, k, { status: result.status, headers, ref: spec!.ref(result.body) })
-      }
-      return localized(deps, req, principal.id, result)
-
-      // Opakování vrátí uložený stavový kód a aktuální stav záznamu přes čtení modulu v téže transakci, se stejným
-      // uživatelem, oprávněním a rozsahem dat. Záznam mimo rozsah dat dá 404. Chybová odpověď se sestaví z typu
-      // a klíče textu a přeloží do aktuálního jazyka uživatele (ADR-142).
-      async function replay(stored: StoredOutcome): Promise<HandlerResult> {
-        if (stored.kind === 'legacy') return { status: stored.status, body: stored.body, headers: stored.headers }
-        if (stored.kind === 'problem') {
-          return localized(deps, req, principal.id, { status: stored.status, body: storedProblem(stored), headers: stored.headers })
-        }
-        let current: HandlerResult
-        try {
-          current = await readCurrent(stored.ref)
-        } catch (err) {
-          if (err instanceof ProblemError && err.status === 404) return localized(deps, req, principal.id, { status: 404, body: err })
-          throw err
-        }
-        if (current.status === 404 || current.body instanceof ProblemError) return localized(deps, req, principal.id, current)
-        const etag = current.headers?.ETag
-        return {
-          status: stored.status,
-          body: spec!.compose ? spec!.compose(current.body, stored.ref) : current.body,
-          headers: { ...stored.headers, ...(etag ? { ETag: etag } : {}) },
-        }
-      }
-
-      async function readCurrent(ref: ReplayRef): Promise<HandlerResult> {
-        const read = spec!.read
-        if (typeof read !== 'string') return read(withMerge({ ...base, db: tx, scopeAllowed: scopeAllowed(tx) }), ref)
-        const readOp = deps.contract.operations.get(read)!
-        deps.permissions.authorize(readOp, principal)
-        const readParams = { id: ref.resourceId }
-        const readQuery: Record<string, unknown> = {}
-        // Výchozí hodnoty parametrů dotazu čtecí operace doplní validace kontraktu.
-        deps.contract.validateParams(read, 'query', readQuery)
-        const ctx = withMerge({ ...base, op: readOp, params: readParams, query: readQuery, body: undefined, ifMatch: null, db: tx, scopeAllowed: scopeAllowed(tx, readOp) })
-        return module.operations[read]!(ctx)
-      }
-    })
+  if (client.status !== 'active') await deny('client_suspended', new ProblemError(403, 'integration-client-suspended', msg('api.integrations.klient_pozastaven')))
+  if (!(await integration.clients.ownerActive(deps.db, client))) await deny('client_owner_inactive', new ProblemError(403, 'integration-client-suspended', msg('api.integrations.vlastnik_neaktivni')))
+  // Denní strop požadavků klienta v Postgresu, počítá se každý požadavek po ověření a kvótě, i neúspěšný (ADR-216).
+  const used = await dailyQuota.consumeOwn({ key: INTEGRATION_DAILY_KEY, subject: client.id, limit: daily })
+  if (!used.allowed) await runAsClient(client.id, () => dailyQuota.reject(used, { actorId: client.id, operationId: op.operationId, correlationId }))
+  await integration.clients.touch(deps.db, client, user.id)
+  deps.metrics?.integrationRequest()
+  const principal = clientPrincipal(client, user, deps.contract.integrationPermissions)
+  if (!op.integrationAccess) {
+    await deny('operation_not_integration', new ProblemError(403, 'integration-operation-forbidden', msg('api.integrations.operace_neni_pro_integrace')))
   }
+  return principal
 }
 
 // Popisky záznamů podle druhu z registru modulů, pro odkazy vlastních polí (ADR-198).

@@ -1292,6 +1292,27 @@ Oddíl nastavení Konfigurace (`/settings/config`) vidí držitel `crm:settings:
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
+### 2.23 Integrace (I1 a I2, ADR-214 až ADR-219)
+
+Oddíl nastavení Integrace (`/settings/integrations`) vidí držitel citlivého `crm:integrations:manage`, skryje se s vypnutým modulem `integrations`. Vzor registru aplikací s klíči a odběry událostí je běžný, názvy, texty a uspořádání jsou vlastní.
+
+**Integrace** (`/settings/integrations`). Úvod, tabulka Integrační klienti (Název jako odkaz, Identifikátor klienta v Keycloaku, Stav, Rozsah dat, Vlastník, Naposledy použit) a formulář Registrace integračního klienta (název, identifikátor v Keycloaku, popis, vlastník, rozsah dat a zaškrtávací seznam oprávnění, který nabízí jen necitlivá oprávnění operací pro integrace).
+
+**Detail klienta** (`/settings/integrations/:id`). Souhrn (identifikátor, stav, svázání s účtem služby, poslední použití), tlačítko Pozastavit klienta nebo Obnovit klienta s potvrzením, formulář Nastavení klienta (název, popis, vlastník, rozsah, oprávnění a Vlastní kvóty, prázdné pole znamená politiku), tabulka Spotřeba za posledních 7 dní s kvótou a Odběry webhooků (adresa zkrácená na hostitele a začátek cesty, protože cesta může nést tajný token, události, stav, poslední úspěšné doručení) s formulářem Nový odběr (adresa, popis, události jen s oprávněním klienta). Po založení se tajemství ukáže jednou v poli jen pro čtení s tlačítkem Zkopírovat tajemství a upozorněním, že ho později nikdo nezobrazí.
+
+**Detail odběru** (`/settings/integrations/subscriptions/:id`). Souhrn (celá adresa, stav s důvodem automatického pozastavení, události, poslední úspěch, selhává od, platnost předchozího tajemství), tlačítka podle stavu (Pozastavit, Obnovit, Archivovat odběr), Vyměnit tajemství s potvrzením a jednorázovým zobrazením nového tajemství, Poslat testovací událost. Historie doručení s filtrem stavu: Událost, Vznik, Stav s důvodem přeskočení, Pokusy, Poslední výsledek (HTTP kód, kód chyby, doba) a Doručit znovu u nedoručených a doručených. Upozornění na automaticky pozastavený odběr vede sem.
+
+```
+┌ Odběr hooks.zapier.com/hooks/catch… ─────────────────────────────────────┐
+│ Stav: Pozastavený automaticky · doručení trvale selhávají                │
+│ [Obnovit odběr] [Archivovat odběr] [Vyměnit tajemství] [Poslat test]     │
+│ Historie doručení   Stav doručení [Všechny v]                            │
+│ Událost          Vznik        Stav         Pokusy  Výsledek      Akce    │
+│ account.created  27. 12. 15:21 Doručeno     1      HTTP 200       [Doručit znovu] │
+│ account.created  24. 12. 9:00  Nedoručeno  12      HTTP 503 (http_5xx) [Doručit znovu] │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
 ## 3. Porovnání s docs/ux/ux-ui.md
 
 ### 3.1 Ve specifikaci, v UI chybí
@@ -1423,6 +1444,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Vlastní pole: správa v nastavení, formulář a detail firmy, osobní údaj kontaktu, povinné pole při založení, stránka kontaktu | `customFields.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Validační pravidla, rozložení stránek a přenos při konverzi: okamžitá chyba ve formuláři bez požadavku na API, editor pravidla se skupinou podmínek, editor rozložení s přesunem klávesnicí a přetažením, detail a formulář firmy podle rozložení role, mapování konverze | `validationRules.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | P5 a P6: mapování vlastních polí v importu, přehled porušení pravidel ve zkušebním běhu, výběr firmy hledáním a nedostupná fáze v editoru pravidla, Duplicity se sloučením vlastních polí, historie vlastních polí na detailu | `customFieldsP5P6.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Integrace: seznam klientů, detail klienta, detail odběru, založení odběru s výběrem událostí klávesnicí a jednorázovým tajemstvím, opakování nedoručeného, výměna tajemství s potvrzením | `screens.spec.ts` a `integrations.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

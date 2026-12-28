@@ -128,6 +128,11 @@ jobs:
       - run: pip install openapi-spec-validator==0.9.0 check-jsonschema==0.40.0
       - name: Platný kontrakt
         run: openapi-spec-validator "$(ls docs/api/crm-openapi-v*.yaml | sort -V | tail -1)"
+      # Veřejná část kontraktu pro integrátory musí odpovídat kontraktu a být platná (ADR-215).
+      - name: Veřejná část kontraktu
+        run: |
+          python tools/ci/public-contract.py --check
+          openapi-spec-validator docs/integrace/crm-public-api.yaml
       - name: Schémata událostí
         run: check-jsonschema --check-metaschema docs/events/schemas/*.json
       # Schéma položky deníku výmazů a jeho příklad (ADR-148).
