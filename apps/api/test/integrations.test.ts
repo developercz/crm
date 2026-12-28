@@ -184,12 +184,12 @@ describe('integrační klienti a veřejné API (ADR-214 až ADR-216)', () => {
     const first = await send(token, 'GET', '/v1/accounts')
     expect(first.statusCode).toBe(200)
     expect(first.headers['ratelimit-policy']).toBe('"integration";q=5;w=50')
-    expect(first.headers.ratelimit).toMatch(/^"integration";r=4;t=\d+$/)
+    expect(first.headers.ratelimit).toMatch(/^"integration";a=4;w=\d+$/)
     let last = first
     for (let i = 0; i < 10 && last.statusCode !== 429; i++) last = await send(token, 'GET', '/v1/accounts')
     expect(last.statusCode).toBe(429)
     expect(Number(last.headers['retry-after'])).toBeGreaterThanOrEqual(1)
-    expect(last.headers.ratelimit).toMatch(/^"integration";r=0;t=\d+$/)
+    expect(last.headers.ratelimit).toMatch(/^"integration";a=0;w=\d+$/)
     expect(last.headers['ratelimit-policy']).toBe('"integration";q=5;w=50')
     // Bucket klienta je oddělený od bucketu uživatele.
     expect((await send(auth.owner!, 'GET', '/v1/accounts')).statusCode).toBe(200)

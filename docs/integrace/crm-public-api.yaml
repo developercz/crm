@@ -1843,10 +1843,10 @@ components:
         enum:
         - 'true'
     RateLimit:
-      description: 'Jen v odpovědi integračnímu klientovi (ADR-216). Stav kvóty podle draftu IETF httpapi-ratelimit-headers,
+      description: 'Jen v odpovědi integračnímu klientovi (ADR-216). Stav kvóty podle draftu IETF httpapi-ratelimit-headers-12,
         například
 
-        "integration";r=87;t=4. r je počet zbývajících tokenů, t počet sekund do plného doplnění bucketu.
+        "integration";a=87;w=4. a je počet dostupných tokenů, w počet sekund do plného doplnění bucketu.
 
         '
       schema:

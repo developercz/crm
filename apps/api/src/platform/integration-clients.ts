@@ -81,11 +81,11 @@ export function actorTypeOf<T extends string>(type: T, id: string | null): T | '
   return current && type === 'user' && id === current.clientId ? 'client' : type
 }
 
-// Hlavičky stavu kvóty podle draftu IETF httpapi-ratelimit-headers (ADR-216). q je kapacita bucketu, w doba plného
-// doplnění v sekundách, r zbývající tokeny a t sekundy do plného doplnění.
+// Hlavičky stavu kvóty podle draftu IETF httpapi-ratelimit-headers-12 (ADR-216). V RateLimit-Policy je q kapacita bucketu
+// a w doba plného doplnění v sekundách. V RateLimit je a dostupná kvóta a w sekundy do plného doplnění bucketu.
 export function rateLimitHeaders(bucket: { capacity: number; perSecond: number }, remaining: number): Record<string, string> {
   const window = Math.max(1, Math.ceil(bucket.capacity / bucket.perSecond))
-  const r = Math.max(0, Math.floor(remaining))
-  const t = Math.max(0, Math.ceil((bucket.capacity - r) / bucket.perSecond))
-  return { 'RateLimit-Policy': `"integration";q=${bucket.capacity};w=${window}`, RateLimit: `"integration";r=${r};t=${t}` }
+  const a = Math.max(0, Math.floor(remaining))
+  const w = Math.max(0, Math.ceil((bucket.capacity - a) / bucket.perSecond))
+  return { 'RateLimit-Policy': `"integration";q=${bucket.capacity};w=${window}`, RateLimit: `"integration";a=${a};w=${w}` }
 }

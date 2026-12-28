@@ -826,8 +826,8 @@ components:
       schema: { type: string }
     RateLimit:
       description: |
-        Jen v odpovědi integračnímu klientovi (ADR-216). Stav kvóty podle draftu IETF httpapi-ratelimit-headers, například
-        "integration";r=87;t=4. r je počet zbývajících tokenů, t počet sekund do plného doplnění bucketu.
+        Jen v odpovědi integračnímu klientovi (ADR-216). Stav kvóty podle draftu IETF httpapi-ratelimit-headers-12, například
+        "integration";a=87;w=4. a je počet dostupných tokenů, w počet sekund do plného doplnění bucketu.
       schema: { type: string }
     Deprecation:
       description: Zastaralá operace (RFC 9745), datum zastarání jako @unixový čas (docs/integrace/zmeny-verzi.md).

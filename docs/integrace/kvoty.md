@@ -4,15 +4,15 @@ Každý klient má vlastní token bucket. Kapacita je nárazová rezerva požada
 
 ## Hlavičky
 
-Každá odpověď klientovi, i chybová, nese hlavičky podle draftu IETF httpapi-ratelimit-headers:
+Každá odpověď klientovi, i chybová, nese hlavičky podle draftu IETF httpapi-ratelimit-headers verze 12:
 
 ```
 RateLimit-Policy: "integration";q=120;w=12
-RateLimit: "integration";r=87;t=4
+RateLimit: "integration";a=87;w=4
 ```
 
 - `q` je kapacita bucketu, `w` počet sekund, za který se prázdný bucket doplní.
-- `r` je počet zbývajících tokenů, `t` počet sekund do plného doplnění.
+- `a` je počet dostupných tokenů, `w` v hlavičce RateLimit počet sekund do plného doplnění.
 
 Draft se ještě může změnit. Pokud se po vydání RFC změní zápis, CRM to ohlásí podle [zásad změn](zmeny-verzi.md).
 
