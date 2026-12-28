@@ -41,6 +41,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.19:** obálka připouští aktéra `client`, integrační klient z registru modulu `integrations` s id klienta (ADR-214). Nová událost `webhook.subscription_suspended` od modulu `webhooks` (ADR-218). Odběratel `webhooks.fanout` rozesílá do fronty odchozích webhooků jen typy z `x-webhook-events` kontraktu a doručení nese jen typ, verzi, čas a id záznamu (ADR-219). Žádný producent není nasazený, proto se v1 obálky mění bez nové verze (ADR-75).
 - **0.18:** nová událost `settings.custom_field_changed` od modulu `settings` s agregátem `custom_field` (ADR-197, ADR-198). Nese klíč, entitu, typ, druh změny a názvy změněných vlastností bez popisků a hodnot. Hodnoty vlastních polí žádná událost nenese. `account.updated` a `contact.updated` uvádí při změně vlastních polí v `changed_fields` jen `custom`, bez klíčů a hodnot. Leady a obchody událost úpravy nemají a vlastní pole ji nepřidávají. Žádný producent není nasazený, v1 se mění bez nové verze (ADR-75).
 - **0.17:** `Money.currency` ve `common.v1.json` je kód ISO 4217 (vzor `^[A-Z]{3}$`) místo výčtu CZK a EUR, protože povolené měny obchodu určuje politika `allowed_currencies` (ADR-181). Událost může nést i měnu, kterou admin z politiky později odebral. Žádný producent není nasazený, proto se v1 mění bez nové verze (ADR-75). Příjemci se nemění.
 - **0.16:** `account.created`, `contact.created`, `lead.created` a `deal.created` nesou povinné `legal_entity_id`, právní subjekt záznamu (ADR-176). Subjekt není osobní údaj. Ostatní události subjekt nenesou, protože se subjekt záznamu zatím nemění. Převod mezi subjekty přinese s G1 nová událost. Žádný producent není nasazený, proto se v1 mění bez nové verze (ADR-75). Odběratel `dedupe.detect` pole ignoruje.
@@ -64,28 +65,28 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 | Typ | Verze | Producent | Agregát | Popis | Odběratelé v kódu | Plánovaní příjemci |
 |---|---|---|---|---|---|---|
-| `account.created` | 1 | `core` | account | Firma vytvořena | `dedupe.detect` | — |
-| `account.updated` | 1 | `core` | account | Firma upravena | — | — |
-| `account.archived` | 1 | `core` | account | Firma archivována | — | — |
+| `account.created` | 1 | `core` | account | Firma vytvořena | `dedupe.detect`, `webhooks.fanout` | — |
+| `account.updated` | 1 | `core` | account | Firma upravena | `webhooks.fanout` | — |
+| `account.archived` | 1 | `core` | account | Firma archivována | `webhooks.fanout` | — |
 | `account.erp_linked` | 1 | `erp` (bez producenta) | account | Firma spárována s ERP (ADR-55) | — | jádro, deduplikace |
-| `account.merged` | 1 | `core` | account | Firma sloučena do přeživší firmy (ADR-68). Agregátem je přeživší firma. Sloučení uplatní synchronně účastníci sloučení v téže transakci (ADR-68, ADR-82), událost je oznámení. | — | — |
-| `contact.created` | 1 | `core` | contact | Kontakt vytvořen | `dedupe.detect` | — |
-| `contact.updated` | 1 | `core` | contact | Kontakt upraven | — | konektor M365 |
-| `contact.archived` | 1 | `core` | contact | Kontakt archivován | — | — |
-| `contact.merged` | 1 | `core` | contact | Kontakt sloučen do přeživšího kontaktu (ADR-68). Agregátem je přeživší kontakt. Sloučení uplatní synchronně účastníci sloučení v téže transakci (ADR-68, ADR-82), událost je oznámení. | — | — |
-| `lead.created` | 1 | `leads` | lead | Lead vytvořen | `dedupe.detect` | — |
-| `lead.status_changed` | 1 | `leads` | lead | Změna stavu leadu (ADR-31, ADR-44, ADR-69) | — | reporty (F2) |
-| `lead.converted` | 1 | `leads` | lead | Lead konvertován. Přenos podprocesů proběhl v téže transakci (ADR-66). | — | reporty (F2) |
-| `lead.merged` | 1 | `leads` | lead | Lead sloučen do přeživšího leadu (ADR-68). Agregátem je přeživší lead. Sloučení uplatní synchronně účastníci sloučení v téže transakci (ADR-68, ADR-82), událost je oznámení. | — | — |
-| `deal.created` | 1 | `deals` | deal | Obchod vytvořen | — | forecast (F2) |
-| `deal.stage_changed` | 1 | `deals` | deal | Změna fáze včetně uzavření, znovuotevření a systémového návratu. U přechodu mezi won a lost má první událost to_stage_id null a transient true, druhá from_stage_id null (ADR-39, ADR-41, ADR-45, ADR-46, ADR-65, ADR-84, ADR-91, ADR-100) Brány a zneplatnění běží synchronně (ADR-72). | — | forecast (F2) |
-| `deal.close_corrected` | 1 | `deals` | deal | Oprava uzavíracích údajů uzavřeného obchodu (ADR-69) | — | forecast (F2) |
-| `deal.amount_changed` | 1 | `deals` | deal | Změna částky nebo částky před slevou (ADR-53, ADR-64). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). | — | forecast (F2), reporty (F2) |
-| `deal.line_items_changed` | 1 | `deals` (bez producenta) | deal | Nahrazeny položky obchodu (ADR-53). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). | — | reporty (F2) |
-| `deal.hold_changed` | 1 | `deals` | deal | Pozastavení nebo obnovení, ručně nebo po konci lhůty (ADR-48, ADR-69) | — | forecast (F2) |
-| `deal.owner_changed` | 1 | `deals` | deal | Změna vlastníka | — | — |
-| `deal.pipeline_changed` | 1 | `deals` | deal | Obchod přesunut do jiné pipeline (ADR-87) | — | forecast (F2), reporty (F2) |
-| `deal.account_changed` | 1 | `deals` | deal | Obchod přesunut na přeživší firmu při sloučení (ADR-82) | — | forecast (F2), reporty (F2) |
+| `account.merged` | 1 | `core` | account | Firma sloučena do přeživší firmy (ADR-68). Agregátem je přeživší firma. Sloučení uplatní synchronně účastníci sloučení v téže transakci (ADR-68, ADR-82), událost je oznámení. | `webhooks.fanout` | — |
+| `contact.created` | 1 | `core` | contact | Kontakt vytvořen | `dedupe.detect`, `webhooks.fanout` | — |
+| `contact.updated` | 1 | `core` | contact | Kontakt upraven | `webhooks.fanout` | konektor M365 |
+| `contact.archived` | 1 | `core` | contact | Kontakt archivován | `webhooks.fanout` | — |
+| `contact.merged` | 1 | `core` | contact | Kontakt sloučen do přeživšího kontaktu (ADR-68). Agregátem je přeživší kontakt. Sloučení uplatní synchronně účastníci sloučení v téže transakci (ADR-68, ADR-82), událost je oznámení. | `webhooks.fanout` | — |
+| `lead.created` | 1 | `leads` | lead | Lead vytvořen | `dedupe.detect`, `webhooks.fanout` | — |
+| `lead.status_changed` | 1 | `leads` | lead | Změna stavu leadu (ADR-31, ADR-44, ADR-69) | `webhooks.fanout` | reporty (F2) |
+| `lead.converted` | 1 | `leads` | lead | Lead konvertován. Přenos podprocesů proběhl v téže transakci (ADR-66). | `webhooks.fanout` | reporty (F2) |
+| `lead.merged` | 1 | `leads` | lead | Lead sloučen do přeživšího leadu (ADR-68). Agregátem je přeživší lead. Sloučení uplatní synchronně účastníci sloučení v téže transakci (ADR-68, ADR-82), událost je oznámení. | `webhooks.fanout` | — |
+| `deal.created` | 1 | `deals` | deal | Obchod vytvořen | `webhooks.fanout` | forecast (F2) |
+| `deal.stage_changed` | 1 | `deals` | deal | Změna fáze včetně uzavření, znovuotevření a systémového návratu. U přechodu mezi won a lost má první událost to_stage_id null a transient true, druhá from_stage_id null (ADR-39, ADR-41, ADR-45, ADR-46, ADR-65, ADR-84, ADR-91, ADR-100) Brány a zneplatnění běží synchronně (ADR-72). | `webhooks.fanout` | forecast (F2) |
+| `deal.close_corrected` | 1 | `deals` | deal | Oprava uzavíracích údajů uzavřeného obchodu (ADR-69) | `webhooks.fanout` | forecast (F2) |
+| `deal.amount_changed` | 1 | `deals` | deal | Změna částky nebo částky před slevou (ADR-53, ADR-64). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). | `webhooks.fanout` | forecast (F2), reporty (F2) |
+| `deal.line_items_changed` | 1 | `deals` (bez producenta) | deal | Nahrazeny položky obchodu (ADR-53). Schválení slevy už bylo zneplatněno v téže transakci (ADR-72). | `webhooks.fanout` | reporty (F2) |
+| `deal.hold_changed` | 1 | `deals` | deal | Pozastavení nebo obnovení, ručně nebo po konci lhůty (ADR-48, ADR-69) | `webhooks.fanout` | forecast (F2) |
+| `deal.owner_changed` | 1 | `deals` | deal | Změna vlastníka | `webhooks.fanout` | — |
+| `deal.pipeline_changed` | 1 | `deals` | deal | Obchod přesunut do jiné pipeline (ADR-87) | `webhooks.fanout` | forecast (F2), reporty (F2) |
+| `deal.account_changed` | 1 | `deals` | deal | Obchod přesunut na přeživší firmu při sloučení (ADR-82) | `webhooks.fanout` | forecast (F2), reporty (F2) |
 | `process.started` | 1 | `processes` | process | Podproces spuštěn (ADR-49) Brány obchodu se vyhodnocují synchronně (ADR-72). | — | — |
 | `process.stage_changed` | 1 | `processes` | process | Posun ve fázi podprocesu | — | — |
 | `process.finished` | 1 | `processes` | process | Podproces ukončen s výsledkem Brány obchodu se vyhodnocují synchronně (ADR-72). Zrušení podprocesu leadu výmazem událost nepublikuje, výmaz oznamují události soukromí (ADR-171). | — | — |
@@ -126,3 +127,4 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 | `privacy.erasure_lock_acquired` | 1 | `privacy` | erasure_request | Zahrnuté záznamy zamčeny podáním žádosti o výmaz (ADR-89, ADR-95). Deduplikace podle něj zapíše zámky a shody se zamčenými záznamy odkládá jen s identifikátory (ADR-98). | `dedupe.erasure_lock_acquired` | konektory (odložení příchozích dat) |
 | `privacy.erasure_decision_overdue` | 1 | `privacy` | erasure_request | O žádosti o výmaz nikdo nerozhodl do lhůty z politiky erasure_decision_due_days (ADR-95) | `notifications.notify` | — |
 | `privacy.erasure_lock_released` | 1 | `privacy` | erasure_request | Zámek zahrnutých záznamů uvolněn po dokončení, zamítnutí nebo stažení žádosti (ADR-89). Deduplikace odložené shody při completed zahodí a eviduje počet, při rejected a withdrawn je vyhodnotí znovu (ADR-98). | `dedupe.erasure_lock_released` | konektory (zpracování odložených dat) |
+| `webhook.subscription_suspended` | 1 | `webhooks` | webhook_subscription | Odběr odchozích webhooků se automaticky pozastavil po trvalém selhávání (failing) nebo po odpovědi 410 (gone). Nese id odběru, klienta, vlastníka klienta a kód důvodu, bez adresy odběru (ADR-218). | `notifications.notify` | — |

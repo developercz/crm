@@ -7,6 +7,7 @@ import { PermissionService } from './platform/permissions.js'
 import { runReplayCommand } from './platform/replay-command.js'
 import { s3Storage } from './platform/storage.js'
 import { createModules, noErasureJournal } from './modules/index.js'
+import { changeDeadDeliveries, listDeadDeliveries } from './modules/webhooks/index.js'
 
 // Výpis, přehrání a uzavření položek dead letter fronty (ADR-135, ADR-158). Spouští ho admin s přístupem k nasazení jako Job v image API
 // se stejným digestem a tajemstvím crm-api, postup je v docs/provoz/dead-letter-replay.md.
@@ -19,6 +20,8 @@ const permissions = new PermissionService(db, contract, 0)
 try {
   process.exitCode = await runReplayCommand(process.argv.slice(2), {
     db,
+    // Dead letter odchozích webhooků (ADR-218).
+    webhooks: { list: (subscriptionId, limit) => listDeadDeliveries(db, subscriptionId, limit), change: (command, selection, actor) => changeDeadDeliveries(db, command, selection, actor) },
     knownHandlers: new Set(eventHandlersOf(modules).map((h) => h.name)),
     roleHas: (role, permission) => permissions.roleHas(role, permission),
     out: (line) => console.log(line),

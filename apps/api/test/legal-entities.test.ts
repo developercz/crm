@@ -150,7 +150,7 @@ describe.skipIf(!DATABASE_URL)('právní subjekty (ADR-176)', () => {
     const owned = await sql<{ table: string }>`
       SELECT table_schema || '.' || table_name AS table FROM information_schema.columns
       WHERE column_name = 'owner_id' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`.execute(t.db)
-    expect(owned.rows.map((r) => r.table)).toEqual(['core.accounts', 'core.contacts', 'deals.deals', 'leads.leads'])
+    expect(owned.rows.map((r) => r.table)).toEqual(['core.accounts', 'core.contacts', 'deals.deals', 'integrations.clients', 'leads.leads'])
     for (const { table } of owned.rows) {
       const [schema, name] = table.split('.')
       const col = await sql<{ is_nullable: string; column_default: string | null }>`

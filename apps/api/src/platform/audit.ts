@@ -1,9 +1,10 @@
 import type { Selectable } from 'kysely'
 import type { Database, Tx, Db } from './db.js'
 import { cursorTime, timeText } from './http.js'
+import { actorTypeOf } from './integration-clients.js'
 
 export type AuditEntry = {
-  actorType: 'user' | 'system' | 'integration'
+  actorType: 'user' | 'system' | 'integration' | 'client'
   actorId: string | null
   action: string
   outcome?: 'success' | 'denied' | 'failed'
@@ -19,7 +20,8 @@ export async function writeAudit(tx: Tx | Db, e: AuditEntry) {
   await tx
     .insertInto('platform.audit_events')
     .values({
-      actor_type: e.actorType,
+      // Uživatel s id integračního klienta požadavku se zapíše jako aktér client (ADR-214).
+      actor_type: actorTypeOf(e.actorType, e.actorId),
       actor_id: e.actorId,
       action: e.action,
       outcome: e.outcome ?? 'success',

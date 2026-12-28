@@ -213,9 +213,33 @@ export class OutboundGateway {
     if (shared === null) this.local.extendUntil(key, ms)
   }
 
+  // Doručení webhooku (ADR-218) přes stejné limity, semafor, metriky a denní spotřebu jako ostatní odchozí volání.
+  // Spojení dělá transport s ochranou proti SSRF z platformy (webhook-target.ts), ne globální fetch, protože musí připnout
+  // ověřenou adresu a nesledovat přesměrování. Retry-After odpovědi 429 a 503 se sdílí pro všechny pody.
+  async send<T extends { status: number; retryAfter?: string | null }>(req: OutboundCall & { system: OutboundSystem; scope: string; timeoutMs: number }, call: () => Promise<T>): Promise<T> {
+    const started = this.now()
+    const waited = await this.acquire({ ...req, url: '', init: {} })
+    const release = await this.enter({ ...req, url: '', init: {} }, waited)
+    this.deps.metrics?.outboundWait(req.system, req.pool, (this.now() - started) / 1000)
+    try {
+      const res = await call()
+      this.deps.metrics?.outboundRequest(req.system, req.pool, statusClass(res.status))
+      this.count(req.system, req.scope)
+      await this.observe(req.system, req.scope, new Response(null, { status: res.status === 0 ? 599 : Math.min(599, Math.max(200, res.status)), headers: res.retryAfter ? { 'retry-after': res.retryAfter } : {} }))
+      return res
+    } catch (e) {
+      this.deps.metrics?.outboundRequest(req.system, req.pool, 'error')
+      throw e
+    } finally {
+      await release?.()
+    }
+  }
+
   // Odchozí volání: token, semafor, fetch s časovým limitem, observe, metriky a denní spotřeba. Chyby sítě a stavové
   // kódy vyhodnocuje volající adaptér, brána jen sdílí čekání a hlídá limity.
   async fetch(req: OutboundRequest): Promise<Response> {
+    // Webhook jde jen přes send s transportem s ochranou proti SSRF, ne přes fetch.
+    if (req.system === 'webhook') throw new Error('Doručení webhooku jde jen přes send')
     const started = this.now()
     const waited = await this.acquire(req)
     const release = await this.enter(req, waited)

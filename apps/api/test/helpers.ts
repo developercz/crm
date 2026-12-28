@@ -11,7 +11,7 @@ import { eventHandlersOf, journalValidator, type ErasureJournalDeps, type Erasur
 import { CreateBucketCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { grantRuntime, migrate, readMigrations } from '../src/platform/migrate.js'
 import { migrationOrder, portsOf } from '../src/platform/modules.js'
-import { createModules, noErasureJournal, noStorage } from '../src/modules/index.js'
+import { createModules, noErasureJournal, noStorage, type ModuleDeps } from '../src/modules/index.js'
 import { createLocalization } from '../src/modules/i18n/index.js'
 import { legacyErasureJournal, s3ErasureJournalReader, s3ErasureJournalWriter, s3Storage, type ErasureJournalStorageConfig } from '../src/platform/storage.js'
 import { loadShippedMessages } from '../src/platform/messages.js'
@@ -34,7 +34,7 @@ import { CustomFieldCache } from '../src/platform/custom-fields.js'
 import { packageValidator } from '../src/platform/config-package.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.50.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.51.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
@@ -163,7 +163,8 @@ export const TEST_QUOTA_POLICIES = { api_quota_realtime_per_minute: 6000, api_qu
 // testQuotaLimits false nechá limity kvót z uložených politik, například pro test změny politiky přes API (ADR-163).
 // fx zapne konektor kurzů ČNB (ADR-177) s náhradou fetch brány odchozích volání a volitelně vlastními hodinami.
 // analytics nahradí pool reportů, například samostatným poolem jako čtecí replikou nebo poolem se záznamem dotazů (ADR-185).
-type TestOptions = InstanceOptions & { analytics?: (databaseUrl: string) => AnalyticsDb; fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
+// webhooks zapne odchozí webhooky s klíči tajemství a náhradou transportu nebo překladu DNS jen pro test (ADR-218).
+type TestOptions = InstanceOptions & { webhooks?: ModuleDeps['webhooks']; analytics?: (databaseUrl: string) => AnalyticsDb; fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -181,7 +182,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
-    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled || opts.fx
+    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled || opts.fx || opts.webhooks
       ? [
           ...createModules({
             storage: testStorage,
@@ -193,6 +194,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
             ...(opts.importConfig ? { import: opts.importConfig, outbound } : {}),
             ...(opts.fx ? { outbound, fx: { cnbBaseUrl: 'https://cnb.test/kurzy/', requestTimeoutMs: 2000 }, ...(opts.fx.now ? { fxNow: opts.fx.now } : {}) } : {}),
             ...(opts.docusignEnabled ? { docusign: { enabled: true } } : {}),
+            ...(opts.webhooks ? { webhooks: opts.webhooks, outbound } : {}),
           }),
           ...(opts.extraModules ?? []),
         ]
@@ -292,6 +294,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   return {
     app,
     db,
+    outbound,
     modules: appModules,
     relayLog,
     relayErrors,

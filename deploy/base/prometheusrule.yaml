@@ -197,3 +197,23 @@ spec:
           annotations:
             summary: V {{ $labels.namespace }} chybí kurzovní lístek ČNB, chybějících pracovních dnů {{ $value }}
             runbook: docs/provoz/kurzy.md
+    # Odchozí webhooky (ADR-218). Ukazatele jsou z databáze, každý pod hlásí stejný počet, proto max za namespace.
+    # Dead letter webhooků se přehrává nástrojem replay-cli, automaticky pozastavený odběr obnoví klient nebo správce integrací.
+    - name: crm-webhooks
+      rules:
+        - alert: CrmWebhookDeadLetter
+          expr: max by (namespace) (crm_webhook_deliveries_dead) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: V {{ $labels.namespace }} jsou nedoručené webhooky v dead letter, počet {{ $value }}
+            runbook: docs/provoz/integrace.md
+        - alert: CrmWebhookSubscriptionSuspended
+          expr: max by (namespace) (crm_webhook_subscriptions_suspended) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: V {{ $labels.namespace }} jsou automaticky pozastavené odběry webhooků, počet {{ $value }}
+            runbook: docs/provoz/integrace.md

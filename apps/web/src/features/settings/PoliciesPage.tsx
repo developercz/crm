@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Checkbox, CheckboxGroup, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Switch, TextArea, TextField } from 'react-aria-components'
+import { Button, Checkbox, CheckboxGroup, FieldError, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Switch, Text, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { ExchangeRateList, Policies, PoliciesUpdate } from '../../api/types'
@@ -164,7 +164,10 @@ function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unk
       </Select>
     )
   }
-  if (meta.type === 'array') return <CurrencyListControl labelledBy={labelledBy} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />
+  if (meta.type === 'array') {
+    const list = Array.isArray(value) ? value.map(String) : []
+    return meta.key === 'allowed_currencies' ? <CurrencyListControl labelledBy={labelledBy} value={list} onChange={onChange} /> : <TextListControl labelledBy={labelledBy} value={list} onChange={onChange} />
+  }
   if (meta.type === 'integer') {
     return (
       <TextField
@@ -190,6 +193,29 @@ function PolicyControl({ meta, value, onChange }: { meta: PolicyMeta; value: unk
     <TextField aria-labelledby={labelledBy} value={String(value ?? '')} onChange={onChange} isRequired className={ui.field}>
       <Input />
       <FieldError className={ui.fieldError} />
+    </TextField>
+  )
+}
+
+// Seznam textových hodnot, jedna na řádek, například povolené domény webhooků (ADR-217). Prázdné řádky a opakování se
+// zahodí, tvar položky ověří API podle schématu politiky.
+function TextListControl({ labelledBy, value, onChange }: { labelledBy: string; value: string[]; onChange(v: string[]): void }) {
+  const { t } = useI18n()
+  const [text, setText] = useState(value.join('\n'))
+  return (
+    <TextField
+      aria-labelledby={labelledBy}
+      value={text}
+      onChange={(v) => {
+        setText(v)
+        onChange([...new Set(v.split('\n').map((x) => x.trim().toLowerCase()).filter(Boolean))])
+      }}
+      className={ui.field}
+    >
+      <TextArea rows={Math.min(8, Math.max(2, value.length + 1))} />
+      <Text slot="description" className={ui.hint}>
+        {t('policies.list_hint')}
+      </Text>
     </TextField>
   )
 }

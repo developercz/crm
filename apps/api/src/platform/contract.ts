@@ -35,7 +35,12 @@ export type Operation = {
   validationRules: { entity: RecordEntity; operation: 'create' | 'update' | 'transition' } | null
   // Názvy hlaviček odpovědi podle stavového kódu. Klíč idempotence ukládá jen deklarované hlavičky (ADR-142).
   responseHeaders: Record<string, string[]>
+  // Operace, kterou smí volat integrační klient (x-integration-access, ADR-215).
+  integrationAccess: boolean
 }
+
+// Událost odebíratelná odchozím webhookem z x-webhook-events (ADR-217, ADR-219).
+export type WebhookEventSpec = { type: string; version: number; record: 'account' | 'contact' | 'lead' | 'deal'; permission: string }
 
 // Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
 // requiresCapability je schopnost, kterou musí dodávat zapnutý modul, aby šel flag zapnout (ADR-155).
@@ -58,6 +63,10 @@ export type Contract = {
   reportCatalog: ReportCatalog
   // Standardní pole entit pro podmínky pravidel a rozložení z x-record-fields (ADR-200, ADR-202).
   recordFields: RecordFieldCatalog
+  // Necitlivá oprávnění operací pro integrace, která lze přiřadit integračnímu klientovi (ADR-215).
+  integrationPermissions: string[]
+  // Odebíratelné události webhooků podle typu (ADR-217).
+  webhookEvents: Map<string, WebhookEventSpec>
   validateBody(operationId: string, body: unknown): FieldError[]
   validateParams(operationId: string, location: 'path' | 'query' | 'header', values: Record<string, unknown>): FieldError[]
   validateSchema(ref: string, value: unknown): FieldError[]
@@ -258,8 +267,65 @@ export function checkCustomFieldRules(doc: Doc): string[] {
   return errors
 }
 
-// Politiky kapacity bucketů poolů příchozí kvóty (ADR-163).
-export const QUOTA_BURST_POLICIES = ['api_quota_realtime_burst', 'api_quota_bulk_burst'] as const
+// Politiky kapacity bucketů poolů příchozí kvóty (ADR-163) a bucketu integračního klienta (ADR-216).
+export const QUOTA_BURST_POLICIES = ['api_quota_realtime_burst', 'api_quota_bulk_burst', 'integration_quota_burst'] as const
+
+// Cesty, pod kterými operace pro integrace nikdy nejsou (ADR-215): nastavení, soukromí, audit, import, reporty a texty UI.
+export const INTEGRATION_FORBIDDEN_PREFIXES = ['/v1/settings', '/v1/privacy', '/v1/audit', '/v1/import', '/v1/reports', '/v1/dashboards', '/v1/i18n']
+
+// Ověří rozšíření x-integration-access (ADR-215). Porušení zastaví start aplikace, protože by integračnímu klientovi
+// otevřelo operaci, kterou mít nesmí. Vrací chyby a necitlivá oprávnění, která lze klientovi přiřadit.
+export function checkIntegrationRules(doc: Doc): { errors: string[]; permissions: string[] } {
+  const errors: string[] = []
+  const catalog = (doc['x-permission-catalog']?.permissions ?? {}) as Record<string, { sensitive?: boolean }>
+  const sensitive = (p: string) => catalog[p]?.sensitive === true
+  const assignable = new Set<string>()
+  for (const [path, item] of Object.entries<Doc>(doc.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const id = op.operationId as string
+      for (const key of Object.keys(op)) if (key.startsWith('x-integration') && key !== 'x-integration-access') errors.push(`${id}: neznámé rozšíření ${key}`)
+      const ext = op['x-integration-access']
+      if (ext === undefined) continue
+      if (ext !== true) {
+        errors.push(`${id}: x-integration-access smí mít jen hodnotu true`)
+        continue
+      }
+      if (Array.isArray(op.security) && op.security.length === 0) errors.push(`${id}: inbound operace pro integrace`)
+      if (op['x-audit-denied'] !== undefined) errors.push(`${id}: operace pro integrace s x-audit-denied`)
+      if (INTEGRATION_FORBIDDEN_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) errors.push(`${id}: operace pro integrace pod zakázanou cestou ${path}`)
+      const required: string[] = Array.isArray(op['x-required-permissions']) ? op['x-required-permissions'] : []
+      const any: string[] = Array.isArray(op['x-required-permissions-any']) ? op['x-required-permissions-any'] : []
+      for (const p of required) {
+        if (sensitive(p)) errors.push(`${id}: operace pro integrace vyžaduje citlivé oprávnění ${p}`)
+        else assignable.add(p)
+      }
+      if (any.length) {
+        const plain = any.filter((p) => !sensitive(p))
+        if (!plain.length) errors.push(`${id}: x-required-permissions-any nejde splnit necitlivým oprávněním`)
+        for (const p of plain) assignable.add(p)
+      }
+    }
+  }
+  return { errors, permissions: [...assignable].sort() }
+}
+
+// Katalog odebíratelných událostí x-webhook-events (ADR-217). Neplatná položka zastaví start.
+export function readWebhookEvents(doc: Doc): Map<string, WebhookEventSpec> {
+  const events = doc['x-webhook-events']?.events ?? {}
+  const catalog = doc['x-permission-catalog']?.permissions ?? {}
+  const out = new Map<string, WebhookEventSpec>()
+  for (const [type, e] of Object.entries<Doc>(events)) {
+    if (!/^[a-z_]+\.[a-z_]+$/.test(type)) throw new Error(`x-webhook-events: neplatný typ ${type}`)
+    for (const k of Object.keys(e ?? {})) if (!['version', 'record', 'permission'].includes(k)) throw new Error(`x-webhook-events.${type}: neznámá položka ${k}`)
+    if (!Number.isInteger(e.version) || e.version < 1) throw new Error(`x-webhook-events.${type}: neplatná verze`)
+    if (!['account', 'contact', 'lead', 'deal'].includes(e.record)) throw new Error(`x-webhook-events.${type}: neznámý záznam ${String(e.record)}`)
+    if (!(e.permission in catalog) || catalog[e.permission].sensitive === true) throw new Error(`x-webhook-events.${type}: oprávnění ${String(e.permission)} chybí v katalogu nebo je citlivé`)
+    out.set(type, { type, version: e.version, record: e.record, permission: e.permission })
+  }
+  return out
+}
 
 // Ověří ceny operací v x-quota-cost (ADR-163). Cena je kladné celé číslo a inbound operace ji nemá, protože se nekvótuje.
 // Cena nesmí být vyšší než nejmenší povolená kapacita bucketu (minimum politik kapacity), jinak by operace při platné
@@ -337,6 +403,9 @@ export function loadContract(path: string): Contract {
   const ruleOpErrors = checkValidationRuleOps(doc)
   if (ruleOpErrors.length) throw new Error(`Kontrakt porušuje pravidla validačních pravidel (ADR-201):\n${ruleOpErrors.join('\n')}`)
   const recordFields = readRecordFields(doc)
+  const integration = checkIntegrationRules(doc)
+  if (integration.errors.length) throw new Error(`Kontrakt porušuje pravidla operací pro integrace (ADR-215):\n${integration.errors.join('\n')}`)
+  const webhookEvents = readWebhookEvents(doc)
 
   // Schémata komponent jako jeden dokument JSON Schema 2020-12, odkazy přesměrované do $defs.
   const defs = JSON.parse(
@@ -394,6 +463,7 @@ export function loadContract(path: string): Contract {
         responses: Object.keys(op.responses ?? {}),
         customFields: op['x-custom-fields'] ? { entity: op['x-custom-fields'].entity, mode: op['x-custom-fields'].mode } : null,
         validationRules: op['x-validation-rules'] ? { entity: op['x-validation-rules'].entity, operation: op['x-validation-rules'].operation } : null,
+        integrationAccess: op['x-integration-access'] === true,
         responseHeaders: Object.fromEntries(
           Object.entries<Doc>(op.responses ?? {}).map(([code, r]) => [code, Object.keys((r.$ref ? resolveRef(doc, r.$ref) : r).headers ?? {})]),
         ),
@@ -434,6 +504,8 @@ export function loadContract(path: string): Contract {
     capabilities,
     reportCatalog,
     recordFields,
+    integrationPermissions: integration.permissions,
+    webhookEvents,
     // Politiky zachycené v policy_snapshot podprocesu daného typu (x-policy-evaluation, ADR-74).
     snapshotPolicies(processType) {
       return Object.entries<Doc>(doc.components.schemas.PolicySet?.properties ?? {})

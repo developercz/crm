@@ -1,0 +1,44 @@
+# Jednotkové testy alertů odchozích webhooků pro promtool test rules (ADR-218, docs/provoz/integrace.md). Soubor pravidel
+# vytvoří deploy/check-prometheus-rules.py z PrometheusRule crm-api.
+rule_files:
+  - crm-api.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Dead letter: alert po 15 minutách, jeden za namespace i se dvěma pody, po přehrání skončí.
+  - interval: 1m
+    input_series:
+      - series: 'crm_webhook_deliveries_dead{namespace="crm-prod",pod="a"}'
+        values: '0 2x40 0x20'
+      - series: 'crm_webhook_deliveries_dead{namespace="crm-prod",pod="b"}'
+        values: '0 2x40 0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrmWebhookDeadLetter
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CrmWebhookDeadLetter
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: V crm-prod jsou nedoručené webhooky v dead letter, počet 2
+              runbook: docs/provoz/integrace.md
+      - eval_time: 55m
+        alertname: CrmWebhookDeadLetter
+        exp_alerts: []
+
+  # Pozastavený odběr: alert po 5 minutách, bez pozastavení nic.
+  - interval: 1m
+    input_series:
+      - series: 'crm_webhook_subscriptions_suspended{namespace="crm-staging",pod="c"}'
+        values: '0x5 1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CrmWebhookSubscriptionSuspended
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: CrmWebhookSubscriptionSuspended
+        exp_alerts:
+          - exp_labels: { namespace: crm-staging, severity: warning }
+            exp_annotations:
+              summary: V crm-staging jsou automaticky pozastavené odběry webhooků, počet 1
+              runbook: docs/provoz/integrace.md

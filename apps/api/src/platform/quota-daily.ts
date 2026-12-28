@@ -102,6 +102,18 @@ export class DailyQuota {
       .execute()
   }
 
+  // Spotřeba jednoho klíče a subjektu za posledních days dnů v pásmu firmy, nejnovější první, dny bez spotřeby s nulou.
+  // Například denní požadavky integračního klienta pro přehled spotřeby (ADR-216).
+  async history(key: string, subject: string, days: number): Promise<{ day: string; requests: number }[]> {
+    const { day } = dayAndSecondsToMidnight(await this.deps.policies.get<string>('company_timezone'))
+    const rows = await sql<{ day: string; count: string }>`
+      SELECT d::date::text AS day, coalesce(u.count, 0) AS count
+      FROM generate_series(${day}::date - (${days}::int - 1), ${day}::date, interval '1 day') d
+      LEFT JOIN platform.quota_daily_usage u ON u.quota_key = ${key} AND u.subject = ${subject} AND u.day = d::date
+      ORDER BY d DESC`.execute(this.deps.db)
+    return rows.rows.map((r) => ({ day: r.day, requests: Number(r.count) }))
+  }
+
   // Dnešní spotřeba podle klíče kvóty se zadaným prefixem, například out: pro metriku crm_outbound_daily_usage.
   async today(prefix: string): Promise<Map<string, number>> {
     const { day } = dayAndSecondsToMidnight(await this.deps.policies.get<string>('company_timezone'))
