@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.51.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.52.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -39,6 +39,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Konfigurace se mezi prostředími přenáší balíčkem JSON podle docs/config/config-package.v1.schema.json bez dat záznamů, osobních údajů, tajemství a uživatelů, se stabilními klíči (config_key, jinak id) a odkazy přes klíče. Druhy položek dodávají moduly v registru (configKinds, configRefs) a zápis jde přes jejich operace s oprávněními operace (asOperation), takže import nedá víc než ruční změna. Náhled rozdílů zkusí zápis v savepointu, změna v cíli od posledního importu je konflikt přepsatelný jen výslovně, nepovolená a neplatná změna aplikaci zastaví, položky se nemažou, jen archivují (ADR-211). Export s crm:settings:config_export, import s crm:settings:config_import, citlivá oprávnění rolí nebo politika config_import_approval always vyžadují schválení jiným držitelem crm:settings:admin, historie podle config_import_retention_days, balíček v gitu v config/<prostředí> kontroluje CI, do prostředí se dostane jen nahráním (ADR-212).
 - Veřejné API pro integrace: integrační klient je důvěrný klient Keycloaku jen s grantem client credentials založený přes Terraform s revizí druhou osobou a záznam v registru CRM (modul integrations, /v1/settings/integration-clients, citlivé crm:integrations:manage) s necitlivými oprávněními operací pro integrace, rozsahem dat vůči vlastníkovi klienta, právním subjektem, stavem a kvótami. Role v tokenu klienta se ignorují, klient smí jen operace s x-integration-access, neznámý klient vrací 401 a pozastavený 403 s auditem a audit i události nesou aktéra client (ADR-214, ADR-215). Klient čerpá vlastní bucket v poolu bulk s hlavičkami RateLimit-Policy a RateLimit podle draftu httpapi-ratelimit-headers-12 a denním stropem podle politik integration_* (ADR-216). Veřejnou část kontraktu docs/integrace/crm-public-api.yaml generuje tools/ci/public-contract.py a CI ji ověří proti kontraktu.
 - Odchozí webhooky jsou modul webhooks: odběr patří integračnímu klientovi, adresa jen https na 443 na doménu z politiky webhook_allowed_domains a jen na veřejné adresy ověřené i při doručení bez sledování přesměrování, doručení z outboxu přes bránu odchozích volání s podpisem Standard Webhooks, tajemstvím šifrovaným klíčem WEBHOOK_SECRET_KEYS ze správce klíčů a zobrazeným jen jednou, opakováním, dead letter přes replay-cli a automatickým pozastavením s upozorněním vlastníka klienta a držitelů crm:integrations:manage. Doručení je tenká událost a oprávnění a rozsah klienta se ověřují při každém doručení (ADR-217 až ADR-219).
+- Číselníky důvodů diskvalifikace leadu a prohry obchodu čte každý přihlášený i integrační klient přes GET /v1/reason-codes mimo /v1/settings, s popisem a překlady label_translations a bez údajů o změnách, správa zůstává pod /v1/settings (ADR-220).
 - Inbox a outbox, idempotentní handlery, lease přes SKIP LOCKED, dead letter fronta. Událost s položkou dead se neuklízí a přehrává se nástrojem replay-cli s auditem (ADR-135). Cache oprávnění, politik a flagů se zneplatňuje ve všech podech přes pg_notify (ADR-136).
 - Příchozí webhooky jsou tenké: ověřit podpis, uložit do inboxu, vrátit 202, data dočíst přes API (ADR-25). Jen přes samostatný host inbound, každá operace bez tokenu musí mít ověřovač podpisu, jinak aplikace nenaběhne (ADR-141).
 - ERP jen přes adaptér nad jeho Open API, s cache 5 až 15 minut. Žádný přímý přístup do databáze ERP (ADR-24). IČO se zadává jen při vytvoření firmy, pak ho spravuje ERP (ADR-55).
@@ -146,8 +147,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-219 a historický ADR-11
-docs/api/crm-openapi-v1.51.yaml platný kontrakt (v0.2 až v1.50 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-220 a historický ADR-11
+docs/api/crm-openapi-v1.52.yaml platný kontrakt (v0.2 až v1.51 jsou historické)
 docs/integrace/                průvodce pro integrátory a vygenerovaná veřejná část kontraktu (ADR-215)
 docs/config/                   schéma balíčku konfigurace, kopíruje ho image (ADR-211)
 config/                        balíčky konfigurace po prostředích k revizi v PR (ADR-212)
