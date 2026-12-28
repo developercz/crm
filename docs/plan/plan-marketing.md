@@ -1,0 +1,488 @@
+# Plán: vlastní marketingový nástroj
+
+Stav k 28. 12. 2026. Návrh čeká na schválení vlastníkem. Žádný kód, migrace ani manifesty, dokud vlastník nenapíše „kóduj“ (CLAUDE.md). Rozhodnutí jsou navržená jako ADR-221 až ADR-231 v `docs/adr/adr-register.md`.
+
+Pracovní název aplikace v dokumentu je **Marketing**. Obchodní název určí vlastník.
+
+## 0. Výchozí bod
+
+Rozhodnutí vlastníka 28. 12. 2026:
+
+- Firma nepoužívá žádný marketingový nástroj a vyvine vlastní. Tím se mění bod plánu `plan-dohnat-salesforce.md` oddíl 5 „Marketing: nepsat vlastní“, úkol I3 a odrážka v oddílu 11 (ADR-221).
+- První verze umí hromadné kampaně, automatické řady, formuláře a souhlasy a skórování leadů.
+- E-maily odesílá poskytovatel jako transport (například Amazon SES nebo Postmark), nástroj je vlastní.
+- Samostatná aplikace s vlastním nasazením a databází, s CRM jen přes veřejné API a webhooky (ADR-214 až ADR-220). Dá se prodávat zvlášť.
+
+Co už CRM dává a Marketing použije beze změny: integrační klient s client credentials a vlastním bucketem kvót (ADR-214 až ADR-216), tenké podepsané webhooky s ověřením rozsahu při každém doručení (ADR-217 až ADR-219), idempotence zápisů přes `Idempotency-Key` a `If-Match` (`docs/integrace/idempotence.md`), číselníky důvodů (ADR-220), jazyk podmínek `@crm/conditions` (ADR-200).
+
+Co CRM chybí a musí přibýt (oddíl 6): odebíratelné události výmazu, události aktivit pro zastavení řad, filtr změn od času pro rekonciliaci, pole spravovaná integrací (skóre a stav předání) a potvrzení výmazu externím účastníkem.
+
+## 1. Cíl
+
+Firma rozesílá newslettery a kampaně, vede automatické řady e-mailů, sbírá přihlášení k odběru a souhlasy prokazatelně a předává obchodu leady se skóre. Vše tak, aby:
+
+- odhlášení a odvolání souhlasu platilo okamžitě a nikdy se neztratilo, ani po obnově ze zálohy,
+- výmaz osobních údajů v CRM se propsal do Marketingu a byl doložitelný,
+- e-maily prošly požadavky Gmailu a Yahoo pro hromadné odesílatele (oddíl 9),
+- měření otevření a kliků běželo jen tam, kde je pro ně právní základ (oddíl 10),
+- aplikace šla nabídnout dalším firmám bez přestavby datového modelu (oddíl 4).
+
+## 2. Rozsah první verze
+
+**Hromadné kampaně**
+- Jednorázová kampaň a newsletter na segment, šablona s jazykovými variantami, plánované odeslání v pásmu příjemce nebo firmy, testovací odeslání, náhled.
+- Odeslání v dávkách přes bránu poskytovatele s potlačovacím seznamem a kontrolou souhlasu v okamžiku odeslání každé zprávy, ne jen při sestavení segmentu.
+- Přehled kampaně: odesláno, doručeno, odrazy, stížnosti, odhlášení, kliky a otevření jen od příjemců se souhlasem s měřením.
+
+**Automatické řady**
+- Řada kroků: čekej, podmínka, e-mail, úkol v CRM, změna atributu odběratele, konec. Vstup podle události (přihlášení formulářem, změna stavu leadu v CRM, dosažení skóre) nebo podle segmentu.
+- Automatické zastavení při odhlášení, odvolání souhlasu, odpovědi zaznamenané v CRM, konverzi leadu nebo podle podmínky.
+- Jeden engine pro řady v celém produktu (ADR-228). Úkol A6 v CRM se jím nahrazuje.
+
+**Formuláře a souhlasy**
+- Formuláře přihlášení k odběru vložitelné na weby třetích stran a hostované stránky formuláře, double opt-in, centrum preferencí s účely, odhlášení jedním klikem a jednou stránkou.
+- Účely souhlasu (newsletter, nabídky, měření otevření a kliků) s verzovaným textem v každém jazyce a důkazem udělení i odvolání.
+- Ochrana proti botům bez sledování (oddíl 11).
+
+**Skórování leadů**
+- Pravidla bodů za kliky, otevření (výchozí váha nula kvůli Apple MPP, oddíl 10), vyplnění formuláře, návštěvy cílových stránek z měřených odkazů a zpětné signály z CRM (předání obchodu, vznik obchodu, výhra, prohra, diskvalifikace).
+- Rozpad bodů v čase, práh předání do CRM, předání jako lead nebo aktualizace skóre u propojeného leadu či kontaktu (ADR-230).
+
+### Co první verze výslovně neumí
+
+- Odesílání SMS, push notifikací a zpráv do sociálních sítí.
+- Sledování návštěv webu skriptem s cookies (měření celé návštěvnosti). Návštěvy se počítají jen jako příchod z měřeného odkazu v e-mailu (oddíl 12). Skript na web je druhá vlna a potřebuje souhlas podle § 89 zákona o elektronických komunikacích (oddíl 10).
+- Vstupní stránky (landing pages) s editorem. Jen hostovaná stránka formuláře a stránka preferencí.
+- A/B testy předmětu a obsahu, prediktivní čas odeslání, AI generování obsahu.
+- Odesílání e-mailů řady ze schránky obchodníka v M365 (otázka O6 na vlastníka).
+- Vlastní odesílací server (MTA) a vlastní IP adresy. Odesílá poskytovatel.
+- Samoobslužná registrace zákazníků, fakturace a tarify pro prodej. Datový model je na více tenantů připravený, provoz více tenantů ne (ADR-229).
+- Synchronizace s jinými CRM než naším. Konektor CRM je rozhraní, první implementace je naše CRM.
+- Import seznamů bez prokazatelného souhlasu. Import jde jen se zdrojem a datem souhlasu a s potvrzením správce, že důkaz existuje (oddíl 7).
+- Obousměrná editace kmenových údajů kontaktu v Marketingu. Kmenová data vlastní CRM (oddíl 5).
+
+## 3. Architektura samostatné aplikace
+
+### 3.1 Umístění kódu
+
+**Doporučení: stejné monorepo, nové aplikace `apps/marketing-api` a `apps/marketing-web`, sdílené balíčky v `packages/` (ADR-222).**
+
+| Kritérium | Monorepo `apps/marketing-*` | Samostatný repozitář |
+|---|---|---|
+| Jazyk podmínek `@crm/conditions` | jedna verze, změna se ověří v CI proti oběma aplikacím najednou | publikovaný balíček s verzemi, dvě verze jazyka v provozu, rozjetí sémantiky segmentů a validačních pravidel |
+| Veřejný kontrakt CRM | změna kontraktu a klienta v Marketingu v jednom PR, CI ověří klienta proti `docs/integrace/crm-public-api.yaml` | klient se ověřuje proti stažené kopii, rozpor se ukáže až v provozu |
+| Dodavatelský řetězec (ADR-166), pnpm s ověřeným otiskem, sken, podepsané image | sdílené beze změny | duplikace skriptů a workflow, dvojí údržba |
+| Tým 3 lidí | jeden způsob práce, jedno CI | přepínání mezi repozitáři |
+| Prodej zvlášť | prodává se služba (SaaS) nebo image, ne zdrojový kód, monorepo nevadí | snazší předání zdrojového kódu kupci |
+| Oddělení | vynutí architektonický test, ne hranice repozitáře | vynuceno fyzicky |
+
+Oddělení v monorepu se vynutí stejně jako hranice modulů (ADR-37): architektonický test zakáže import z `apps/api` a `apps/web` do `apps/marketing-*` a naopak, sdílet smí jen balíčky v `packages/` bez závislosti na CRM. Marketing volá CRM výhradně přes HTTP klienta generovaného z `docs/integrace/crm-public-api.yaml`. Image, overlay, databáze, tajemství a release jsou vlastní.
+
+Sdílené balíčky: `@crm/conditions` (beze změny, jen nové typy polí podle potřeby), nově vyčleněné `packages/i18n-runtime` (skládání balíčků ICU a fallback, dnes ve webu a API), `packages/standard-webhooks` (podpis a ověření, dnes v modulu webhooks) a `packages/outbound-gateway` (token bucket a sdílené Retry-After nad Valkey podle ADR-163). Vyčlenění je refaktoring CRM, který proběhne před prvním kódem Marketingu a nesmí změnit chování CRM (testy CRM beze změny).
+
+Zamítnuto: samostatný repozitář (rozjetí jazyka podmínek a kontraktu, dvojí CI pro tým tří lidí), modul v monolitu CRM (vlastník chce samostatnou aplikaci a prodej zvlášť, hromadné odesílání a veřejné formuláře by sdílely SLO a škálování s CRM).
+
+Pokud by vlastník později prodával zdrojový kód, vyčlení se `apps/marketing-*` a potřebné balíčky do nového repozitáře s historií (`git filter-repo`). Proto sdílené balíčky nesmí záviset na ničem z `apps/`.
+
+### 3.2 Komponenty
+
+- **marketing-api** (Fastify, Kysely, Ajv jako CRM): API řízené kontraktem `docs/marketing/api/marketing-openapi-v0.1.yaml` (nový kontrakt, stejná pravidla jako CRM: fail-closed oprávnění, trasa mimo kontrakt zastaví start).
+- **marketing-worker**: stejný image s jinou rolí procesu. Odesílání kampaní, kroky řad, synchronizace s CRM, zpracování událostí poskytovatele, rekonciliace, výmaz. Inbox a outbox se SKIP LOCKED a dead letter jako ADR-135.
+- **marketing-public**: samostatný host pro veřejné operace bez přihlášení (formuláře, potvrzení double opt-in, odhlášení jedním klikem, stránka preferencí, přesměrování měřených odkazů, pixel). Stejný image, jiný Deployment, jen veřejné trasy, vlastní kvóty. Obdoba hostu inbound (ADR-141).
+- **marketing-inbound**: příjem webhooků z CRM a od poskytovatele, ověření podpisu, inbox, 202 (ADR-25).
+- **marketing-web**: React, Vite, React Aria jako `apps/web`, vlastní vizuální styl.
+- **Postgres** vlastní instance (ne další schéma v databázi CRM), schéma na modul jako ADR-35, zálohy WAL a PITR 30 dní.
+- **Valkey** pro kvóty a bránu odchozích volání. Může to být stejná služba jako CRM s vlastním uživatelem ACL a prefixem klíčů, nebo vlastní instance (otázka O7).
+
+Moduly Marketingu: `tenants`, `audience` (odběratelé a atributy), `consent`, `forms`, `templates`, `campaigns`, `sequences`, `scoring`, `delivery` (abstrakce poskytovatele, potlačovací seznam), `tracking`, `crm_connector`, `privacy`, `audit`, `settings`, `i18n`.
+
+### 3.3 Identita (ADR-223)
+
+- **Uživatelé Marketingu** se přihlašují přes vlastní realm `marketing` v Keycloaku (stejný Keycloak, jiný realm), veřejný klient `marketing-web` s PKCE. Role v tokenu, oprávnění odvozuje Marketing z vlastního katalogu (stejný princip jako ADR-56).
+- **Interní firma** používá v realmu `marketing` zprostředkování identity (identity brokering) z realmu CRM, takže zaměstnanci mají jeden účet a jedno odhlášení. Role v Marketingu se přiřazují v realmu `marketing` přes Terraform s revizí druhou osobou jako ADR-90.
+- **Prodej:** další zákazník dostane v realmu `marketing` vlastní organizaci se svým poskytovatelem identity. Zda organizace Keycloaku pokryjí tenanty, nebo bude realm na tenanta, se ověří prototypem před M14. Datový model to neovlivní, tenant se v Marketingu určuje z registru tenantů, ne z realmu.
+- **Marketing jako klient CRM:** důvěrný klient `marketing` v realmu CRM s client credentials podle ADR-214, záznam v registru integračních klientů CRM s rozsahem dat a právním subjektem. Pro CRM je Marketing obyčejná integrace bez zvláštní cesty.
+- **CRM jako klient Marketingu:** jen pro čtení souhlasu na detailu kontaktu (oddíl 5.4), důvěrný klient `crm` v realmu `marketing`.
+
+Zamítnuto: klient Marketingu v realmu CRM pro uživatele (realm CRM drží role CRM, prodej dalším firmám by vedl jejich uživatele do realmu CRM), sdílené role mezi aplikacemi (role CRM by určovaly oprávnění v jiném produktu).
+
+## 4. Multitenance (ADR-229)
+
+**Doporučení: tenant jako dimenze dat hned, provoz jen jednoho tenanta, správa a prodej později.** Stejná úvaha jako u právního subjektu (ADR-176): doplnit tenanta po ostrém provozu znamená migraci všech dat a změnu všech dotazů najednou.
+
+- Každá tabulka s daty nese `tenant_id NOT NULL`. Izolaci vynucuje Row Level Security v Postgresu podle `tenant_id` z nastavení transakce (`SET LOCAL`), aplikační role nemá `BYPASSRLS`. Test hlídá, že každá tabulka s daty má politiku RLS a že dotaz bez nastaveného tenanta nevrátí nic.
+- Tenant se určí z tokenu přihlášeného (organizace nebo realm), u veřejných operací z podepsaného tokenu formuláře nebo odkazu, u webhooků poskytovatele z konfigurace odesílací domény.
+- Odesílací domény, účet poskytovatele, tajemství, kvóty a potlačovací seznam jsou po tenantech. Reputace jednoho tenanta nesmí poškodit jiného, proto má každý tenant vlastní odesílací doménu a u poskytovatele vlastní konfiguraci (sadu nebo subaccount podle poskytovatele).
+- První verze má jediný tenant založený migrací. Správa tenantů, onboarding domén, fakturace a samoobsluha jsou M14 po rozhodnutí o prodeji.
+
+Zamítnuto: databáze na tenanta (provoz desítek databází, migrací a záloh tři lidé neunesou), schéma na tenanta (stejný problém s migracemi), tenant až s prodejem (migrace všech dat, viz ADR-176).
+
+## 5. Data, vlastnictví a synchronizace s CRM (ADR-224)
+
+### 5.1 Kdo co vlastní
+
+| Údaj | Vlastník | Ve druhé aplikaci |
+|---|---|---|
+| Kmenové údaje kontaktu a leadu (jméno, e-mail, firma, vlastník, subjekt, jazyk, stav leadu, vybraná vlastní pole) | CRM | Marketing drží kopii jen pro čtení s `crm_ref` a `record_version` |
+| Odběratel (e-mailová adresa jako příjemce, stav doručitelnosti, jazyk komunikace) | Marketing | CRM nic |
+| Souhlasy a jejich důkazy, odhlášení, preference | Marketing | CRM jen čte na vyžádání (5.4) |
+| Události e-mailů (odesláno, doručeno, odraz, stížnost, klik, otevření) | Marketing | CRM nic, jen souhrn ve skóre |
+| Skóre a stav předání | Marketing | CRM pole spravovaná integrací, uživatel je nemění (ADR-230) |
+| Odběratel bez vazby na CRM (přihlášený formulářem, ještě není lead) | Marketing | vznikne lead při předání |
+
+Pravidlo: každé pole má právě jednoho vlastníka a zapisuje ho jen vlastník. Obousměrná synchronizace téhož pole se nedělá, proto konflikt „kdo vyhrál“ nevzniká. Uživatel Marketingu kmenová data nemění, odkaz ho vede do CRM.
+
+### 5.2 Souhlas a e-mailová adresa
+
+Souhlas se váže na adresu a účel, ne na kontakt CRM. Změna e-mailu kontaktu v CRM proto znamená nového odběratele bez souhlasu, starý odběratel zůstane se svými souhlasy a stavem. Nová adresa dostane souhlas jen novým přihlášením nebo potvrzením (double opt-in). Zda jde u vlastních zákazníků nová adresa použít podle výjimky § 7 odst. 3 zákona 480/2004 Sb., posoudí právník (bod P3).
+
+### 5.3 Směr a mechanismus
+
+**CRM do Marketingu** (kontakty a leady):
+- Odběr webhooků `contact.created`, `contact.updated`, `contact.archived`, `contact.merged`, `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged` (už v `x-webhook-events`), nové události výmazu (oddíl 8) a nové `activity.created` pro zastavení řad při odpovědi.
+- Doručení je tenké (ADR-219), Marketing si záznam dočte přes API s rozsahem dat svého klienta. Rozsah klienta určuje, které kontakty Marketing vůbec uvidí. To je zároveň správné místo pro omezení, například jen kontakty určitého subjektu.
+- Pořadí podle `record_version`, starší verzi Marketing zahodí. Duplicitu doručení zahodí podle `webhook-id` v inboxu.
+- Sloučení v CRM: odběratel přejde na přeživší `crm_ref`, souhlasy zůstávají na adresách, takže se nic nekopíruje.
+- Mapování polí CRM na atributy odběratele je konfigurace v Marketingu s typy z `GET /v1/record-fields/{entity}` a schématu vlastních polí. Pole s příznakem osobního údaje se přenáší jen výslovně zvolené.
+- **Rekonciliace:** denní úloha projde kontakty a leady změněné od posledního úspěšného běhu. CRM dnes filtr změn od času nemá, proto je potřeba nový parametr seznamu `updated_since` s řazením podle času změny a id (změna CRM C-M3). Bez něj by rekonciliace četla celé CRM.
+
+**Marketing do CRM:**
+- Nový lead z formuláře nebo při předání: `POST /v1/leads` s `Idempotency-Key` odvozeným deterministicky z id odběratele a události předání, takže opakování nikdy nezaloží druhý lead. Deduplikaci provede CRM jako u každého založení (ADR-83).
+- Skóre a stav předání do polí spravovaných integrací (ADR-230) s `If-Match`. Při 412 Marketing záznam dočte a zapíše znovu, protože pole vlastní jen on.
+- Úkol v CRM z kroku řady: `POST /v1/tasks` s idempotencí podle id běhu a kroku.
+- Diskvalifikace leadu Marketing nedělá. To je rozhodnutí obchodu.
+
+### 5.4 Souhlas na detailu kontaktu v CRM
+
+Obchodník potřebuje vidět, zda kontakt odebírá a zda se odhlásil. CRM si stav nečte do své databáze. Nový volitelný port a konektor `marketing` v CRM (kill switch) čte `GET /v1/subscribers/by-crm-ref/{type}/{id}/consents` z Marketingu přes bránu odchozích volání a web ho ukáže na detailu kontaktu a leadu. Když Marketing neběží, detail ukáže „stav souhlasu není dostupný“ a nic jiného se nezmění. Kopie souhlasu v CRM zamítnuta, protože by vznikl druhý vlastník a rozjetý stav.
+
+### 5.5 Když CRM neběží
+
+- Marketing pokračuje: odesílá kampaně a řady z vlastních dat, odhlášení a souhlasy fungují, protože je vlastní. Kopie kmenových dat může být zastaralá nejvýš o dobu výpadku.
+- Zápisy do CRM (předání, skóre, úkoly) čekají v outboxu Marketingu s exponenciálním odstupem a dead letter. Brána odchozích volání respektuje Retry-After a 429 z CRM.
+- Webhooky z CRM CRM opakuje až 72 hodin (`docs/integrace/webhooky.md`). Delší výpadek doplní rekonciliace.
+- Kroky řad s podmínkou nad daty CRM se vyhodnotí nad poslední známou kopií. Krok, který potřebuje zápis do CRM, počká a řada se neposune, dokud zápis neprojde nebo nevyprší lhůta kroku (pak větev chyby).
+- Výmaz: žádost z CRM přijde zpožděně, ale zámek a zastavení odesílání platí od doručení `privacy.erasure_lock_acquired` (oddíl 8). Pokud zpráva o výmazu nepřijde ani rekonciliací, upozorní na to alert v CRM na chybějící potvrzení účastníka.
+
+### 5.6 Když Marketing neběží
+
+CRM se nic nestane. Webhooky čekají a opakují se, odběr se po 24 hodinách selhávání pozastaví (ADR-218) a po obnovení se znovu zapne a doplní rekonciliací. Detail kontaktu ukáže nedostupný stav souhlasu.
+
+## 6. Změny v CRM, které Marketing potřebuje
+
+Každá je samostatná změna kontraktu CRM s novým ADR při implementaci, tady jen jako požadavek:
+
+- **C-M1 události výmazu pro integrace** (ADR-225): `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released` a `privacy.erasure_completed` v `x-webhook-events` s odkazy na zahrnuté záznamy jen id. Nové oprávnění klienta `crm:privacy:participate` (necitlivé, nedává čtení žádostí) a výjimka v ADR-215 bod 1 jen pro operaci potvrzení účastníka.
+- **C-M2 potvrzení externího účastníka výmazu** (ADR-225): registr integračních klientů nese příznak `erasure_participant`, žádost o výmaz eviduje potvrzení každého účastníka s lhůtou a alertem `CrmErasureParticipantOverdue`.
+- **C-M3 filtr změn** `updated_since` u seznamu kontaktů a leadů pro rekonciliaci.
+- **C-M4 pole spravovaná integrací** (ADR-230): vlastní pole s vlastníkem `owner_client_id`, zapisuje je jen ten klient, uživatelům jsou jen pro čtení, v reportech a pravidlech fungují jako jiná vlastní pole.
+- **C-M5 `activity.created` v `x-webhook-events`** s typem aktivity a směrem, aby řada mohla zastavit při odpovědi kontaktu.
+- **C-M6 konektor `marketing` v CRM** pro čtení souhlasu (5.4).
+- **C-M7 preferovaný jazyk komunikace kontaktu** (okruh G, úkol G4) jako standardní pole, aby Marketing volil jazykovou variantu podle CRM. Do té doby jazyk odběratele vlastní Marketing.
+
+Odhad na straně CRM 10 až 16 MD (zahrnuto v oddílu 16).
+
+## 7. Souhlasy a formuláře (ADR-227 a ADR-231)
+
+- **Účel** je konfigurace tenanta: klíč, typ (`marketing` pro obchodní sdělení, `tracking` pro měření), právní základ (souhlas nebo výjimka pro vlastní zákazníky podle § 7 odst. 3, volí správce se stanoviskem právníka), texty po jazycích s verzí. Změna textu vytvoří novou verzi, souhlasy se starou verzí zůstávají platné, pokud právník neurčí jinak.
+- **Stav** odběratele vůči účelu: `none`, `pending` (čeká na potvrzení), `granted`, `withdrawn`, `objected` (námitka u výjimky vlastních zákazníků). Odesílání čte stav v okamžiku odeslání každé zprávy.
+- **Důkaz** je neměnný záznam: účel, verze textu, jazyk, kanál (formulář, import, API, centrum preferencí), id formuláře, čas, id potvrzovací zprávy a čas potvrzení double opt-in. Zda ukládat IP adresu a user agent jako součást důkazu a jak dlouho, rozhodne právník (bod P5). Návrh: neukládat, důkaz stojí na double opt-in.
+- **Deník souhlasů**: každé udělení, odvolání a odhlášení se kromě databáze zapíše do samostatného bucketu jen pro zápis (jako deník výmazů, ADR-148). Po obnově ze zálohy se odvolání a odhlášení novější než bod obnovy znovu aplikují, jinak by obnova poslala e-mail někomu, kdo se odhlásil.
+- **Double opt-in**: potvrzovací zpráva bez měření a bez obchodního obsahu, odkaz s jednorázovým tokenem platným podle politiky `double_opt_in_ttl_hours` (výchozí 72). Potvrzení je stránka s tlačítkem (POST), ne samotné otevření odkazu, protože bezpečnostní skenery pošty odkazy otevírají (stejný důvod, proč RFC 8058 zakazuje POST bez souhlasu uživatele).
+- **Odhlášení**: odkaz v patičce každé obchodní zprávy vede na centrum preferencí s tlačítkem odhlásit vše bez přihlášení a bez zadání adresy. Hlavičky `List-Unsubscribe` a `List-Unsubscribe-Post` podle RFC 8058 (oddíl 9). Odhlášení se zpracuje synchronně v transakci požadavku, ne frontou.
+- **Import**: seznam jde importovat jen s účelem, zdrojem a datem souhlasu a s potvrzením správce. Importovaný odběratel bez důkazu dostane stav `none` a obchodní sdělení nedostane.
+
+**Formuláře na webech třetích stran (ADR-231):**
+- Formulář je konfigurace s polem e-mailu, volitelnými atributy, účely a povolenými původy (origins). Vložení buď `<form>` s akcí na host `marketing-public` (funguje bez JavaScriptu), nebo malý skript bez cookies a bez měření, který odešle `fetch` s CORS.
+- CORS jen pro povolené původy formuláře, bez `credentials`, metody POST a OPTIONS, žádná hvězdička. U `<form>` bez JavaScriptu se ověří hlavička `Origin`, nebo `Referer`, proti povoleným původům.
+- **Ochrana proti botům bez sledování:** skryté pole (honeypot), podepsaný časový token vydaný při načtení formuláře s minimální dobou vyplnění, výpočetní výzva (proof-of-work) vlastní implementací bez služby třetí strany, kvóta na formulář a na adresu IP ve Valkey (IP se neukládá, jen jako klíč bucketu s krátkou expirací) a double opt-in, který z bota udělá nepotvrzený záznam. Nepotvrzené záznamy se mažou podle politiky `pending_subscriber_retention_days` (výchozí 7). reCAPTCHA a podobné služby zamítnuty, protože předávají data třetí straně a samy potřebují souhlas.
+- Ochrana proti zneužití formuláře k zasílání potvrzení na cizí adresy: kvóta potvrzovacích zpráv na adresu (politika `double_opt_in_max_per_address_per_day`, výchozí 3) a stejná odpověď formuláře pro novou i existující adresu, aby formulář neprozradil, kdo odebírá.
+
+## 8. Výmaz osobních údajů napříč aplikacemi (ADR-225)
+
+**Jedno místo žádosti.** Pro odběratele propojeného s CRM je místem žádosti CRM. Žádost v CRM se propíše do Marketingu. Odběratel bez vazby na CRM (jen v Marketingu) má výmaz v Marketingu se schválením druhou osobou stejně jako ADR-59. Obsluha v Marketingu u propojeného odběratele nabídne jen odkaz do CRM, aby nevznikly dvě žádosti o tutéž osobu.
+
+**Průběh:**
+1. Podání žádosti v CRM publikuje `privacy.erasure_lock_acquired` se zahrnutými záznamy (dnes už existuje uvnitř CRM, nově odebíratelná webhookem, C-M1).
+2. Marketing záznamy dočte přes API, dokud ještě nejsou anonymizované, najde odběratele podle `crm_ref` a podle shody e-mailové adresy a zamkne je: žádné odeslání, žádný krok řady, žádné předání. Zámek je okamžitý, ne až po schválení.
+3. `privacy.erasure_lock_released` s příčinou rejected nebo withdrawn zámek uvolní.
+4. `privacy.erasure_completed` spustí výmaz v Marketingu: odběratel, atributy, události e-mailů, skóre, běhy řad a důkazy souhlasu se anonymizují nebo smažou podle stanoviska právníka (P6). Adresa se přidá do potlačovacího seznamu jen jako klíčovaný otisk (HMAC s klíčem tenanta ze správce klíčů), aby ji pozdější import znovu nezaložil.
+5. Marketing potvrdí výmaz operací CRM s počty bez osobních údajů (C-M2). Žádost v CRM ukáže potvrzení účastníka a chybějící potvrzení po lhůtě `erasure_participant_due_hours` (výchozí 72) vyvolá alert.
+6. Marketing zapíše položku do vlastního deníku výmazů (samostatný bucket jen pro zápis, schéma v repozitáři, ADR-148).
+
+Potvrzení nezdržuje dokončení výmazu v CRM. Výmaz v CRM nesmí čekat na cizí aplikaci, která může být mimo provoz. Chybějící potvrzení je samostatně viditelný a alertovaný stav.
+
+**Obnova ze zálohy:**
+- Obnova Marketingu: nástroj po obnově znovu aplikuje deník výmazů a deník souhlasů (odvolání a odhlášení) novější než bod obnovy, a teprve pak se zapne odesílání. Odesílání po obnově je zablokované příznakem, dokud nástroj neskončí úspěšně.
+- Obnova CRM: CRM znovu aplikuje svůj deník (ADR-59). Marketing už vymazal, takže nic. Pokud by obnova CRM znovu publikovala starou událost, Marketing ji zahodí podle `record_version` a stavu odběratele.
+
+Otisk adresy v potlačovacím seznamu je pseudonymní osobní údaj. Zda je jeho uchování po výmazu přípustné jako prostředek k dodržení námitky (aby se adresa znovu nepřidala), posoudí právník (P7). Bez něj by smazaná adresa šla znovu importovat.
+
+## 9. Doručitelnost (ADR-226)
+
+### 9.1 Požadavky Gmailu a Yahoo pro hromadné odesílatele (ověřeno)
+
+Gmail považuje za hromadného odesílatele toho, kdo pošle zhruba 5 000 a více zpráv za 24 hodin na osobní účty Gmailu, zprávy z téže hlavní domény se sčítají a status je trvalý. Požadavky ([Gmail Email sender guidelines FAQ](https://support.google.com/mail/answer/14229414?hl=en), načteno 28. 12. 2026):
+
+- SPF i DKIM, záznam DMARC s politikou aspoň `p=none`, doména v From zarovnaná se SPF nebo DKIM.
+- Odhlášení jedním klikem pro marketingové a propagační zprávy: hlavičky List-Unsubscribe s jednou HTTPS URL, mailto ani odkaz na stránku požadavek nesplní. Transakční zprávy jsou výjimkou.
+- Vyřízení odhlášení do 48 hodin.
+- Míra stížností pod 0,1 % a nikdy 0,3 % a výš. Nad 0,3 % odesílatel nemá nárok na zmírnění, znovu ho získá po 7 dnech pod 0,3 %.
+- Platné dopředné a zpětné DNS (PTR), TLS, zprávy podle RFC 5322.
+- Od listopadu 2025 Gmail vymáhání zpřísňuje: dočasné chyby 4.7.x, trvalé odmítnutí 5.7.x nebo spam. Nové domény mají zrychlený harmonogram.
+
+Yahoo ([Sender Best Practices](https://senders.yahooinc.com/best-practices)): SPF i DKIM, DMARC aspoň `p=none` a DMARC musí projít, doporučený tag `rua`, zarovnání From se SPF nebo DKIM (stačí relaxed), List-Unsubscribe s jedním klikem (RFC 8058 POST silně doporučený, mailto přípustný), viditelný odkaz na odhlášení v těle, vyřízení odhlášení do 2 dnů, míra stížností pod 0,3 %, dopředné a zpětné DNS, RFC 5321 a 5322.
+
+Návrh platí pro všechny zprávy bez ohledu na objem, protože požadavky jsou zároveň obecná dobrá praxe a nová doména je vymáhá dřív.
+
+### 9.2 RFC 8058 (ověřeno, [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058))
+
+- `List-Unsubscribe-Post` musí obsahovat právě `List-Unsubscribe=One-Click`.
+- `List-Unsubscribe` musí obsahovat jednu HTTPS URI, smí obsahovat i mailto.
+- Zpráva musí mít platný podpis DKIM, který pokrývá obě hlavičky (jsou v tagu `h=`). Bez toho příjemce jedno kliknutí nabízet nemá.
+- POST nese tentýž pár v těle (multipart/form-data nebo application/x-www-form-urlencoded), bez cookies a autorizace. Odesílatel nesmí vracet přesměrování.
+- URI má nést neprůhledný a těžko padělatelný identifikátor, který server ověří.
+
+Návrh: URI na hostu `marketing-public` s tokenem podepsaným klíčem tenanta (id odběratele, id zprávy, účel), POST zpracovaný synchronně s odpovědí 200 bez přesměrování a bez cookies, mailto na adresu příjmu poskytovatele jako druhá možnost. **Kritérium poskytovatele:** musí podepsat DKIM i vlastní hlavičky List-Unsubscribe a List-Unsubscribe-Post vlastní domény.
+
+### 9.3 Domény a DNS
+
+- Odesílací subdoména oddělená od firemní pošty v M365, například `news.<doména>` pro kampaně a `info.<doména>` pro transakční zprávy (potvrzení odběru). Reputace kampaní tak neohrozí firemní poštu a naopak.
+- SPF podle poskytovatele na doméně obálky (Return-Path) zarovnané s From, DKIM klíč 2048 bitů vlastní domény (CNAME u poskytovatele nebo vlastní klíč ve správci klíčů), DMARC na organizační doméně s `rua` a postup z `p=none` na `quarantine` a `reject` podle reportů. Zpracování reportů DMARC je mimo první verzi, použije se služba nebo ruční kontrola (otázka O8).
+- Sledování reputace v Google Postmaster Tools pro odesílací doménu.
+
+### 9.4 Nahřívání
+
+Nová doména a sdílená IP poskytovatele: rozesílání začíná u nejaktivnějších odběratelů s potvrzeným souhlasem a objem roste podle plánu nahřívání v politice tenanta `warmup_daily_limits` (seznam denních stropů, výchozí návrh 500, 1 000, 2 000, 5 000, 10 000, pak bez stropu). Brána odesílání strop vynucuje a kampaň nad strop rozloží do dalších dnů. Vyhrazená IP až při objemu, který ji udrží teplou, podle doporučení poskytovatele.
+
+### 9.5 Odrazy, stížnosti a potlačovací seznam
+
+- Webhooky událostí poskytovatele (doručeno, odraz trvalý a dočasný, stížnost z feedback loop, odmítnutí) přijímá `marketing-inbound` s ověřením podpisu podle poskytovatele, ukládá do inboxu a vrací 2xx (ADR-25). Kritérium poskytovatele: podepsané webhooky nebo jiné ověřitelné doručení událostí.
+- Trvalý odraz a stížnost okamžitě přidají adresu do potlačovacího seznamu tenanta. Dočasný odraz se počítá a po `soft_bounce_suppress_after` (výchozí 5 za 30 dní) potlačí.
+- Stížnost zároveň odvolá souhlas s obchodním sdělením, protože je to jasný projev vůle (posoudí právník P4).
+- Potlačovací seznam má přednost před souhlasem. Odeslání na potlačenou adresu brána odmítne vždy.
+- Kontrola před kampaní: kampaň nad segmentem s očekávanou mírou odrazů nad prahem (adresy bez doručení déle než 12 měsíců) vyžaduje potvrzení.
+
+### 9.6 Abstrakce poskytovatele
+
+Port `EmailTransport` s operacemi `send` (zpráva s hlavičkami, idempotentní id zprávy), `parseEvent` (normalizace webhooku na interní událost), `verifyWebhook`, `domainStatus` (DKIM a ověření domény) a `limits` (rychlost a denní kvóta z API poskytovatele). Adaptér na poskytovatele je jediné místo se znalostí jeho API. První verze má jeden adaptér a testovací adaptér. Výměna poskytovatele je nový adaptér, ne změna modulů.
+
+**Volba poskytovatele je otevřený bod (O1) s kritérii:**
+1. Region zpracování v EU a smlouva o zpracování osobních údajů (DPA), převody mimo EU a subdodavatelé (posoudí právník P8).
+2. DKIM vlastní domény včetně podpisu List-Unsubscribe a List-Unsubscribe-Post.
+3. Webhooky událostí (doručení, odrazy, stížnosti) s ověřitelným podpisem.
+4. Oddělení proudů (transakční a hromadné) a konfigurace po tenantech pro prodej.
+5. Cena za 10 000 a 100 000 zpráv měsíčně, cena vyhrazené IP.
+6. API limity a jejich čitelnost z API (pro bránu podle ADR-163).
+7. Potlačovací seznam poskytovatele lze vypnout nebo synchronizovat, aby pravdou zůstal seznam Marketingu.
+
+Kandidáti k porovnání: Amazon SES, Postmark, dále evropští poskytovatelé (například Mailjet, Brevo). Konkrétní vlastnosti a ceny se ověří při volbě, tento dokument je neuvádí jako fakta.
+
+## 10. Měření otevření a kliků (ADR-227)
+
+### 10.1 Co je ověřeno
+
+- **ePrivacy čl. 5 odst. 3 a měřicí pixel.** Francouzský úřad CNIL ve svém doporučení ke sledovacím pixelům v e-mailech považuje pixel za čtení z koncového zařízení podle čl. 82 francouzského zákona, který provádí čl. 5 odst. 3 ePrivacy. Souhlas vyžaduje pro měření otevření k optimalizaci kampaní, profilování a individuální měření mimo úzkou výjimku. Výjimka platí jen pro bezpečnost přihlášení a individuální měření k čištění neaktivních adres u zpráv, které si uživatel vyžádal, s uložením jen data posledního otevření. Souhlas má být oddělený od souhlasu se zasíláním, odvolatelný stejně snadno a doložitelný ([CNIL, doporučení k pixelům](https://www.cnil.fr/sites/default/files/2026-05/recommandation_tracking_pixels_emails.pdf)).
+- **Italský úřad Garante** (opatření č. 284 ze 17. 4. 2026) vyžaduje souhlas pro individuální měření otevření a úpravu frekvence podle chování, souhlas s pixelem smí být spojen se souhlasem se zasíláním, ale musí jít odvolat zvlášť. Bez souhlasu jen anonymní souhrnné počty s pixelem, který nerozlišuje příjemce ([JD Supra, shrnutí opatření Garante](https://www.jdsupra.com/legalnews/tracking-pixels-in-emails-the-garante-s-1065877/)).
+- **Česko:** § 89 odst. 3 zákona 127/2005 Sb. o elektronických komunikacích vyžaduje od 1. 1. 2022 předchozí prokazatelný souhlas s ukládáním a přístupem k informacím v koncovém zařízení, kromě technicky nezbytných případů ([Právní prostor, změny v oblasti cookies](https://www.pravniprostor.cz/clanky/ostatni-pravo/zmeny-v-oblasti-cookies-dle-novely-zakona-o-elektronickych-komunikacich)). Přesné znění paragrafu jsem neověřil ze Sbírky a stanovisko ÚOOÚ k pixelům v e-mailech jsem nenašel. **Bod pro právníka P2.**
+- **Apple Mail Privacy Protection** stahuje vzdálený obsah na pozadí bez ohledu na to, zda uživatel zprávu otevře, a skrývá IP adresu přes dvě relé ([Apple, Mail Privacy Protection](https://www.apple.com/legal/privacy/data/en/mail-privacy-protection/)). Otevření od těchto příjemců tedy neznamená přečtení.
+
+Úplné znění čl. 5 odst. 3 a čl. 13 směrnice 2002/58/ES na EUR-Lex jsem kvůli omezení načítání neověřil. Výklad výše stojí na CNIL a Garante, česká praxe se může lišit (P2).
+
+### 10.2 Návrh
+
+- Účel `tracking` je samostatný souhlas, výchozí stav bez souhlasu. Formulář nabídne zaškrtávací pole bez předvyplnění.
+- **Bez souhlasu s měřením:** zpráva nemá pixel, odkazy nejsou přepsané na osobní přesměrování. Odkazy smí nést jen parametry kampaně (UTM) bez identifikátoru osoby. Kampaň ukazuje jen doručení, odrazy, stížnosti a odhlášení. Souhrnné anonymní otevření jako u Garante se v první verzi nedělá, protože CNIL ho jako výjimku neuvádí a výsledek by byl kvůli MPP stejně zkreslený.
+- **Se souhlasem:** pixel s tokenem a osobní přesměrování odkazů přes `marketing-public`. Přesměrování ověří podpis tokenu, zapíše událost a vrátí 302 na cílovou adresu z uložené zprávy (cíl se nebere z URL, jinak by šlo o otevřené přesměrování).
+- Otevření z proxy Apple a z bezpečnostních skenerů se označí jako `machine` podle známých rozsahů a vzorů a do skóre ani do statistik čtenosti se nepočítají. Skenery, které klikají na všechny odkazy hned po doručení, se rozpoznají podle času a vzoru a klik se označí `suspected_bot`.
+- Odvolání souhlasu s měřením zneplatní tokeny už odeslaných zpráv. Pixel a přesměrování pak nic nezapíšou a přesměrování dál funguje.
+- Uchování událostí měření podle politiky `tracking_events_retention_days` (výchozí návrh 395, posoudí právník P5).
+
+### 10.3 Obchodní sdělení podle zákona 480/2004 Sb. (ověřeno)
+
+Podle konsolidovaného znění na webu ÚOOÚ ([zákon 480/2004 Sb., stav k 7. 9. 2023](https://uoou.gov.cz/media/profesional/zakon-o-nekterych-sluzbach-informacni-spolecnosti.pdf)):
+
+- § 7 odst. 2: elektronický kontakt jde pro obchodní sdělení použít jen vůči uživatelům, kteří dali předchozí souhlas.
+- § 7 odst. 3: kdo získal elektronický kontakt zákazníka v souvislosti s prodejem, smí ho použít pro obchodní sdělení o vlastních obdobných výrobcích nebo službách, pokud zákazník má jasnou a snadnou možnost to bezplatně odmítnout při získání kontaktu i u každé zprávy.
+- § 7 odst. 4: zakázáno je sdělení zřetelně neoznačené jako obchodní, zastírající odesílatele nebo bez platné adresy pro odmítnutí.
+- Dozor nad § 7 vykonává ÚOOÚ. Pokuta právnické osobě nebo podnikateli za hromadné nebo opakované šíření bez souhlasu nebo bez náležitostí až 10 000 000 Kč.
+
+Z toho v návrhu: každá obchodní zpráva nese označení obchodního sdělení v patičce podle jazyka, identifikaci odesílatele podle právního subjektu tenanta a odkaz na odhlášení. Kampaň bez patičky nejde odeslat (kontrola šablony při plánování). Výjimka pro vlastní zákazníky je volba účelu s právním základem `customer_exemption` jen pro kontakty s nákupem v CRM nebo ERP a s možností námitky v každé zprávě.
+
+**Zákon o digitální ekonomice.** Návrh má zákon 480/2004 Sb. zrušit, výjimku pro vlastní zákazníky omezit na dva roky od posledního obchodního sdělení, odmítnutí převést na námitku a zvýšit pokuty pro podnikatele na 20 milionů eur nebo 4 % obratu ([epravo.cz, 30. 10. 2024](https://www.epravo.cz/top/clanky/regulace-obchodnich-sdeleni-ve-staronovem-kabate-podle-navrhu-zakona-o-digitalni-ekonomice-118675.html)). Sněmovna zákon o digitální ekonomice schválila a 5. 11. 2026 šel do Senátu ([Právní prostor, 5. 11. 2026](https://pravniprostor.cz/aktuality/snemovna-schvalila-novy-zakon-ktery-ma-pomoci-k-bezpecnejsimu-on-line-prostredi)), zda schválené znění úpravu obchodních sdělení obsahuje a od kdy platí, jsem neověřil. **Bod pro právníka P1.** Návrh proto dvouletou lhůtu u výjimky vlastních zákazníků podporuje jako politiku `customer_exemption_max_days_since_last_message` (výchozí prázdná, tedy bez omezení), aby změna zákona nebyla změnou kódu.
+
+**Dalších šest zemí (Německo, Polsko, Španělsko, Itálie, Spojené království, USA)** mají vlastní provedení ePrivacy, UK PECR a v USA CAN-SPAM. Neověřoval jsem je. Návrh je drží jako pravidla v konfiguraci účelu po zemi subjektu (právní základ, povinné texty patičky), obsah dodá právník (P9).
+
+## 11. Šablony (bez samostatného ADR, pravidla bezpečnosti v ADR-226)
+
+- **Editor bloků:** šablona je strom JSON bloků (sekce, sloupce, text, obrázek, tlačítko, oddělovač, patička, blok s proměnnou). Editor ve webu s přetažením i klávesnicí, náhled na šířce mobilu a počítače. Text v blocích je omezený rich text (tučné, kurzíva, odkaz, seznam), ne libovolné HTML.
+- **Vykreslení** na serveru ze stromu do HTML pro e-mail (tabulky a vložené styly kvůli klientům pošty) a vždy i textová verze. Knihovna pro e-mailové HTML (například MJML) se posoudí v M5 podle licence a závislostí, jinak vlastní vykreslovač. CSP webu (ADR-157) se náhledu netýká, náhled běží v sandboxovaném iframe bez skriptů.
+- **Bezpečnost HTML:** žádný vlastní HTML blok v první verzi. Odkazy jen `https` a `mailto`, obrázky jen z úložiště Marketingu nebo `https`. Proměnné se vždy escapují podle kontextu, šablonový jazyk je jen zástupné symboly s pevnými filtry (formát data a čísla podle jazyka, výchozí hodnota), bez podmínek a smyček v textu. Podmíněné bloky se řeší viditelností bloku podle podmínky `@crm/conditions`, ne kódem v šabloně.
+- **Náhled** s vybraným odběratelem nebo testovacími daty, kontrola chybějících proměnných, odkazů a patičky, testovací odeslání jen na ověřené adresy uživatelů (ne libovolné adresy, aby šablona nešla zneužít k rozesílání).
+- **Jazyky:** šablona má varianty po jazycích (cs, de, pl, es, it, en, případně en-GB a en-US podle rozhodnutí v okruhu G), výběr podle jazyka odběratele s fallbackem na výchozí jazyk kampaně. Texty aplikace a povinné texty (patička, odhlášení, centrum preferencí, stránky formuláře) jsou balíčky ICU stejně jako ADR-96 a ADR-108 a jdou překládat za běhu. Formátování čísel a dat podle jazyka a pásma příjemce (ADR-180).
+- **Verze:** odeslaná kampaň drží snímek vykreslené šablony, pozdější úprava šablony ji nezmění.
+
+## 12. Segmenty a skórování
+
+**Segmenty jazykem podmínek (ADR-200):**
+- Segment je podmínka `@crm/conditions` nad poli odběratele: atributy z CRM (podle mapování, typy z `x-record-fields` a vlastních polí), atributy Marketingu a **počítaná pole** zapojení (`last_click_at`, `last_engaged_at`, `score`, `campaigns_received_30d`, `consent.<účel>`). Počítaná pole místo nových operátorů, takže jazyk zůstává beze změny a statická kontrola platí.
+- Vyhodnocení nad statisíci odběratelů nejde dělat v paměti. Do `@crm/conditions` přibude překlad stromu do výrazu pro Kysely (nová funkce balíčku bez závislosti na Kysely, výstupem je neutrální AST, který Marketing převede). Shodu překladu s vyhodnocovačem v paměti hlídá test vlastností (property-based) nad náhodnými podmínkami a záznamy.
+- Segment je dynamický, kampaň při odeslání zachytí seznam příjemců a souhlas ověřuje u každé zprávy.
+
+**Skórování (ADR-230):**
+- Pravidla bodů jsou konfigurace tenanta: událost (klik, otevření, formulář, návštěva cílové stránky z měřeného odkazu, signál z CRM), podmínka `@crm/conditions`, body, strop za období. Výchozí body za otevření nula kvůli MPP.
+- Rozpad: body stárnou podle politiky `score_half_life_days` (výchozí 90).
+- Události měření bez souhlasu `tracking` neexistují, takže skóre odběratele bez souhlasu stojí jen na formulářích a signálech z CRM. To je správně, ne chyba.
+- **Návštěvy webu** v první verzi jen jako příchod z měřeného odkazu (cílová stránka je v doméně povolené tenantem). Skript na webu s cookies až po stanovisku P2 a s CMP webu.
+- **Předání:** po překročení prahu `mql_threshold` Marketing u odběratele bez vazby založí lead v CRM se zdrojem marketing, u propojeného leadu nebo kontaktu zapíše skóre a stav `mql` do polí spravovaných integrací (C-M4). Na to v CRM reaguje automatizace (okruh A, upozornění vlastníka, úkol). Marketing sám nic nepřiděluje, přidělení leadů je A4.
+- **Zpětná vazba z CRM:** `lead.status_changed`, `lead.converted`, `deal.created` a `deal.stage_changed` se převedou na signály skóre (například diskvalifikace vynuluje skóre a zastaví řady, výhra přepne odběratele do segmentu zákazníků). Tak se dá ověřit, zda práh MQL odpovídá skutečným obchodům.
+
+## 13. Automatické řady a vztah k A6 (ADR-228)
+
+**Doporučení: jeden engine pro řady v Marketingu. Úkol A6 v CRM (sekvence kroků) se ruší a nahrazuje řadami Marketingu.**
+
+- A6 v plánu je „řada e-mailů a úkolů pro lead nebo kontakt s automatickým zastavením, když kontakt odpoví nebo se změní stav“. To je přesně řada Marketingu s krokem e-mail, krokem úkol v CRM a zastavením podle signálu z CRM. Dva enginy by znamenaly dvojí stav téhož kontaktu, dvojí kontrolu souhlasu a odhlášení a riziko, že jeden engine pošle e-mail někomu, kdo se odhlásil v druhém.
+- Engine: definice řady je verzovaný strom kroků, běh je stav odběratele v řadě s časem dalšího kroku. Plánovač vybírá splatné kroky přes SKIP LOCKED, každý přechod je idempotentní podle id běhu a kroku. Podmínky jsou `@crm/conditions`. Strop kroků a ochrana proti zacyklení jako u automatizace (oddíl 6 plánu dohnat Salesforce). Změna definice nepůsobí zpětně, běžící odběratelé dokončí verzi, ve které začali (jako snapshot u podprocesů, ADR-62).
+- Kroky: čekej (doba nebo do času v pásmu příjemce), podmínka s větvemi, e-mail (přes kontrolu souhlasu a potlačení), úkol v CRM, zápis atributu nebo skóre, ukonči.
+- Zastavení: odhlášení, odvolání souhlasu, potlačení, zámek výmazu, odpověď kontaktu (C-M5), změna stavu leadu nebo podmínka řady.
+- CRM automatizace A1 až A3 zůstává: pravidla „když událost a podmínka, proveď akci“ uvnitř CRM bez vícekrokových řad. Vícekroková řada patří do Marketingu. Hranici hlídá popis v plánu a zadání, ne kód.
+- Odesílání ze schránky obchodníka v M365 (osobní obchodní e-mail s odpovědí v jeho schránce) Marketing v první verzi nemá. Kroky e-mailu odchází přes poskytovatele s From na odesílací doméně a Reply-To na obchodníka. Pokud obchod chce zprávy z vlastní schránky, je to otázka O6.
+
+Zamítnuto: engine v CRM pro A6 a druhý v Marketingu (dvojí stav a souhlas), společný balíček enginu se dvěma běhovými prostředími (jeden kód, ale dva stavy téhož kontaktu ve dvou databázích, rozpor zastavení), engine jen v CRM (Marketing se prodává samostatně a bez CRM by neuměl řady).
+
+## 14. Kvóty a limity
+
+- **Brána odesílání** podle ADR-163 ze sdíleného balíčku `outbound-gateway`: token bucket na účet poskytovatele a tenanta podle rychlosti z `limits`, denní strop poskytovatele a strop nahřívání v Postgresu, sdílené Retry-After. Dva pooly: `transactional` (potvrzení odběru, odpovědi na odhlášení) s vyhrazeným podílem a `bulk` (kampaně a řady). Kampaň nikdy nevyčerpá kapacitu potvrzovacích zpráv.
+- **Volání CRM** čerpá bucket integračního klienta `marketing` v CRM (ADR-216) a řídí se hlavičkami RateLimit. Rekonciliace a hromadné čtení běží s nižší prioritou než předání leadů.
+- **Veřejné operace** (formuláře, odhlášení, přesměrování, pixel) mají kvóty na formulář a na klíč odvozený z IP ve Valkey bez uložení IP. Odhlášení jedním klikem se nikdy neomezuje tak, aby odmítlo platný token, nejvýš se zpomalí.
+- **Výpadek Valkey:** odesílání bulk čeká (jako odchozí bulk v ADR-163), odhlášení a formuláře pokračují s lokálním bucketem v podu.
+- Limity jsou politiky tenanta s výchozí hodnotou, ne konstanty v kódu.
+
+## 15. Observabilita a provoz
+
+- Stejný základ jako CRM: metriky pro Prometheus, JSON logy bez osobních údajů (e-mailová adresa nikdy v logu, ani zkrácená), OpenTelemetry s povoleným seznamem atributů (ADR-161), sondy na portu 9000.
+- **Metriky:** odeslané, doručené, odrazy trvalé a dočasné, stížnosti po doméně a kampani, odhlášení, délka fronty odesílání a zpoždění kroků řad, zpoždění synchronizace s CRM (čas od události v CRM po zpracování), stav domén (DKIM ověřeno), počet otevřených zámků výmazu, neprovedená potvrzení výmazu.
+- **SLO:** dostupnost veřejného hostu (formuláře a odhlášení) 99,9 % za 30 dní, protože nedostupné odhlášení je porušení požadavků Gmailu, Yahoo a zákona. Zpracování odhlášení do 60 sekund pro 99,9 % požadavků (synchronní zápis, měří se zpoždění zastavení fronty). API pro uživatele 99,5 % jako CRM.
+- **Alerty:** míra stížností nad 0,1 % za 24 hodin (warning) a nad 0,3 % (critical, automatické pozastavení bulk poolu tenanta), míra trvalých odrazů kampaně nad 2 % (pozastavení kampaně), selhání ověření podpisu webhooků poskytovatele, dead letter v inboxu, zpoždění synchronizace nad hodinu, DKIM nebo ověření domény ztraceno, nedokončené obnovení po zálohování (odesílání zablokováno).
+- Runbooky: pozastavení odesílání tenanta, rotace klíčů DKIM a podpisu tokenů, obnova ze zálohy s deníky, výměna poskytovatele.
+
+## 16. Odhad a pořadí
+
+Odhady v MD pro lidský tým včetně testů a dokumentace, stejně jako v plánu dohnat Salesforce.
+
+| Úkol | Obsah | MD | Kdo |
+|---|---|---|---|
+| M0 | ADR, kontrakt Marketing API v0.1, katalog událostí Marketingu, zadání | 5 až 8 | Josef a Dev A |
+| M1 | Vyčlenění sdílených balíčků z CRM, kostra aplikací, realm a klienti v Keycloaku přes Terraform (návrh), tenant a RLS, CI, image, Kustomize base a overlay | 10 až 15 | Dev A |
+| M2 | Změny CRM C-M1 až C-M6 | 10 až 16 | Dev A |
+| M3 | Konektor CRM: webhooky, dočtení, mapování polí, rekonciliace, zápisy s idempotencí | 10 až 15 | Dev B |
+| M4 | Souhlasy, účely, důkazy, deník souhlasů, double opt-in, centrum preferencí, odhlášení jedním klikem | 10 až 15 | Dev B |
+| M5 | Formuláře, vložení a CORS, ochrana proti botům | 6 až 10 | Dev B a Dev C |
+| M6 | Doručení: port a první adaptér, brána odesílání, nahřívání, webhooky událostí, potlačovací seznam, hlavičky RFC 8058 | 10 až 15 | Dev B |
+| M7 | Šablony: model bloků, vykreslení, bezpečnost, jazyky, editor, náhled, testovací odeslání | 14 až 22 | Dev C a Dev A |
+| M8 | Segmenty: počítaná pole, překlad podmínek do SQL s testem vlastností, kampaně a plánování, přehled kampaně | 10 až 15 | Dev A a Dev C |
+| M9 | Měření: pixel a přesměrování se souhlasem, rozpoznání strojových otevření a skenerů, uchování | 5 až 8 | Dev B |
+| M10 | Řady: engine, kroky, zastavení, editor a historie běhů | 15 až 22 | Dev A a Dev C |
+| M11 | Skórování a předání do CRM | 6 až 10 | Dev A |
+| M12 | Výmaz napříč aplikacemi, deník výmazů, obnova ze zálohy s deníky | 8 až 12 | Dev A a Dev B |
+| M13 | Observabilita, alerty, runbooky, zátěžový test odeslání 100 000 zpráv | 5 až 8 | Dev B |
+| **Celkem první verze** | | **124 až 191** | |
+| M14 (později) | Provoz více tenantů pro prodej: správa tenantů, onboarding domén, organizace v Keycloaku, fakturace a tarify | 20 až 35 | po rozhodnutí o prodeji |
+
+Při třech vývojářích na plný úvazek bez jiné práce zhruba 2 až 3,5 měsíce kalendářně, se souběžnou údržbou CRM a pilotem realisticky **4 až 6 měsíců**. Kritická cesta: M1, M2 a M3 (bez nich není co rozesílat), M4 a M6 (bez souhlasů a doručení nic neodejde), pak souběžně M7, M8 a M10.
+
+**Pořadí uvnitř:**
+1. M0 a M1, M2 (CRM) souběžně s M1.
+2. M3, M4 a M6 souběžně (Dev B konektor a souhlasy, Dev A doručení), Dev C začne editorem šablon M7.
+3. M5, M8 a M9, první ostrá kampaň interní firmy na malém segmentu v nahřívání.
+4. M10 a M11, pak M12 a M13.
+
+**Doporučené místo v plánu dohnat Salesforce:** nový okruh **Marketing (MK)** na pořadí 5 před automatizací (A), v F2 po spuštění pilotu. Důvody: R, P a K jsou z velké části hotové, I1 a I2 jsou hotové, takže veřejné API a webhooky, na kterých Marketing stojí, existují. Automatizace A přichází po něm, protože A6 se ruší a A1 až A3 mohou reagovat na pole skóre a předání z Marketingu. Pilot a F1 mají přednost (oddíl 0 plánu). Pokud vlastník potřebuje marketing dřív, než jsou M1 až M3 hotové, nic se nezkrátí, protože bez souhlasů a doručitelnosti se odesílat nesmí.
+
+## 17. Rizika
+
+- **Reputace domény:** jedna špatná kampaň (starý seznam, nákup adres) může odesílací doménu poškodit na týdny. Mitigace: import jen s důkazem souhlasu, nahřívání, kontrola odrazů před kampaní, automatické pozastavení při stížnostech.
+- **Právní nejistota** u měření a zákona o digitální ekonomice. Mitigace: měření jen se souhlasem, pravidla jako politiky a konfigurace účelů, stanovisko právníka před první ostrou kampaní.
+- **Ztráta odhlášení po obnově ze zálohy** by byla porušení zákona i požadavků Gmailu. Mitigace: deník souhlasů a blokace odesílání do jeho přehrání.
+- **Dva zdroje pravdy o kontaktu.** Mitigace: jeden vlastník každého pole, žádná obousměrná synchronizace téhož pole.
+- **Rozsah:** marketingové nástroje mají desítky let funkcí. Odhad platí jen pro rozsah v oddílu 2. Každá další funkce (vstupní stránky, A/B testy, web tracking) je nový úkol s odhadem.
+- **Kapacita:** 124 až 191 MD je zhruba třetina až polovina dosavadního plánu dohnat Salesforce. Souběh s F2 (Google Workspace, forecast, Shoptet) posune jedno nebo druhé.
+- **Prodej:** multitenance v datech nestačí k prodeji. Provoz, podpora, smlouvy o zpracování a reputace sdílené infrastruktury jsou samostatná práce (M14 a otevřené body).
+- **Závislost na poskytovateli:** výpadek nebo zablokování účtu zastaví odesílání. Mitigace: abstrakce s druhým adaptérem připraveným jako záloha až podle provozu.
+
+## 18. Otevřené body mimo tým
+
+- **O1 volba poskytovatele** podle kritérií v 9.6, účet, smlouva o zpracování, nastavení regionu EU, oddělené konfigurace pro transakční a hromadné zprávy, tajemství pod `marketing/provider` ve správci klíčů (ADR-30).
+- **DNS:** odesílací subdomény, SPF, CNAME nebo TXT pro DKIM, DMARC s adresou pro reporty, záznamy pro ověření domény u poskytovatele, doména pro `marketing-public` s TLS. Kdo spravuje DNS firmy.
+- **Google Postmaster Tools** a ověření domény v něm.
+- **Keycloak:** realm `marketing`, zprostředkování identity z realmu CRM, klient `marketing` v realmu CRM a záznam v registru integračních klientů s rozsahem dat, klient `crm` v realmu `marketing`, vše přes Terraform s revizí druhou osobou.
+- **Postgres** pro Marketing (spravovaná instance podle rozhodnutí 5 v plánu dohnat Salesforce), databázové role vlastník schémat a aplikace, tajemství `marketing/migrate` a `marketing/api`.
+- **Úložiště:** bucket deníku výmazů a bucket deníku souhlasů Marketingu bez mazání, bucket obrázků šablon s veřejným čtením přes CDN nebo přímo.
+- **Egress** z clusteru na API poskytovatele a z CRM na Marketing pro čtení souhlasu.
+- **Právník:** body P1 až P9 v oddílu 19.
+
+## 19. Body pro právníka
+
+- **P1** Zákon o digitální ekonomice: schválené znění, účinnost a zda nahrazuje § 7 zákona 480/2004 Sb., dvouletá lhůta u vlastních zákazníků, námitka místo odmítnutí, přechodná ustanovení pro existující seznamy.
+- **P2** Měřicí pixel a osobní přesměrování odkazů v Česku: zda je pixel přístupem ke koncovému zařízení podle § 89 odst. 3 zákona 127/2005 Sb. a jaký je právní základ pro měření kliků. Výklad ÚOOÚ, pokud existuje. Platí CNIL a Garante pro příjemce ve Francii a Itálii.
+- **P3** Výjimka pro vlastní zákazníky (§ 7 odst. 3): co je „obdobný výrobek nebo služba“, zda platí v B2B pro kontaktní osoby firem, zda jde použít pro novou e-mailovou adresu téhož zákazníka.
+- **P4** Stížnost na spam jako odvolání souhlasu.
+- **P5** Rozsah důkazu souhlasu (IP adresa, user agent ano nebo ne) a doby uchování důkazů, událostí měření, nepotvrzených přihlášení a historie kampaní.
+- **P6** Rozsah výmazu v Marketingu: anonymizace nebo smazání událostí e-mailů, uchování důkazu souhlasu po výmazu pro případ sporu.
+- **P7** Uchování klíčovaného otisku e-mailové adresy v potlačovacím seznamu po výmazu.
+- **P8** Poskytovatel jako zpracovatel: smlouva o zpracování, převody mimo EU, subdodavatelé, informační povinnost vůči příjemcům.
+- **P9** Pravidla pro příjemce v Německu, Polsku, Španělsku, Itálii, Spojeném království (PECR) a USA (CAN-SPAM a státní zákony): souhlas, povinné náležitosti patičky, měření.
+- Dále pro prodej: role Marketingu jako zpracovatele pro zákazníky, vzor smlouvy o zpracování, odpovědnost za obsah kampaní zákazníků.
+
+## 20. Otázky na vlastníka
+
+- **O1** Poskytovatel. Doporučení: rozhodnout podle tabulky kritérií v 9.6 po porovnání nabídek, s důrazem na EU region a podpis vlastních hlaviček DKIM.
+- **O2** Umístění kódu. Doporučení: monorepo `apps/marketing-*` se sdílenými balíčky (ADR-222).
+- **O3** Multitenance. Doporučení: tenant v datech a RLS hned, provoz více tenantů až s rozhodnutím o prodeji (ADR-229).
+- **O4** A6 v CRM zrušit a nahradit řadami Marketingu. Doporučení: ano (ADR-228).
+- **O5** Pořadí v plánu. Doporučení: okruh MK na pořadí 5 před automatizací, v F2 po pilotu.
+- **O6** E-maily řad ze schránky obchodníka v M365. Doporučení: v první verzi ne, odchod přes poskytovatele s Reply-To na obchodníka. Pokud ano, je to samostatný ADR, protože by Marketing potřeboval přístup ke schránkám přes CRM.
+- **O7** Valkey pro Marketing sdílený s CRM (jiný uživatel ACL a prefix) nebo vlastní. Doporučení: vlastní instance kvůli prodeji a oddělení výpadků.
+- **O8** Zpracování reportů DMARC. Doporučení: v první verzi externí služba nebo ruční kontrola, vlastní zpracování až s M14.
+- **O9** Výklad „body za předání obchodu“. Návrh chápe jako signály z CRM (předání leadu, vznik obchodu, výhra a prohra) do skóre. Pokud bylo myšleno něco jiného, upravit oddíl 12.
+- **O10** Návštěvy webu. Doporučení: v první verzi jen příchod z měřeného odkazu, skript s cookies po stanovisku P2.
+- **O11** Pracovní a obchodní název aplikace.
+
+## 21. Návrh vět do CLAUDE.md
+
+CLAUDE.md se v této větvi nemění. Po schválení ADR navrhuji doplnit:
+
+Do oddílu Architektura:
+
+> Marketing je samostatná aplikace v `apps/marketing-api` a `apps/marketing-web` s vlastním nasazením, Postgresem, realmem `marketing` v Keycloaku a kontraktem `docs/marketing/api/`. S CRM komunikuje jen přes veřejné API jako integrační klient a přes webhooky, importy mezi `apps/marketing-*` a `apps/api` nebo `apps/web` zakazuje architektonický test a sdílet smí jen balíčky v `packages/` (ADR-222, ADR-223). Data nesou `tenant_id` s Row Level Security, provoz je zatím jednoho tenanta (ADR-229).
+>
+> Kmenové údaje kontaktu a leadu vlastní CRM, souhlasy, odběratele, události e-mailů a skóre vlastní Marketing. Každé pole má jednoho vlastníka a obousměrná synchronizace téhož pole se nedělá. Skóre a stav předání zapisuje Marketing do polí CRM spravovaných integrací (ADR-224, ADR-230).
+>
+> Vícekrokové řady e-mailů a úkolů běží jen v enginu řad Marketingu, automatizace CRM má jen pravidla událost, podmínka a akce (ADR-228).
+
+Do oddílu E-mail a soukromí:
+
+> Výmaz odběratele propojeného s CRM se žádá jen v CRM. Marketing zamkne odběratele při `privacy.erasure_lock_acquired`, vymaže po `privacy.erasure_completed`, potvrdí výmaz CRM a zapíše vlastní deník výmazů. Odvolání souhlasů a odhlášení se zapisují do deníku souhlasů a po obnově ze zálohy se přehrají dřív, než se zapne odesílání (ADR-225, ADR-227).
+>
+> Obchodní sdělení odchází jen přes port poskytovatele s potlačovacím seznamem, kontrolou souhlasu u každé zprávy, DKIM vlastní domény a hlavičkami List-Unsubscribe a List-Unsubscribe-Post podle RFC 8058. Pixel a osobní přesměrování odkazů jen se souhlasem s měřením (ADR-226, ADR-227).
+
+Do oddílu Otevřené body mimo tým:
+
+> Poskytovatel e-mailu, DNS odesílacích domén (SPF, DKIM, DMARC), realm `marketing` a klienti v Keycloaku, Postgres a buckety deníků Marketingu a stanovisko právníka k bodům P1 až P9 v `docs/plan/plan-marketing.md`.
+
+## Zdroje
+
+Ověřeno 28. 12. 2026:
+
+- [Gmail, Email sender guidelines FAQ](https://support.google.com/mail/answer/14229414?hl=en)
+- [Yahoo, Sender Best Practices](https://senders.yahooinc.com/best-practices)
+- [RFC 8058, Signaling One-Click Functionality for List Email Headers](https://www.rfc-editor.org/rfc/rfc8058)
+- [Zákon 480/2004 Sb., konsolidované znění na webu ÚOOÚ, stav k 7. 9. 2023](https://uoou.gov.cz/media/profesional/zakon-o-nekterych-sluzbach-informacni-spolecnosti.pdf)
+- [epravo.cz, Regulace obchodních sdělení podle návrhu zákona o digitální ekonomice, 30. 10. 2024](https://www.epravo.cz/top/clanky/regulace-obchodnich-sdeleni-ve-staronovem-kabate-podle-navrhu-zakona-o-digitalni-ekonomice-118675.html)
+- [Právní prostor, Sněmovna schválila zákon o digitální ekonomice, 5. 11. 2026](https://pravniprostor.cz/aktuality/snemovna-schvalila-novy-zakon-ktery-ma-pomoci-k-bezpecnejsimu-on-line-prostredi)
+- [Právní prostor, Změny v oblasti cookies dle novely zákona o elektronických komunikacích](https://www.pravniprostor.cz/clanky/ostatni-pravo/zmeny-v-oblasti-cookies-dle-novely-zakona-o-elektronickych-komunikacich)
+- [CNIL, doporučení ke sledovacím pixelům v e-mailech](https://www.cnil.fr/sites/default/files/2026-05/recommandation_tracking_pixels_emails.pdf)
+- [JD Supra, Tracking pixels in emails: the Garante's new guidelines](https://www.jdsupra.com/legalnews/tracking-pixels-in-emails-the-garante-s-1065877/)
+- [Apple, Mail Privacy Protection](https://www.apple.com/legal/privacy/data/en/mail-privacy-protection/)
+
+Neověřeno a předáno právníkovi: přesné znění § 89 odst. 3 zákona 127/2005 Sb., úplné znění čl. 5 odst. 3 a čl. 13 směrnice 2002/58/ES (EUR-Lex nešel načíst), schválené znění a účinnost zákona o digitální ekonomice, pravidla ostatních šesti zemí.

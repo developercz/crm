@@ -1,6 +1,6 @@
 # Plán vývoje: dohnat Salesforce tam, kde na tom záleží
 
-Stav k 23. 12. 2026. Dokument je interní plán, ne dokumentace pro uživatele. Název Salesforce se tu používá jen jako měřítko srovnání (CLAUDE.md, ADR-71).
+Stav k 23. 12. 2026, doplněno 28. 12. 2026 o okruh Marketing (MK). Dokument je interní plán, ne dokumentace pro uživatele. Název Salesforce se tu používá jen jako měřítko srovnání (CLAUDE.md, ADR-71).
 
 ## 0. Výchozí bod a zásady
 
@@ -19,13 +19,14 @@ Stav k 23. 12. 2026. Dokument je interní plán, ne dokumentace pro uživatele. 
 | 2 | Vlastní pole, rozložení a validace (P) | Admin musí přidat pole bez vývojáře. | 50 až 80 | F2 |
 | 3 | Správa konfigurace a sandboxy (K) | Bez verzování a přenosu konfigurace je bod 2 nebezpečný. | 20 až 35 | F2, souběžně s P |
 | 4 | Dokončení integrací (I) | Konektory C2 až C4 jsou součást F1, zbytek F2 a F3. | podle plánu F1 až F3, navíc 15 až 25 | F1 až F3 |
+| návrh 5, další okruhy o jedno níž | Marketing (MK), samostatná aplikace | Firma nemá marketingový nástroj a vlastník rozhodl vyvinout vlastní, prodejný zvlášť (ADR-221). Stojí na hotovém veřejném API a webhookách (I1, I2) a nahrazuje A6, proto před automatizací. Pořadí rozhodne vlastník. | 124 až 191 (z toho 10 až 16 změny CRM), provoz pro prodej dalších 20 až 35 | F2 po pilotu, `docs/plan/plan-marketing.md` |
 | 5 | Automatizace (A) | Opakované úkony a upozornění bez vývojáře, přidělování leadů, playbooky fází, sekvence a obohacení z registrů. | 50 až 85 | pravidla s vlastními poli v F2, zbytek F3 |
 | 6 | Mobilní aplikace (M) | Obchodníci v terénu. | 35 až 90 podle varianty | F3 |
 | 7 | AI asistent a predikce (AI) | Shrnutí a doporučení. Predikce až s daty z provozu. | 25 až 45 | F3, predikce po 6 až 12 měsících dat |
 | 8 | Mezinárodní využití (G) | Dceřiné firmy a zákazníci v dalších zemích, přepočet měn pro reporty, lhůty podle pracovních dnů země. | 50 až 80 | ADR k více subjektům hned, kurzy a kalendáře s reporty v F2, zbytek podle expanze |
 | 9 | Provoz a certifikace (O) | Důvěra zákazníků a NIS2. Hlavně organizační práce, ne kód. | 20 až 40 MD týmu a externí audit | průběžně, certifikace po roce provozu |
 
-Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a běžné údržbě je to 11 až 19 měsíců. Okruh G se dá rozdělit: G0, G2 a G3 (10 až 19 MD) patří k reportům v F2, G1 až podle skutečné expanze.
+Celkem zhruba 310 až 550 MD nad rámec F1 až F3 bez okruhu MK. S okruhem MK (návrh 28. 12. 2026) 430 až 740 MD, A se zmenší o A6 (8 až 12 MD). Při třech vývojářích a běžné údržbě je to 11 až 19 měsíců. Okruh G se dá rozdělit: G0, G2 a G3 (10 až 19 MD) patří k reportům v F2, G1 až podle skutečné expanze.
 
 ## 2. Reporty a dashboardy (R)
 
@@ -105,13 +106,13 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 - F1: C2 M365, C3 DocuSign, C4 ERP, C5 UI. Blokuje je přístup zvenku, ne kapacita (plán do pilotu).
 - F2: Google Workspace, Shoptet, forecast. F3: telefonie, kalendář, BI export, zbytek ERP.
 - Náhrada AppExchange: veřejné API pro třetí strany (OAuth klienti v Keycloaku s omezenými oprávněními, pool bulk v kvótách), odchozí webhooky s podpisem, opakováním a dead letter (ADR-135), dokumentace pro vývojáře a sandbox. Na to se napojí Make, Zapier, n8n a vlastní skripty firmy bez práce týmu.
-- Marketing: nepsat vlastní. Napojení na existující nástroj (například Ecomail, Mailchimp, HubSpot Marketing) přes API a webhooky, se souhlasy a výmazem.
+- ~~Marketing: nepsat vlastní. Napojení na existující nástroj (například Ecomail, Mailchimp, HubSpot Marketing) přes API a webhooky, se souhlasy a výmazem.~~ **Nahrazeno 28. 12. 2026** rozhodnutím vlastníka vyvinout vlastní marketingový nástroj jako samostatnou aplikaci (ADR-221, návrh v `docs/plan/plan-marketing.md`).
 
 **ADR:** veřejné API a OAuth klienti třetích stran, odchozí webhooky, strategie marketingu.
 
-**Úkoly navíc k F1 až F3:** I1 OAuth klienti a dokumentace (5 až 8), I2 odchozí webhooky (6 až 10), I3 první marketingová integrace (4 až 7).
+**Úkoly navíc k F1 až F3:** I1 OAuth klienti a dokumentace (5 až 8), I2 odchozí webhooky (6 až 10), ~~I3 první marketingová integrace (4 až 7)~~, nahrazeno okruhem MK podle ADR-221 a `docs/plan/plan-marketing.md`.
 
-**I1 a I2 hotovo (28. 12. 2026, ADR-214 až ADR-219 čekají na schválení vlastníkem, kontrakt v1.51):** integrační klient je důvěrný klient Keycloaku s grantem client credentials založený přes Terraform a záznam v registru CRM (modul `integrations`) s necitlivými oprávněními operací pro integrace, rozsahem dat vůči vlastníkovi, právním subjektem, stavem a kvótami pod `/v1/settings/integration-clients` s citlivým `crm:integrations:manage`. Klient smí jen operace s `x-integration-access`, neznámý klient vrací 401, pozastavený 403, obojí s auditem, audit a události nesou aktéra client. Vlastní bucket v poolu bulk s hlavičkami RateLimit-Policy a RateLimit, denní strop požadavků a přehled spotřeby. Veřejná část kontraktu `docs/integrace/crm-public-api.yaml` z `tools/ci/public-contract.py` s kontrolou v CI a průvodce `docs/integrace`. Odchozí webhooky (modul `webhooks`): odběry klienta s allowlistem domén a ochranou proti SSRF i po překladu DNS a bez přesměrování, doručení z outboxu přes bránu odchozích volání s podpisem Standard Webhooks, tajemstvím šifrovaným klíčem ze správce klíčů a zobrazeným jednou, rotací se dvěma podpisy, exponenciálním odstupem, dead letter s replay-cli, automatickým pozastavením s upozorněním, historií doručení, ručním opakováním a pingem. Tenká událost s ověřením oprávnění a rozsahu klienta při každém doručení. Web: oddíl nastavení Integrace. Provoz: `docs/provoz/integrace.md`, komponenta `deploy/components/webhooks`, alerty `CrmWebhookDeadLetter` a `CrmWebhookSubscriptionSuspended`. Číselníky důvodů pro integrace (ADR-220, kontrakt v1.52): GET /v1/reason-codes mimo nastavení s x-integration-access, takže klient diskvalifikuje lead a uzavře obchod jako prohraný s kódem důvodu. Zbývá: rozhodnutí vlastníka v ADR-215 bod 2 o konverzi leadu, pozastavení, položkách obchodu k zápisu, přílohách a podprocesech a v ADR-219 bod 3, I3 marketingová integrace, allowlist podle FQDN v síti clusteru.
+**I1 a I2 hotovo (28. 12. 2026, ADR-214 až ADR-219 čekají na schválení vlastníkem, kontrakt v1.51):** integrační klient je důvěrný klient Keycloaku s grantem client credentials založený přes Terraform a záznam v registru CRM (modul `integrations`) s necitlivými oprávněními operací pro integrace, rozsahem dat vůči vlastníkovi, právním subjektem, stavem a kvótami pod `/v1/settings/integration-clients` s citlivým `crm:integrations:manage`. Klient smí jen operace s `x-integration-access`, neznámý klient vrací 401, pozastavený 403, obojí s auditem, audit a události nesou aktéra client. Vlastní bucket v poolu bulk s hlavičkami RateLimit-Policy a RateLimit, denní strop požadavků a přehled spotřeby. Veřejná část kontraktu `docs/integrace/crm-public-api.yaml` z `tools/ci/public-contract.py` s kontrolou v CI a průvodce `docs/integrace`. Odchozí webhooky (modul `webhooks`): odběry klienta s allowlistem domén a ochranou proti SSRF i po překladu DNS a bez přesměrování, doručení z outboxu přes bránu odchozích volání s podpisem Standard Webhooks, tajemstvím šifrovaným klíčem ze správce klíčů a zobrazeným jednou, rotací se dvěma podpisy, exponenciálním odstupem, dead letter s replay-cli, automatickým pozastavením s upozorněním, historií doručení, ručním opakováním a pingem. Tenká událost s ověřením oprávnění a rozsahu klienta při každém doručení. Web: oddíl nastavení Integrace. Provoz: `docs/provoz/integrace.md`, komponenta `deploy/components/webhooks`, alerty `CrmWebhookDeadLetter` a `CrmWebhookSubscriptionSuspended`. Číselníky důvodů pro integrace (ADR-220, kontrakt v1.52): GET /v1/reason-codes mimo nastavení s x-integration-access, takže klient diskvalifikuje lead a uzavře obchod jako prohraný s kódem důvodu. Zbývá: rozhodnutí vlastníka v ADR-215 bod 2 o konverzi leadu, pozastavení, položkách obchodu k zápisu, přílohách a podprocesech a v ADR-219 bod 3, I3 marketingová integrace (nahrazeno okruhem MK, ADR-221, rozhodnutí o události výmazu z ADR-219 bod 3 navrhuje ADR-225), allowlist podle FQDN v síti clusteru.
 
 ## 6. Automatizace (A)
 
@@ -125,13 +126,13 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 
 - Přidělování leadů: pravidla podle teritoria, země, jazyka a zdroje, střídání mezi obchodníky nebo podle vytížení, v nastavení. Navazuje na lhůtu první reakce (ADR-105) a stav uživatele (ADR-138), nedostupného přeskočí.
 - Playbooky fází: vstup obchodu do fáze založí úkoly a připomínky podle šablony fáze, například follow-up 3 dny po Nabídce. Je to předkonfigurované pravidlo nad událostí přechodu fáze, ne nový mechanismus.
-- Sekvence kroků: řada e-mailů a úkolů pro lead nebo kontakt s automatickým zastavením, když kontakt odpoví nebo se změní stav. Potřebuje konektor M365 (C2), souhlasy a výmaz (ADR-59).
+- ~~Sekvence kroků: řada e-mailů a úkolů pro lead nebo kontakt s automatickým zastavením, když kontakt odpoví nebo se změní stav. Potřebuje konektor M365 (C2), souhlasy a výmaz (ADR-59).~~ **Nahrazeno 28. 12. 2026** jedním enginem řad v Marketingu (navržený ADR-228, `docs/plan/plan-marketing.md` oddíl 13). Automatizace CRM zůstává u pravidel událost, podmínka a akce.
 - Obohacení firem z veřejných registrů (ARES, VIES) při založení firmy. IČO po vytvoření spravuje ERP (ADR-55), obohacení proto plní jen pole, která ERP nevlastní, a ukáže návrh k potvrzení.
 - Pravidla vznikají souběžně s vlastními poli (bod 3), protože sdílejí jazyk podmínek. Proto začátek už v F2.
 
 **ADR:** model pravidel, seznam akcí, ochrana proti cyklům, vztah k ADR-54, přidělování leadů, sekvence a souhlasy, obohacení z registrů a vztah k ADR-55.
 
-**Úkoly:** A1 model a vyhodnocení (12 až 18), A2 akce a časovače (10 až 18), A3 UI a historie běhů (8 až 14), A4 přidělování leadů (5 až 8), A5 playbooky fází (4 až 6), A6 sekvence po C2 (8 až 12), A7 obohacení z registrů (4 až 7).
+**Úkoly:** A1 model a vyhodnocení (12 až 18), A2 akce a časovače (10 až 18), A3 UI a historie běhů (8 až 14), A4 přidělování leadů (5 až 8), A5 playbooky fází (4 až 6), ~~A6 sekvence po C2 (8 až 12)~~ (nahrazeno řadami Marketingu podle navrženého ADR-228), A7 obohacení z registrů (4 až 7).
 
 ## 7. Mobilní aplikace (M)
 
@@ -227,7 +228,7 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3. Při třech vývojářích a 
 ## 11. Co nedohánět
 
 - AppExchange jako tržiště. Nahradí ho veřejné API a webhooky (bod 5).
-- Vlastní marketingová automatizace, service desk, komunita a portály. Na to existují samostatné nástroje.
+- ~~Vlastní marketingová automatizace~~ (nahrazeno ADR-221, okruh MK), service desk, komunita a portály. Na to existují samostatné nástroje.
 - Obecný low-code pro libovolné aplikace. Vlastní pole, rozložení a automatizace pokryjí většinu potřeb admina.
 
 ## 12. Rozhodnutí vlastníka před startem
@@ -243,6 +244,10 @@ Rozhodnuto vlastníkem 22. a 23. 12. 2026:
 7. Více právních subjektů (bod 9): dimenzi subjektu založit aditivně hned s jedním výchozím subjektem, plná podpora s expanzí.
 8. Zdroj kurzů ČNB.
 9. První země: Česko, Německo, Polsko, Španělsko, Itálie, Spojené království a USA (bod 9).
+
+Navrženo 28. 12. 2026, čeká na rozhodnutí vlastníka:
+
+10. Vlastní marketingový nástroj jako samostatná aplikace (rozhodnuto vlastníkem 28. 12. 2026, ADR-221). Návrh architektury, pořadí okruhu MK a otázky O1 až O11 jsou v `docs/plan/plan-marketing.md` oddíl 20.
 
 Zbývá: stanovisko právníka k rezidenci dat a soukromí zákazníků z USA a Spojeného království.
 
