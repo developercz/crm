@@ -30,4 +30,5 @@ Dnes žádná operace zastaralá není.
 
 ## Changelog
 
+- **1.52 (28. 12. 2026):** nová operace `GET /v1/reason-codes` pro čtení číselníků důvodů diskvalifikace leadu a prohry obchodu ([Číselníky důvodů](ciselniky-duvodu.md)).
 - **1.51 (28. 12. 2026):** první verze API pro integrace a odchozích webhooků.
