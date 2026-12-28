@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createTestApp, DEFAULT_LEGAL_ENTITY, type TestApp } from './helpers.js'
+import { contract, createTestApp, DEFAULT_LEGAL_ENTITY, type TestApp } from './helpers.js'
 
 // Veřejné API pro integrační klienty (ADR-214 až ADR-216). Klient se přihlašuje tokenem s grantem client credentials,
 // v testu je to token s azp klienta a nárokem client_id účtu služby, jak ho vydá Keycloak.
@@ -139,6 +139,59 @@ describe('integrační klienti a veřejné API (ADR-214 až ADR-216)', () => {
     const denied = await t.db.selectFrom('platform.audit_events').selectAll().where('actor_id', '=', c.id).where('action', '=', 'permission.denied').execute()
     expect(denied.map((d) => d.reason)).toContain('operation_not_integration')
     expect(denied.every((d) => d.actor_type === 'client')).toBe(true)
+  })
+
+  it('klient čte číselníky důvodů mimo nastavení, diskvalifikuje lead a uzavře obchod jako prohraný s důvodem (ADR-220)', async () => {
+    const c = await register({ permissions: ['crm:accounts:write', 'crm:leads:read', 'crm:leads:write', 'crm:deals:read', 'crm:deals:write'] })
+    const token = await clientToken(c.keycloak, c.sub)
+    const codes = await send(token, 'GET', '/v1/reason-codes?list=deal_loss')
+    expect(codes.statusCode, codes.body).toBe(200)
+    expect(contract.validateSchema('ReasonCodeOptionList', codes.json())).toEqual([])
+    expect(codes.json().items.map((i: { code: string }) => i.code)).toEqual(['cancelled', 'out_sold', 'price', 'no_decision'])
+    expect(Object.keys(codes.json().items[0]).sort()).toEqual(['active', 'code', 'label', 'label_translations', 'list', 'order'])
+    const leadCodes = (await send(token, 'GET', '/v1/reason-codes?list=lead_disqualification')).json().items
+    expect(leadCodes.every((i: { list: string; active: boolean }) => i.list === 'lead_disqualification' && i.active)).toBe(true)
+    // Správa číselníků pod /v1/settings zůstává integracím zavřená.
+    const settings = await send(token, 'GET', '/v1/settings/reason-codes')
+    expect(settings.statusCode).toBe(403)
+    expect(settings.json().type).toMatch(/integration-operation-forbidden$/)
+
+    const lead = await send(token, 'POST', '/v1/leads', { key: randomUUID(), payload: { last_name: `Z integrace ${randomUUID()}`, source: 'web', owner_id: OWNER } })
+    expect(lead.statusCode, lead.body).toBe(201)
+    const leadId = lead.json().lead.id
+    const noReason = await send(token, 'POST', `/v1/leads/${leadId}/status`, { key: randomUUID(), ifMatch: 1, payload: { status: 'disqualified' } })
+    expect(noReason.statusCode).toBe(422)
+    const disq = await send(token, 'POST', `/v1/leads/${leadId}/status`, { key: randomUUID(), ifMatch: 1, payload: { status: 'disqualified', reason_code: leadCodes[0].code } })
+    expect(disq.statusCode, disq.body).toBe(200)
+    expect(disq.json()).toMatchObject({ status: 'disqualified', disqualification_reason_code: leadCodes[0].code })
+
+    const pipeline = await send(auth.admin!, 'POST', '/v1/pipelines', {
+      key: randomUUID(),
+      payload: {
+        name: `Integrace ${randomUUID()}`,
+        stages: [
+          { name: 'Kvalifikace', probability: 0.1, forecast_category: 'pipeline', order: 10 },
+          { name: 'Vyhráno', probability: 1, forecast_category: 'closed', order: 20, is_won: true },
+          { name: 'Prohráno', probability: 0, forecast_category: 'closed', order: 30, is_lost: true },
+        ],
+      },
+    })
+    expect(pipeline.statusCode, pipeline.body).toBe(201)
+    const stages: { id: string; name: string }[] = pipeline.json().stages
+    const stage = (name: string) => stages.find((s) => s.name === name)!.id
+    const account = await send(token, 'POST', '/v1/accounts', { key: randomUUID(), payload: { name: `Firma ${randomUUID()}`, owner_id: OWNER } })
+    expect(account.statusCode, account.body).toBe(201)
+    const deal = await send(token, 'POST', '/v1/deals', {
+      key: randomUUID(),
+      payload: { name: `Obchod ${randomUUID()}`, account_id: account.json().id, pipeline_id: pipeline.json().id, stage_id: stage('Kvalifikace'), amount: { amount: '1000.00', currency: 'CZK' }, owner_id: OWNER },
+    })
+    expect(deal.statusCode, deal.body).toBe(201)
+    const lost = await send(token, 'POST', `/v1/deals/${deal.json().id}/stage`, { key: randomUUID(), ifMatch: 1, payload: { stage_id: stage('Prohráno'), closed_at: '2026-12-28', loss_reason_code: 'price' } })
+    expect(lost.statusCode, lost.body).toBe(200)
+    expect(lost.json()).toMatchObject({ status: 'lost', loss_reason_code: 'price' })
+    const history = await t.db.selectFrom('platform.audit_events').selectAll().where('entity_id', '=', deal.json().id).where('actor_id', '=', c.id).execute()
+    expect(history.length).toBeGreaterThan(0)
+    expect(history.every((a) => a.actor_type === 'client')).toBe(true)
   })
 
   it('rozsah dat klienta se počítá vůči vlastníkovi klienta', async () => {

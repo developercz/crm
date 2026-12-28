@@ -37,6 +37,25 @@ function toReasonCode(r: ReasonCode) {
   }
 }
 
+// Položka číselníku ke čtení mimo nastavení (ADR-220): bez verze a údajů o změnách, které patří jen správě.
+function toReasonCodeOption(r: ReasonCode) {
+  return {
+    list: r.list,
+    code: r.code,
+    label: r.label,
+    label_translations: r.label_translations ?? {},
+    active: r.active,
+    order: r.order,
+  }
+}
+
+async function selectReasonCodes(db: Db | Tx, list: string | undefined, includeInactive: boolean) {
+  let q = db.selectFrom('settings.reason_codes').selectAll()
+  if (list) q = q.where('list', '=', list)
+  if (!includeInactive) q = q.where('active', '=', true)
+  return q.orderBy('list').orderBy('order').orderBy('code').execute()
+}
+
 // Veřejné API modulu pro ostatní moduly. Do schématu settings jiné moduly přímo nepřistupují (ADR-35).
 export async function isActiveReasonCode(db: Db | Tx, list: ReasonList, code: string): Promise<boolean> {
   const row = await db.selectFrom('settings.reason_codes').select('active').where('list', '=', list).where('code', '=', code).executeTakeFirst()
@@ -547,11 +566,14 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
       },
 
       async listReasonCodes(ctx) {
-        let q = ctx.db.selectFrom('settings.reason_codes').selectAll()
-        if (ctx.query.list) q = q.where('list', '=', ctx.query.list)
-        if (!ctx.query.include_inactive) q = q.where('active', '=', true)
-        const rows = await q.orderBy('list').orderBy('order').orderBy('code').execute()
+        const rows = await selectReasonCodes(ctx.db, ctx.query.list, ctx.query.include_inactive === true)
         return { status: 200, body: { items: rows.map(toReasonCode) } }
+      },
+
+      // Čtení číselníků pro každého přihlášeného a integrační klienty mimo /v1/settings (ADR-220).
+      async listReasonCodeOptions(ctx) {
+        const rows = await selectReasonCodes(ctx.db, ctx.query.list, ctx.query.include_inactive === true)
+        return { status: 200, body: { items: rows.map(toReasonCodeOption) } }
       },
 
       async createReasonCode(ctx) {

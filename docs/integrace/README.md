@@ -6,6 +6,7 @@ Průvodce pro vývojáře integrací (Make, Zapier, n8n, vlastní skripty). Inte
 - [Kvóty](kvoty.md): limity požadavků, hlavičky RateLimit a odpověď 429.
 - [Idempotence](idempotence.md): bezpečné opakování zápisů s hlavičkou Idempotency-Key.
 - [Chyby](chyby.md): formát problem+json a nejčastější odpovědi.
+- [Číselníky důvodů](ciselniky-duvodu.md): kódy důvodů pro diskvalifikaci leadu a prohru obchodu.
 - [Webhooky](webhooky.md): odběry, obsah doručení, ověření podpisu, opakování a pozastavení.
 - [Změny verzí a zastarávání](zmeny-verzi.md): co se smí změnit bez upozornění a jak se ohlašuje odebrání.
 

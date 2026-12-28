@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: CRM API pro integrace
-  version: 1.51.0
+  version: 1.52.0
   description: Veřejná část kontraktu CRM pro integrační klienty, vygenerovaná z docs/api skriptem tools/ci/public-contract.py.
     Obsahuje jen operace dostupné integracím. Přihlášení, kvóty, idempotence, chyby, webhooky a zastarávání popisuje průvodce
     docs/integrace.
@@ -12,6 +12,45 @@ servers:
 security:
 - oauth2: []
 paths:
+  /v1/reason-codes:
+    get:
+      tags:
+      - reason-codes
+      operationId: listReasonCodeOptions
+      description: 'Položky číselníků důvodů diskvalifikace leadu a prohry obchodu ke čtení (ADR-47, ADR-220), seřazené podle
+        číselníku,
+
+        pořadí a kódu. Vidí je každý přihlášený a integrační klient, protože kód důvodu potřebuje každý, kdo lead diskvalifikuje
+
+        nebo obchod uzavře jako prohraný, a kdo zobrazuje důvod u záznamu. Neobsahuje osobní údaje ani údaje o změnách.
+
+        Bez include_inactive jen aktivní položky, které jde zapsat. Správa číselníků je pod /v1/settings/reason-codes.
+
+        '
+      parameters:
+      - name: list
+        in: query
+        schema:
+          type: string
+          enum:
+          - lead_disqualification
+          - deal_loss
+      - name: include_inactive
+        in: query
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: Položky číselníků
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReasonCodeOptionList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /v1/legal-entities:
     get:
       tags:
@@ -3125,6 +3164,8 @@ components:
 
         Přechod do fáze s is_lost vyžaduje loss_reason_code z číselníku deal_loss (ADR-47) a closed_at (ADR-46).
 
+        Aktivní kódy vrací GET /v1/reason-codes?list=deal_loss (ADR-220), neznámý nebo neaktivní kód vrací 422.
+
         Přechod musí splnit brány, které se na cílovou fázi vztahují podle StageGate (ADR-49, ADR-72), jinak 409 se seznamem
         nesplněných bran.
 
@@ -3505,6 +3546,8 @@ components:
         Přechod do qualified vyžaduje vlastníka. Přechod do disqualified vyžaduje reason_code z číselníku lead_disqualification
         (ADR-47).
 
+        Aktivní kódy vrací GET /v1/reason-codes?list=lead_disqualification (ADR-220), neznámý nebo neaktivní kód vrací 422.
+
         '
       properties:
         status:
@@ -3790,6 +3833,53 @@ components:
                 type: string
               message:
                 type: string
+    ReasonCodeOption:
+      type: object
+      required:
+      - list
+      - code
+      - label
+      - label_translations
+      - active
+      - order
+      description: 'Položka číselníku důvodů ke čtení (ADR-47, ADR-220). Kód je neměnný a zapisuje se do reason_code přechodu
+        leadu
+
+        do disqualified a do loss_reason_code přechodu obchodu do prohrané fáze. Neaktivní kód nový zápis nepřijme (422),
+
+        záznamy ho ale nesou dál, proto ho jde načíst s include_inactive kvůli zobrazení. Popis label je ve výchozím jazyce
+
+        firmy, label_translations nese překlady podle kódu jazyka a klient vybere překlad svého jazyka, jinak label.
+
+        '
+      properties:
+        list:
+          type: string
+          enum:
+          - lead_disqualification
+          - deal_loss
+        code:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,49}$
+        label:
+          type: string
+          maxLength: 100
+          description: Ve výchozím jazyce firmy
+        label_translations:
+          $ref: '#/components/schemas/LocalizedTexts'
+        active:
+          type: boolean
+        order:
+          type: integer
+    ReasonCodeOptionList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReasonCodeOption'
     RecordField:
       type: object
       required:
