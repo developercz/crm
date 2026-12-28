@@ -131,14 +131,18 @@ describe('oddíl Integrace (ADR-214 až ADR-219)', () => {
   })
 
   it('politika povolených domén webhooků se upravuje jako seznam po řádcích', async () => {
+    // Hodnoty se vkládají přes paste, protože každý stisk klávesy překresluje celou stránku politik a psaní po znacích
+    // se v CI blížilo limitu 5 s. Test ověřuje normalizaci řádků, ne psaní po znacích.
     const fake = fakeApi({ permissions: ADMIN })
+    const user = userEvent.setup()
     renderApp(fake, '/settings/policies')
     expect(await screen.findByRole('heading', { name: 'Povolené domény webhooků' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Upravit' }))
-    const domains = screen.getByRole('textbox', { name: 'Povolené domény webhooků' })
-    await userEvent.type(domains, 'Hooks.Zapier.com{enter}*.n8n.firma.cz{enter}{enter}hooks.zapier.com')
-    await userEvent.type(screen.getByRole('textbox', { name: /Důvod změny/ }), 'Make a n8n')
-    await userEvent.click(screen.getByRole('button', { name: 'Uložit' }))
+    await user.click(screen.getByRole('button', { name: 'Upravit' }))
+    await user.click(screen.getByRole('textbox', { name: 'Povolené domény webhooků' }))
+    await user.paste('Hooks.Zapier.com\n*.n8n.firma.cz\n\nhooks.zapier.com')
+    await user.click(screen.getByRole('textbox', { name: /Důvod změny/ }))
+    await user.paste('Make a n8n')
+    await user.click(screen.getByRole('button', { name: 'Uložit' }))
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'PATCH' && c.path === '/v1/settings/policies')).toBe(true))
     const patch = fake.calls.find((c) => c.method === 'PATCH' && c.path === '/v1/settings/policies')!
     expect(patch.body).toEqual({ values: { webhook_allowed_domains: ['hooks.zapier.com', '*.n8n.firma.cz'] }, reason: 'Make a n8n' })
