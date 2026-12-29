@@ -24,10 +24,12 @@ export type Draft = {
   scale: string
   ref_entity: CustomFieldEntity | null
   default_value: CustomValue | null
+  // Pole spravované integrací: zapisuje jen tento integrační klient (ADR-235).
+  owner_client_id: string | null
 }
 
 export function newDraft(entity: CustomFieldEntity): Draft {
-  return { entity, key: '', type: 'text', label: '', label_translations: {}, help_text: '', required: false, personal: false, position: 0, options: [], max_length: '', scale: '', ref_entity: null, default_value: null }
+  return { entity, key: '', type: 'text', label: '', label_translations: {}, help_text: '', required: false, personal: false, position: 0, options: [], max_length: '', scale: '', ref_entity: null, default_value: null, owner_client_id: null }
 }
 
 export function draftOf(f: CustomField): Draft {
@@ -46,6 +48,7 @@ export function draftOf(f: CustomField): Draft {
     scale: f.scale === null ? '' : String(f.scale),
     ref_entity: (f.ref_entity as CustomFieldEntity | null) ?? null,
     default_value: (f.default_value as CustomValue | null) ?? null,
+    owner_client_id: f.owner_client_id ?? null,
   }
 }
 
@@ -76,6 +79,9 @@ export function draftErrors(d: Draft, existing: CustomField | null): RuleError[]
   if (d.type === 'number' && d.scale && !/^[0-6]$/.test(d.scale)) errors.push({ field: 'scale', key: 'custom_fields.scale_invalid' })
   if (existing?.type === 'number' && Number(d.scale || 0) < (existing.scale ?? 0)) errors.push({ field: 'scale', key: 'api.custom_fields.mista_jen_zvysit' })
   if (d.default_value !== null && (d.type === 'user' || d.type === 'record')) errors.push({ field: 'default_value', key: 'api.custom_fields.vychozi_hodnota_nejde' })
+  // Pole spravované integrací nesmí být povinné ani mít výchozí hodnotu, stejně jako API (ADR-235).
+  if (d.owner_client_id && d.required) errors.push({ field: 'required', key: 'api.custom_fields.spravovane_nemuze_byt_povinne' })
+  if (d.owner_client_id && d.default_value !== null) errors.push({ field: 'default_value', key: 'api.custom_fields.spravovane_bez_vychozi_hodnoty' })
   return errors
 }
 
@@ -98,6 +104,7 @@ export function toCreate(d: Draft): CustomFieldCreate {
     ...(d.type === 'number' ? { scale: Number(d.scale || 0) } : {}),
     ...(d.type === 'record' ? { ref_entity: d.ref_entity } : {}),
     default_value: d.default_value,
+    owner_client_id: d.owner_client_id,
   }
 }
 
@@ -118,5 +125,6 @@ export function toUpdate(d: Draft, f: CustomField): CustomFieldUpdate {
   if ((d.type === 'text' || d.type === 'long_text') && (c.max_length ?? null) !== f.max_length) out.max_length = c.max_length ?? null
   if (d.type === 'number' && (c.scale ?? null) !== f.scale) out.scale = c.scale ?? null
   if (!same(c.default_value, f.default_value)) out.default_value = c.default_value ?? null
+  if ((d.owner_client_id ?? null) !== (f.owner_client_id ?? null)) out.owner_client_id = d.owner_client_id
   return out
 }

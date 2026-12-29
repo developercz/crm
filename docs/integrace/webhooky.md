@@ -33,6 +33,8 @@ webhook-signature: v1,K5oZ…=
 - `webhook-id` je stejné při každém opakování téhož doručení. Podle něj zahoďte duplicitu, doručení je alespoň jednou.
 - Pořadí doručení není zaručené. Rozhoduje `record_version` a aktuální stav záznamu z API.
 - Doručí se jen události o záznamech, které klient v okamžiku doručení smí číst. Po zúžení oprávnění nebo rozsahu se další doručení přeskočí.
+- `activity.created` má `record_type: activity`. Aktivitu dočtete `GET /v1/activities/{id}`, nese druh, směr `direction` (`inbound` od kontaktu, `outbound` od firmy, nebo `null`) a odkazy na firmu, kontakt, lead a obchod. Doručí se jen aktivity autorů v rozsahu dat klienta, stejně jako u seznamu aktivit.
+- Události výmazu `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released` a `privacy.erasure_completed` mají `record_type: erasure_notice` a id žádosti o výmaz. Odebírá je jen klient s příznakem účastníka výmazu a doručí se bez ohledu na rozsah dat, podrobnosti jsou v [Výmaz osobních údajů](vymaz.md).
 
 ## Ověření podpisu
 

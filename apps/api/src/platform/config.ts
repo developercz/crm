@@ -49,6 +49,8 @@ export type Config = {
   quota: QuotaConfig
   // Konektor kurzů ČNB (ADR-177). Zapíná a vypíná ho kill switch modulu fx, konfigurace nese jen adresu a časový limit.
   fx: FxConfig
+  // Konektor marketing pro stav souhlasů z Marketingu (ADR-237). Zapíná ho komponenta deploy/components/marketing.
+  marketing: MarketingConfig
   // Reporty (ADR-185): čtecí replika a velikost samostatného poolu. Bez repliky čtou reporty z primární databáze
   // přes vlastní malý pool, aby těžký report nevyčerpal spojení běžných operací.
   reports: ReportsConfig
@@ -66,6 +68,31 @@ export function reportsConfig(env: NodeJS.ProcessEnv): ReportsConfig {
 
 // Adresa textového výstupu kurzovního lístku ČNB (adresář s denni_kurz.txt a rok.txt) a limit jednoho volání.
 export type FxConfig = { cnbBaseUrl: string; requestTimeoutMs: number }
+
+// Konektor marketing (ADR-237). Adresa API Marketingu končí lomítkem, aby k ní šla připojit cesta operace. Token vydává
+// realm marketing důvěrnému klientovi crm (ADR-223), tajemství přichází ze správce klíčů přes ExternalSecret (ADR-30).
+export type MarketingConfig = { enabled: false } | { enabled: true; apiUrl: string; tokenUrl: string; clientId: string; clientSecret: string; timeoutMs: number }
+
+export function marketingConfig(env: NodeJS.ProcessEnv): MarketingConfig {
+  const flag = env.MARKETING_ENABLED
+  if (flag !== undefined && flag !== '' && flag !== 'true' && flag !== 'false') throw new Error('Proměnná MARKETING_ENABLED musí být true nebo false')
+  if (flag !== 'true') return { enabled: false }
+  const missing = ['MARKETING_API_URL', 'MARKETING_TOKEN_URL', 'MARKETING_CLIENT_ID', 'MARKETING_CLIENT_SECRET'].filter((n) => !env[n])
+  if (missing.length) throw new Error(`Zapnutý konektor marketing nemá kompletní konfiguraci, chybí ${missing.join(', ')}`)
+  const https = (name: string, slash: boolean) => {
+    let url: URL
+    try {
+      url = new URL(env[name]!)
+    } catch {
+      throw new Error(`Proměnná ${name} není platná adresa`)
+    }
+    if (url.protocol !== 'https:' || url.search || url.username || url.hash || (slash && !url.pathname.endsWith('/'))) throw new Error(`Proměnná ${name} musí být adresa https${slash ? ' končící lomítkem' : ''}`)
+    return url.toString()
+  }
+  const timeoutMs = int(env, 'MARKETING_TIMEOUT_MS', 3000)
+  if (timeoutMs < 100 || timeoutMs > 10000) throw new Error('MARKETING_TIMEOUT_MS musí být 100 až 10000')
+  return { enabled: true, apiUrl: https('MARKETING_API_URL', true), tokenUrl: https('MARKETING_TOKEN_URL', false), clientId: env.MARKETING_CLIENT_ID!, clientSecret: env.MARKETING_CLIENT_SECRET!, timeoutMs }
+}
 export const CNB_DEFAULT_BASE_URL = 'https://www.cnb.cz/cs/financni-trhy/devizovy-trh/kurzy-devizoveho-trhu/kurzy-devizoveho-trhu/'
 
 // Adresa musí být https a končit lomítkem, aby k ní šly připojit názvy souborů ČNB.
@@ -386,7 +413,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     oidcIssuer,
     oidcAudience: required(env, 'OIDC_AUDIENCE'),
     oidcJwksUrl: env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
-    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.52.yaml'),
+    contractPath: resolve(env.CONTRACT_PATH ?? '../../docs/api/crm-openapi-v1.53.yaml'),
     eventsSchemaDir: resolve(env.EVENTS_SCHEMA_DIR ?? '../../docs/events/schemas'),
     configPackageSchemaPath: resolve(env.CONFIG_PACKAGE_SCHEMA_PATH ?? '../../docs/config/config-package.v1.schema.json'),
     environmentName: environmentName(env),
@@ -411,6 +438,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     docusign: docusignConfig(env, secrets),
     quota: quotaConfig(env),
     fx: fxConfig(env),
+    marketing: marketingConfig(env),
     reports: reportsConfig(env),
     webhookSecretKeys: SecretBox.fromEnv(env.WEBHOOK_SECRET_KEYS),
   }

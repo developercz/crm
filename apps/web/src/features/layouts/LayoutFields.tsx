@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { CustomValue, CustomValues } from '../../api/types'
-import { CustomFieldInput, CustomFieldInputs } from '../customFields/CustomFieldInputs'
+import { CustomFieldInput, CustomFieldInputs, ManagedValue } from '../customFields/CustomFieldInputs'
 import { fieldName, type Limits } from '../customFields/model'
 import type { FormLayout } from './useFormLayout'
 import type { useCustomForm } from '../customFields/useCustomForm'
@@ -42,6 +42,8 @@ export function LayoutFields(props: {
               if (!item.field.startsWith('custom.')) return <div key={item.field}>{standard[item.field]?.({ required: item.required })}</div>
               const f = byKey.get(item.field.slice('custom.'.length))
               if (!f) return null
+              // Pole spravované integrací rozložení ukáže jen ke čtení, při založení vůbec (ADR-235).
+              if (f.writable === false) return current ? <div key={item.field}><ManagedValue field={f} values={current} /></div> : null
               const value = current ? current[f.key] : create && f.default_value !== null ? (f.default_value as CustomValue) : undefined
               const error = errors[fieldName(f.key)] ?? Object.entries(errors).find(([k]) => k.startsWith(`${fieldName(f.key)}.`))?.[1]
               const required = item.required || (f.required && (create || current?.[f.key] !== undefined))

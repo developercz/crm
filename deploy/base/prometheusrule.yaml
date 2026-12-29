@@ -125,6 +125,18 @@ spec:
           annotations:
             summary: Žádosti o výmaz osobních údajů v {{ $labels.namespace }} čekají na rozhodnutí po lhůtě ({{ $value }})
             runbook: docs/provoz/zadosti-o-vymaz.md
+        # Externí účastník výmazu (například Marketing) nepotvrdil výmaz do erasure_participant_due_hours po dokončení
+        # (ADR-233). Metrika je počet z databáze, každý pod hlásí stejnou hodnotu, proto max. Bez štítku klienta kvůli
+        # kardinalitě, který účastník chybí, ukáže detail žádosti o výmaz. Warning, protože výmaz v CRM proběhl a náprava
+        # je na straně účastníka, ale zákonnou lhůtu nesmí překročit (docs/provoz/zadosti-o-vymaz.md).
+        - alert: CrmErasureParticipantOverdue
+          expr: max by (namespace) (crm_erasure_participant_confirmations_overdue) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Externí účastníci výmazu v {{ $labels.namespace }} nepotvrdili výmaz po lhůtě ({{ $value }})
+            runbook: docs/provoz/zadosti-o-vymaz.md
     # Nový držitel citlivého oprávnění (ADR-90). crm_sensitive_access_grants_total je čítač z databáze a každý pod hlásí
     # stejnou hodnotu. Záznam bere maximum přes pody, takže nárůst zachytí i při restartu nebo výměně všech podů, kdy by
     # žádný pod sám přechod neviděl. Alert se spustí jednou na změnu a po 15 minutách bez další změny skončí. delta místo

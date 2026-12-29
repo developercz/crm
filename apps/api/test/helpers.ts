@@ -34,7 +34,7 @@ import { CustomFieldCache } from '../src/platform/custom-fields.js'
 import { packageValidator } from '../src/platform/config-package.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.52.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.53.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).
@@ -164,7 +164,8 @@ export const TEST_QUOTA_POLICIES = { api_quota_realtime_per_minute: 6000, api_qu
 // fx zapne konektor kurzů ČNB (ADR-177) s náhradou fetch brány odchozích volání a volitelně vlastními hodinami.
 // analytics nahradí pool reportů, například samostatným poolem jako čtecí replikou nebo poolem se záznamem dotazů (ADR-185).
 // webhooks zapne odchozí webhooky s klíči tajemství a náhradou transportu nebo překladu DNS jen pro test (ADR-218).
-type TestOptions = InstanceOptions & { webhooks?: ModuleDeps['webhooks']; analytics?: (databaseUrl: string) => AnalyticsDb; fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
+// marketing zapne konektor stavu souhlasů z Marketingu s náhradou fetch brány odchozích volání (ADR-237).
+type TestOptions = InstanceOptions & { marketing?: { fetch: typeof fetch }; webhooks?: ModuleDeps['webhooks']; analytics?: (databaseUrl: string) => AnalyticsDb; fx?: { fetch: typeof fetch; now?: () => number; limits?: OutboundDeps['limits'] }; testQuotaLimits?: boolean; policies?: Record<string, unknown>; inbound?: InboundSource[]; extraModules?: ModuleDefinition[]; inboundConfig?: Partial<Config['inbound']>; userDirectory?: UserDirectory; importConfig?: ImportConfig; erasureJournal?: ErasureJournalDeps; docusignEnabled?: boolean }
 
 export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
   const database = await createTestDatabase(adminUrl)
@@ -178,11 +179,12 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
     policies: { get: async <T,>(key: string) => (key in (opts.policies ?? {}) ? opts.policies![key] : contract.policyDefault(key)) as T },
     maxReplicas: 1,
     ...(opts.fx ? { fetch: opts.fx.fetch, ...(opts.fx.limits ? { limits: opts.fx.limits } : {}) } : {}),
+    ...(opts.marketing ? { fetch: opts.marketing.fetch } : {}),
   })
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' }
   const appModules =
-    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled || opts.fx || opts.webhooks
+    opts.inbound || opts.extraModules || opts.importConfig || opts.erasureJournal || opts.docusignEnabled || opts.fx || opts.webhooks || opts.marketing
       ? [
           ...createModules({
             storage: testStorage,
@@ -195,6 +197,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
             ...(opts.fx ? { outbound, fx: { cnbBaseUrl: 'https://cnb.test/kurzy/', requestTimeoutMs: 2000 }, ...(opts.fx.now ? { fxNow: opts.fx.now } : {}) } : {}),
             ...(opts.docusignEnabled ? { docusign: { enabled: true } } : {}),
             ...(opts.webhooks ? { webhooks: opts.webhooks, outbound } : {}),
+            ...(opts.marketing ? { outbound, marketing: { enabled: true, apiUrl: 'https://marketing.test/api/', tokenUrl: 'https://auth.test/realms/marketing/protocol/openid-connect/token', clientId: 'crm', clientSecret: 'tajne', timeoutMs: 2000 } } : {}),
           }),
           ...(opts.extraModules ?? []),
         ]

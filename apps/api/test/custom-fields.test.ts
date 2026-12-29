@@ -212,7 +212,7 @@ describe.skipIf(!DATABASE_URL)('vlastní pole (integrace s Postgresem)', () => {
 
     it('zveřejněné schéma je totéž, kterým API ověřuje nové hodnoty', async () => {
       const defs: CustomFieldDef[] = [
-        { id: randomUUID(), entity: 'deal', key: 'n', type: 'number', label: 'N', labelTranslations: {}, helpText: null, helpTextTranslations: {}, required: false, defaultValue: null, personal: false, status: 'active', position: 0, options: [], maxLength: null, scale: 2, refEntity: null, version: 1, createdAt: new Date(), changedBy: null, changedAt: null },
+        { id: randomUUID(), entity: 'deal', key: 'n', type: 'number', label: 'N', labelTranslations: {}, helpText: null, helpTextTranslations: {}, required: false, defaultValue: null, personal: false, status: 'active', position: 0, options: [], maxLength: null, scale: 2, refEntity: null, ownerClientId: null, version: 1, createdAt: new Date(), changedBy: null, changedAt: null },
       ]
       const schema = customValuesSchema(defs, { maxPerEntity: 1, maxOptions: 1, textMax: 10, longTextMax: 10, valuesMaxBytes: 1024 })
       expect(schema.properties).toEqual({ n: { anyOf: [{ type: 'string', pattern: '^-?\\d{1,18}(\\.\\d{1,2})?$' }, { type: 'null' }] } })

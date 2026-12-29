@@ -21,6 +21,8 @@ export type IntegrationClientRecord = {
   quotaBurst: number | null
   dailyLimit: number | null
   serviceAccountSub: string | null
+  // Externí účastník výmazu (ADR-232, ADR-233).
+  erasureParticipant: boolean
 }
 
 // Výsledek rozpoznání tokenu. user je běžný uživatel, client registrovaný klient, unknown token účtu služby nebo azp
@@ -39,6 +41,8 @@ export type IntegrationClients = {
   ownerActive(db: Db, client: IntegrationClientRecord): Promise<boolean>
   // Zapíše čas posledního použití a při prvním použití sváže klienta s účtem služby (sub tokenu).
   touch(db: Db | Tx, client: IntegrationClientRecord, sub: string): Promise<void>
+  // Klient podle id z registru, například pro ověření vlastníka pole spravovaného integrací (ADR-235).
+  get(db: Db | Tx, id: string): Promise<IntegrationClientRecord | null>
 }
 
 // Klíč denního čítače požadavků integračního klienta v platform.quota_daily_usage (ADR-216).

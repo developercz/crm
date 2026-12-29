@@ -7,7 +7,7 @@ import { ApiError } from '../../api/client'
 import type { Contact, ContactUpdate } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useRecordChange } from '../../api/useRecordChange'
-import { useT } from '../../i18n/I18n'
+import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { NotFound } from '../../components/NotFound'
 import { ProblemAlert } from '../../components/ProblemAlert'
@@ -26,6 +26,7 @@ import { useRecordVisit } from '../search/recent'
 import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import { LayoutDetail } from '../layouts/LayoutDetail'
+import { ConsentPanel } from '../marketing/ConsentPanel'
 import record from '../../components/record.module.css'
 
 // Stránka kontaktu (UX 6.2). Kontakt s běžící žádostí o výmaz je zamčený a nenabízí žádné akce (ADR-83, ADR-89).
@@ -44,6 +45,7 @@ export function ContactPage() {
 
 function ContactDetail({ contact }: { contact: Contact }) {
   const t = useT()
+  const i18n = useI18n()
   const api = useApi()
   const { can } = useSession()
   const tab = useRememberedTab('contact', ['details', can('crm:attachments:read') && 'attachments'])
@@ -191,8 +193,10 @@ function ContactDetail({ contact }: { contact: Contact }) {
                     account_id: { label: t('deals.field_account'), value: accountName ?? '—' },
                     master_source: { label: t('contacts.field_source'), value: t('contacts.source', { source: contact.master_source ?? 'crm' }) },
                     owner_id: { label: t('common.owner'), value: nameOf(contact.owner_id) },
+                    preferred_locale: { label: t('common.preferred_locale'), value: contact.preferred_locale ? `${i18n.languageName(contact.preferred_locale)} (${contact.preferred_locale})` : '—' },
                   }}
                 />
+                {!contact.anonymized_at ? <ConsentPanel type="contact" id={contact.id} /> : null}
                 {writable ? (
                   <Button className={ui.button} onPress={() => setEditing(true)} data-shortcut="edit">
                     {t('common.edit')}

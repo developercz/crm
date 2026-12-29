@@ -401,6 +401,26 @@ Integrační klienti, kvóty, odběry, tajemství, doručení a pozastavení (AD
 | 28.10 | alena.adminova | Nastavit politiku Automatické pozastavení odběru na 1 hodinu a nechat příjemce hodinu selhávat. | Odběr je Pozastavený automaticky, Ondřej a Alena dostanou upozornění vedoucí na detail odběru, alert CrmWebhookSubscriptionSuspended. Obnovit odběr ho vrátí. |
 | 28.11 | ondrej.obchodnik | Otevřít /settings/integrations. | Oddíl Integrace v navigaci není, adresa vrátí zprávu o chybějícím oprávnění. |
 
+## 29. Změny CRM pro Marketing
+
+Účastníci výmazu, potvrzení výmazu, pole spravovaná integrací, synchronizace, aktivita se směrem, jazyk komunikace a stav souhlasu (ADR-232 až ADR-238). Předpoklad: klient `zkusebni-integrace` z kapitoly 28, testovací příjemce webhooků, dva uživatelé s rolí admin. Stav souhlasu potřebuje běžící Marketing nebo jeho náhradu na adrese z `MARKETING_API_URL`, bez ní se ověří jen nedostupný stav.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 29.1 | alena.adminova | Detail klienta `zkusebni-integrace`, zaškrtnout Účastník výmazu osobních údajů bez oprávnění Účast na výmazu. | U pole chyba s názvem oprávnění, Uložit nejde. Po zaškrtnutí oprávnění se uloží, souhrn ukazuje Ano, potvrzuje výmaz. |
+| 29.2 | alena.adminova | Založit odběr s událostmi výmazu. Kontakt Petra (mimo rozsah klienta) dát k výmazu. | Příjemce dostane `privacy.erasure_lock_acquired` s record_type erasure_notice a id žádosti, i když kontakt je mimo rozsah klienta. Doručení nenese jméno ani e-mail. |
+| 29.3 | integrátor (curl) | GET /v1/erasure-notices/{id} a POST …/confirmation před schválením. | Oznámení locked s id kontaktu. Potvrzení vrací 409. |
+| 29.4 | petr.spravce | Schválit žádost, počkat na dokončení. | Příjemce dostane uvolnění zámku a dokončení. Detail žádosti ukáže tabulku Potvrzení výmazu v dalších aplikacích se stavem Čeká na potvrzení a lhůtou za 72 hodin. |
+| 29.5 | integrátor (curl) | POST /v1/erasure-notices/{id}/confirmation s počty. | 200, detail žádosti ukáže Potvrzeno s časem a počty. Audit `integration.erasure_confirmed` s aktérem client. Druhé potvrzení 409. |
+| 29.6 | alena.adminova | Politika Lhůta potvrzení výmazu na 1 hodinu, nová žádost, schválit, nepotvrdit. | Po hodině a 15 minutách alert CrmErasureParticipantOverdue, seznam žádostí ukáže potvrzení po lhůtě. |
+| 29.7 | alena.adminova | Vlastní pole kontaktu Skóre typu číslo se Zapisuje `zkusebni-integrace`. Zkusit zaškrtnout Povinné. | Povinné je zakázané, výchozí hodnota se nenabízí. V tabulce polí vlastnost spravuje integrace. |
+| 29.8 | ondrej.obchodnik | Upravit kontakt. | Skóre je ve formuláři jen jako text s vysvětlením, uložení ostatních polí projde. |
+| 29.9 | integrátor (curl) | PATCH kontaktu s custom.skore. Pak jiný klient totéž. | Vlastník pole zapíše hodnotu, jiný klient dostane 422 u custom.skore. Historie vlastních polí ukáže zápis klienta. |
+| 29.10 | integrátor (curl) | GET /v1/contacts?updated_since=…&sort=updated_at, mezitím Ondřej upraví první kontakt stránky. | Změněný kontakt se objeví znovu na konci procházení s vyšší verzí. |
+| 29.11 | ondrej.obchodnik | Zapsat hovor u kontaktu se směrem příchozí od kontaktu. | Průběh ukazuje příchozí od kontaktu. Příjemce s odběrem activity.created dostane událost, GET /v1/activities/{id} vrátí direction inbound. Poznámka volbu směru nemá. |
+| 29.12 | ondrej.obchodnik | Kontakt, Upravit, Jazyk komunikace němčina, uložit. Lead s jazykem angličtina konvertovat. | Detail ukazuje němčina (de). Kontakt z konverze má jazyk z leadu. |
+| 29.13 | ondrej.obchodnik | Detail kontaktu bez běžícího Marketingu, pak s ním. | Bez Marketingu sekce Souhlasy s marketingem říká Stav souhlasu není dostupný a zbytek stránky funguje. S Marketingem ukáže účely a stavy. Vypnutý modul marketing v Moduly a funkce vede na stejné sdělení. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

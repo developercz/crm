@@ -3,7 +3,7 @@
 // na tarifu zákazníka se neodhadují, brána je čte z hlaviček odpovědí zdroje. Katalog je horní mez, brána vždy
 // respektuje 429 a Retry-After zdroje. Pravidla firmy (podíl realtime a rezerva pro jiné integrace) jsou politiky.
 
-export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce', 'cnb', 'webhook'] as const
+export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce', 'cnb', 'webhook', 'marketing'] as const
 export type OutboundSystem = (typeof OUTBOUND_SYSTEMS)[number]
 
 // Okno limitu: počet volání za počet sekund.
@@ -90,6 +90,13 @@ export const OUTBOUND_LIMITS: Record<OutboundSystem, SystemLimits> = {
     rates: [],
     concurrency: 2,
     source: 'Standard Webhooks, doporučení příjemcům (https://www.standardwebhooks.com, ověřeno 28. 12. 2026)',
+  },
+  // Vlastní aplikace Marketing, čtení stavu souhlasu pro detail kontaktu a leadu (ADR-237). Limit určuje kvóta Marketingu
+  // pro klienta crm a jeho 429 s Retry-After, souběh čtyř volání na rozsah drží detail svižný a Marketing nezahltí.
+  marketing: {
+    rates: [],
+    concurrency: 4,
+    source: 'docs/plan/plan-marketing.md oddíl 14 a docs/integrace/marketing-souhlas.md (vlastní aplikace, ověřeno 29. 12. 2026)',
   },
   cnb: {
     rates: [],

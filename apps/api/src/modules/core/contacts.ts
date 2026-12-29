@@ -13,7 +13,15 @@ import { auditImported, originColumns, originOf, type ImportWriter, type RecordO
 import { resolveLegalEntity } from './legal-entities.js'
 
 // Sloupce, podle kterých jde seznam řadit (ADR-125).
-export const CONTACT_SORT: SortSpec = { columns: { last_name: { ref: 'last_name', type: 'text', nullable: false }, created_at: { ref: 'created_at', type: 'timestamptz', nullable: false } }, default: '-created_at' }
+// updated_at slouží synchronizaci integrací s filtrem updated_since (ADR-234).
+export const CONTACT_SORT: SortSpec = {
+  columns: {
+    last_name: { ref: 'last_name', type: 'text', nullable: false },
+    created_at: { ref: 'created_at', type: 'timestamptz', nullable: false },
+    updated_at: { ref: 'updated_at', type: 'timestamptz', nullable: false },
+  },
+  default: '-created_at',
+}
 
 type Row = Selectable<Database['core.contacts']>
 
@@ -35,8 +43,10 @@ function toContact(r: Row, accounts: Map<string, string>) {
     merged_into_id: r.merged_into_id,
     anonymized_at: iso(r.anonymized_at),
     erasure_pending: r.erasure_pending,
+    preferred_locale: r.preferred_locale ?? null,
     custom: r.custom ?? {},
     origin: originOf(r),
+    updated_at: iso(r.updated_at),
     version: r.version,
   }
 }
@@ -87,7 +97,7 @@ const escapeLike = (s: string) => s.toLowerCase().replace(/[%_\\]/g, '\\$&')
 // Založení kontaktu, volá ho i konverze leadu (ADR-66).
 export async function insertContact(
   ctx: RequestContext,
-  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: Record<string, unknown>; legal_entity_id?: string },
+  b: { account_id?: string | null; first_name?: string | null; last_name: string; email?: string | null; phone?: string | null; owner_id: string; custom?: Record<string, unknown>; legal_entity_id?: string; preferred_locale?: string | null },
   opts: { system?: boolean } = {},
 ): Promise<Row> {
   const tx = ctx.db as Tx
@@ -114,6 +124,7 @@ export async function insertContact(
       merged_into_id: null,
       anonymized_at: null,
       erasure_pending: false,
+      preferred_locale: b.preferred_locale ?? null,
       custom: JSON.stringify(custom.values),
       version: 1,
     })
@@ -214,6 +225,8 @@ export const contactOperations: Record<string, OperationHandler> = {
     let q = ctx.db.selectFrom('core.contacts').selectAll()
     if (owners) q = q.where('owner_id', 'in', owners)
     if (ctx.query.account_id) q = q.where('account_id', '=', ctx.query.account_id)
+    // Změny od času pro rekonciliaci integrací (ADR-234).
+    if (ctx.query.updated_since) q = q.where('updated_at', '>=', new Date(ctx.query.updated_since))
     // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
     if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'owner_id', ctx.query.owner_inactive))
     if (ctx.query.q) {
@@ -250,7 +263,7 @@ export const contactOperations: Record<string, OperationHandler> = {
     const b = ctx.body
     if (b.account_id !== undefined) await requireAccount(ctx, b.account_id)
     const changes: Record<string, unknown> = {}
-    for (const k of ['account_id', 'first_name', 'last_name', 'email', 'phone', 'owner_id'] as const) {
+    for (const k of ['account_id', 'first_name', 'last_name', 'email', 'phone', 'owner_id', 'preferred_locale'] as const) {
       if (b[k] !== undefined && b[k] !== row[k]) changes[k] = b[k]
     }
     // Ověřuje se jen nový vlastník. Úprava jiného pole kontaktu s neaktivním vlastníkem projde (ADR-138, ADR-150).

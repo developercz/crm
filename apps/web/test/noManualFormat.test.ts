@@ -26,6 +26,7 @@ const EXCEPTIONS: { file: string; rule: string; why: string }[] = [
   { file: 'i18n/format.ts', rule: 'pad-date', why: 'kalendářní den ve tvaru API (RRRR-MM-DD), ne zobrazení' },
   { file: 'features/deals/money.ts', rule: 'pad-date', why: 'součet ve tvaru Money.amount pro API, ne zobrazení' },
   { file: 'attachments/upload.ts', rule: 'pad-date', why: 'šestnáctkový zápis otisku SHA-256, ne datum' },
+  { file: 'components/fields.tsx', rule: 'fixed-locale', why: 'kódy jazyků komunikace jako hodnoty pole kontaktu (ADR-238), ne formát' },
   { file: 'features/settings/importRules.ts', rule: 'iso-day', why: 'posun kalendářního dne počítaný v UTC z Date.UTC, ne dnešek' },
 ]
 

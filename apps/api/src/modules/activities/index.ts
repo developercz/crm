@@ -13,6 +13,7 @@ import { dealInfo } from '../deals/index.js'
 import { leadForWrite, leadInfo } from '../leads/index.js'
 import { activityAttachmentCountsPort, allActivityPorts } from './ports.js'
 import { activityReport, hiddenMailActorsOf } from './report.js'
+import type { LookupLabel, ReportLookup } from '../../platform/reports.js'
 
 type Row = Selectable<Database['activities.activities']>
 type Links = { account_id?: string | null; contact_id?: string | null; deal_id?: string | null; lead_id?: string | null }
@@ -32,6 +33,7 @@ function toActivity(a: Row) {
     actor_id: a.actor_id,
     source_system: a.source_system,
     duration_seconds: a.duration_seconds,
+    direction: a.direction ?? null,
     origin: originOf(a),
   }
 }
@@ -126,6 +128,18 @@ async function withAttachmentCounts(ctx: RequestContext, ports: PortResolver, ro
   return rows.map((a) => ({ ...toActivity(a), attachment_count: counts.get(a.id) ?? 0 }))
 }
 
+// Rozsah dat aktivity pro doručení webhooku activity.created (ADR-219, ADR-236): autor aktivity v rozsahu dat klienta,
+// stejně jako seznam aktivit bez filtru. Popisek nenese předmět ani úryvek a do reportů ani vlastních polí se nepřidává.
+const activityScopeLookup: ReportLookup = {
+  kind: 'activity',
+  permission: 'crm:activities:read',
+  async labels(db, ids, owners) {
+    if (!ids.length) return new Map()
+    const rows = await db.selectFrom('activities.activities').select(['id', 'actor_id']).where('id', 'in', ids).execute()
+    return new Map(rows.map((r): [string, LookupLabel] => [r.id, owners !== null && !owners.includes(r.actor_id) ? { label: null, restricted: true } : { label: null }]))
+  },
+}
+
 export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
   return {
   id: 'activities',
@@ -134,6 +148,7 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
   migrations: 'activities',
   ports: allActivityPorts,
   reportSources: [activityReport],
+  webhookLookups: [activityScopeLookup],
   // Dohledává subjekt podle údajů, proto dřívější fáze výmazu než vlastník subjektu (ADR-67).
   personalData: true,
   erasurePhase: 2,
@@ -146,6 +161,7 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
       'activities.connector_keys.external_id': 'opaque',
     },
     safe: [
+      'activities.activities.direction',
       'activities.activities.kind',
       'activities.activities.origin_id',
       'activities.activities.origin_object',
@@ -179,6 +195,11 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
   },
   replays: { createActivity: { ref: refById, read: (ctx, ref) => readActivity(ctx, ref, ports) } },
   operations: {
+    // Jedna aktivita, například po doručení události activity.created integraci (ADR-236). Rozsah stejný jako u opakování zápisu.
+    async getActivity(ctx) {
+      return readActivity(ctx, { resourceId: ctx.params.id, resultIds: null }, ports)
+    },
+
     // S filtrem záznamu vrací jeho průběh, pokud je záznam v rozsahu dat. Bez filtru aktivity autorů v rozsahu (ADR-28).
     async listActivities(ctx) {
       const limit: number = ctx.query.limit
@@ -207,7 +228,9 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
     },
 
     async createActivity(ctx) {
-      const b = ctx.body as Links & { kind: string; occurred_at: string; subject?: string; body_snippet?: string }
+      const b = ctx.body as Links & { kind: string; occurred_at: string; subject?: string; body_snippet?: string; direction?: 'inbound' | 'outbound' }
+      // Poznámka nemá směr komunikace (ADR-236).
+      if (b.direction && b.kind === 'note') throw problems.validation([{ field: 'direction', message: msg('api.activities.poznamka_nema_smer') }])
       const present = LINKS.filter((k) => b[k])
       if (!present.length) throw problems.validation([{ field: 'account_id', message: msg('api.activities.aktivita_musi_patrit_aspon') }])
       const owners = await ownersOf(ctx)
@@ -238,6 +261,7 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
           source_system: 'crm',
           external_id: null,
           duration_seconds: null,
+          direction: b.direction ?? null,
         })
         .returningAll()
         .executeTakeFirstOrThrow()
@@ -249,7 +273,7 @@ export function createActivitiesModule(ports: PortResolver): ModuleDefinition {
         aggregateVersion: 1,
         actor: { type: 'user', id: ctx.principal.id },
         correlationId: ctx.correlationId,
-        data: { activity_id: id, kind: row.kind, source_system: 'crm', occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
+        data: { activity_id: id, kind: row.kind, direction: row.direction ?? null, source_system: 'crm', occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
       })
       await writeAudit(ctx.db, { actorType: 'user', actorId: ctx.principal.id, action: 'activity.created', entityType: 'activity', entityId: id, changedFields: Object.keys(b), correlationId: ctx.correlationId })
       return { status: 201, body: (await withAttachmentCounts(ctx, ports, [row]))[0] }
@@ -336,6 +360,8 @@ export type SourceActivityFields = {
   leadId?: string | null
   actorId: string
   durationSeconds?: number | null
+  // Směr komunikace, pokud ho zdroj zná, například příchozí e-mail ze schránky (ADR-236).
+  direction?: 'inbound' | 'outbound' | null
 }
 // Klíč aktivity: konektor se zdrojem a externím id, nebo původ z importu (ADR-143). Importovaná aktivita má source_system crm
 // a původ v origin, klíč původu drží tabulka origin_keys stejně jako connector_keys u konektorů (ADR-140).
@@ -387,6 +413,7 @@ export async function recordSourceActivity(
       source_system: input.sourceSystem ?? 'crm',
       external_id: input.externalId ?? null,
       duration_seconds: input.durationSeconds ?? null,
+      direction: input.direction ?? null,
       ...(input.origin ? originColumns(input.origin) : {}),
     })
     .returningAll()
@@ -403,7 +430,7 @@ export async function recordSourceActivity(
       aggregateVersion: 1,
       actor: opts.actor,
       correlationId: opts.correlationId,
-      data: { activity_id: id, kind: row.kind, source_system: row.source_system, occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
+      data: { activity_id: id, kind: row.kind, direction: row.direction ?? null, source_system: row.source_system, occurred_at: new Date(row.occurred_at).toISOString(), account_id: row.account_id, contact_id: row.contact_id, deal_id: row.deal_id, lead_id: row.lead_id },
     })
   }
   return { result: 'created', id }

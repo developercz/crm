@@ -10,7 +10,7 @@ export const eraseLeads: ErasureHandler = async (tx, scope) => {
   if (!scope.leadIds.length) return { leads: 0, lead_custom_history: 0 }
   const done = await tx
     .updateTable('leads.leads')
-    .set((eb) => ({ first_name: null, last_name: ANONYMIZED, company_name: null, email: null, phone: null, disqualification_note: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
+    .set((eb) => ({ first_name: null, last_name: ANONYMIZED, company_name: null, email: null, phone: null, disqualification_note: null, preferred_locale: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
     .where('id', 'in', scope.leadIds)
     .where('anonymized_at', 'is', null)
     .returning('id')

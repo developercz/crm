@@ -30,5 +30,6 @@ Dnes žádná operace zastaralá není.
 
 ## Changelog
 
+- **1.53 (29. 12. 2026):** odebíratelné události výmazu a `activity.created`, oznámení výmazu a potvrzení výmazu v `/v1/erasure-notices` ([Výmaz osobních údajů](vymaz.md)), `updated_since` a řazení `updated_at` u kontaktů a leadů a `updated_at` v jejich odpovědi ([Synchronizace](synchronizace.md)), `GET /v1/activities/{id}` a směr aktivity `direction`, `preferred_locale` kontaktu a leadu, `owner_client_id` a `writable` u vlastních polí ([Pole spravovaná integrací](pole-spravovana-integraci.md)), `erasure_participant` v `GET /v1/integration-clients/me`. Vše aditivní, existující integrace se nemění.
 - **1.52 (28. 12. 2026):** nová operace `GET /v1/reason-codes` pro čtení číselníků důvodů diskvalifikace leadu a prohry obchodu ([Číselníky důvodů](ciselniky-duvodu.md)).
 - **1.51 (28. 12. 2026):** první verze API pro integrace a odchozích webhooků.

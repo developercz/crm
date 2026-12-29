@@ -22,7 +22,7 @@ describe('pravidla obrazovky Integrace', () => {
   })
   it('typy jen s oprávněním klienta, opakování jen dead nebo doručené, stavy a maskovaná adresa', () => {
     const types = [{ type: 'a.x', version: 1, record_type: 'account' as const, permission: 'crm:accounts:read' }, { type: 'd.x', version: 1, record_type: 'deal' as const, permission: 'crm:deals:read' }]
-    expect(allowedEventTypes(types, { permissions: ['crm:accounts:read'] }).map((t) => t.type)).toEqual(['a.x'])
+    expect(allowedEventTypes(types, { permissions: ['crm:accounts:read'], erasure_participant: false }).map((t) => t.type)).toEqual(['a.x'])
     expect(canRetry({ status: 'dead' }, { status: 'active' })).toBe(true)
     expect(canRetry({ status: 'retrying' }, { status: 'active' })).toBe(false)
     expect(canRetry({ status: 'dead' }, { status: 'archived' })).toBe(false)

@@ -122,7 +122,8 @@ export const noHolders: PermissionHolders = {
   principal: async (user) => ({ ...user, permissions: new Set(), scope: 'own', has: () => false }),
 }
 export type HandlerTools = { db: Db; events: EventWriter; policies: PolicyReader; holders: PermissionHolders; features: FeatureReader }
-export type Handler = { name: string; types: string[]; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
+// always: odběratel běží i u vypnutého modulu, jen pro účast na výmazu, který se musí propsat vždy (ADR-83, ADR-232).
+export type Handler = { name: string; types: string[]; always?: boolean; handle(event: EventEnvelope, tools: HandlerTools): Promise<void> }
 
 // Odběratel přiřazený modulu registru (ADR-137). Relay ho nevolá, když je modul vypnutý, kromě odběratelů
 // s příznakem always, kterými jsou účastníci výmazu (ADR-83). Sestavuje ho eventHandlersOf z registru.

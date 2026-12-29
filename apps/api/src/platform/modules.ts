@@ -202,6 +202,8 @@ export type ModuleDefinition = {
   // Zdroje reportovatelných entit a popisky odkazů, které modul vlastní (ADR-183).
   reportSources?: ReportSource[]
   reportLookups?: ReportLookup[]
+  // Rozsah dat záznamů, které nejsou v reportech ani ve vlastních polích, jen pro doručení webhooků, například aktivita (ADR-236).
+  webhookLookups?: ReportLookup[]
   // Ověřovače podpisu inbound operací podle operationId (ADR-141). Operace s ověřovačem nesmí být v operations.
   inboundVerifiers?: InboundSource[]
   // Zdroje příchozích událostí, které modul zpracovává. Zdroj lze zapnout, jen když ho některý modul deklaruje a odebírá inbound.event_received.

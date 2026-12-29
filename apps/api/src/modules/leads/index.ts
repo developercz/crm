@@ -32,6 +32,8 @@ export const LEAD_SORT: SortSpec = { columns: {
     company_name: { ref: 'company_name', type: 'text', nullable: true },
     first_response_due_at: { ref: 'first_response_due_at', type: 'timestamptz', nullable: false },
     created_at: { ref: 'created_at', type: 'timestamptz', nullable: false },
+    // Synchronizace integrací s filtrem updated_since (ADR-234).
+    updated_at: { ref: 'updated_at', type: 'timestamptz', nullable: false },
   }, default: '-created_at' }
 
 type Row = Selectable<Database['leads.leads']>
@@ -72,8 +74,10 @@ function toLead(r: Row) {
     converted_account_id: r.converted_account_id,
     converted_contact_id: r.converted_contact_id,
     converted_deal_id: r.converted_deal_id,
+    preferred_locale: r.preferred_locale ?? null,
     custom: (r.custom ?? {}) as Record<string, unknown>,
     origin: originOf(r),
+    updated_at: iso(r.updated_at),
     version: r.version,
   }
 }
@@ -256,7 +260,7 @@ export async function mergeLeads(ctx: RequestContext, survivorId: string, merged
   }
   await tx.updateTable('leads.leads').set({ merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const fills: Record<string, unknown> = {}
-  for (const k of ['first_name', 'company_name', 'email', 'phone', 'owner_id'] as const) if (s[k] === null && m[k] !== null) fills[k] = m[k]
+  for (const k of ['first_name', 'company_name', 'email', 'phone', 'owner_id', 'preferred_locale'] as const) if (s[k] === null && m[k] !== null) fills[k] = m[k]
   // Vlastní pole přeživšího a historie se zdrojem merge (ADR-205, ADR-207).
   const before = (s.custom ?? {}) as Record<string, unknown>
   const custom = await mergeCustomValues(tx, ctx.policies, 'lead', before, (m.custom ?? {}) as Record<string, unknown>, choices)
@@ -324,6 +328,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         'leads.leads.origin_id',
         'leads.leads.origin_object',
         'leads.leads.origin_system',
+        'leads.leads.preferred_locale',
         'leads.leads.source',
         'leads.leads.status',
       ],
@@ -333,8 +338,9 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
     // Odkazy z konverze na sloučenou firmu nebo kontakt se přepojí na přeživší (ADR-82).
     async mergeParticipant(ctx, entity, mergedId, survivorId) {
       const tx = ctx.db as Tx
-      if (entity === 'account') await tx.updateTable('leads.leads').set({ converted_account_id: survivorId }).where('converted_account_id', '=', mergedId).execute()
-      if (entity === 'contact') await tx.updateTable('leads.leads').set({ converted_contact_id: survivorId }).where('converted_contact_id', '=', mergedId).execute()
+      // Změna odkazu je změna leadu, updated_at ji ukáže synchronizaci integrací (ADR-234).
+      if (entity === 'account') await tx.updateTable('leads.leads').set({ converted_account_id: survivorId, updated_at: new Date() }).where('converted_account_id', '=', mergedId).execute()
+      if (entity === 'contact') await tx.updateTable('leads.leads').set({ converted_contact_id: survivorId, updated_at: new Date() }).where('converted_contact_id', '=', mergedId).execute()
     },
     // Opakování podle klíče idempotence čte aktuální stav leadu (ADR-142). Identifikátory složených odpovědí jdou z result_ids,
     // takže opakování vrátí stejné identifikátory jako první odpověď.
@@ -375,6 +381,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
         if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
         // Leady z konverze pro stránku firmy (ADR-124).
         if (ctx.query.converted_account_id) q = q.where('converted_account_id', '=', ctx.query.converted_account_id)
+        // Změny od času pro rekonciliaci integrací (ADR-234).
+        if (ctx.query.updated_since) q = q.where('updated_at', '>=', new Date(ctx.query.updated_since))
         if (ctx.query.active !== undefined) q = q.where('status', ctx.query.active ? 'in' : 'not in', OPEN_STATUSES)
         // Fronta záznamů neaktivních vlastníků k přeřazení (ADR-150).
         if (ctx.query.owner_inactive !== undefined) q = q.where(await ownerInactiveCondition(ctx.db, 'owner_id', ctx.query.owner_inactive))
@@ -414,6 +422,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
             converted_account_id: null,
             converted_contact_id: null,
             converted_deal_id: null,
+            preferred_locale: b.preferred_locale ?? null,
             custom: JSON.stringify(custom.values),
             version: 1,
             created_at: now,
@@ -448,7 +457,7 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
           throw problems.invalidTransition(msg('api.leads.kvalifikovany_lead_musi_mit'))
         }
         const changes: Record<string, unknown> = {}
-        for (const k of ['first_name', 'last_name', 'company_name', 'email', 'phone', 'owner_id'] as const) {
+        for (const k of ['first_name', 'last_name', 'company_name', 'email', 'phone', 'owner_id', 'preferred_locale'] as const) {
           if (b[k] !== undefined && b[k] !== row[k]) changes[k] = b[k]
         }
         // Ověřuje se jen nový vlastník, null vlastníka neověřuje nic (ADR-138, ADR-150).
@@ -614,6 +623,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
               phone: lead.phone,
               owner_id: lead.owner_id!,
               legal_entity_id: lead.legal_entity_id,
+              // Jazyk komunikace přejde z leadu na nový kontakt (ADR-238).
+              preferred_locale: lead.preferred_locale ?? null,
               custom: await accepted('contact'),
             }, { system: true })
           ).id

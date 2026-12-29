@@ -12,7 +12,8 @@ import { settingsChanged } from '../../platform/settings-version.js'
 import { listFeatureFlags, writeFeatureFlag } from '../../platform/features.js'
 import { allSettingsPorts, currencyCatalogPort } from './ports.js'
 import type { ReportLookup } from '../../platform/reports.js'
-import { createCustomField, customFieldView, customLimits, customValuesSchema, getCustomField, loadCustomFields, updateCustomField, type CustomEntity, type CustomFieldDef, type CustomFieldChange } from '../../platform/custom-fields.js'
+import { canWriteField, createCustomField, customFieldView, customLimits, customValuesSchema, getCustomField, loadCustomFields, updateCustomField, type CustomEntity, type CustomFieldDef, type CustomFieldChange } from '../../platform/custom-fields.js'
+import { integrationClientsPort } from '../../platform/integration-clients.js'
 import { replayById } from '../../platform/modules.js'
 import { listCustomValueHistory } from '../../platform/custom-value-history.js'
 import { createValidationRule, getValidationRule, loadValidationRules, recordFieldViews, ruleLimits, updateValidationRule, validationRuleView, type ValidationRuleDef } from '../../platform/validation-rules.js'
@@ -120,6 +121,15 @@ const ENTITY_READ: Record<CustomEntity, string> = { account: 'crm:accounts:read'
 function requireEntityRead(ctx: RequestContext, entity: CustomEntity) {
   const permission = ENTITY_READ[entity]
   if (!ctx.principal.has(permission)) throw problems.forbidden([permission])
+}
+
+// Vlastník pole spravovaného integrací musí být integrační klient z registru (ADR-235). Registr čte port modulu integrations,
+// vypnutý modul vlastníka ověřit nedovolí, proto změna vlastníka vrací 503 module-disabled.
+async function checkOwnerClient(ctx: RequestContext, ports: PortResolver, clientId: string | null | undefined) {
+  if (!clientId) return
+  const module = ports.implementer(integrationClientsPort)
+  if (!(await ctx.features.moduleEnabled(module))) throw problems.moduleDisabled(module)
+  if (!(await ports.get(integrationClientsPort).get(ctx.db, clientId))) throw problems.validation([{ field: 'owner_client_id', message: msg('api.custom_fields.klient_neexistuje') }])
 }
 
 // Událost a audit změny metadat vlastního pole. Událost nenese popisky, volby ani výchozí hodnotu, jen klíč, typ a názvy
@@ -282,6 +292,7 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
 
       async createCustomField(ctx) {
         await checkFieldTranslations(ctx, ctx.body)
+        await checkOwnerClient(ctx, ports, ctx.body.owner_client_id)
         const d = await createCustomField(ctx.db as Tx, ctx.body, ctx.principal.id, ctx.policies)
         await recordFieldChange(ctx, d, 'created', Object.keys(ctx.body))
         return { status: 201, body: customFieldView(d), headers: { ETag: etag(d.version) } }
@@ -289,6 +300,7 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
 
       async updateCustomField(ctx) {
         await checkFieldTranslations(ctx, ctx.body)
+        await checkOwnerClient(ctx, ports, ctx.body.owner_client_id)
         const r = await updateCustomField(ctx.db as Tx, ctx.params.id, ctx.body, ctx.ifMatch, ctx.principal.id, ctx.policies)
         if (r.changed.length) await recordFieldChange(ctx, r.def, r.change, r.changed)
         return { status: 200, body: customFieldView(r.def), headers: { ETag: etag(r.def.version) } }
@@ -300,12 +312,14 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
         requireEntityRead(ctx, entity)
         const defs = await ctx.customFields.definitions(entity)
         const limits = await customLimits(ctx.policies)
+        // Pole spravovaná integrací zapíše jen jejich klient, ostatním je schéma nenabídne (ADR-235).
+        const writer = ctx.principal.kind === 'client' ? ctx.principal.id : null
         return {
           status: 200,
           body: {
             entity,
-            fields: defs.map(customFieldView),
-            values_schema: customValuesSchema(defs, limits),
+            fields: defs.map((d) => ({ ...customFieldView(d), writable: canWriteField(d, writer) })),
+            values_schema: customValuesSchema(defs, limits, writer),
             limits: { values_max_bytes: limits.valuesMaxBytes, text_max_length: limits.textMax, long_text_max_length: limits.longTextMax },
           },
         }
@@ -346,6 +360,7 @@ export function createSettingsModule(ports: PortResolver): ModuleDefinition {
             value_restricted: restricted,
             anonymized: r.anonymized,
             source: r.source,
+            actor_type: r.actorType,
             actor_id: r.actorId,
             changed_at: r.changedAt.toISOString(),
           }

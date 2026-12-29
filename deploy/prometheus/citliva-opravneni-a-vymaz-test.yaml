@@ -29,6 +29,31 @@ tests:
         alertname: CrmErasureRequestsOverdue
         exp_alerts: []
 
+  # Chybějící potvrzení externího účastníka výmazu (ADR-233). Dva pody hlásí stejný počet z databáze, alert je jeden
+  # za namespace a spustí se až po 15 minutách trvání. Krátký výkyv alert nespustí. Po potvrzení alert skončí.
+  - interval: 1m
+    input_series:
+      - series: 'crm_erasure_participant_confirmations_overdue{namespace="crm-prod",pod="a"}'
+        values: '0x4 1x30 0x5'
+      - series: 'crm_erasure_participant_confirmations_overdue{namespace="crm-prod",pod="b"}'
+        values: '0x4 1x30 0x5'
+      - series: 'crm_erasure_participant_confirmations_overdue{namespace="crm-staging",pod="c"}'
+        values: '0x2 1x5 0x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrmErasureParticipantOverdue
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: CrmErasureParticipantOverdue
+        exp_alerts:
+          - exp_labels: { namespace: crm-prod, severity: warning }
+            exp_annotations:
+              summary: Externí účastníci výmazu v crm-prod nepotvrdili výmaz po lhůtě (1)
+              runbook: docs/provoz/zadosti-o-vymaz.md
+      - eval_time: 40m
+        alertname: CrmErasureParticipantOverdue
+        exp_alerts: []
+
   # Nové přidělení v 11. minutě. Oba pody hlásí stejný čítač z databáze, alert je jeden, bez štítků uživatele
   # a oprávnění, a po 15 minutách bez další změny skončí. Trvale nenulový čítač alert nespouští.
   - interval: 1m
