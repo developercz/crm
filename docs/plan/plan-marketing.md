@@ -517,3 +517,11 @@ Neověřeno a předáno právníkovi: přesné znění § 89 odst. 3 zákona 127
 - Release workflow a aplikace ArgoCD pro Marketing až s první nasaditelnou verzí s poskytovatelem e-mailu.
 - Klient marketing má v CRM rozsah dat celé firmy.
 - Implementace bodů CRM a dalšího kroku: větev `feat/mk1-navazujici`, kontrakt CRM v1.54, ADR-250 až ADR-256 (stav v oddílu 22).
+
+## Rozhodnutí vlastníka 29. 12. 2026 po navazujících úpravách
+
+- ADR-250 až ADR-256 schválené.
+- Prominout potvrzení výmazu nesmí ten, kdo klienta pozastavil (doplní se navazujícím ADR a implementací).
+- U Salesforce se jazyk komunikace převezme jen z vlastního pole zadaného v mapování, standardní pole neexistuje.
+- Brána odchozích volání nesleduje přesměrování u žádného systému včetně ERP, konektor s potřebou přesměrování dostane výjimku jen samostatným ADR.
+- Zmínka o verzi kontraktu CRM v kontraktu Marketingu se opraví s jeho další věcnou změnou.
