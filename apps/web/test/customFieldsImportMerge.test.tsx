@@ -122,7 +122,8 @@ describe('sloučení duplicit s vlastními poli (ADR-205)', () => {
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/v1/dedupe/candidates/1/decision')).toBe(true))
     const post = fake.calls.find((c) => c.path === '/v1/dedupe/candidates/1/decision')!
     expect(post.body).toEqual({ decision: 'accept', survivor: 'candidate', custom_fields: { datum_narozeni: 'merged' } })
-    expect(fake.contacts[0]!.custom).toEqual({ datum_narozeni: '1984-05-18' })
+    // Skóre spravované integrací přeživší kontakt drží dál, sloučení ho nemění (ADR-205, ADR-235).
+    expect(fake.contacts[0]!.custom).toEqual({ datum_narozeni: '1984-05-18', mk_skore: '72' })
   })
 })
 

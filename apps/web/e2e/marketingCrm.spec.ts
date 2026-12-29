@@ -1,0 +1,62 @@
+import { expect, test } from '@playwright/test'
+import { expectAccessible, expectReflow, open } from './support'
+
+// Změny CRM pro Marketing v prohlížeči (ADR-232 až ADR-238) s kontrolou WCAG 2.2 AA a reflow při 320 CSS px.
+
+test('žádost o výmaz: potvrzení dalších aplikací a chybějící potvrzení po lhůtě', async ({ page }) => {
+  await open(page, '/settings/privacy', 'Nastavení')
+  await page.getByRole('button', { name: /Stav/ }).click()
+  await page.getByRole('option', { name: 'Dokončené' }).click()
+  const row = page.getByRole('row', { name: /Eva Malová/ })
+  await expect(row).toContainText('potvrzení po lhůtě')
+  await row.click()
+  const participants = page.getByRole('region', { name: 'Potvrzení výmazu v dalších aplikacích' })
+  await expect(participants).toBeVisible()
+  await expect(participants.getByRole('row').filter({ hasText: 'Marketing' })).toContainText('po lhůtě')
+  await expect(participants.getByRole('row').filter({ hasText: 'E-shop' })).toContainText('Potvrzeno')
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+})
+
+test('kontakt: souhlasy z Marketingu, skóre jen ke čtení a jazyk komunikace z klávesnice', async ({ page }) => {
+  await open(page, '/contacts/20000000-0000-4000-8000-000000000001', 'Eva Malá')
+  const consents = page.getByRole('region', { name: 'Souhlasy s marketingem' })
+  await expect(consents.getByText('Novinky a pozvánky')).toBeVisible()
+  await expect(page.getByText(/Skóre z Marketingu \(spravuje integrace\)/)).toBeVisible()
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Upravit' }).click()
+  await expect(page.getByText('Hodnotu spravuje integrace, v CRM ji nejde změnit.')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: /Skóre z Marketingu/ })).toHaveCount(0)
+  // Výběr jazyka klávesnicí (WCAG 2.1.1).
+  const locale = page.getByRole('button', { name: /Jazyk komunikace/ })
+  await locale.focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('option', { name: /\(de\)$/ }).press('Enter')
+  await expect(locale).toContainText('(de)')
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+  await page.getByRole('button', { name: 'Uložit' }).click()
+  await expect(page.getByText(/němčina \(de\)/)).toBeVisible()
+})
+
+test('hovor se směrem příchozí z klávesnice', async ({ page }) => {
+  await open(page, '/contacts/20000000-0000-4000-8000-000000000001', 'Eva Malá')
+  await page.getByRole('button', { name: 'Zapsat hovor' }).click()
+  const dialog = page.getByRole('dialog', { name: /hovor/i })
+  await expect(dialog).toBeVisible()
+  const inbound = dialog.getByRole('radio', { name: 'příchozí od kontaktu' })
+  await inbound.focus()
+  await page.keyboard.press('Space')
+  await expect(inbound).toBeChecked()
+  await dialog.getByRole('textbox', { name: 'Předmět' }).fill('Odpověď na nabídku')
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+  await dialog.getByRole('button', { name: 'Uložit' }).click()
+  await expect(page.getByText(/příchozí od kontaktu/).first()).toBeVisible()
+})

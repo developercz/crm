@@ -40,7 +40,10 @@ export type Operation = {
 }
 
 // Událost odebíratelná odchozím webhookem z x-webhook-events (ADR-217, ADR-219).
-export type WebhookEventSpec = { type: string; version: number; record: 'account' | 'contact' | 'lead' | 'deal'; permission: string }
+// Záznam activity má rozsah podle autora aktivity, erasure_notice je oznámení výmazu pro účastníky výmazu (ADR-232, ADR-236).
+export const WEBHOOK_RECORDS = ['account', 'contact', 'lead', 'deal', 'activity', 'erasure_notice'] as const
+export type WebhookRecord = (typeof WEBHOOK_RECORDS)[number]
+export type WebhookEventSpec = { type: string; version: number; record: WebhookRecord; permission: string }
 
 // Funkční flag z x-feature-catalog (ADR-137). Kill switch modulů v katalogu není, má ho každý registrovaný modul.
 // requiresCapability je schopnost, kterou musí dodávat zapnutý modul, aby šel flag zapnout (ADR-155).
@@ -320,7 +323,11 @@ export function readWebhookEvents(doc: Doc): Map<string, WebhookEventSpec> {
     if (!/^[a-z_]+\.[a-z_]+$/.test(type)) throw new Error(`x-webhook-events: neplatný typ ${type}`)
     for (const k of Object.keys(e ?? {})) if (!['version', 'record', 'permission'].includes(k)) throw new Error(`x-webhook-events.${type}: neznámá položka ${k}`)
     if (!Number.isInteger(e.version) || e.version < 1) throw new Error(`x-webhook-events.${type}: neplatná verze`)
-    if (!['account', 'contact', 'lead', 'deal'].includes(e.record)) throw new Error(`x-webhook-events.${type}: neznámý záznam ${String(e.record)}`)
+    if (!(WEBHOOK_RECORDS as readonly string[]).includes(e.record)) throw new Error(`x-webhook-events.${type}: neznámý záznam ${String(e.record)}`)
+    // Oznámení výmazu nesou jen události výmazu a jen s oprávněním účastníka, protože se doručují bez rozsahu dat (ADR-232).
+    if ((e.record === 'erasure_notice') !== type.startsWith('privacy.erasure_') || (e.record === 'erasure_notice') !== (e.permission === 'crm:privacy:participate')) {
+      throw new Error(`x-webhook-events.${type}: oznámení výmazu jen pro události výmazu s oprávněním crm:privacy:participate`)
+    }
     if (!(e.permission in catalog) || catalog[e.permission].sensitive === true) throw new Error(`x-webhook-events.${type}: oprávnění ${String(e.permission)} chybí v katalogu nebo je citlivé`)
     out.set(type, { type, version: e.version, record: e.record, permission: e.permission })
   }

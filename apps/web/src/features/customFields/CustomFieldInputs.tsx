@@ -6,7 +6,9 @@ import type { CustomField, CustomFieldEntity, CustomValue, CustomValues, SearchH
 import { useUsers } from '../../api/hooks'
 import { useI18n } from '../../i18n/I18n'
 import { currencyOptions, useDealCurrencies } from '../deals/currencies'
-import { fieldLabel, fieldName, formFields, inputValue, optionLabel, selectableOptions, textLimit, type Limits } from './model'
+import { fieldLabel, fieldName, formFields, inputValue, optionLabel, readOnlyFields, selectableOptions, textLimit, type Limits } from './model'
+import { CustomValueRow } from './CustomFieldsSection'
+import record from '../../components/record.module.css'
 import { useCustomRefLabels } from './hooks'
 import { refLabelText } from './CustomFieldsSection'
 import ui from '../../components/ui.module.css'
@@ -20,7 +22,9 @@ const EMPTY = '__empty__'
 export function CustomFieldInputs({ fields, limits, current, errors, create }: { fields: CustomField[]; limits: Limits; current?: CustomValues; errors: Record<string, string>; create: boolean }) {
   const { t } = useI18n()
   const shown = formFields(fields)
-  if (!shown.length) return null
+  // Pole spravovaná integrací jen ke čtení a jen u existujícího záznamu, při založení je zapíše až integrace (ADR-235).
+  const readOnly = current ? readOnlyFields(fields) : []
+  if (!shown.length && !readOnly.length) return null
   return (
     <fieldset className={styles.fieldset}>
       <legend className={styles.legend}>{t('custom_fields.section')}</legend>
@@ -29,7 +33,23 @@ export function CustomFieldInputs({ fields, limits, current, errors, create }: {
         const error = errors[fieldName(f.key)] ?? Object.entries(errors).find(([k]) => k.startsWith(`${fieldName(f.key)}.`))?.[1]
         return <CustomFieldInput key={f.id} field={f} limits={limits} value={value} error={error} required={f.required && (create || (current?.[f.key] !== undefined))} />
       })}
+      {readOnly.map((f) => (
+        <ManagedValue key={f.id} field={f} values={current} />
+      ))}
     </fieldset>
+  )
+}
+
+// Hodnota pole spravovaného integrací ve formuláři: jen text s vysvětlením, žádný vstup (ADR-235).
+export function ManagedValue({ field, values }: { field: CustomField; values: CustomValues | undefined }) {
+  const { t } = useI18n()
+  return (
+    <div className={ui.field}>
+      <dl className={record.fields}>
+        <CustomValueRow field={field} values={values} />
+      </dl>
+      <p className={ui.hint}>{t('custom_fields.read_only_managed')}</p>
+    </div>
   )
 }
 

@@ -135,6 +135,8 @@ export type Database = {
     max_length: number | null
     scale: number | null
     ref_entity: string | null
+    // Integrační klient, který jako jediný zapisuje hodnotu pole (ADR-235).
+    owner_client_id: Generated<string | null>
     version: number
     created_by: string
     created_at: Timestamp
@@ -167,6 +169,7 @@ export type Database = {
     old_value: Json | null
     new_value: Json | null
     source: string
+    actor_type: Generated<string>
     actor_id: string | null
     changed_at: ColumnType<Date, Date | undefined, never>
     anonymized_at: ColumnType<Date | null, Date | null, Date | null>
@@ -264,6 +267,8 @@ export type Database = {
     merged_into_id: string | null
     anonymized_at: Timestamp | null
     erasure_pending: boolean
+    // Preferovaný jazyk komunikace, kód BCP 47 (ADR-238).
+    preferred_locale: Generated<string | null>
     custom: Json
     version: number
     created_at: Timestamp
@@ -329,6 +334,8 @@ export type Database = {
     converted_account_id: string | null
     converted_contact_id: string | null
     converted_deal_id: string | null
+    // Preferovaný jazyk komunikace, kód BCP 47 (ADR-238).
+    preferred_locale: Generated<string | null>
     custom: CustomColumn
     version: number
     created_at: Timestamp
@@ -561,6 +568,7 @@ export type Database = {
     source_system: string
     external_id: string | null
     duration_seconds: number | null
+    direction: Generated<string | null>
     created_at: Timestamp
   } & Origin
   'import.mappings': {
@@ -949,6 +957,7 @@ export type Database = {
     quota_per_minute: number | null
     quota_burst: number | null
     daily_limit: number | null
+    erasure_participant: Generated<boolean>
     service_account_sub: string | null
     last_used_at: Timestamp | null
     created_by: string
@@ -956,6 +965,24 @@ export type Database = {
     changed_by: string | null
     changed_at: Timestamp | null
     version: Generated<number>
+  }
+  'integrations.erasure_notices': {
+    request_id: string
+    status: string
+    release_cause: string | null
+    records: Json
+    locked_at: Timestamp
+    released_at: Timestamp | null
+    completed_at: Timestamp | null
+  }
+  'integrations.erasure_confirmations': {
+    request_id: string
+    client_id: string
+    status: string
+    due_at: Timestamp | null
+    confirmed_at: Timestamp | null
+    counts: Json
+    updated_at: Timestamp
   }
   'webhooks.subscriptions': {
     id: string

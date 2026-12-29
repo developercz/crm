@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { CustomField, CustomFieldEntity } from '../../api/types'
 import { useI18n } from '../../i18n/I18n'
-import { formFields } from '../customFields/model'
+import { layoutFields } from '../customFields/model'
 import { useEffectiveLayout, useRecordFields } from './hooks'
 import { layoutRequiredCustom, placeFields } from './model'
 
@@ -12,7 +12,7 @@ export function useFormLayout(entity: CustomFieldEntity, known: readonly string[
   const layout = useEffectiveLayout(entity)
   const fields = useRecordFields(entity)
   const alwaysShown = useMemo(() => (fields.data?.fields ?? []).filter((f) => f.create_required).map((f) => f.key), [fields.data])
-  const active = formFields([...custom])
+  const active = layoutFields([...custom])
   const placed = placeFields(layout.data, known, active, locale, alwaysShown)
   return { ...placed, builtin: !layout.data || layout.data.source === 'builtin', requiredCustom: layoutRequiredCustom(placed.sections) }
 }

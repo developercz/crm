@@ -33,6 +33,7 @@ const field = (patch: Partial<CustomField>): CustomField => ({
   max_length: null,
   scale: null,
   ref_entity: null,
+  owner_client_id: null,
   version: 1,
   created_at: '2026-12-26T10:00:00Z',
   ...patch,

@@ -40,7 +40,8 @@ export async function mergeAccounts(ctx: RequestContext, survivorId: string, mer
   const version = s.version + 1
   const custom = await mergedCustom(ctx, 'account', s.id, s.custom, m.custom, choices)
   await tx.updateTable('core.accounts').set({ ...fill(s, m, ['ico', 'dic']), ...custom, version, updated_at: new Date() }).where('id', '=', s.id).execute()
-  await tx.updateTable('core.contacts').set({ account_id: s.id }).where('account_id', '=', m.id).execute()
+  // Změna firmy kontaktu je změna kontaktu, updated_at ji ukáže synchronizaci integrací (ADR-234).
+  await tx.updateTable('core.contacts').set({ account_id: s.id, updated_at: new Date() }).where('account_id', '=', m.id).execute()
   await ctx.events.write(tx, { type: 'account.merged', aggregateType: 'account', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
 }
 
@@ -57,6 +58,6 @@ export async function mergeContacts(ctx: RequestContext, survivorId: string, mer
   await tx.updateTable('core.contacts').set({ status: 'archived', merged_into_id: s.id, version: m.version + 1, updated_at: new Date() }).where('id', '=', m.id).execute()
   const version = s.version + 1
   const custom = await mergedCustom(ctx, 'contact', s.id, s.custom, m.custom, choices)
-  await tx.updateTable('core.contacts').set({ ...fill(s, m, ['first_name', 'email', 'phone', 'account_id']), ...custom, version, updated_at: new Date() }).where('id', '=', s.id).execute()
+  await tx.updateTable('core.contacts').set({ ...fill(s, m, ['first_name', 'email', 'phone', 'account_id', 'preferred_locale']), ...custom, version, updated_at: new Date() }).where('id', '=', s.id).execute()
   await ctx.events.write(tx, { type: 'contact.merged', aggregateType: 'contact', aggregateId: s.id, aggregateVersion: version, actor: { type: 'user', id: ctx.principal.id }, correlationId: ctx.correlationId, data: { survivor_id: s.id, merged_id: m.id } })
 }

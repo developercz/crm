@@ -76,7 +76,10 @@ export function PrivacyPage() {
                     <LinkedName type={r.subject_type} id={r.subject_id} />
                   </Cell>
                   <Cell>{t('privacy.reason', { reason: r.reason_code ?? 'other' })}</Cell>
-                  <Cell>{t('privacy.status', { status: r.status })}</Cell>
+                  <Cell>
+                    {t('privacy.status', { status: r.status })}
+                    {r.participants?.some((p) => p.overdue) ? ` · ${t('privacy.participant_overdue_badge')}` : ''}
+                  </Cell>
                   <Cell>{`${i18n.date(r.requested_at)} · ${nameOf(r.requested_by)}`}</Cell>
                   <Cell>{r.status === 'requested' && r.due_at ? i18n.date(r.due_at) : '—'}</Cell>
                 </Row>
@@ -172,6 +175,7 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
           </div>
         </>
       ) : null}
+      <Participants request={request} />
       <ProblemAlert error={act.error} listErrors />
       {mine && request.status === 'requested' ? <p className={ui.hint}>{t('privacy.own_request')}</p> : null}
       {mode === 'reject' ? (
@@ -256,5 +260,51 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
         </div>
       )}
     </article>
+  )
+}
+
+// Externí účastníci výmazu a stav jejich potvrzení (ADR-233). Výmaz v CRM na potvrzení nečeká, chybějící potvrzení po lhůtě
+// je samostatně viditelné. Bez modulu integrations API účastníky nevrací (null) a detail to řekne.
+function Participants({ request }: { request: ErasureRequest }) {
+  const t = useT()
+  const i18n = useI18n()
+  if (request.participants === null) return <p className={ui.hint}>{t('privacy.participants_unavailable')}</p>
+  if (!request.participants?.length) return null
+  return (
+    <>
+      <h4 id="erasure-participants-title">{t('privacy.participants')}</h4>
+      <p className={ui.hint}>{t('privacy.participants_hint')}</p>
+      <div className={ui.tableContainer} role="region" aria-labelledby="erasure-participants-title" tabIndex={0}>
+        <table className={ui.table}>
+          <thead>
+            <tr>
+              <th scope="col">{t('privacy.participant')}</th>
+              <th scope="col">{t('privacy.participant_status_label')}</th>
+              <th scope="col">{t('privacy.participant_due')}</th>
+              <th scope="col">{t('privacy.participant_counts')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {request.participants.map((p) => (
+              <tr key={p.client_id}>
+                <td>{p.client_name}</td>
+                <td>
+                  {t('privacy.participant_status', { status: p.status })}
+                  {p.overdue ? <strong>{` · ${t('privacy.participant_overdue')}`}</strong> : null}
+                  {p.confirmed_at ? ` · ${i18n.dateTime(p.confirmed_at)}` : ''}
+                </td>
+                <td>{p.due_at ? i18n.dateTime(p.due_at) : '—'}</td>
+                <td>
+                  {i18n.list(
+                    Object.entries(p.counts ?? {}).map(([k, v]) => t('privacy.module_count', { table: k, count: v })),
+                    'unit',
+                  ) || '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   )
 }

@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Checkbox, Column, Dialog, FieldError, Form, Heading, Input, Label, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Row, Select, SelectValue, Tab, TabList, TabPanel, Table, TableBody, TableHeader, Tabs, Text, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
-import type { CustomField, CustomFieldEntity, CustomFieldType, Locale } from '../../api/types'
+import type { CustomField, CustomFieldEntity, CustomFieldType, IntegrationClient, Locale } from '../../api/types'
+import { useSession } from '../../app/Session'
 import { localized, useI18n, useT } from '../../i18n/I18n'
 import { usePolicies } from '../../api/hooks'
 import { ProblemAlert } from '../../components/ProblemAlert'
@@ -20,6 +21,7 @@ import styles from './Settings.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
 const DEFAULT_KEY = '__default'
+const NO_OWNER = '__users'
 
 // Vlastní pole firem, kontaktů, leadů a obchodů (ADR-197, ADR-199). Klíč a typ se po založení nemění (jen text na dlouhý text),
 // pole se nemaže, jen archivuje. Archivace nepůsobí zpětně, uložené hodnoty zůstávají a pole jde obnovit.
@@ -52,10 +54,22 @@ const useFields = (entity: CustomFieldEntity) => {
   return useQuery({ queryKey: ['custom-fields', 'admin', entity], queryFn: () => api.get<{ items: CustomField[] }>('/v1/settings/custom-fields', { entity, include_archived: true }) })
 }
 
+// Integrační klienti pro výběr vlastníka pole spravovaného integrací (ADR-235). Seznam vidí jen správce integrací,
+// ostatní uvidí u pole jen identifikátor klienta a vlastníka měnit nemohou, API by změnu bez existujícího klienta odmítlo.
+const useIntegrationClients = () => {
+  const api = useApi()
+  const { can } = useSession()
+  const enabled = can('crm:integrations:manage')
+  const q = useQuery({ queryKey: ['integration-clients'], queryFn: () => api.get<{ items: IntegrationClient[] }>('/v1/settings/integration-clients'), enabled })
+  return { enabled, items: q.data?.items ?? [] }
+}
+
 function FieldList({ entity }: { entity: CustomFieldEntity }) {
   const i18n = useI18n()
   const { t, locale } = i18n
   const fields = useFields(entity)
+  const clients = useIntegrationClients()
+  const clientName = (id: string) => clients.items.find((c) => c.id === id)?.name ?? id
   const [edited, setEdited] = useState<CustomField | 'new' | null>(null)
   const [archiving, setArchiving] = useState<CustomField | null>(null)
   const items = fields.data?.items ?? []
@@ -93,7 +107,7 @@ function FieldList({ entity }: { entity: CustomFieldEntity }) {
                     <code>{f.key}</code>
                   </Cell>
                   <Cell>{t('custom_fields.type', { type: f.type })}</Cell>
-                  <Cell>{i18n.list([f.required ? t('custom_fields.required') : null, f.personal ? t('custom_fields.personal') : null].filter((x): x is string => !!x)) || '—'}</Cell>
+                  <Cell>{i18n.list([f.required ? t('custom_fields.required') : null, f.personal ? t('custom_fields.personal') : null, f.owner_client_id ? t('custom_fields.managed', { name: clientName(f.owner_client_id) }) : null].filter((x): x is string => !!x)) || '—'}</Cell>
                   <Cell>{f.status === 'active' ? t('custom_fields.active') : t('custom_fields.archived')}</Cell>
                   <Cell>
                     <Changed by={f.changed_by ?? null} at={f.changed_at ?? null} />
@@ -175,6 +189,7 @@ const draftField = (d: Draft): CustomField => ({
   max_length: d.max_length ? Number(d.max_length) : null,
   scale: d.type === 'number' ? Number(d.scale || 0) : null,
   ref_entity: null,
+  owner_client_id: null,
   version: 1,
   created_at: '',
 })
@@ -208,6 +223,7 @@ function FieldDialog({ entity, field, onClose }: { entity: CustomFieldEntity; fi
   const errors = { ...serverErrors, ...clientErrors }
   const limits = { text_max_length: Number(policies.data?.values.custom_text_max_length ?? 255), long_text_max_length: Number(policies.data?.values.custom_long_text_max_length ?? 10000) }
   const types = allowedTypes(field)
+  const clients = useIntegrationClients()
   const setOption = (i: number, patch: Partial<OptionDraft>) => set({ options: draft.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) })
   return (
     <ModalOverlay className={ui.overlay} isOpen onOpenChange={(o) => !o && onClose()} isDismissable>
@@ -270,6 +286,34 @@ function FieldDialog({ entity, field, onClose }: { entity: CustomFieldEntity; fi
                 <FieldError className={ui.fieldError} />
               </TextField>
             ))}
+            {clients.enabled ? (
+              <Select
+                selectedKey={draft.owner_client_id ?? NO_OWNER}
+                onSelectionChange={(k) => set({ owner_client_id: k === NO_OWNER ? null : String(k), ...(k !== NO_OWNER ? { required: false, default_value: null } : {}) })}
+                isInvalid={!!errors.owner_client_id}
+                className={ui.field}
+              >
+                <Label>{t('custom_fields.field_owner_client')}</Label>
+                <Button>
+                  <SelectValue />
+                </Button>
+                <Text slot="description" className={ui.hint}>
+                  {t('custom_fields.owner_client_hint')}
+                </Text>
+                <FieldError className={ui.fieldError}>{errors.owner_client_id}</FieldError>
+                <Popover className={ui.popover}>
+                  <ListBox className={ui.listBox} items={[{ id: NO_OWNER, name: t('custom_fields.owner_client_none') }, ...clients.items.map((c) => ({ id: c.id, name: c.name }))]}>
+                    {(o) => (
+                      <ListBoxItem id={o.id} className={ui.option}>
+                        {o.name}
+                      </ListBoxItem>
+                    )}
+                  </ListBox>
+                </Popover>
+              </Select>
+            ) : draft.owner_client_id ? (
+              <p className={ui.hint}>{t('custom_fields.managed', { name: draft.owner_client_id })}</p>
+            ) : null}
             <TextField name="help_text" value={draft.help_text} onChange={(v) => set({ help_text: v })} maxLength={200} className={ui.field}>
               <Label>{t('custom_fields.field_help')}</Label>
               <Input />
@@ -352,10 +396,10 @@ function FieldDialog({ entity, field, onClose }: { entity: CustomFieldEntity; fi
                 </Button>
               </fieldset>
             ) : null}
-            {draft.type !== 'user' && draft.type !== 'record' ? (
+            {draft.type !== 'user' && draft.type !== 'record' && !draft.owner_client_id ? (
               <CustomFieldInput key={`${draft.type}:${draft.options.length}`} field={draftField(draft)} limits={limits} value={draft.default_value ?? undefined} error={errors[fieldName(DEFAULT_KEY)] ?? errors.default_value} required={false} label={t('custom_fields.field_default')} />
             ) : null}
-            <Checkbox isSelected={draft.required} onChange={(v) => set({ required: v })} className={ui.checkbox}>
+            <Checkbox isSelected={draft.required} onChange={(v) => set({ required: v })} isDisabled={!!draft.owner_client_id} className={ui.checkbox}>
               {t('custom_fields.required_label')}
             </Checkbox>
             <Checkbox isSelected={draft.personal} onChange={(v) => set({ personal: v })} isDisabled={field?.personal === true} className={ui.checkbox}>

@@ -13,7 +13,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { Skeleton } from '../../components/Skeleton'
 import { EmptyState } from '../../components/EmptyState'
 import { SubmitButton } from '../../components/SubmitButton'
-import { allowedEventTypes, canRetry, groupedPermissions, maskedUrl, nextStatuses, urlProblem } from './integrationRules'
+import { allowedEventTypes, canRetry, groupedPermissions, maskedUrl, nextStatuses, participantProblem, PARTICIPATE, urlProblem } from './integrationRules'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
 
@@ -104,6 +104,27 @@ function PermissionChecks({ assignable, value, onChange }: { assignable: string[
   )
 }
 
+// Externí účastník výmazu (ADR-232, ADR-233): dostává události výmazu bez ohledu na rozsah dat a potvrzuje výmaz.
+function ParticipantCheck({ value, onChange, permissions }: { value: boolean; onChange(v: boolean): void; permissions: string[] }) {
+  const t = useT()
+  const problem = participantProblem(value, permissions)
+  return (
+    <div className={ui.field}>
+      <Checkbox isSelected={value} onChange={onChange} className={ui.checkbox} aria-describedby="erasure-participant-hint" isInvalid={!!problem}>
+        {t('integrations.erasure_participant')}
+      </Checkbox>
+      <p id="erasure-participant-hint" className={ui.hint}>
+        {t('integrations.erasure_participant_hint')}
+      </p>
+      {problem ? (
+        <p className={ui.fieldError} role="alert">
+          {t('integrations.erasure_participant_permission', { permission: PARTICIPATE })}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 function ScopeSelect({ value, onChange }: { value: IntegrationDataScope; onChange(v: IntegrationDataScope): void }) {
   const t = useT()
   return (
@@ -156,12 +177,14 @@ function CreateClient({ assignable }: { assignable: string[] }) {
   const [permissions, setPermissions] = useState<string[]>([])
   const [scope, setScope] = useState<IntegrationDataScope>('own')
   const [owner, setOwner] = useState<string | null>(null)
+  const [participant, setParticipant] = useState(false)
   const create = useMutation({
     mutationFn: (body: { name: string; keycloak_client_id: string; description: string | null }) =>
-      api.post<IntegrationClient>('/v1/settings/integration-clients', { ...body, permissions, data_scope: scope, owner_id: owner }, { idempotencyKey: key.current }),
+      api.post<IntegrationClient>('/v1/settings/integration-clients', { ...body, permissions, data_scope: scope, owner_id: owner, erasure_participant: participant }, { idempotencyKey: key.current }),
     onSuccess: async () => {
       key.current = crypto.randomUUID()
       setPermissions([])
+      setParticipant(false)
       await queryClient.invalidateQueries({ queryKey: ['integration-clients'] })
     },
   })
@@ -197,8 +220,9 @@ function CreateClient({ assignable }: { assignable: string[] }) {
       <OwnerSelect value={owner} onChange={setOwner} />
       <ScopeSelect value={scope} onChange={setScope} />
       <PermissionChecks assignable={assignable} value={permissions} onChange={setPermissions} />
+      <ParticipantCheck value={participant} onChange={setParticipant} permissions={permissions} />
       <div className={ui.actions}>
-        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={create.isPending || !!participantProblem(participant, permissions)}>
           {t('integrations.create')}
         </SubmitButton>
       </div>
@@ -246,6 +270,7 @@ function EditClient({ client, assignable }: { client: IntegrationClient; assigna
   const [permissions, setPermissions] = useState(client.permissions)
   const [scope, setScope] = useState<IntegrationDataScope>(client.data_scope)
   const [owner, setOwner] = useState<string | null>(client.owner_id)
+  const [participant, setParticipant] = useState(client.erasure_participant)
   const [confirm, setConfirm] = useState(false)
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['integration-client', client.id] })
@@ -269,6 +294,8 @@ function EditClient({ client, assignable }: { client: IntegrationClient; assigna
         </dd>
         <dt>{t('integrations.col_status')}</dt>
         <dd>{t('integrations.status', { status: client.status })}</dd>
+        <dt>{t('integrations.erasure_participant')}</dt>
+        <dd>{t(client.erasure_participant ? 'integrations.erasure_participant_yes' : 'integrations.erasure_participant_no')}</dd>
         <dt>{t('integrations.bound')}</dt>
         <dd>{t(client.service_account_bound ? 'integrations.bound_yes' : 'integrations.bound_no')}</dd>
         <dt>{t('integrations.col_last_used')}</dt>
@@ -301,6 +328,7 @@ function EditClient({ client, assignable }: { client: IntegrationClient; assigna
             description: description || null,
             permissions,
             data_scope: scope,
+            erasure_participant: participant,
             ...(owner ? { owner_id: owner } : {}),
             quota_per_minute: numberOrNull(f.get('quota_per_minute'), (s) => i18n.parseDecimal(s)),
             quota_burst: numberOrNull(f.get('quota_burst'), (s) => i18n.parseDecimal(s)),
@@ -323,6 +351,7 @@ function EditClient({ client, assignable }: { client: IntegrationClient; assigna
         <OwnerSelect value={owner} onChange={setOwner} />
         <ScopeSelect value={scope} onChange={setScope} />
         <PermissionChecks assignable={assignable} value={permissions} onChange={setPermissions} />
+        <ParticipantCheck value={participant} onChange={setParticipant} permissions={permissions} />
         <fieldset className={styles.block}>
           <legend>{t('integrations.quota_title')}</legend>
           <p className={ui.hint}>{t('integrations.quota_hint')}</p>
@@ -335,7 +364,7 @@ function EditClient({ client, assignable }: { client: IntegrationClient; assigna
           ))}
         </fieldset>
         <div className={ui.actions}>
-          <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending}>
+          <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={save.isPending || !!participantProblem(participant, permissions)}>
             {t('common.save')}
           </SubmitButton>
         </div>

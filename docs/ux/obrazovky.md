@@ -1313,6 +1313,18 @@ Oddíl nastavení Integrace (`/settings/integrations`) vidí držitel citlivého
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+### 2.24 Změny pro Marketing (ADR-232 až ADR-238)
+
+**Žádost o výmaz** (`/settings/privacy`, detail žádosti). Pod průběhem po modulech tabulka Potvrzení výmazu v dalších aplikacích (Aplikace, Potvrzení, Potvrdit do, Vymazáno v aplikaci) s úvodní nápovědou, že výmaz v CRM na potvrzení nečeká. Stav potvrzení Čeká na dokončení výmazu, Čeká na potvrzení, Potvrzeno s časem nebo Není potřeba, chybějící potvrzení po lhůtě s tučným označením po lhůtě. V seznamu žádostí nese sloupec stavu označení potvrzení po lhůtě. Bez modulu integrací nápověda, že stav potvrzení není dostupný. Tabulka je posuvná oblast s fokusem pro reflow.
+
+**Integrace** (`/settings/integrations` a detail klienta). Formulář registrace i nastavení klienta má zaškrtávací pole Účastník výmazu osobních údajů s nápovědou. Bez oprávnění `crm:privacy:participate` ukáže chybu u pole a uložení nedovolí. Souhrn klienta uvádí, zda je účastníkem. Výběr událostí odběru nabídne události výmazu jen účastníkovi.
+
+**Vlastní pole** (`/settings/custom-fields`, dialog pole). Výběr Zapisuje (Uživatelé CRM nebo integrační klient, jen pro správce integrací) s nápovědou. Pole spravované integrací nemá výchozí hodnotu a zaškrtávací pole Povinné je zakázané. V tabulce polí vlastnost spravuje integrace s názvem klienta.
+
+**Stránka kontaktu a leadu.** Podrobnosti mají Jazyk komunikace (název jazyka a kód). Pole spravované integrací má u popisku (spravuje integrace) a ve formuláři úpravy se ukáže jen jako text s nápovědou, že hodnotu spravuje integrace, bez vstupu. Formulář má výběr Jazyk komunikace (Neuvedeno a jazyky variant zpráv Marketingu, uložený jiný kód také). Pod podrobnostmi sekce Souhlasy s marketingem: účely s popiskem v jazyce uživatele, stavem (Bez souhlasu, Čeká na potvrzení, Udělen, Odvolán, Námitka) a časem změny, upozornění na blokovanou adresu, nápověda, že souhlasy spravuje Marketing. Marketing záznam nezná: věta, že žádný souhlas neeviduje. Nedostupný Marketing nebo vypnutý konektor: klidná věta Stav souhlasu není dostupný. Anonymizovaný záznam a lead viděný jen výjimkou řešitele sekci nemají.
+
+**Průběh (časová osa).** Dialog Zapsat hovor a Zapsat schůzku má nepovinnou volbu Směr (příchozí od kontaktu, odchozí od nás) s nápovědou, že příchozí znamená odpověď a zastaví automatické e-maily Marketingu. Poznámka volbu nemá. Položka průběhu ukazuje směr v řádku metadat.
+
 ## 3. Porovnání s docs/ux/ux-ui.md
 
 ### 3.1 Ve specifikaci, v UI chybí
@@ -1445,6 +1457,7 @@ Testy Playwright v `apps/web/e2e` běží nad ukázkou `demo.html` (ADR-134).
 | Validační pravidla, rozložení stránek a přenos při konverzi: okamžitá chyba ve formuláři bez požadavku na API, editor pravidla se skupinou podmínek, editor rozložení s přesunem klávesnicí a přetažením, detail a formulář firmy podle rozložení role, mapování konverze | `validationRules.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | P5 a P6: mapování vlastních polí v importu, přehled porušení pravidel ve zkušebním běhu, výběr firmy hledáním a nedostupná fáze v editoru pravidla, Duplicity se sloučením vlastních polí, historie vlastních polí na detailu | `customFieldsP5P6.spec.ts` a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Integrace: seznam klientů, detail klienta, detail odběru, založení odběru s výběrem událostí klávesnicí a jednorázovým tajemstvím, opakování nedoručeného, výměna tajemství s potvrzením | `screens.spec.ts` a `integrations.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
+| Změny pro Marketing: potvrzení výmazu v detailu žádosti, kontakt se souhlasy, polem spravovaným integrací jen ke čtení a výběrem jazyka klávesnicí, nedostupný stav souhlasu, klient Marketing jako účastník výmazu, hovor se směrem | `marketingCrm.spec.ts` (opakováno třikrát) a `screens.spec.ts`, axe WCAG 2.2 AA a reflow 320 px |
 | Globální hledání a Nedávno zobrazené | `search.spec.ts` |
 | Založení leadu a konverze | `leads.spec.ts` |
 | Pruh fází, brána, řazení seznamu | `deals.spec.ts` |

@@ -94,7 +94,8 @@ export function settingsConfigKinds(ops: Ops): ConfigKind[] {
       for (const d of await loadCustomFields(ctx.db)) {
         const key = `${d.entity}.${d.key}`
         // Výchozí uživatel nebo záznam je odkaz na data prostředí.
-        if (containsUuid(d.defaultValue)) skipped.push({ key, reason: 'environment_reference' })
+        // Pole spravované integrací odkazuje na integračního klienta prostředí, klienti se mezi prostředími nepřenáší (ADR-217, ADR-235).
+        if (containsUuid(d.defaultValue) || d.ownerClientId) skipped.push({ key, reason: 'environment_reference' })
         else items.push({ key, status: d.status, data: fieldData(d) })
       }
       return { items, skipped }

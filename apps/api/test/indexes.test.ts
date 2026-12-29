@@ -60,15 +60,15 @@ describe.skipIf(!DATABASE_URL)('plány dotazů seznamů a výmazu používají i
         [known.user, n],
       )
       await c.query(
-        `INSERT INTO core.contacts (id, last_name, owner_id, merged_into_id, created_at)
-         SELECT gen_random_uuid(), md5(i::text), $1, CASE WHEN i % 5000 = 0 THEN $3::uuid END, now() - i * interval '1 second'
+        `INSERT INTO core.contacts (id, last_name, owner_id, merged_into_id, created_at, updated_at)
+         SELECT gen_random_uuid(), md5(i::text), $1, CASE WHEN i % 5000 = 0 THEN $3::uuid END, now() - i * interval '1 second', now() - (i % 997) * interval '1 minute'
          FROM generate_series(1, $2) i`,
         [known.user, n, known.contact],
       )
       await c.query(
-        `INSERT INTO leads.leads (id, last_name, company_name, source, first_response_due_at, converted_account_id, converted_contact_id, merged_into_id, created_at)
+        `INSERT INTO leads.leads (id, last_name, company_name, source, first_response_due_at, converted_account_id, converted_contact_id, merged_into_id, created_at, updated_at)
          SELECT gen_random_uuid(), md5(i::text), CASE WHEN i % 3 <> 0 THEN md5((i * 7)::text) END, 'web', now() + i * interval '1 minute',
-           CASE WHEN i % 5000 = 0 THEN $2::uuid END, CASE WHEN i % 5000 = 1 THEN $3::uuid END, CASE WHEN i % 5000 = 2 THEN $4::uuid END, now() - i * interval '1 second'
+           CASE WHEN i % 5000 = 0 THEN $2::uuid END, CASE WHEN i % 5000 = 1 THEN $3::uuid END, CASE WHEN i % 5000 = 2 THEN $4::uuid END, now() - i * interval '1 second', now() - (i % 997) * interval '1 minute'
          FROM generate_series(1, $1) i`,
         [n, known.account, known.contact, known.lead],
       )
@@ -138,13 +138,13 @@ describe.skipIf(!DATABASE_URL)('plány dotazů seznamů a výmazu používají i
   // Dotaz seznamu složí sortedPage, zachytí se jeho SQL a pro každý směr se ověří plán první stránky i další stránky podle kurzoru.
   const lists: { name: string; spec: SortSpec; from: string; idRef: string; indexes: Record<string, string> }[] = [
     { name: 'firmy', spec: ACCOUNT_SORT, from: 'core.accounts', idRef: 'id', indexes: { name: 'accounts_sort_name', created_at: 'accounts_list' } },
-    { name: 'kontakty', spec: CONTACT_SORT, from: 'core.contacts', idRef: 'id', indexes: { last_name: 'contacts_sort_last_name', created_at: 'contacts_list' } },
+    { name: 'kontakty', spec: CONTACT_SORT, from: 'core.contacts', idRef: 'id', indexes: { last_name: 'contacts_sort_last_name', created_at: 'contacts_list', updated_at: 'contacts_sort_updated' } },
     {
       name: 'leady',
       spec: LEAD_SORT,
       from: 'leads.leads',
       idRef: 'id',
-      indexes: { last_name: 'leads_sort_last_name', first_response_due_at: 'leads_sort_first_response', created_at: 'leads_list' },
+      indexes: { last_name: 'leads_sort_last_name', first_response_due_at: 'leads_sort_first_response', created_at: 'leads_list', updated_at: 'leads_sort_updated' },
     },
     {
       name: 'obchody',

@@ -1,0 +1,19 @@
+# Odchozí HTTPS z API do aplikace Marketing v namespace marketing (ADR-222, ADR-237). Token vydává Keycloak, na který
+# už API odchozí provoz má (stav uživatelů, ADR-138). Běží-li Marketing mimo cluster, nahradí toto pravidlo egress
+# allowlist podle FQDN, který je otevřeným bodem provozu (ADR-29).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crm-api-marketing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: crm-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: marketing
+      ports:
+        - { port: 443, protocol: TCP }

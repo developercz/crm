@@ -552,7 +552,7 @@ async function handle(
         full.visibleOwners = async () => visibleOwners(full.db, principal, await deps.policies.today(), deps.ports.get(teamMembershipPort))
         full.mergeParticipants = mergeParticipants(full)
         const refs = recordRefResolvers(lookupsOf(deps.modules), full.db, principal, full.visibleOwners)
-        full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels, actorId: principal.id }, prepared)
+        full.customFields = customFieldsContext(deps.customFields!, { db: full.db, policies: deps.policies, records: refs.records, users: (ids) => activeUserIds(full.db, ids), labels: refs.labels, actorId: principal.id, writerClientId: principal.kind === 'client' ? principal.id : null }, prepared)
         full.validationRules = validationRulesContext({ db: full.db, policies: deps.policies, catalog: deps.contract.recordFields, locale: () => deps.localization.locale(principal.id) }, checked)
         // Odvozený kontext vychází z kontextu, na kterém se metoda volá, aby zůstaly jeho úpravy, například čtení oprávnění rolí v transakci importu.
         full.asOperation = function (this: RequestContext | undefined, operationId, input) {

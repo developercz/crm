@@ -10,7 +10,13 @@ export const fieldName = (key: string) => `custom.${key}`
 export type Limits = { text_max_length: number; long_text_max_length: number }
 
 // Pole ve formuláři: aktivní v pořadí position. Archivovaná pole formulář neukazuje, API jejich hodnoty zachová.
-export const formFields = (fields: CustomField[]) => fields.filter((f) => f.status === 'active').sort((a, b) => a.position - b.position || a.key.localeCompare(b.key))
+export const formFields = (fields: CustomField[]) => fields.filter((f) => f.status === 'active' && f.writable !== false).sort((a, b) => a.position - b.position || a.key.localeCompare(b.key))
+
+// Aktivní pole pro rozložení formuláře včetně polí jen ke čtení, aby je rozložení umístilo a formulář je ukázal (ADR-202, ADR-235).
+export const layoutFields = (fields: CustomField[]) => fields.filter((f) => f.status === 'active').sort((a, b) => a.position - b.position || a.key.localeCompare(b.key))
+
+// Aktivní pole spravovaná integrací, která uživatel nezapíše (ADR-235). Formulář je ukáže jen ke čtení a do zápisu je nedá.
+export const readOnlyFields = (fields: CustomField[]) => fields.filter((f) => f.status === 'active' && f.writable === false).sort((a, b) => a.position - b.position || a.key.localeCompare(b.key))
 
 // Pole na detailu: aktivní a archivovaná s uloženou hodnotou.
 export const detailFields = (fields: CustomField[], values: CustomValues | undefined) =>

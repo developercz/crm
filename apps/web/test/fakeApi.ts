@@ -12,10 +12,10 @@ import { CZ_CALENDAR, fakeCalendars } from './fakeCalendars'
 import { fakeFx } from './fakeFx'
 import { fakeReports, type ReportRecord } from './fakeReports'
 import { zonedInput } from '../src/i18n/format'
-import { fakeCustomFieldSeed, fakeCustomFields } from './fakeCustomFields'
+import { fakeCustomFieldSeed, fakeCustomFields, fakeManagedFieldSeed } from './fakeCustomFields'
 import { fakeLayouts } from './fakeLayouts'
 import { fakeConfig } from './fakeConfig'
-import { fakeIntegrations } from './fakeIntegrations'
+import { fakeIntegrations, MARKETING_CLIENT_ID } from './fakeIntegrations'
 
 export { MESSAGES }
 
@@ -296,6 +296,18 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       id: '96000000-0000-4000-8000-000000000002', subject_type: 'lead', subject_id: '60000000-0000-4000-8000-000000000003', status: 'failed', reason_code: 'consent_withdrawn',
       requested_by: ME, requested_at: '2026-11-20T10:00:00Z', included_records: [{ record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
       modules: [{ module_id: 'dedupe', phase: 1, status: 'completed', counts: { candidates: 2 } }, { module_id: 'activities', phase: 2, status: 'failed', error_code: 'timeout' }], version: 3,
+      participants: [{ client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', status: 'pending', due_at: null, overdue: false, confirmed_at: null, counts: {} }],
+    },
+    // Dokončený výmaz, jehož potvrzení v Marketingu chybí po lhůtě (ADR-233).
+    {
+      id: '96000000-0000-4000-8000-000000000003', subject_type: 'contact', subject_id: '20000000-0000-4000-8000-000000000003', status: 'completed', reason_code: 'subject_request', ticket_ref: 'GDPR-21',
+      requested_by: OTHER, requested_at: '2026-11-10T10:00:00Z', completed_at: '2026-11-12T10:00:00Z',
+      included_records: [{ record_type: 'contact', record_id: '20000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
+      modules: [{ module_id: 'core', phase: 3, status: 'completed', counts: { contacts: 1 } }], version: 4,
+      participants: [
+        { client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {} },
+        { client_id: '1a7e0000-0000-4000-8000-0000000000bb', client_name: 'E-shop', status: 'confirmed', due_at: '2026-11-15T10:00:00Z', overdue: false, confirmed_at: '2026-11-12T11:00:00Z', counts: { customers: 1, orders: 3 } },
+      ],
     },
   ]
   const dedupe: DedupeCandidate[] = [
@@ -378,7 +390,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return d ? { inScope: dealInScope(d), active: true, label: d.name } : undefined
       },
     },
-    fakeCustomFieldSeed(OTHER),
+    [...fakeCustomFieldSeed(OTHER), ...fakeManagedFieldSeed(OTHER, MARKETING_CLIENT_ID)],
   )
   // Validační pravidla, rozložení a mapování konverze (ADR-200 až ADR-203) se stejným vyhodnocením jako API.
   const config = fakeConfig({ me: SELF, other: OTHER, can: (p) => user.permissions!.includes(p) })
@@ -397,7 +409,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
   accounts.forEach((a, i) => {
     if (i < 6) a.custom = { obor: OBOR[i % 3]! }
   })
-  if (contacts[0]) contacts[0].custom = { datum_narozeni: '1984-05-17' }
+  if (contacts[0]) {
+    contacts[0].custom = { datum_narozeni: '1984-05-17', mk_skore: '72' }
+    contacts[0].preferred_locale = 'cs'
+  }
   // Shoda kontaktů v duplicitách nese datum narození u obou, karta nabídne volbu hodnoty (ADR-205).
   const dupContact = contacts.find((c) => c.id === C3)
   if (dupContact) dupContact.custom = { datum_narozeni: '1984-05-18' }
@@ -863,6 +878,22 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
           { type: 'contact', items: contactHits.map((c) => ({ id: c.id, type: 'contact', title: `${c.first_name} ${c.last_name}`, subtitle: c.email ?? null, status: c.status })), has_more: false },
         ].filter((g) => !query?.type || g.type === query.type)
         return { groups } as T
+      }
+      // Stav souhlasu z Marketingu (ADR-237): kontakt Eva Malá odebírá, jiný kontakt Marketing nezná, Eva Malová
+      // ukazuje nedostupný Marketing jako 503 connector-unavailable.
+      const consents = path.match(/^\/v1\/(contacts|leads)\/([^/]+)\/marketing-consents$/)
+      if (consents) {
+        if (consents[2] === '20000000-0000-4000-8000-000000000003') throw apiProblem(503, 'connector-unavailable', { key: 'api.marketing.marketing_nedostupny' })
+        if (consents[2] !== C1) return { found: false, suppressed: false, consents: [], fetched_at: '2026-12-29T10:00:00Z' } as T
+        return {
+          found: true,
+          suppressed: false,
+          consents: [
+            { purpose: 'newsletter', purpose_type: 'marketing', label: 'Novinky a pozvánky', label_translations: { en: 'News and invitations' }, status: 'granted', changed_at: '2026-12-02T08:15:00Z' },
+            { purpose: 'tracking', purpose_type: 'tracking', label: 'Měření otevření a kliknutí', label_translations: {}, status: 'withdrawn', changed_at: '2026-12-10T12:00:00Z' },
+          ],
+          fetched_at: '2026-12-29T10:00:00Z',
+        } as T
       }
       if (path === '/v1/contacts') {
         const q = String(query?.q ?? '').toLowerCase()

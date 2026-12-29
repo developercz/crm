@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://crm.example.cz/schemas/events/activity.created.v1.json",
   "title": "activity.created",
-  "description": "Aktivita zapsána ručně nebo z konektoru. Producent aktivity.",
+  "description": "Aktivita zapsaná ručně, z konektoru nebo importem. Nese jen identifikátory, druh, směr a zdroj, předmět ani úryvek ne (ADR-61). Odebíratelná webhookem s rozsahem dat podle autora aktivity (ADR-236). Producent aktivity.",
   "allOf": [
     {
       "$ref": "envelope.v1.json"
@@ -23,6 +23,7 @@
       "required": [
         "activity_id",
         "kind",
+        "direction",
         "source_system",
         "occurred_at",
         "account_id",
@@ -45,6 +46,18 @@
             "note",
             "order_status"
           ]
+        },
+        "direction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "inbound",
+            "outbound",
+            null
+          ],
+          "description": "Směr komunikace z pohledu firmy, null u poznámky a tam, kde ho zdroj nezná (ADR-236)"
         },
         "source_system": {
           "type": "string",
@@ -110,6 +123,7 @@
       "data": {
         "activity_id": "3f2a9c1e-7b4d-4e8a-9c2f-1a2b3c4d5e6f",
         "kind": "call",
+        "direction": "inbound",
         "source_system": "crm",
         "occurred_at": "2026-12-01T09:30:00Z",
         "account_id": null,

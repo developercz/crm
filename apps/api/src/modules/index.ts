@@ -25,6 +25,7 @@ import { createReportsModule } from './reports/index.js'
 import { createConfigModule } from './config/index.js'
 import { createIntegrationsModule } from './integrations/index.js'
 import { createWebhooksModule } from './webhooks/index.js'
+import { createMarketingModule } from './marketing/index.js'
 import type { SecretBox } from '../platform/secret-box.js'
 import type { Resolver, TransportRequest, TransportResponse } from '../platform/webhook-target.js'
 import type { ReportLookup } from '../platform/reports.js'
@@ -36,7 +37,7 @@ import { erasurePlan, type ErasureJournalDeps } from '../platform/erasure.js'
 import { policyStorePort } from '../platform/policies.js'
 import { teamMembershipPort } from '../platform/permissions.js'
 import { currencyConversionPort } from '../platform/reports.js'
-import type { DocusignConfig, FxConfig, ImportConfig } from '../platform/config.js'
+import type { DocusignConfig, FxConfig, ImportConfig, MarketingConfig } from '../platform/config.js'
 import type { RecordFieldCatalog } from '../platform/contract.js'
 import type { OutboundGateway } from '../platform/outbound.js'
 
@@ -75,6 +76,8 @@ export type ModuleDeps = {
   // Schéma balíčku konfigurace, verze kontraktu a název prostředí pro export a import konfigurace (ADR-211).
   // Bez něj modul config každý balíček odmítne.
   configPackage?: ConfigPackageDeps
+  // Konektor marketing pro stav souhlasů (ADR-237). Volá Marketing přes bránu outbound. Bez konfigurace vrací 503.
+  marketing?: MarketingConfig
   // Odchozí webhooky (ADR-218): klíče tajemství ze správce klíčů a v testech náhrada transportu, překladu DNS a hodin.
   // Doručení jde přes bránu outbound. Bez klíčů modul odběr nezaloží a bez brány nedoručí.
   webhooks?: {
@@ -110,12 +113,14 @@ export function createModules(deps: ModuleDeps): ModuleDefinition[] {
     createImportModule(deps.import, deps.outbound, deps.recordFields ?? null),
     createFxModule({ ...(deps.fx ? { config: deps.fx } : {}), ...(deps.outbound ? { outbound: deps.outbound } : {}), ...(deps.fxNow ? { now: deps.fxNow } : {}) }),
     createIntegrationsModule(),
+    createMarketingModule({ config: deps.marketing ?? { enabled: false }, outbound: deps.outbound ?? null }),
   ]
   // Hledání spojí poskytovatele modulů (ADR-112), reporty zdroje entit a popisky (ADR-183). Modul soukromí řídí fáze výmazu podle registru ostatních modulů (ADR-67).
-  const withReports = [...domain, createSearchModule(domain), createReportsModule(domain, ports), createPrivacyModule(erasurePlan(domain), deps.erasureJournal)]
+  const withReports = [...domain, createSearchModule(domain), createReportsModule(domain, ports), createPrivacyModule(erasurePlan(domain), deps.erasureJournal, ports)]
   // Balíček konfigurace skládá druhy položek modulů, které konfiguraci vlastní (ADR-211).
   // Webhooky ověřují rozsah dat klienta popisky záznamů modulů, které data vlastní (ADR-219).
-  const lookups = new Map<string, ReportLookup>(domain.flatMap((m) => (m.reportLookups ?? []).map((l) => [l.kind, l] as const)))
+  // Aktivita má rozsah dat podle autora jen pro webhooky, do reportů ani vlastních polí se nepřidává (ADR-236).
+  const lookups = new Map<string, ReportLookup>(domain.flatMap((m) => [...(m.reportLookups ?? []), ...(m.webhookLookups ?? [])].map((l) => [l.kind, l] as const)))
   const webhooks = createWebhooksModule({ ports, lookups, secretBox: null, outbound: deps.outbound ?? null, ...deps.webhooks })
   const all = [...withReports, webhooks, createConfigModule([...withReports, webhooks], deps.configPackage ?? null)]
   // Porty se rozlišují zpožděně z vazeb celého registru (ADR-139).

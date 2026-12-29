@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { sql, type Selectable } from 'kysely'
-import { replayById, type Gauge, type ModuleDefinition, type RequestContext } from '../../platform/modules.js'
+import { replayById, type Gauge, type ModuleDefinition, type PortResolver, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Actor, EventInput, Handler } from '../../platform/events.js'
 import type { Job, OwnTransactionJob } from '../../platform/scheduler.js'
@@ -12,6 +12,7 @@ import { checkCompleted, journalKey, type CompletedCheck, migrateLegacyJournal, 
 import { contactNode, contactsMergedInto, setContactsErasurePending } from '../core/index.js'
 import { leadNode, leadsConvertedTo, leadsMergedInto, setLeadsErasurePending } from '../leads/index.js'
 import { activeLinkedIds } from '../dedupe/index.js'
+import { erasureParticipantsPort, type ErasureParticipantView } from './ports.js'
 
 type Row = Selectable<Database['privacy.erasure_requests']>
 type Run = Selectable<Database['privacy.module_runs']>
@@ -22,7 +23,7 @@ export type ErasurePlan = { phase: number; modules: string[] }[]
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
-function toRequest(r: Row, runs: Run[]) {
+function toRequest(r: Row, runs: Run[], participants: ErasureParticipantView[] | null) {
   return {
     id: r.id,
     subject_type: r.subject_type,
@@ -45,6 +46,7 @@ function toRequest(r: Row, runs: Run[]) {
     modules: runs
       .sort((a, b) => a.phase - b.phase || a.module_id.localeCompare(b.module_id))
       .map((m) => ({ module_id: m.module_id, phase: m.phase, status: m.status, counts: m.counts, error_code: m.error_code, deadline_at: iso(m.deadline_at), finished_at: iso(m.finished_at) })),
+    participants,
     version: r.version,
   }
 }
@@ -56,9 +58,18 @@ async function runsOf(db: Db | Tx, ids: string[]): Promise<Map<string, Run[]>> {
   return out
 }
 
-async function respond(db: Db | Tx, r: Row, status = 200) {
-  const runs = (await runsOf(db, [r.id])).get(r.id)!
-  return { status, body: toRequest(r, runs), headers: { ETag: etag(r.version) } }
+// Externí účastníci výmazu z volitelného portu modulu integrations (ADR-233). Vypnutý modul integrations výmaz neblokuje,
+// žádost pak účastníky neukáže (null).
+type ParticipantsOf = (ctx: RequestContext, ids: string[]) => Promise<Map<string, ErasureParticipantView[]> | null>
+const participantsOf = (ports: PortResolver): ParticipantsOf => async (ctx, ids) => {
+  if (!(await ctx.features.moduleEnabled(ports.implementer(erasureParticipantsPort)))) return null
+  return ports.get(erasureParticipantsPort).forRequests(ctx.db, ids)
+}
+
+async function respond(ctx: RequestContext, participants: ParticipantsOf, r: Row, status = 200) {
+  const runs = (await runsOf(ctx.db, [r.id])).get(r.id)!
+  const p = await participants(ctx, [r.id])
+  return { status, body: toRequest(r, runs, p ? (p.get(r.id) ?? []) : null), headers: { ETag: etag(r.version) } }
 }
 
 async function load(db: Db | Tx, id: string, forUpdate: boolean): Promise<Row> {
@@ -465,8 +476,9 @@ async function audit(ctx: RequestContext, action: string, id: string, changedFie
 const ticketRequired = (field: string) => problems.validation([{ field, message: msg('api.privacy.duvod_other_vyzaduje_ticket') }])
 
 // Modul soukromí (ADR-59, ADR-67). Plán fází se bere z registru modulů a zachytí se při schválení.
-export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDeps): ModuleDefinition {
+export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDeps, ports: PortResolver): ModuleDefinition {
   const firstPhase = plan[0]?.phase ?? null
+  const participants = participantsOf(ports)
 
   // Dokončený výmaz se zapíše do samostatného bucketu deníku, aby ho šlo po obnově ze zálohy uplatnit znovu (ADR-59, ADR-133, ADR-148).
   // Zápis je idempotentní: stejná položka pod klíčem se nechá, jiný obsah skončí chybou a po vyčerpání pokusů v dead letter.
@@ -485,6 +497,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
     category: 'domain',
     dependsOn: ['platform', 'core', 'leads', 'dedupe'],
     migrations: 'privacy',
+    ports: [erasureParticipantsPort],
     // Žádosti nesou jen identifikátory a kódy, osobní údaje nedrží (ADR-59).
     personalData: false,
     erasurePhase: null,
@@ -532,18 +545,19 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
         const rows = await q.orderBy('requested_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
         const page = rows.slice(0, limit)
         const runs = await runsOf(ctx.db, page.map((r) => r.id))
+        const parts = await participants(ctx, page.map((r) => r.id))
         const last = page.at(-1)
         return {
           status: 200,
           body: {
-            items: page.map((r) => toRequest(r, runs.get(r.id)!)),
+            items: page.map((r) => toRequest(r, runs.get(r.id)!, parts ? (parts.get(r.id) ?? []) : null)),
             next_cursor: rows.length > limit && last ? encodeCursor({ t: last.cursor_t, id: last.id }) : null,
           },
         }
       },
 
       async getErasureRequest(ctx) {
-        return respond(ctx.db, await load(ctx.db, ctx.params.id, false))
+        return respond(ctx, participants, await load(ctx.db, ctx.params.id, false))
       },
 
       async createErasureRequest(ctx) {
@@ -591,7 +605,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
         await setPending(tx, included, true)
         await emit(tx, userTools(ctx), row, 'privacy.erasure_lock_acquired', { records: records(row) })
         await audit(ctx, 'privacy.erasure_requested', id, Object.keys(b))
-        return respond(tx, row, 201)
+        return respond(ctx, participants, row, 201)
       },
 
       async decideErasureRequest(ctx) {
@@ -609,7 +623,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
           const next = await update(tx, r, { ...decided, status: 'rejected' })
           await releaseLock(tx, t, next, 'rejected')
           await audit(ctx, 'privacy.erasure_rejected', r.id, ['status'])
-          return respond(tx, next)
+          return respond(ctx, participants, next)
         }
         const approved = await update(tx, r, { ...decided, status: 'approved' })
         if (plan.length) {
@@ -621,7 +635,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
         await emit(tx, t, approved, 'privacy.erasure_approved', { subject_type: approved.subject_type, subject_id: approved.subject_id })
         await audit(ctx, 'privacy.erasure_approved', r.id, ['status'])
         // Anonymizace běží asynchronně v modulech, žádost hned přejde do processing.
-        return respond(tx, await startPhase(tx, t, ctx.policies, approved, firstPhase))
+        return respond(ctx, participants, await startPhase(tx, t, ctx.policies, approved, firstPhase))
       },
 
       async withdrawErasureRequest(ctx) {
@@ -635,7 +649,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
         const next = await update(tx, r, { status: 'withdrawn', withdrawn_by: ctx.principal.id, withdrawn_at: new Date(), withdrawal: JSON.stringify({ reason_code: b.reason_code, ...(b.ticket_ref ? { ticket_ref: b.ticket_ref } : {}) }) as never })
         await releaseLock(tx, userTools(ctx), next, 'withdrawn')
         await audit(ctx, 'privacy.erasure_withdrawn', r.id, ['status'])
-        return respond(tx, next)
+        return respond(ctx, participants, next)
       },
 
       // Pokračuje od fáze s nedokončenými moduly, dokončené moduly se neopakují (ADR-67).
@@ -646,7 +660,7 @@ export function createPrivacyModule(plan: ErasurePlan, journal: ErasureJournalDe
         if (r.status !== 'failed') throw problems.invalidTransition(msg('api.privacy.opakovat_lze_jen_zadost'))
         const next = await startNext(tx, userTools(ctx), ctx.policies, r, plan)
         await audit(ctx, 'privacy.erasure_retried', r.id, ['status'])
-        return respond(tx, next, 202)
+        return respond(ctx, participants, next, 202)
       },
     },
   }

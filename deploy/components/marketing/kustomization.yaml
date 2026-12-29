@@ -1,0 +1,29 @@
+# Zapnutí konektoru marketing pro stav souhlasů z Marketingu na detailu kontaktu a leadu (ADR-237). Overlay ho přidá
+# do components, až bude v realmu marketing důvěrný klient crm (Terraform s revizí druhou osobou, ADR-223) a jeho tajemství
+# ve správci klíčů pod crm/marketing. Adresy nejsou tajemství a patří do overlay, adresa API končí lomítkem:
+#   configMapGenerator:
+#     - name: crm-api
+#       behavior: merge
+#       literals:
+#         - MARKETING_API_URL=https://marketing-api.marketing.svc.cluster.local/
+#         - MARKETING_TOKEN_URL=https://<keycloak>/realms/marketing/protocol/openid-connect/token
+#         - MARKETING_CLIENT_ID=crm
+# Bez komponenty je konektor vypnutý a operace stavu souhlasu vrací 503 connector-unavailable, detail záznamu funguje dál.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: crm-api
+    behavior: merge
+    literals:
+      - MARKETING_ENABLED=true
+patches:
+  - target: { kind: Deployment, name: crm-api }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: crm-api-marketing

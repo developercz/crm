@@ -32,6 +32,7 @@ import { useRememberedTab } from '../../components/useRememberedTab'
 import ui from '../../components/ui.module.css'
 import record from '../../components/record.module.css'
 import { LayoutDetail } from '../layouts/LayoutDetail'
+import { ConsentPanel } from '../marketing/ConsentPanel'
 import steps from '../../components/steps.module.css'
 
 // Stránka leadu (UX 6.3): pruh stavů, akce podle stavu, diskvalifikace, znovuotevření a konverze.
@@ -317,6 +318,7 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
           source: { label: t('leads.field_source'), value: t('leads.source', { source: lead.source ?? 'manual' }) },
           first_response_due_at: { label: t('leads.field_first_response'), value: lead.first_response_due_at ? i18n.dateTime(lead.first_response_due_at) : '—' },
           owner_id: { label: t('common.owner'), value: lead.owner_id ? nameOf(lead.owner_id) : t('leads.unassigned') },
+          preferred_locale: { label: t('common.preferred_locale'), value: lead.preferred_locale ? `${i18n.languageName(lead.preferred_locale)} (${lead.preferred_locale})` : '—' },
           ...(lead.status === 'disqualified'
             ? {
                 disqualification_reason_code: { label: t('leads.field_disqualification_reason'), value: reasonLabel ?? lead.disqualification_reason_code ?? '—' },
@@ -330,6 +332,7 @@ function Details({ lead, writable, reasonLabel }: { lead: Lead; writable: boolea
           {t('common.edit')}
         </Button>
       ) : null}
+      {lead.access !== 'resolver' && !lead.anonymized_at ? <ConsentPanel type="lead" id={lead.id} /> : null}
     </>
   )
 }

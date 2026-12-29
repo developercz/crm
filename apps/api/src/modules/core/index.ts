@@ -48,6 +48,7 @@ export const coreModule: ModuleDefinition = {
       'core.contacts.origin_id',
       'core.contacts.origin_object',
       'core.contacts.origin_system',
+      'core.contacts.preferred_locale',
       'core.contacts.status',
       'core.legal_entities.default_locale',
       'core.legal_entities.name',
