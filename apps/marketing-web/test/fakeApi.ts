@@ -1,0 +1,214 @@
+import messages from '../../../i18n/marketing/cs-CZ.json'
+import { ApiError, type Api, type Query, type Schemas } from '../src/api/client'
+
+// Testovací API v paměti pro ukázku bez backendu a testy webu. Chyby skládá jen z katalogu textů jako API (ADR-110).
+type Data = {
+  user: Schemas['CurrentUser']
+  subscribers: Schemas['SubscriberDetail'][]
+  purposes: Schemas['Purpose'][]
+  forms: Schemas['Form'][]
+  suppressions: Schemas['Suppression'][]
+  origins: Schemas['AllowedOrigin'][]
+  policies: Schemas['Policies']
+}
+
+const ALL = ['mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read']
+const ANALYST = ['mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read']
+const text = (key: string) => (messages as Record<string, string>)[key]!
+
+const problem = (status: number, slug: string, errors?: { field: string; message: string }[]) => new ApiError(status, { type: `https://marketing.example.cz/problems/${slug}`, title: text(`api.problem.${slug.replaceAll('-', '_')}`), status, ...(errors ? { errors } : {}) })
+
+let seq = 100
+const id = () => `9a000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`
+const now = () => new Date('2026-12-29T09:30:00Z').toISOString()
+
+export function sampleData(role: 'admin' | 'analyst' = 'admin'): Data {
+  const newsletter: Schemas['Purpose'] = { id: '9b000000-0000-4000-8000-000000000001', key: 'newsletter', type: 'marketing', legal_basis: 'consent', status: 'active', current_version: 2, texts: { 'cs-CZ': { label: 'Newsletter', description: 'Novinky a tipy jednou měsíčně.' } }, created_at: '2026-12-01T08:00:00Z', version: 3 }
+  const tracking: Schemas['Purpose'] = { id: '9b000000-0000-4000-8000-000000000002', key: 'tracking', type: 'tracking', legal_basis: 'consent', status: 'active', current_version: 1, texts: { 'cs-CZ': { label: 'Měření otevření a kliků', description: 'Pomůže nám poznat, co vás zajímá.' } }, created_at: '2026-12-01T08:00:00Z', version: 1 }
+  const sub = (n: number, email: string | null, over: Partial<Schemas['SubscriberDetail']> = {}): Schemas['SubscriberDetail'] => ({
+    id: `9c000000-0000-4000-8000-00000000000${n}`,
+    email,
+    locale: 'cs-CZ',
+    status: email ? 'active' : 'erased',
+    locked: false,
+    crm_contact_id: null,
+    crm_lead_id: null,
+    source: 'form',
+    confirmed_at: email ? '2026-12-20T10:00:00Z' : null,
+    suppressed: false,
+    created_at: '2026-12-20T09:55:00Z',
+    updated_at: '2026-12-20T10:00:00Z',
+    version: 2,
+    consents: email
+      ? [
+          { purpose_id: newsletter.id, purpose_key: 'newsletter', state: 'granted', purpose_version: 2, changed_at: '2026-12-20T10:00:00Z' },
+          { purpose_id: tracking.id, purpose_key: 'tracking', state: 'none', purpose_version: null, changed_at: null },
+        ]
+      : [],
+    evidence: email
+      ? [
+          { id: id(), purpose_key: 'newsletter', action: 'grant', state_after: 'granted', purpose_version: 2, locale: 'cs-CZ', channel: 'double_opt_in', form_id: null, doi_confirmed_at: '2026-12-20T10:00:00Z', occurred_at: '2026-12-20T10:00:00Z' },
+          { id: id(), purpose_key: 'newsletter', action: 'request', state_after: 'pending', purpose_version: 2, locale: 'cs-CZ', channel: 'form', form_id: null, doi_confirmed_at: null, occurred_at: '2026-12-20T09:55:00Z' },
+        ]
+      : [],
+    ...over,
+  })
+  return {
+    user: { id: '0b000000-0000-4000-8000-000000000001', display_name: role === 'admin' ? 'Marie Marketingová' : 'Adam Analytik', roles: [role], permissions: role === 'admin' ? ALL : ANALYST, tenant: { id: '7e000000-0000-4000-8000-000000000001', name: 'Výchozí tenant', default_locale: 'cs-CZ', time_zone: 'Europe/Prague' } },
+    subscribers: [sub(1, 'jana.novakova@example.com'), sub(2, 'petr.svoboda@example.com', { crm_contact_id: '9d000000-0000-4000-8000-000000000001', source: 'crm', locked: true }), sub(3, null)],
+    purposes: [newsletter, tracking],
+    forms: [{ id: '9e000000-0000-4000-8000-000000000001', name: 'Patička webu', status: 'active', locale: 'cs-CZ', purpose_ids: [newsletter.id, tracking.id], fields: ['first_name'], allowed_origins: ['https://www.example.com'], allow_without_script: true, form_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB', created_at: '2026-12-02T08:00:00Z', updated_at: '2026-12-10T08:00:00Z', version: 2 }],
+    suppressions: [
+      { id: '9f000000-0000-4000-8000-000000000001', reason: 'complaint', subscriber_id: null, email: null, created_at: '2026-12-15T08:00:00Z', created_by: null },
+      { id: '9f000000-0000-4000-8000-000000000002', reason: 'manual', subscriber_id: '9c000000-0000-4000-8000-000000000001', email: 'jana.novakova@example.com', created_at: '2026-12-16T08:00:00Z', created_by: '0b000000-0000-4000-8000-000000000001' },
+    ],
+    origins: [{ id: '9a100000-0000-4000-8000-000000000001', origin: 'https://www.example.com', created_at: '2026-12-01T08:00:00Z' }],
+    policies: {
+      values: { double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5 },
+      defaults: { double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5 },
+      version: 1,
+    },
+  }
+}
+
+const embedOf = (f: Schemas['Form']): Schemas['FormEmbed'] => ({
+  form_key: f.form_key,
+  hosted_url: `https://forms.example.cz/v1/public/forms/${f.form_key}`,
+  html: `<form method="post" action="https://forms.example.cz/v1/public/forms/${f.form_key}/submissions" data-mk-form="${f.form_key}">…</form>`,
+  script: '<script src="https://forms.example.cz/v1/public/embed.js" async></script>',
+})
+
+export function fakeApi(opts: { role?: 'admin' | 'analyst' } = {}) {
+  const data = sampleData(opts.role ?? 'admin')
+  const calls: { method: string; path: string; body?: unknown }[] = []
+  const can = (p: string) => data.user.permissions.includes(p)
+  const need = (p: string) => {
+    if (!can(p)) throw problem(403, 'forbidden')
+  }
+  const clone = <T>(v: T): T => structuredClone(v)
+  const api: Api = {
+    async get<T>(path: string, query: Query = {}): Promise<T> {
+      calls.push({ method: 'GET', path })
+      if (path === '/v1/me') return clone(data.user) as T
+      if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages } as T
+      if (path === '/v1/subscribers') {
+        need('mk:subscribers:read')
+        const email = typeof query.email === 'string' ? query.email.toLowerCase() : ''
+        const items = data.subscribers.filter((s) => !email || s.email === email).map(({ consents: _c, evidence: _e, ...s }) => s)
+        return { items, next_cursor: null } as T
+      }
+      const sub = /^\/v1\/subscribers\/([^/]+)$/.exec(path)
+      if (sub) {
+        const s = data.subscribers.find((x) => x.id === sub[1])
+        if (!s) throw problem(404, 'not-found')
+        return clone(s) as T
+      }
+      if (path === '/v1/consent-purposes') return { items: clone(data.purposes) } as T
+      if (path === '/v1/forms') return { items: clone(data.forms) } as T
+      const form = /^\/v1\/forms\/([^/]+)(\/embed)?$/.exec(path)
+      if (form) {
+        const f = data.forms.find((x) => x.id === form[1])
+        if (!f) throw problem(404, 'not-found')
+        return (form[2] ? embedOf(f) : clone(f)) as T
+      }
+      if (path === '/v1/suppressions') return { items: clone(data.suppressions), next_cursor: null } as T
+      if (path === '/v1/settings/allowed-origins') return { items: clone(data.origins) } as T
+      if (path === '/v1/settings/policies') return clone(data.policies) as T
+      throw problem(404, 'not-found')
+    },
+    async post<T>(path: string, body: unknown): Promise<T> {
+      calls.push({ method: 'POST', path, body })
+      const b = body as Record<string, unknown>
+      const withdraw = /^\/v1\/subscribers\/([^/]+)\/consents\/([^/]+)\/withdraw$/.exec(path)
+      if (withdraw) {
+        need('mk:consents:withdraw')
+        const s = data.subscribers.find((x) => x.id === withdraw[1])!
+        const c = s.consents.find((x) => x.purpose_key === withdraw[2])!
+        c.state = 'withdrawn'
+        c.changed_at = now()
+        s.evidence.unshift({ id: id(), purpose_key: c.purpose_key, action: 'withdraw', state_after: 'withdrawn', purpose_version: c.purpose_version ?? 1, locale: 'cs-CZ', channel: 'admin', form_id: null, doi_confirmed_at: null, occurred_at: now() })
+        return clone(s) as T
+      }
+      if (path === '/v1/consent-purposes') {
+        need('mk:purposes:write')
+        if (!/^[a-z][a-z0-9_]{1,39}$/.test(String(b.key))) throw problem(422, 'validation', [{ field: 'key', message: text('api.schema.pattern') }])
+        if (data.purposes.some((p) => p.key === b.key)) throw problem(409, 'conflict')
+        const p: Schemas['Purpose'] = { id: id(), key: String(b.key), type: b.type as 'marketing', legal_basis: b.legal_basis as 'consent', status: 'active', current_version: 1, texts: b.texts as Schemas['PurposeTexts'], created_at: now(), version: 1 }
+        data.purposes.push(p)
+        return clone(p) as T
+      }
+      if (path === '/v1/forms') {
+        need('mk:forms:write')
+        const purposeIds = (b.purpose_ids as string[]) ?? []
+        if (!purposeIds.length) throw problem(422, 'validation', [{ field: 'purpose_ids', message: text('api.forms.chybi_ucel_obchodniho_sdeleni') }])
+        const f: Schemas['Form'] = { id: id(), name: String(b.name), status: 'active', locale: String(b.locale), purpose_ids: purposeIds, fields: (b.fields as Schemas['FormField'][]) ?? [], allowed_origins: (b.allowed_origins as string[]) ?? [], allow_without_script: b.allow_without_script !== false, form_key: 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC.DDDDDDDDDDDDDDDDDDDDDD', created_at: now(), updated_at: now(), version: 1 }
+        data.forms.unshift(f)
+        return clone(f) as T
+      }
+      if (path === '/v1/suppressions') {
+        need('mk:suppressions:write')
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email))) throw problem(422, 'validation', [{ field: 'email', message: text('api.forms.neplatna_adresa') }])
+        const s: Schemas['Suppression'] = { id: id(), reason: 'manual', subscriber_id: null, email: null, created_at: now(), created_by: data.user.id }
+        data.suppressions.unshift(s)
+        return clone(s) as T
+      }
+      if (path === '/v1/settings/allowed-origins') {
+        need('mk:settings:admin')
+        if (!/^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/.test(String(b.origin))) throw problem(422, 'validation', [{ field: 'origin', message: text('api.schema.pattern') }])
+        const o = { id: id(), origin: String(b.origin), created_at: now() }
+        data.origins.push(o)
+        return clone(o) as T
+      }
+      throw problem(404, 'not-found')
+    },
+    async patch<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T> {
+      calls.push({ method: 'PATCH', path, body })
+      const b = body as Record<string, unknown>
+      const purpose = /^\/v1\/consent-purposes\/([^/]+)$/.exec(path)
+      if (purpose) {
+        const p = data.purposes.find((x) => x.id === purpose[1])!
+        if (p.version !== opts.ifMatch) throw problem(412, 'precondition-failed')
+        if (b.texts && JSON.stringify(b.texts) !== JSON.stringify(p.texts)) {
+          p.texts = b.texts as Schemas['PurposeTexts']
+          p.current_version += 1
+        }
+        if (b.status) p.status = b.status as 'active'
+        p.version += 1
+        return clone(p) as T
+      }
+      const form = /^\/v1\/forms\/([^/]+)$/.exec(path)
+      if (form) {
+        const f = data.forms.find((x) => x.id === form[1])!
+        if (f.version !== opts.ifMatch) throw problem(412, 'precondition-failed')
+        Object.assign(f, b, { version: f.version + 1, updated_at: now() })
+        return clone(f) as T
+      }
+      if (path === '/v1/settings/policies') {
+        need('mk:settings:admin')
+        const values = b.values as Record<string, number>
+        const bad = Object.entries(values).filter(([, v]) => !Number.isInteger(v))
+        if (bad.length) throw problem(422, 'validation', bad.map(([k]) => ({ field: `values.${k}`, message: text('api.schema.type').replace('{type}', 'integer') })))
+        Object.assign(data.policies.values, values)
+        data.policies.version += 1
+        return clone(data.policies) as T
+      }
+      throw problem(404, 'not-found')
+    },
+    async delete(path: string): Promise<void> {
+      calls.push({ method: 'DELETE', path })
+      const s = /^\/v1\/suppressions\/([^/]+)$/.exec(path)
+      if (s) {
+        need('mk:suppressions:remove')
+        data.suppressions = data.suppressions.filter((x) => x.id !== s[1])
+        return
+      }
+      const o = /^\/v1\/settings\/allowed-origins\/([^/]+)$/.exec(path)
+      if (o) {
+        data.origins = data.origins.filter((x) => x.id !== o[1])
+        return
+      }
+      throw problem(404, 'not-found')
+    },
+  }
+  return { api, data, calls }
+}

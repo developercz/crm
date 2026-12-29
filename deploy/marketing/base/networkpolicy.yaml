@@ -1,0 +1,128 @@
+# Výchozí zákaz veškerého provozu v namespace Marketingu a výslovné povolení (CLAUDE.md, ADR-29).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Ingress controller smí na procesy s trasami a na web, monitoring jen na port sond a metrik.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-ingress
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [marketing-api, marketing-public, marketing-inbound, marketing-web] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - { port: 8080, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-metrics
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [marketing-api, marketing-public, marketing-inbound, marketing-worker] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+      ports:
+        - { port: 9000, protocol: TCP }
+---
+# Všechny procesy a migrace: DNS a vlastní Postgres Marketingu (ne databáze CRM, ADR-222).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-database
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [marketing-api, marketing-public, marketing-inbound, marketing-worker, marketing-migrate] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: marketing-database }
+      ports:
+        - { port: 5432, protocol: TCP }
+---
+# Valkey kvót veřejných operací a deníky v úložišti S3. Proces inbound do deníků nezapisuje a kvóty nepotřebuje (ADR-163).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-valkey-storage
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [marketing-api, marketing-public, marketing-worker] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: marketing-valkey }
+      ports:
+        - { port: 6379, protocol: TCP }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: object-storage }
+      ports:
+        - { port: 443, protocol: TCP }
+---
+# Proces api ověřuje tokeny klíči realmu marketing z Keycloaku (ADR-223).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-api-keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: marketing-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: keycloak }
+      ports:
+        - { port: 8443, protocol: TCP }
+---
+# Worker volá veřejné API CRM přes jeho ingress a bere token klienta marketing z realmu CRM (ADR-223 bod 4, ADR-245).
+# Poskytovatel e-mailu je mimo cluster a jeho cíl přibude s výběrem poskytovatele a allowlistem podle FQDN (O1).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-worker-crm
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: marketing-worker
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
+        - { port: 443, protocol: TCP }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: keycloak }
+      ports:
+        - { port: 8443, protocol: TCP }

@@ -1,0 +1,15 @@
+# Sběr metrik všech procesů Marketingu z portu management (ADR-161). Štítek job podle app.kubernetes.io/name.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: marketing
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: marketing
+  podMetricsEndpoints:
+    - port: management
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

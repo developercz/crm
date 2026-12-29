@@ -1,0 +1,28 @@
+# Provoz Marketingu
+
+## Alerty
+
+| Alert | Co dělat |
+|---|---|
+| MarketingJournalWriteFailing | Úložiště deníku souhlasů nebo výmazů nepřijímá zápis. Souhlasy a odhlášení se nepotvrzují (503). Ověřte dostupnost úložiště a klíče zapisovače pod `marketing/consent-journal-writer` a `marketing/erasure-journal-writer`, kontrolní součty SHA-256 a pravidla bucketu (ADR-243). |
+| MarketingDeadLetter | Položka inboxu nebo outboxu vyčerpala pokusy. Kód chyby je v `last_error_code`. Po opravě příčiny ji vraťte do fronty: `UPDATE platform.outbox SET status = 'pending', attempts = 0, available_at = now() WHERE id = <id>` v transakci s nastaveným tenantem (`SELECT set_config('marketing.tenant_id', '<tenant>', true)`), stejně pro `platform.inbox`. Nástroj replay-cli pro Marketing je další krok. |
+| MarketingCrmSyncFailing | Rekonciliace s CRM selhává. Kód v `crm_connector.sync_state.last_error_code`, například `crm_unavailable`, `crm_401` (klient marketing v realmu CRM, tajemství `marketing/crm`), `crm_403` (oprávnění klienta v registru CRM). |
+| MarketingPublicErrors | Veřejný host vrací 5xx nad 0,1 %. Odhlášení je zákonná povinnost, řešte okamžitě. |
+| MarketingQuotaBackendDown | Valkey je nedostupný, kvóty běží lokálně v podech. Formuláře a odhlášení fungují. |
+| MarketingAccessTokenLifetimeRejected | Realm marketing vydává tokeny delší než 5 minut nebo bez iat. Opravte nastavení realmu v Terraformu. |
+
+## Blokace odesílání
+
+`delivery.sending_gate` se stavem `blocked_restore` zastaví odesílání tenanta, zprávy čekají v outboxu. Stav nastavuje a ruší jen nástroj obnovy (`obnova-ze-zalohy.md`).
+
+## Poskytovatel e-mailu
+
+Poskytovatel zatím není vybraný (O1). `EMAIL_TRANSPORT=disabled` nechá potvrzovací zprávy čekat v outboxu a po vyčerpání pokusů skončí v dead letter. Po nasazení adaptéru je vraťte do fronty. `EMAIL_TRANSPORT=memory` je jen pro dev a test, ve staging a produkci ho konfigurace i kontrola manifestů odmítne.
+
+## Image a release
+
+Release workflow pro image Marketingu je další krok. Overlay nesou nulové digesty a ArgoCD aplikace pro Marketing se do té doby nezakládá (ADR-248).
+
+## Předpoklady v clusteru
+
+Namespace `marketing-dev`, `marketing-staging` a `marketing-prod` se štítkem Pod Security restricted, ClusterSecretStore `marketing`, Postgres v namespace `marketing-database` s rolemi `marketing_owner` a `marketing_app` (NOBYPASSRLS), Valkey v `marketing-valkey`, buckety deníků bez mazání (v produkci Object Lock nebo verzování), DNS a TLS pro tři hosty.

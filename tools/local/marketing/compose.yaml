@@ -1,0 +1,126 @@
+# Lokální Marketing vedle lokálního CRM (docs/marketing/provoz/lokalni-prostredi.md). Spouští ho tools/local/marketing/up.sh
+# spolu s compose.yaml CRM, protože sdílí lokální Keycloak. Marketing má vlastní Postgres, Valkey a úložiště deníků (ADR-222).
+# Tajemství jsou v .env.marketing.local, který vygeneruje up.sh a nikdy nejde do gitu (ADR-30).
+x-marketing-env: &marketing-env
+  MARKETING_ENVIRONMENT: dev
+  DATABASE_URL: postgres://marketing_app:${MK_APP_DB_PASSWORD:-}@mk-postgres:5432/marketing
+  OIDC_ISSUER: http://localhost:8081/realms/marketing
+  OIDC_AUDIENCE: marketing-api
+  OIDC_JWKS_URL: http://local-keycloak:8080/realms/marketing/protocol/openid-connect/certs
+  PUBLIC_BASE_URL: http://localhost:8091
+  MARKETING_TENANT_SECRETS: ${MK_TENANT_SECRETS:-}
+  QUOTA_BACKEND: valkey
+  VALKEY_URL: redis://mk-valkey:6379
+  # Lokálně náhradní transport v paměti, nic se neodesílá. Ve staging a produkci ho konfigurace odmítne (ADR-226).
+  EMAIL_TRANSPORT: memory
+  MARKETING_SENDERS: '{"7e000000-0000-4000-8000-000000000001":{"transactional":"Potvrzení odběru <potvrzeni@info.localhost>"}}'
+  S3_ENDPOINT: http://mk-s3:9090
+  S3_FORCE_PATH_STYLE: "true"
+  CONSENT_JOURNAL_S3_BUCKET: mk-consent-journal
+  CONSENT_JOURNAL_S3_ACCESS_KEY_ID: local
+  CONSENT_JOURNAL_S3_SECRET_ACCESS_KEY: ${MK_S3_SECRET:-}
+  ERASURE_JOURNAL_S3_BUCKET: mk-erasure-journal
+  ERASURE_JOURNAL_S3_ACCESS_KEY_ID: local
+  ERASURE_JOURNAL_S3_SECRET_ACCESS_KEY: ${MK_S3_SECRET:-}
+  # Marketing jako integrační klient CRM. Webhooky CRM lokálně nedorazí, protože odběr vyžaduje veřejnou doménu https.
+  CRM_CONNECTIONS: ${MK_CRM_CONNECTIONS:-[]}
+
+services:
+  mk-postgres:
+    profiles: [marketing]
+    image: postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+    environment:
+      POSTGRES_PASSWORD: ${MK_POSTGRES_PASSWORD:-}
+      MK_OWNER_DB_PASSWORD: ${MK_OWNER_DB_PASSWORD:-}
+      MK_APP_DB_PASSWORD: ${MK_APP_DB_PASSWORD:-}
+    volumes:
+      - mk-pg:/var/lib/postgresql/data
+      - ./tools/local/marketing/init-marketing.sh:/docker-entrypoint-initdb.d/10-marketing.sh:ro
+    ports: ["127.0.0.1:5434:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d marketing"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  mk-s3:
+    profiles: [marketing]
+    image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: mk-consent-journal,mk-erasure-journal
+      COM_ADOBE_TESTING_S3MOCK_STORE_REGION: eu-central-1
+
+  mk-valkey:
+    profiles: [marketing]
+    image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    user: "999:999"
+    read_only: true
+    tmpfs: [/data]
+
+  mk-migrate:
+    profiles: [marketing]
+    build: { context: ., dockerfile: Dockerfile.marketing-api }
+    image: marketing-api:local
+    command: ["node", "dist/migrate-cli.js"]
+    environment:
+      DATABASE_URL: postgres://marketing_owner:${MK_OWNER_DB_PASSWORD:-}@mk-postgres:5432/marketing
+      MARKETING_DB_ENVIRONMENT: dev
+      APP_DB_ROLE: marketing_app
+    read_only: true
+    depends_on:
+      mk-postgres: { condition: service_healthy }
+
+  mk-api:
+    profiles: [marketing]
+    image: marketing-api:local
+    pull_policy: never
+    environment: { <<: *marketing-env, MARKETING_PROCESS: api }
+    read_only: true
+    depends_on:
+      mk-migrate: { condition: service_completed_successfully }
+
+  mk-public:
+    profiles: [marketing]
+    image: marketing-api:local
+    pull_policy: never
+    environment: { <<: *marketing-env, MARKETING_PROCESS: public }
+    read_only: true
+    ports: ["127.0.0.1:8091:8080"]
+    depends_on:
+      mk-migrate: { condition: service_completed_successfully }
+
+  mk-inbound:
+    profiles: [marketing]
+    image: marketing-api:local
+    pull_policy: never
+    environment: { <<: *marketing-env, MARKETING_PROCESS: inbound }
+    read_only: true
+    depends_on:
+      mk-migrate: { condition: service_completed_successfully }
+
+  mk-worker:
+    profiles: [marketing]
+    image: marketing-api:local
+    pull_policy: never
+    environment: { <<: *marketing-env, MARKETING_PROCESS: worker }
+    read_only: true
+    depends_on:
+      mk-migrate: { condition: service_completed_successfully }
+
+  mk-web:
+    profiles: [marketing]
+    build: { context: ., dockerfile: Dockerfile.marketing-web }
+    image: marketing-web:local
+    volumes:
+      - ./tools/local/marketing/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./tools/local/marketing/security.conf:/etc/nginx/headers/security.conf:ro
+      - ./tools/local/marketing/config.json:/usr/share/nginx/html/config.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    ports: ["127.0.0.1:8090:8080"]
+    depends_on: [mk-api]
+
+volumes:
+  mk-pg:

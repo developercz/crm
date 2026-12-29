@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://marketing.example.cz/schemas/consent-journal-entry.v1.json",
+  "title": "Položka deníku souhlasů Marketingu",
+  "description": "Udělení, odvolání, odhlášení a námitka zapsané do bucketu jen pro zápis před potvrzením změny (ADR-227 bod 3, ADR-243). Po obnově ze zálohy se odvolání, odhlášení a námitky novější než bod obnovy znovu aplikují. Bez adresy, jen klíčovaný otisk HMAC.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "entry_id", "tenant_id", "occurred_at", "action", "channel", "subscriber_id", "email_hash", "purpose_key", "purpose_version", "evidence_id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "entry_id": { "type": "string", "format": "uuid" },
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "action": { "enum": ["grant", "withdraw", "unsubscribe", "object"] },
+    "channel": { "enum": ["form", "double_opt_in", "preference_center", "one_click", "admin", "complaint", "erasure"] },
+    "subscriber_id": { "type": "string", "format": "uuid" },
+    "email_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "purpose_key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,39}$" },
+    "purpose_version": { "type": "integer", "minimum": 1 },
+    "evidence_id": { "type": "string", "format": "uuid" }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "entry_id": "0b7e1c1e-6a52-4c84-9a52-8f3f1b2f8d10",
+      "tenant_id": "7e000000-0000-4000-8000-000000000001",
+      "occurred_at": "2026-12-29T10:15:00.000Z",
+      "action": "unsubscribe",
+      "channel": "one_click",
+      "subscriber_id": "5d1b3c2a-1f0e-4d7c-9b8a-7a6b5c4d3e2f",
+      "email_hash": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "purpose_key": "newsletter",
+      "purpose_version": 1,
+      "evidence_id": "f2c1d0e9-8b7a-4c6d-9e5f-4a3b2c1d0e9f"
+    }
+  ]
+}

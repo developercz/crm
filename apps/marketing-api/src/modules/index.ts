@@ -1,0 +1,58 @@
+import type { Contract } from '../platform/contract.js'
+import type { TenantKeys } from '../platform/crypto.js'
+import type { Db } from '../platform/db.js'
+import type { Localization } from '../platform/i18n.js'
+import type { Journals } from '../platform/journal.js'
+import type { Metrics } from '../platform/metrics.js'
+import { moduleOrder, type ModuleDefinition } from '../platform/modules.js'
+import type { PolicyReader } from '../platform/policies.js'
+import type { QuotaBackend } from '../platform/quota.js'
+import { audienceModule, type AudiencePort } from './audience/index.js'
+import { auditModule } from './audit/index.js'
+import { consentModule, type ConsentPort } from './consent/index.js'
+import type { CrmClient } from './crm_connector/client.js'
+import { crmConnectorModule } from './crm_connector/index.js'
+import { deliveryModule, type DeliveryPort } from './delivery/index.js'
+import type { EmailTransport } from './delivery/transport.js'
+import { formsModule } from './forms/index.js'
+import { privacyModule, type PrivacyPort } from './privacy/index.js'
+import { settingsModule } from './settings/index.js'
+import { tenantsModule } from './tenants/index.js'
+
+// Registr modulů Marketingu (ADR-33, ADR-240). Moduly se skládají v pořadí závislostí a dostávají porty modulů,
+// na kterých závisí. Do cizího schématu modul nepřistupuje, hlídá to architektonický test.
+
+export type ModuleDeps = {
+  db: Db
+  contract: Contract
+  policies: PolicyReader
+  localization: Localization
+  keys: TenantKeys
+  journals: Journals
+  quota: QuotaBackend
+  metrics: Metrics | null
+  transport: EmailTransport
+  publicBaseUrl: string
+  senders: Map<string, { transactional: string }>
+  providerWebhookSecrets: Map<string, string[]>
+  crm: Map<string, { client: CrmClient; webhookSecrets: string[] }>
+}
+
+export type Registry = { modules: ModuleDefinition[]; ports: { audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; privacy: PrivacyPort } }
+
+export function createModules(deps: ModuleDeps): Registry {
+  const tenants = tenantsModule({ localization: deps.localization })
+  const settings = settingsModule({ contract: deps.contract, policies: deps.policies })
+  const audience = audienceModule()
+  const delivery = deliveryModule({ db: deps.db, keys: deps.keys, transport: deps.transport, localization: deps.localization, policies: deps.policies, publicBaseUrl: deps.publicBaseUrl, senders: deps.senders, providerWebhookSecrets: deps.providerWebhookSecrets, metrics: deps.metrics, audience: audience.port })
+  const consent = consentModule({ db: deps.db, keys: deps.keys, journals: deps.journals, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, audience: audience.port, delivery: delivery.port, tenants: tenants.port })
+  const forms = formsModule({ db: deps.db, keys: deps.keys, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, publicBaseUrl: deps.publicBaseUrl, audience: audience.port, consent: consent.port, delivery: delivery.port, settings: settings.port, tenants: tenants.port })
+  const privacy = privacyModule({ journals: deps.journals, audience: audience.port, consent: consent.port, delivery: delivery.port })
+  const crm = crmConnectorModule({ db: deps.db, keys: deps.keys, policies: deps.policies, metrics: deps.metrics, connections: deps.crm, audience: audience.port, privacy: privacy.port, tenants: tenants.port })
+  const modules = [tenants.module, settings.module, auditModule(), audience.module, delivery.module, consent.module, forms, privacy.module, crm]
+  const order = moduleOrder(modules)
+  return { modules: order.map((id) => modules.find((m) => m.id === id)!), ports: { audience: audience.port, consent: consent.port, delivery: delivery.port, privacy: privacy.port } }
+}
+
+// Jména modulů v pořadí migrací. Nezávisí na konfiguraci, aby je mohl číst nástroj migrací bez tajemství.
+export const MODULE_IDS = ['tenants', 'settings', 'audit', 'audience', 'delivery', 'consent', 'forms', 'privacy', 'crm_connector']

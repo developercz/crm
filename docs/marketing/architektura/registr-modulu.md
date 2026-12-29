@@ -1,0 +1,46 @@
+# Registr modulů Marketingu
+
+Podle kódu v `apps/marketing-api/src/modules/index.ts` (ADR-33, ADR-38, ADR-240). Modul má vlastní schéma Postgresu se stejným jménem a do cizího schématu nepřistupuje. Cizí modul používá jen přes jeho port z `index.ts`. Obojí hlídá `apps/marketing-api/test/architecture.test.ts`.
+
+## Procesy
+
+Jeden image, role podle `MARKETING_PROCESS` (ADR-222, ADR-240).
+
+| Proces | Trasy | Host | Co dělá |
+|---|---|---|---|
+| api | operace s `x-process: api` | marketing | přihlášení uživatelé realmu marketing a klient crm |
+| public | `x-process: public` | forms | hostovaný formulář, výzva, odeslání s CORS, potvrzení double opt-in, centrum preferencí, odhlášení podle RFC 8058, skript pro vložení |
+| inbound | `x-process: inbound` | inbound.marketing | webhooky CRM a poskytovatele, ověření podpisu, inbox, 202 |
+| worker | žádné | žádný | inbox, outbox, úlohy po tenantech |
+
+Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`, `/metrics`).
+
+## Moduly
+
+| Modul | Kategorie | Závisí na | Port | Operace a práce |
+|---|---|---|---|---|
+| tenants | platforma | | `TenantsPort.info` | getCurrentUser, getMessageBundle |
+| settings | platforma | tenants | `SettingsPort.activeOrigins` | politiky, povolené původy |
+| audit | platforma | tenants | | listAudit |
+| audience | doménový | tenants | `AudiencePort` (odběratelé, odkazy na CRM, zámky výmazu, výmaz, úklid) | |
+| delivery | doménový | tenants, audience | `DeliveryPort` (potlačení, denní strop potvrzení, zpráva double opt-in, blokace odesílání) | potlačovací seznam, outbox `delivery.send_doi`, inbox poskytovatele |
+| consent | doménový | tenants, audience, delivery | `ConsentPort` (účely, žádost, stav, výmaz, přehrání deníku) | odběratelé a souhlasy, účely, potvrzení, preference, odhlášení, outbox `consent.complaint_received`, úloha `consent.pending_cleanup` |
+| forms | doménový | tenants, settings, audience, consent, delivery | | formuláře, kód pro vložení, veřejné odeslání |
+| privacy | doménový | tenants, audience, consent, delivery | `PrivacyPort` (výmaz s deníkem, přehrání) | |
+| crm_connector | konektor | tenants, audience, privacy | | inbox CRM, outbox `crm_connector.confirm_erasure`, úloha `crm_connector.reconcile` |
+
+Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
+
+## Fronty a úlohy
+
+Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_base_seconds` krát 2 na (pokus minus 1) do `outbox_retry_max_seconds` s náhodnou složkou, nejméně podle Retry-After, a dead letter po `outbox_max_attempts` (ADR-135). Položka dead zůstává a provoz ji vrátí do pending po opravě příčiny (`provoz.md`).
+
+| Typ | Fronta | Obsluha |
+|---|---|---|
+| `delivery.send_doi` | outbox | potvrzovací zpráva přes port poskytovatele, odloží se při blokaci odesílání |
+| `consent.complaint_received` | outbox | stížnost odvolá souhlas s obchodním sdělením (P4) |
+| `crm_connector.confirm_erasure` | outbox | potvrzení výmazu do CRM |
+| `crm` | inbox | události kontaktů a leadů, zámek, uvolnění a dokončení výmazu |
+| `provider` | inbox | doručení, odrazy a stížnosti |
+| `consent.pending_cleanup` | úloha, hodinově | smaže nepotvrzená přihlášení po `pending_subscriber_retention_days` |
+| `crm_connector.reconcile` | úloha, `crm_reconciliation_interval_hours` | rekonciliace změn z CRM |

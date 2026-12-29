@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1.7
+# Image Marketingu: procesy api, public, inbound a worker z jednoho image podle MARKETING_PROCESS (ADR-222, ADR-240).
+# Vícestupňový build, běh bez rootu v distroless Node, obrazy připnuté přes digest (CLAUDE.md, ADR-60, ADR-168).
+# Stejné základní obrazy jako image API CRM, aby je hlídal tentýž denní sken a obnova digestů (ADR-166).
+ARG NODE_IMAGE=node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+# pnpm s ověřeným otiskem z package.json a pnpm-lock.yaml (B11-K1).
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY tools/ci/install-pnpm.sh tools/ci/
+RUN sh tools/ci/install-pnpm.sh .
+COPY apps/marketing-api/package.json apps/marketing-api/
+COPY packages/i18n-runtime/package.json packages/i18n-runtime/
+COPY packages/standard-webhooks/package.json packages/standard-webhooks/
+RUN pnpm install --frozen-lockfile --filter @crm/marketing-api...
+COPY packages/i18n-runtime packages/i18n-runtime
+COPY packages/standard-webhooks packages/standard-webhooks
+COPY apps/marketing-api apps/marketing-api
+# Sdílené balíčky se sestaví před aplikací, deploy je přibalí do node_modules jako sestavený dist (ADR-222).
+RUN pnpm --filter @crm/i18n-runtime build \
+ && pnpm --filter @crm/standard-webhooks build \
+ && pnpm --filter @crm/marketing-api build \
+ && pnpm --filter @crm/marketing-api deploy --prod --legacy /out
+
+FROM ${RUNTIME_IMAGE} AS runtime
+ENTRYPOINT []
+ENV PATH=/nodejs/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NODE_ENV=production \
+    CONTRACT_PATH=/app/contract/marketing-openapi.yaml \
+    JOURNAL_SCHEMA_DIR=/app/contract/schemas \
+    MESSAGES_DIR=/app/i18n/messages \
+    MIGRATIONS_DIR=/app/migrations
+WORKDIR /app
+COPY --from=build /out/node_modules ./node_modules
+COPY --from=build /out/package.json ./package.json
+COPY --from=build /src/apps/marketing-api/dist ./dist
+COPY apps/marketing-api/migrations ./migrations
+COPY docs/marketing/api/marketing-openapi-v0.1.yaml ./contract/marketing-openapi.yaml
+COPY docs/marketing/provoz/schemas ./contract/schemas
+COPY i18n/marketing ./i18n/messages
+# Uživatel nonroot (65532) bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.
+USER 65532:65532
+EXPOSE 8080 9000
+CMD ["node", "dist/main.js"]

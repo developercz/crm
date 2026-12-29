@@ -1,0 +1,473 @@
+/* Vlastní vizuální styl Marketingu (ADR-71, ADR-247). Tokeny v proměnných CSS, logické vlastnosti kvůli jazykům. */
+:root {
+  --mk-ink: #17212b;
+  --mk-muted: #4b5866;
+  --mk-line: #c7ced6;
+  --mk-surface: #f5f7f8;
+  --mk-card: #ffffff;
+  --mk-accent: #0e5c4f;
+  --mk-accent-strong: #0a4239;
+  --mk-accent-ink: #ffffff;
+  --mk-warn: #8a4b00;
+  --mk-danger: #a11d2b;
+  --mk-focus: #c97a00;
+  --mk-radius: 0.5rem;
+  --mk-space: 1rem;
+  --mk-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: 1rem/1.5 var(--mk-font);
+  color: var(--mk-ink);
+  background: var(--mk-surface);
+  overflow-wrap: break-word;
+}
+
+:focus-visible,
+[data-focus-visible] {
+  outline: 3px solid var(--mk-focus);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--mk-accent-strong);
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  inset-inline-start: -999px;
+}
+.skip:focus {
+  inset-inline-start: var(--mk-space);
+  inset-block-start: var(--mk-space);
+  background: var(--mk-card);
+  padding: 0.5rem;
+  z-index: 10;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  min-block-size: 100vh;
+}
+
+.topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mk-space);
+  padding: 0.75rem var(--mk-space);
+  background: var(--mk-accent-strong);
+  color: var(--mk-accent-ink);
+}
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin-inline-end: auto;
+}
+.link-button {
+  background: none;
+  border: 1px solid currentColor;
+  color: inherit;
+  border-radius: var(--mk-radius);
+  padding: 0.25rem 0.75rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sidenav {
+  background: var(--mk-card);
+  border-inline-end: 1px solid var(--mk-line);
+  padding: var(--mk-space) 0;
+}
+.sidenav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sidenav a {
+  display: block;
+  padding: 0.6rem var(--mk-space);
+  text-decoration: none;
+  color: var(--mk-ink);
+  border-inline-start: 4px solid transparent;
+}
+.sidenav a[aria-current='page'] {
+  border-inline-start-color: var(--mk-accent);
+  background: #e6f0ee;
+  font-weight: 600;
+}
+
+.content {
+  padding: calc(var(--mk-space) * 1.5);
+  min-inline-size: 0;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mk-space);
+  margin-block-end: var(--mk-space);
+}
+h1 {
+  font-size: 1.6rem;
+  margin: 0;
+  /* Dlouhá e-mailová adresa v nadpisu se zalomí kdekoli, aby se stránka vešla do 320 CSS px. */
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 1.2rem;
+  margin: 1.5rem 0 0.75rem;
+}
+.lead {
+  color: var(--mk-muted);
+  max-inline-size: 60ch;
+}
+.hint {
+  color: var(--mk-muted);
+  font-size: 0.9rem;
+  margin: 0.25rem 0 0;
+}
+.muted {
+  color: var(--mk-muted);
+}
+.empty {
+  padding: var(--mk-space);
+  border: 1px dashed var(--mk-line);
+  border-radius: var(--mk-radius);
+  background: var(--mk-card);
+}
+
+.btn {
+  font: inherit;
+  border-radius: var(--mk-radius);
+  padding: 0.5rem 1rem;
+  border: 2px solid var(--mk-accent);
+  cursor: pointer;
+  min-block-size: 2.5rem;
+}
+.btn-primary {
+  background: var(--mk-accent);
+  color: var(--mk-accent-ink);
+}
+.btn-secondary {
+  background: var(--mk-card);
+  color: var(--mk-accent-strong);
+}
+.btn-danger {
+  background: var(--mk-danger);
+  border-color: var(--mk-danger);
+  color: #fff;
+}
+.btn[data-disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-block-end: var(--mk-space);
+  max-inline-size: 32rem;
+}
+.field input,
+.field textarea {
+  font: inherit;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--mk-muted);
+  border-radius: var(--mk-radius);
+  background: var(--mk-card);
+  inline-size: 100%;
+}
+.field [slot='errorMessage'],
+.field-error {
+  color: var(--mk-danger);
+  font-size: 0.9rem;
+}
+.field.inline {
+  margin: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--mk-space);
+  margin-block-end: var(--mk-space);
+}
+.toolbar .field {
+  margin: 0;
+  flex: 1 1 16rem;
+}
+
+.alert {
+  border: 1px solid var(--mk-danger);
+  background: #fbeaec;
+  color: var(--mk-danger);
+  padding: 0.75rem var(--mk-space);
+  border-radius: var(--mk-radius);
+  margin-block: var(--mk-space);
+}
+.status:empty {
+  display: none;
+}
+
+.table-wrap {
+  /* Skryté popisky sloupců s absolutní polohou zůstanou uvnitř posuvné oblasti a nerozšíří stránku (WCAG 1.4.10). */
+  position: relative;
+  overflow-x: auto;
+  background: var(--mk-card);
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+}
+table {
+  border-collapse: collapse;
+  inline-size: 100%;
+}
+th,
+td {
+  text-align: start;
+  padding: 0.6rem 0.75rem;
+  border-block-end: 1px solid var(--mk-line);
+  vertical-align: top;
+}
+th {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--mk-muted);
+}
+tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  border: 1px solid currentColor;
+}
+.badge-granted {
+  color: var(--mk-accent-strong);
+}
+.badge-pending {
+  color: var(--mk-warn);
+}
+.badge-withdrawn,
+.badge-objected {
+  color: var(--mk-danger);
+}
+.badge-none {
+  color: var(--mk-muted);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem var(--mk-space);
+}
+.facts dt {
+  color: var(--mk-muted);
+}
+.facts dd {
+  margin: 0;
+}
+
+.timeline {
+  padding-inline-start: 1.25rem;
+}
+.timeline li {
+  margin-block-end: 0.5rem;
+}
+.when {
+  color: var(--mk-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(15 23 32 / 0.5);
+  display: grid;
+  place-items: center;
+  padding: var(--mk-space);
+  z-index: 20;
+}
+.modal {
+  background: var(--mk-card);
+  border-radius: calc(var(--mk-radius) * 1.5);
+  max-inline-size: 36rem;
+  inline-size: 100%;
+  max-block-size: 90vh;
+  overflow: auto;
+}
+.dialog {
+  padding: calc(var(--mk-space) * 1.5);
+  outline: none;
+}
+.dialog h2 {
+  margin-block-start: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block-start: var(--mk-space);
+}
+
+.radio-group,
+.checkbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-block-end: var(--mk-space);
+}
+.radio-group > [slot='label'],
+.radio-group > label:first-child,
+.checkbox-group > label:first-child {
+  font-weight: 600;
+}
+.react-aria-Radio,
+.react-aria-Checkbox,
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+.react-aria-Radio::before,
+.react-aria-Checkbox::before,
+.checkbox::before {
+  content: '';
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  border: 2px solid var(--mk-muted);
+  border-radius: 0.25rem;
+  flex: none;
+}
+.react-aria-Radio::before {
+  border-radius: 50%;
+}
+.react-aria-Radio[data-selected]::before,
+.react-aria-Checkbox[data-selected]::before,
+.checkbox[data-selected]::before {
+  background: var(--mk-accent);
+  border-color: var(--mk-accent);
+  box-shadow: inset 0 0 0 3px var(--mk-card);
+}
+.react-aria-Radio[data-disabled],
+.react-aria-Checkbox[data-disabled] {
+  color: var(--mk-muted);
+}
+.react-aria-Radio[data-focus-visible],
+.react-aria-Checkbox[data-focus-visible],
+.checkbox[data-focus-visible] {
+  outline: 3px solid var(--mk-focus);
+  outline-offset: 2px;
+}
+
+.panel {
+  background: var(--mk-card);
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  padding: var(--mk-space);
+  margin-block-end: calc(var(--mk-space) * 1.5);
+}
+.panel h2 {
+  margin-block-start: 0;
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--mk-space);
+}
+.plain-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mk-space);
+  align-items: center;
+  padding-block: 0.4rem;
+  border-block-end: 1px solid var(--mk-line);
+  overflow-wrap: anywhere;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 0 var(--mk-space);
+}
+
+.code-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-block-end: var(--mk-space);
+}
+.code-block label {
+  font-weight: 600;
+}
+.code-block textarea {
+  font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  inline-size: 100%;
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  padding: 0.5rem;
+  background: #fbfcfc;
+}
+.code-block .btn {
+  align-self: flex-start;
+}
+code {
+  overflow-wrap: anywhere;
+}
+
+/* Úzká obrazovka: navigace nad obsahem, obsah se vejde do 320 CSS px (WCAG 1.4.10). */
+@media (max-width: 48rem) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidenav {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--mk-line);
+    padding: 0;
+  }
+  .sidenav ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .sidenav a {
+    border-inline-start: 0;
+    border-block-end: 4px solid transparent;
+  }
+  .sidenav a[aria-current='page'] {
+    border-block-end-color: var(--mk-accent);
+  }
+  .content {
+    padding: var(--mk-space);
+  }
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
