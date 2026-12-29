@@ -436,6 +436,8 @@ Při třech vývojářích na plný úvazek bez jiné práce zhruba 2 až 3,5 m�
 
 ## 20. Otázky na vlastníka
 
+**Rozhodnuto vlastníkem 29. 12. 2026:** ADR-221 až ADR-231 schválené. O2 až O10 podle doporučení (monorepo, tenant a RLS hned, A6 zrušeno, okruh MK na pořadí 5, řady přes poskytovatele s Reply-To, vlastní Valkey, DMARC zatím externě nebo ručně, body za předání jako signály z CRM, návštěvy jen z měřeného odkazu). O1 výběr poskytovatele podle kritérií v 9.6 a O11 název aplikace zůstávají otevřené.
+
 - **O1** Poskytovatel. Doporučení: rozhodnout podle tabulky kritérií v 9.6 po porovnání nabídek, s důrazem na EU region a podpis vlastních hlaviček DKIM.
 - **O2** Umístění kódu. Doporučení: monorepo `apps/marketing-*` se sdílenými balíčky (ADR-222).
 - **O3** Multitenance. Doporučení: tenant v datech a RLS hned, provoz více tenantů až s rozhodnutím o prodeji (ADR-229).

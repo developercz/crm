@@ -19,7 +19,7 @@ Stav k 23. 12. 2026, doplněno 28. 12. 2026 o okruh Marketing (MK). Dokument je 
 | 2 | Vlastní pole, rozložení a validace (P) | Admin musí přidat pole bez vývojáře. | 50 až 80 | F2 |
 | 3 | Správa konfigurace a sandboxy (K) | Bez verzování a přenosu konfigurace je bod 2 nebezpečný. | 20 až 35 | F2, souběžně s P |
 | 4 | Dokončení integrací (I) | Konektory C2 až C4 jsou součást F1, zbytek F2 a F3. | podle plánu F1 až F3, navíc 15 až 25 | F1 až F3 |
-| návrh 5, další okruhy o jedno níž | Marketing (MK), samostatná aplikace | Firma nemá marketingový nástroj a vlastník rozhodl vyvinout vlastní, prodejný zvlášť (ADR-221). Stojí na hotovém veřejném API a webhookách (I1, I2) a nahrazuje A6, proto před automatizací. Pořadí rozhodne vlastník. | 124 až 191 (z toho 10 až 16 změny CRM), provoz pro prodej dalších 20 až 35 | F2 po pilotu, `docs/plan/plan-marketing.md` |
+| 5, další okruhy o jedno níž (rozhodnuto 29. 12. 2026) | Marketing (MK), samostatná aplikace | Firma nemá marketingový nástroj a vlastník rozhodl vyvinout vlastní, prodejný zvlášť (ADR-221). Stojí na hotovém veřejném API a webhookách (I1, I2) a nahrazuje A6, proto před automatizací. Pořadí schválil vlastník 29. 12. 2026. | 124 až 191 (z toho 10 až 16 změny CRM), provoz pro prodej dalších 20 až 35 | F2 po pilotu, `docs/plan/plan-marketing.md` |
 | 5 | Automatizace (A) | Opakované úkony a upozornění bez vývojáře, přidělování leadů, playbooky fází, sekvence a obohacení z registrů. | 50 až 85 | pravidla s vlastními poli v F2, zbytek F3 |
 | 6 | Mobilní aplikace (M) | Obchodníci v terénu. | 35 až 90 podle varianty | F3 |
 | 7 | AI asistent a predikce (AI) | Shrnutí a doporučení. Predikce až s daty z provozu. | 25 až 45 | F3, predikce po 6 až 12 měsících dat |
@@ -126,13 +126,13 @@ Celkem zhruba 310 až 550 MD nad rámec F1 až F3 bez okruhu MK. S okruhem MK (n
 
 - Přidělování leadů: pravidla podle teritoria, země, jazyka a zdroje, střídání mezi obchodníky nebo podle vytížení, v nastavení. Navazuje na lhůtu první reakce (ADR-105) a stav uživatele (ADR-138), nedostupného přeskočí.
 - Playbooky fází: vstup obchodu do fáze založí úkoly a připomínky podle šablony fáze, například follow-up 3 dny po Nabídce. Je to předkonfigurované pravidlo nad událostí přechodu fáze, ne nový mechanismus.
-- ~~Sekvence kroků: řada e-mailů a úkolů pro lead nebo kontakt s automatickým zastavením, když kontakt odpoví nebo se změní stav. Potřebuje konektor M365 (C2), souhlasy a výmaz (ADR-59).~~ **Nahrazeno 28. 12. 2026** jedním enginem řad v Marketingu (navržený ADR-228, `docs/plan/plan-marketing.md` oddíl 13). Automatizace CRM zůstává u pravidel událost, podmínka a akce.
+- ~~Sekvence kroků: řada e-mailů a úkolů pro lead nebo kontakt s automatickým zastavením, když kontakt odpoví nebo se změní stav. Potřebuje konektor M365 (C2), souhlasy a výmaz (ADR-59).~~ **Nahrazeno 28. 12. 2026** jedním enginem řad v Marketingu (ADR-228 schválený 29. 12. 2026, `docs/plan/plan-marketing.md` oddíl 13). Automatizace CRM zůstává u pravidel událost, podmínka a akce.
 - Obohacení firem z veřejných registrů (ARES, VIES) při založení firmy. IČO po vytvoření spravuje ERP (ADR-55), obohacení proto plní jen pole, která ERP nevlastní, a ukáže návrh k potvrzení.
 - Pravidla vznikají souběžně s vlastními poli (bod 3), protože sdílejí jazyk podmínek. Proto začátek už v F2.
 
 **ADR:** model pravidel, seznam akcí, ochrana proti cyklům, vztah k ADR-54, přidělování leadů, sekvence a souhlasy, obohacení z registrů a vztah k ADR-55.
 
-**Úkoly:** A1 model a vyhodnocení (12 až 18), A2 akce a časovače (10 až 18), A3 UI a historie běhů (8 až 14), A4 přidělování leadů (5 až 8), A5 playbooky fází (4 až 6), ~~A6 sekvence po C2 (8 až 12)~~ (nahrazeno řadami Marketingu podle navrženého ADR-228), A7 obohacení z registrů (4 až 7).
+**Úkoly:** A1 model a vyhodnocení (12 až 18), A2 akce a časovače (10 až 18), A3 UI a historie běhů (8 až 14), A4 přidělování leadů (5 až 8), A5 playbooky fází (4 až 6), ~~A6 sekvence po C2 (8 až 12)~~ (nahrazeno řadami Marketingu podle ADR-228, schváleno 29. 12. 2026), A7 obohacení z registrů (4 až 7).
 
 ## 7. Mobilní aplikace (M)
 
