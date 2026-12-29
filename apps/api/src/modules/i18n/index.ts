@@ -2,14 +2,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Selectable } from 'kysely'
 import { refById, type ModuleDefinition, type ReplayRef, type RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
-import { icuParams, msg, problems, type Localization, type Translate } from '../../platform/problem.js'
+import { msg, problems, type Localization, type Translate } from '../../platform/problem.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { writeAudit } from '../../platform/audit.js'
 import { readUserPreferences, userTimeZone, writeUserLocale, writeUserTimeZone } from '../../platform/users.js'
 import { validTimeZone } from '../../platform/business-time.js'
-import { checkMessage, type ShippedMessages } from '../../platform/messages.js'
+import { checkMessage, createTranslator, negotiateLocale } from '@crm/i18n-runtime'
+import type { ShippedMessages } from '@crm/i18n-runtime/node'
 import type { PolicyReader } from '../../platform/policies.js'
-import { IntlMessageFormat } from 'intl-messageformat'
 
 type Row = Selectable<Database['i18n.locales']>
 
@@ -87,48 +87,17 @@ export function createLocalization(db: Db, shipped: ShippedMessages, policies: P
       if (userId) return (await userLocale(db, userId, defaultLocale)).effective
       if (!acceptLanguage) return defaultLocale
       const enabled = await enabledLocales(db)
-      return pickLanguage(acceptLanguage, enabled) ?? defaultLocale
+      return negotiateLocale(acceptLanguage, enabled, defaultLocale)
     },
     async translator(locale) {
       const hit = cache.get(locale)
       if (hit && fresh(hit.at)) return hit.translate
       const texts = catalog.resolve(await languages(), locale, await policies.get<string>('default_locale'))
-      const compiled = new Map<string, IntlMessageFormat>()
-      const translate: Translate = (m) => {
-        const text = texts[m.key]
-        if (text === undefined) return m.key
-        let f = compiled.get(m.key)
-        if (!f) {
-          f = new IntlMessageFormat(text, locale)
-          compiled.set(m.key, f)
-        }
-        return String(f.format(icuParams(m.params, locale)))
-      }
+      const translate: Translate = createTranslator(locale, texts)
       cache.set(locale, { at: Date.now(), translate })
       return translate
     },
   }
-}
-
-// Nejvhodnější zapnutý jazyk z Accept-Language podle váhy q. Shoda celého kódu, jinak primárního jazyka.
-export function pickLanguage(header: string, enabled: string[]): string | null {
-  const wanted = header
-    .split(',')
-    .map((part, i) => {
-      const [tag, ...rest] = part.trim().split(';')
-      const q = Number(rest.find((r) => r.trim().startsWith('q='))?.trim().slice(2) ?? 1)
-      return { tag: tag!.trim(), q: Number.isFinite(q) ? q : 0, i }
-    })
-    .filter((w) => w.tag && w.q > 0)
-    .sort((a, b) => b.q - a.q || a.i - b.i)
-  for (const w of wanted) {
-    const exact = enabled.find((e) => e.toLowerCase() === w.tag.toLowerCase())
-    if (exact) return exact
-    const primary = w.tag.split('-')[0]!.toLowerCase()
-    const partial = enabled.find((e) => e.split('-')[0]!.toLowerCase() === primary)
-    if (partial) return partial
-  }
-  return null
 }
 
 // ---------- modul ----------

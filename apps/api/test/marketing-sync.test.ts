@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 import { SecretBox } from '../src/platform/secret-box.js'
-import { webhookTransport } from '../src/platform/webhook-target.js'
+import { pinnedHttpsTransport as webhookTransport } from '@crm/outbound-gateway'
 import { fakeResolver, webhookReceiver } from './webhook-receiver.js'
 
 // Synchronizace integrace (ADR-234), aktivita se směrem a její odběr (ADR-236) a preferovaný jazyk komunikace (ADR-238).

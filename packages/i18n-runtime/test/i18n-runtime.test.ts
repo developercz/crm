@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkBundles, checkMessage, createFormats, createTranslator, msg, negotiateLocale } from '../src/index.js'
 import { loadShippedMessages } from '../src/node.js'
@@ -48,15 +48,5 @@ describe('texty ICU', () => {
     expect(f.date('2026-12-29').replace(/\s/g, ' ')).toBe('29. 12. 2026')
     expect(f.parseDecimal('1 234,5')).toBe('1234.5')
     expect(f.list(['a', 'b']).replace(/\s/g, ' ')).toBe('a a b')
-  })
-})
-
-// Kopie formátování z webu CRM se nesmí rozejít do doby, než web CRM přejde na balíček (ADR-222). Porovnává se text
-// souboru bez úvodního komentáře, ne import, takže balíček na apps/ nezávisí.
-describe('shoda s webem CRM', () => {
-  it('format.ts je beze změny chování stejný jako apps/web/src/i18n/format.ts', () => {
-    const body = (p: string) => readFileSync(p, 'utf8').split('\n').slice(3).join('\n')
-    const root = resolve(import.meta.dirname, '../../..')
-    expect(body(resolve(root, 'packages/i18n-runtime/src/format.ts'))).toBe(body(resolve(root, 'apps/web/src/i18n/format.ts')))
   })
 })

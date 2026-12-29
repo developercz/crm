@@ -1,4 +1,4 @@
-// Čtení a zápis částek ve formulářích podle jazyka je v src/i18n/format.ts (parseAmount, decimalInput).
+// Čtení a zápis částek ve formulářích podle jazyka je ve sdíleném balíčku @crm/i18n-runtime (parseAmount, decimalInput).
 // Měny obchodu určuje politika allowed_currencies (currencies.ts, ADR-181).
 
 // Součet částek Money.amount v setinách jako celé číslo, bez chyb zaokrouhlení plovoucí čárky. Výsledek je zase ve tvaru Money.amount.

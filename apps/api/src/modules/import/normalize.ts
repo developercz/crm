@@ -51,3 +51,18 @@ export function snippet(raw: string | null, max: number): string | null {
   if (!t) return null
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
+
+// Jazyk komunikace na kód BCP 47 ve tvaru preferred_locale (ADR-238, ADR-253): jazyk malými písmeny a nepovinný region
+// velkými, oddělovač pomlčka nebo podtržítko (en-us na en-US, pt_BR na pt-BR). Mapa hodnot zdroje má přednost, takže
+// popisek číselníku (English) jde převést výslovně. Jiný tvar, například s písmem (zh-Hant) nebo více jazyků, vrací null.
+export const LOCALE_PATTERN = /^[a-z]{2,3}(-[A-Z]{2})?$/
+export function toLocale(raw: string | null | undefined, valueMap: { source_value: string; locale: string }[] = []): string | null {
+  if (!raw) return null
+  const v = raw.trim()
+  const mapped = valueMap.find((m) => m.source_value === v)
+  if (mapped) return mapped.locale
+  const m = /^([A-Za-z]{2,3})(?:[-_]([A-Za-z]{2}))?$/.exec(v)
+  if (!m) return null
+  const code = m[2] ? `${m[1]!.toLowerCase()}-${m[2].toUpperCase()}` : m[1]!.toLowerCase()
+  return LOCALE_PATTERN.test(code) ? code : null
+}

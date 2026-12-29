@@ -15,7 +15,7 @@ import { detectImported } from '../dedupe/index.js'
 import { SourceError, type ImportAdapter, type ImportObject, type SourceCatalog, type SourceLeadConversion, type SourceLinks, type SourcePage, type SourceRecord } from './adapters/types.js'
 import { withDefaults, type MappingDocument } from './mapping.js'
 import { publishRunCompleted, type ObjectCounts, type RunCounts, type RunRow, type RunScope } from './runs.js'
-import { normalizeEmail, normalizeIco, snippet, toAmount, toE164 } from './normalize.js'
+import { normalizeEmail, normalizeIco, snippet, toAmount, toE164, toLocale } from './normalize.js'
 import { customPlan, customProperties, customValues, type CustomPlan } from './custom.js'
 import type { CustomObject } from './mapping.js'
 import type { CustomEntity } from '../../platform/custom-fields.js'
@@ -197,6 +197,14 @@ async function processAccount(ctx: PageContext, r: Extract<SourceRecord, { kind:
   return 'created'
 }
 
+// Jazyk komunikace ze zdroje (ADR-253). Nepřijatou hodnotu běh vynechá s varováním bez hodnoty a záznam převede (ADR-204 bod 3).
+function localeFor(ctx: PageContext, r: SourceRecord, object: 'contacts' | 'leads'): string | null {
+  if (!r.locale) return null
+  const locale = toLocale(r.locale, ctx.mapping.preferred_locale[object]?.value_map)
+  if (!locale) issue(ctx, r, 'warning', 'preferred_locale', 'api.import.jazyk_nejde_prevest')
+  return locale
+}
+
 async function processContact(ctx: PageContext, r: Extract<SourceRecord, { kind: 'contacts' }>): Promise<Outcome> {
   if (!r.lastName) return issue(ctx, r, 'error', 'last_name', 'api.import.chybi_prijmeni'), 'failed'
   if (r.lastName.length > 100) return issue(ctx, r, 'error', 'last_name', 'api.import.prilis_dlouhe'), 'failed'
@@ -210,7 +218,8 @@ async function processContact(ctx: PageContext, r: Extract<SourceRecord, { kind:
   const ownerId = owner(ctx, r)
   if (!ownerId) return 'failed'
   const custom = await customFor(ctx, r, 'contacts', ctx.catalog.currency)
-  const out = await importContact(ctx.w, { account_id: account.id, first_name: r.firstName, last_name: r.lastName, email, phone, owner_id: ownerId, custom }, origin(ctx, r))
+  const preferred_locale = localeFor(ctx, r, 'contacts')
+  const out = await importContact(ctx.w, { account_id: account.id, first_name: r.firstName, last_name: r.lastName, email, phone, owner_id: ownerId, custom, preferred_locale }, origin(ctx, r))
   if (out.result === 'existing') return 'existing'
   await countViolations(ctx, 'contact', out.view)
   ctx.counts.dedupe_candidates += (await detectImported(ctx.tx, 'contact', out.id)).candidates
@@ -248,9 +257,10 @@ async function processLead(ctx: PageContext, r: Extract<SourceRecord, { kind: 'l
   if (ownerId === undefined) return 'failed'
   // Lead HubSpotu je kontakt ve fázi lead (ADR-160), jeho vlastnosti se mapují na pole leadu podle mapování leads.
   const custom = await customFor(ctx, r, 'leads', ctx.catalog.currency)
+  const preferred_locale = localeFor(ctx, r, 'leads')
   const out = await importLead(
     ctx.w,
-    { first_name: p.firstName, last_name: p.lastName, company_name: companyName, email, phone, owner_id: ownerId, status: target.status, disqualification_reason_code: target.disqualification_reason_code, custom },
+    { first_name: p.firstName, last_name: p.lastName, company_name: companyName, email, phone, owner_id: ownerId, status: target.status, disqualification_reason_code: target.disqualification_reason_code, custom, preferred_locale },
     origin(ctx, r),
   )
   if (out.result === 'existing') return 'existing'
@@ -594,7 +604,7 @@ export function importRunnerJob(adapters: Map<string, ImportAdapter>, config: Im
 async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initial: RunRow, config: ImportConfig, recordFields: RecordFieldCatalog | null): Promise<number> {
   const deadline = Date.now() + config.timeBudgetSeconds * 1000
   const scope = initial.scope as RunScope
-  const mapping = withDefaults(initial.mapping as Partial<MappingDocument>)
+  const mapping = withDefaults(initial.mapping as Partial<MappingDocument>, initial.source)
   // Katalog se čte při každém průchodu, aby fáze přidaná ve zdroji během běhu nezůstala nepoznaná.
   const catalog = await adapter.catalog(ctx.signal, { pool: 'bulk', deadline })
   let run = initial
@@ -629,7 +639,7 @@ async function process(ctx: OwnTransactionContext, adapter: ImportAdapter, initi
     const object = run.current_object as ImportObject
     let page: SourcePage
     try {
-      page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null, deadline, customProperties: customProperties(mapping) })
+      page = await adapter.readPage(object, run.cursor, { signal: ctx.signal, icoProperty: mapping.ico_property, activitiesSince: scope.activities_since, minRemainingApiRequests: scope.min_remaining_api_requests ?? null, deadline, customProperties: customProperties(mapping), localeProperties: { contacts: mapping.preferred_locale.contacts?.source_property ?? null, leads: mapping.preferred_locale.leads?.source_property ?? null } })
     } catch (e) {
       // Zapsané stránky průchodu zůstávají, odložené volání jen ukončí průchod (ADR-163).
       if (e instanceof OutboundDeferred) return processed

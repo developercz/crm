@@ -237,6 +237,25 @@ describe('adaptér Salesforce (ADR-143, C7)', () => {
     expect((await adapter().catalog(new AbortController().signal).catch((e) => e)).code).toBe('source_daily_limit')
   })
 
+  it('jazyk komunikace z vlastního pole organizace: Contact ani Lead standardní pole jazyka nemají, neznámé pole odmítne dotaz (ADR-253)', async () => {
+    sf.describe.Contact = [...sf.describe.Contact!, 'Language__c']
+    sf.describe.Lead = ['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId', 'Language__c']
+    sf.objects.Contact = [{ Id: '003000000000001AAA', FirstName: 'Eva', LastName: 'Malá', Email: null, Phone: null, MobilePhone: null, AccountId: null, OwnerId: null, Language__c: 'en_US' }]
+    sf.objects.Lead = [{ Id: '00Q000000000001AAA', FirstName: 'Jan', LastName: 'Lead', Company: 'Alfa', Email: null, Phone: null, MobilePhone: null, Status: 'Open - Not Contacted', OwnerId: null, IsConverted: false, ConvertedContactId: null, ConvertedAccountId: null, ConvertedOpportunityId: null, Language__c: 'Čeština' }]
+    const locale = { contacts: 'Language__c', leads: 'Language__c' }
+    const contacts = (await readAll(adapter(), 'contacts', { ...options(), localeProperties: locale })).records
+    expect(contacts[0]).toMatchObject({ kind: 'contacts', locale: 'en_US' })
+    const leads = (await readAll(adapter(), 'leads', { ...options(), localeProperties: locale })).records
+    expect(leads[0]).toMatchObject({ kind: 'leads', locale: 'Čeština' })
+    expect(jobBodies().map((b) => b.query)).toEqual([
+      expect.stringMatching(/^SELECT Id, FirstName, LastName, Email, Phone, MobilePhone, AccountId, OwnerId, Language__c FROM Contact/),
+      'SELECT Id, FirstName, LastName, Company, Email, Phone, MobilePhone, Status, OwnerId, IsConverted, ConvertedContactId, ConvertedAccountId, ConvertedOpportunityId, Language__c FROM Lead',
+    ])
+    // Bez mapování jazyka záznam vlastnost locale nenese a dotaz pole nečte.
+    expect((await readAll(adapter(), 'contacts')).records[0]).not.toHaveProperty('locale')
+    expect((await adapter().readPage('contacts', null, { ...options(), localeProperties: { contacts: 'Neni__c' } }).catch((e) => e)).code).toBe('source_query_rejected')
+  })
+
   it('leady: otevřený s osobou a stavem, převedený jako odkaz na kontakt, firmu a obchod', async () => {
     sf.objects.Lead = [
       { Id: '00Q000000000001AAA', FirstName: 'Eva', LastName: 'Malá', Company: 'Alfa', Email: 'eva@example.cz', Phone: null, MobilePhone: '777 123 456', Status: 'Open - Not Contacted', OwnerId: '00G000000000001AAA', IsConverted: false, ConvertedContactId: null, ConvertedAccountId: null, ConvertedOpportunityId: null },

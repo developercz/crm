@@ -1,4 +1,4 @@
-import type { CustomField, CustomFieldEntity, ImportCustomFieldMapping, ImportLeadStageMapping, ImportMapping, ImportMappingWrite, ImportObject, ImportRun, ImportRunCreate, ImportRunScope, ImportSourceCatalog, Pipeline } from '../../api/types'
+import type { CustomField, CustomFieldEntity, ImportCustomFieldMapping, ImportLeadStageMapping, ImportLocaleMapping, ImportMapping, ImportMappingWrite, ImportObject, ImportRun, ImportRunCreate, ImportRunScope, ImportSourceCatalog, Pipeline } from '../../api/types'
 
 // Pravidla obrazovek importu (ADR-143, ADR-146, ADR-147). Úplnost mapování počítá stejně jako kontrola před během v API,
 // aby UI upozornilo na nemapované položky dřív, než je ohlásí zkušební běh nebo než zastaví ostrý běh.
@@ -16,13 +16,23 @@ export const CUSTOM_OBJECTS: CustomObject[] = ['accounts', 'contacts', 'leads', 
 export const CUSTOM_OBJECT_ENTITY: Record<CustomObject, CustomFieldEntity> = { accounts: 'account', contacts: 'contact', leads: 'lead', deals: 'deal' }
 export type CustomMappingDraft = { object: CustomObject; property: string; field: string; valueMap: Record<string, string> }
 
+// Jazyk komunikace kontaktů a leadů (ADR-253). Prázdná vlastnost znamená nemapovat, valueMap převádí hodnoty zdroje na kód.
+export const LOCALE_OBJECTS = ['contacts', 'leads'] as const
+export type LocaleObject = (typeof LOCALE_OBJECTS)[number]
+export type LocaleMappingDraft = { property: string; valueMap: { source: string; locale: string }[] }
+export const LOCALE_PATTERN = /^[a-z]{2,3}(-[A-Z]{2})?$/
+export const PROPERTY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,99}$/
+
 export type MappingDraft = {
   deals: Record<string, string>
   leads: Record<string, { status: LeadStatus; reason: string | null }>
   owners: Record<string, string>
   ico: string
   custom: CustomMappingDraft[]
+  locale: Record<LocaleObject, LocaleMappingDraft>
 }
+
+const localeDraft = (m: ImportLocaleMapping | undefined): LocaleMappingDraft => ({ property: m?.source_property ?? '', valueMap: (m?.value_map ?? []).map((v) => ({ source: v.source_value, locale: v.locale })) })
 
 export function toDraft(m: ImportMapping): MappingDraft {
   return {
@@ -31,7 +41,34 @@ export function toDraft(m: ImportMapping): MappingDraft {
     owners: Object.fromEntries(m.owners.map((x) => [x.source_owner_id, x.user_id])),
     ico: m.ico_property ?? '',
     custom: (m.custom_fields ?? []).map((c) => ({ object: c.object, property: c.source_property, field: c.field_key, valueMap: Object.fromEntries((c.value_map ?? []).map((v) => [v.source_value, v.code])) })),
+    locale: { contacts: localeDraft(m.preferred_locale?.contacts), leads: localeDraft(m.preferred_locale?.leads) },
   }
+}
+
+// Mapování jazyka se ukládá vždy výslovně, prázdná vlastnost je null (nemapovat). Neúplné řádky mapy hodnot se neukládají.
+function localeWrite(d: LocaleMappingDraft): ImportLocaleMapping {
+  const property = d.property.trim()
+  if (!property) return null
+  const valueMap = d.valueMap.filter((v) => v.source.trim() && v.locale.trim()).map((v) => ({ source_value: v.source.trim(), locale: v.locale.trim() }))
+  return { source_property: property, ...(valueMap.length ? { value_map: valueMap } : {}) }
+}
+
+// Chyby mapování jazyka se stejnými cestami jako API (ADR-253): platný název vlastnosti, kód jazyka BCP 47 a hodnota zdroje nejvýš jednou.
+export function localeMappingErrors(d: MappingDraft): Map<string, string> {
+  const errors = new Map<string, string>()
+  for (const object of LOCALE_OBJECTS) {
+    const m = d.locale[object]
+    const at = `preferred_locale.${object}`
+    if (m.property.trim() && !PROPERTY_PATTERN.test(m.property.trim())) errors.set(`${at}.source_property`, 'import.locale_property_invalid')
+    const seen = new Set<string>()
+    m.valueMap.forEach((v, i) => {
+      if (!v.source.trim() || !v.locale.trim()) return
+      if (!LOCALE_PATTERN.test(v.locale.trim())) errors.set(`${at}.value_map[${i}].locale`, 'import.locale_code_invalid')
+      if (seen.has(v.source.trim())) errors.set(`${at}.value_map[${i}].source_value`, 'import.locale_value_twice')
+      seen.add(v.source.trim())
+    })
+  }
+  return errors
 }
 
 const split = (k: string) => {
@@ -52,6 +89,7 @@ export function toWrite(d: MappingDraft): ImportMappingWrite {
         const valueMap = Object.entries(c.valueMap).filter(([, code]) => code).map(([source_value, code]) => ({ source_value, code }))
         return { object: c.object, source_property: c.property, field_key: c.field, ...(valueMap.length ? { value_map: valueMap } : {}) }
       }),
+    preferred_locale: { contacts: localeWrite(d.locale.contacts), leads: localeWrite(d.locale.leads) },
   }
 }
 

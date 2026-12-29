@@ -14,11 +14,21 @@ COPY tools/ci/install-pnpm.sh tools/ci/
 RUN sh tools/ci/install-pnpm.sh .
 COPY apps/api/package.json apps/api/
 COPY packages/conditions/package.json packages/conditions/
+COPY packages/i18n-runtime/package.json packages/i18n-runtime/
+COPY packages/outbound-gateway/package.json packages/outbound-gateway/
+COPY packages/standard-webhooks/package.json packages/standard-webhooks/
 RUN pnpm install --frozen-lockfile --filter @crm/api...
 COPY packages/conditions packages/conditions
+COPY packages/i18n-runtime packages/i18n-runtime
+COPY packages/outbound-gateway packages/outbound-gateway
+COPY packages/standard-webhooks packages/standard-webhooks
 COPY apps/api apps/api
-# Sdílený jazyk podmínek (ADR-200) se sestaví před API, deploy ho přibalí do node_modules jako sestavený dist.
+# Sdílené balíčky (jazyk podmínek ADR-200, texty ICU, brána odchozích volání a Standard Webhooks ADR-246, ADR-255) se sestaví
+# před API, deploy je přibalí do node_modules jako sestavený dist.
 RUN pnpm --filter @crm/conditions build \
+ && pnpm --filter @crm/i18n-runtime build \
+ && pnpm --filter @crm/outbound-gateway build \
+ && pnpm --filter @crm/standard-webhooks build \
  && pnpm --filter @crm/api build \
  && pnpm --filter @crm/api deploy --prod --legacy /out
 
@@ -40,7 +50,7 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/api/dist ./dist
 COPY apps/api/migrations ./migrations
-COPY docs/api/crm-openapi-v1.53.yaml ./contract/crm-openapi.yaml
+COPY docs/api/crm-openapi-v1.54.yaml ./contract/crm-openapi.yaml
 COPY docs/events/schemas ./contract/events
 COPY docs/provoz/schemas/erasure-journal-entry.v1.json ./contract/erasure-journal-entry.v1.json
 COPY docs/config/config-package.v1.schema.json ./contract/config-package.v1.schema.json

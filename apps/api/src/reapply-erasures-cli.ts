@@ -2,7 +2,7 @@ import { loadErasureToolConfig } from './platform/config.js'
 import { createDb } from './platform/db.js'
 import { journalValidator, reapplyErasures } from './platform/erasure.js'
 import { legacyErasureJournal, s3ErasureJournalReader, s3Storage } from './platform/storage.js'
-import { loadShippedMessages } from './platform/messages.js'
+import { loadShippedMessages } from '@crm/i18n-runtime/node'
 import { createModules, noErasureJournal } from './modules/index.js'
 
 // Po obnově databáze ze zálohy znovu uplatní výmazy osobních údajů z deníku mimo databázi (ADR-59, ADR-133, ADR-148).

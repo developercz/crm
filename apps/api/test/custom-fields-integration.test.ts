@@ -119,4 +119,42 @@ describe.skipIf(!DATABASE_URL)('pole spravovaná integrací (ADR-235)', () => {
     expect(pkg.items.filter((i: { kind: string }) => i.kind === 'custom_field').map((i: { key: string }) => i.key)).not.toContain('contact.mk_skore')
     expect(pkg.skipped).toEqual(expect.arrayContaining([{ kind: 'custom_field', key: 'contact.mk_skore', reason: 'environment_reference' }]))
   })
+
+  it('mapování konverze odmítne pole spravované integrací jako zdroj i cíl a konverze přeskočí zdroj, který integrace převzala později (ADR-254)', async () => {
+    const make = async (body: object) => {
+      const r = await send(auth.admin!, 'POST', '/v1/settings/custom-fields', { payload: body })
+      expect(r.statusCode, r.body).toBe(201)
+      return r.json() as { id: string; version: number }
+    }
+    await make({ entity: 'lead', key: 'mk_lead_skore', type: 'text', label: 'Skóre leadu', owner_client_id: clients.marketing!.id })
+    const leadNote = await make({ entity: 'lead', key: 'lead_poznamka', type: 'text', label: 'Poznámka leadu' })
+    await make({ entity: 'contact', key: 'kontakt_poznamka', type: 'text', label: 'Poznámka kontaktu' })
+    await make({ entity: 'contact', key: 'mk_kontakt_text', type: 'text', label: 'Text integrace', owner_client_id: clients.marketing!.id })
+    const current = (await send(auth.admin!, 'GET', '/v1/settings/lead-conversion-mapping')).json()
+    const put = (items: object[], version: number) => send(auth.admin!, 'PUT', '/v1/settings/lead-conversion-mapping', { ifMatch: version, payload: { items } })
+    const bad = await put(
+      [
+        { lead_field: 'mk_lead_skore', target_entity: 'contact', target_field: 'kontakt_poznamka' },
+        { lead_field: 'lead_poznamka', target_entity: 'contact', target_field: 'mk_kontakt_text' },
+      ],
+      current.version,
+    )
+    expect(bad.statusCode).toBe(422)
+    expect(bad.json().errors.map((e: { field: string }) => e.field).sort()).toEqual(['items.0.lead_field', 'items.1.target_field'])
+    const ok = await put([{ lead_field: 'lead_poznamka', target_entity: 'contact', target_field: 'kontakt_poznamka' }], current.version)
+    expect(ok.statusCode, ok.body).toBe(200)
+
+    // Hodnotu zapíše uživatel, pak pole převezme integrace. Uložené mapování se nemění, konverze hodnotu nepřenese a ohlásí.
+    const lead = await send(auth.admin!, 'POST', '/v1/leads', { payload: { last_name: 'Konvertovaná', source: 'manual', company_name: 'Firma konverze', owner_id: OWNER, custom: { lead_poznamka: 'z leadu' } } })
+    expect(lead.statusCode, lead.body).toBe(201)
+    const l = lead.json().lead ?? lead.json()
+    expect((await send(auth.admin!, 'PATCH', `/v1/settings/custom-fields/${leadNote.id}`, { ifMatch: leadNote.version, payload: { owner_client_id: clients.marketing!.id } })).statusCode).toBe(200)
+    const q = await send(auth.admin!, 'POST', `/v1/leads/${l.id}/status`, { ifMatch: l.version, payload: { status: 'qualified' } })
+    expect(q.statusCode, q.body).toBe(200)
+    const conv = await send(auth.admin!, 'POST', `/v1/leads/${l.id}/convert`, { ifMatch: q.json().version, payload: { create_deal: false } })
+    expect(conv.statusCode, conv.body).toBe(200)
+    expect(conv.json().custom_fields_not_transferred).toEqual([{ entity: 'contact', key: 'kontakt_poznamka' }])
+    const created = (await send(auth.admin!, 'GET', `/v1/contacts/${conv.json().contact_id}`)).json()
+    expect(created.custom.kontakt_poznamka).toBeUndefined()
+  })
 })

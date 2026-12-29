@@ -196,9 +196,15 @@ importers:
       '@crm/conditions':
         specifier: workspace:*
         version: link:../../packages/conditions
-      '@formatjs/icu-messageformat-parser':
-        specifier: 3.5.23
-        version: 3.5.23
+      '@crm/i18n-runtime':
+        specifier: workspace:*
+        version: link:../../packages/i18n-runtime
+      '@crm/outbound-gateway':
+        specifier: workspace:*
+        version: link:../../packages/outbound-gateway
+      '@crm/standard-webhooks':
+        specifier: workspace:*
+        version: link:../../packages/standard-webhooks
       '@opentelemetry/api':
         specifier: 1.10.0
         version: 1.10.0
@@ -229,9 +235,6 @@ importers:
       fastify:
         specifier: 5.12.8
         version: 5.12.8
-      intl-messageformat:
-        specifier: 12.2.1
-        version: 12.2.1
       jose:
         specifier: 6.2.18
         version: 6.2.18
@@ -382,6 +385,9 @@ importers:
       '@crm/conditions':
         specifier: workspace:*
         version: link:../../packages/conditions
+      '@crm/i18n-runtime':
+        specifier: workspace:*
+        version: link:../../packages/i18n-runtime
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
@@ -461,6 +467,18 @@ importers:
       intl-messageformat:
         specifier: 12.2.1
         version: 12.2.1
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
+
+  packages/outbound-gateway:
     devDependencies:
       '@types/node':
         specifier: 26.6.11

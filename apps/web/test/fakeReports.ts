@@ -2,7 +2,7 @@ import type { Dashboard, DashboardComponent, DashboardComponentResult, Dashboard
 import type { Query } from '../src/api/client'
 import catalog from '../src/api/contract-catalog.json'
 import { apiProblem, forbidden, moduleDisabled, type FieldText } from './problem'
-import { addDays, zonedInput } from '../src/i18n/format'
+import { addDays, zonedInput } from '@crm/i18n-runtime'
 
 // Reporty v paměti pro ukázku a testy webu (ADR-183 až ADR-186). Katalog je výpis x-report-catalog z kontraktu
 // (contract-catalog.json z gen:api), vyhodnocení drží pravidla API (apps/api/src/modules/reports): pole a operátory

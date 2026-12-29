@@ -32,6 +32,7 @@ export type PermissionCatalog = Contract['permissions']
 
 // Oprávnění rolí: výchozí přiřazení z katalogu v kontraktu, přepsané řádky z platform.role_permissions (ADR-56, ADR-62).
 // V transakci čte stav včetně jejích vlastních zápisů, proto ho bez cache používá i evidence citlivých oprávnění (ADR-90).
+// Oprávnění jen pro integrační klienty (x-client-only) role nikdy nedostane, ani z dříve uloženého řádku (ADR-252).
 export async function loadRolePermissions(db: Db | Tx, catalog: PermissionCatalog): Promise<Map<string, Set<string>>> {
   const byRole = new Map<string, Set<string>>()
   for (const [perm, def] of catalog) {
@@ -41,7 +42,7 @@ export async function loadRolePermissions(db: Db | Tx, catalog: PermissionCatalo
     }
   }
   const rows = await db.selectFrom('platform.role_permissions').select(['role', 'permissions']).execute()
-  for (const row of rows) byRole.set(row.role, new Set(row.permissions.filter((p) => catalog.has(p))))
+  for (const row of rows) byRole.set(row.role, new Set(row.permissions.filter((p) => catalog.has(p) && !catalog.get(p)!.clientOnly)))
   return byRole
 }
 

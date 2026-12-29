@@ -18,5 +18,7 @@
 | Odebrání potlačení po stížnosti | odebrat jde jen ruční položku a jen s citlivým oprávněním | ADR-242, ADR-226 bod 5 |
 | Záměna prostředí databáze | značka prostředí v databázi, neshoda zastaví migrace | `platform/migrate.ts` |
 | Kompromitace procesu inbound | proces inbound nemá klíče deníků, NetworkPolicy jen do databáze | ADR-248 |
+| Rozjetí klienta CRM a kontraktu CRM (chybějící událost nebo pole, výmaz se nepropíše) | kontraktový test klienta proti veřejné části kontraktu CRM v main včetně katalogu odebíratelných událostí, bez podmíněného přeskočení | ADR-256 |
+| Prominuté potvrzení výmazu v CRM | stav `waived` Marketing přijme a výmaz přesto potvrdí, evidence v CRM tak zůstane úplná | ADR-250 |
 
 Otevřené: výmaz odběratele bez vazby na CRM se schválením (M12), brána odchozích volání (M6), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

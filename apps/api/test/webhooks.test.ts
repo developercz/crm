@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { sql } from 'kysely'
 import { createTestApp, type TestApp } from './helpers.js'
 import { SecretBox } from '../src/platform/secret-box.js'
-import { webhookTransport } from '../src/platform/webhook-target.js'
+import { pinnedHttpsTransport as webhookTransport } from '@crm/outbound-gateway'
 import { runReplayCommand } from '../src/platform/replay-command.js'
 import { changeDeadDeliveries, listDeadDeliveries } from '../src/modules/webhooks/index.js'
 import { PermissionService } from '../src/platform/permissions.js'

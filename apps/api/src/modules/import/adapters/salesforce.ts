@@ -92,6 +92,10 @@ const ids = (...values: (string | null | undefined)[]) => [...new Set(values.map
 // Pole se ve výběru neopakují, protože vlastnost z mapování smí být i pole, které adaptér čte sám.
 const select = (fields: string[], sobject: string, where: string[]) => `SELECT ${[...new Set(fields)].join(', ')} FROM ${sobject}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`
 const customFields = (o: ReadOptions, object: SourcePropertyObject) => o.customProperties?.[object] ?? []
+// Vlastnost jazyka komunikace z mapování (ADR-253). Salesforce standardní pole jazyka u Contact ani Lead nemá.
+const localeField = (o: ReadOptions, object: 'contacts' | 'leads') => o.localeProperties?.[object] ?? null
+const localeFields = (o: ReadOptions, object: 'contacts' | 'leads') => (localeField(o, object) ? [localeField(o, object)!] : [])
+const localeOf = (r: Row, o: ReadOptions, object: 'contacts' | 'leads'): { locale?: string | null } => (localeField(o, object) ? { locale: text(r[localeField(o, object)!]) } : {})
 const customOf = (r: Row, o: ReadOptions, object: SourcePropertyObject): { custom?: Record<string, string | null> } => {
   const names = customFields(o, object)
   return names.length ? { custom: Object.fromEntries(names.map((n) => [n, text(r[n])])) } : {}
@@ -131,7 +135,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
       operation: 'query',
       describe: true,
       custom: 'contacts',
-      soql: (o, f) => select(['Id', 'FirstName', 'LastName', 'Email', 'Phone', 'MobilePhone', 'AccountId', 'OwnerId', ...customFields(o, 'contacts')], 'Contact', f?.has('IsPersonAccount') ? ['IsPersonAccount = false'] : []),
+      soql: (o, f) => select(['Id', 'FirstName', 'LastName', 'Email', 'Phone', 'MobilePhone', 'AccountId', 'OwnerId', ...customFields(o, 'contacts'), ...localeFields(o, 'contacts')], 'Contact', f?.has('IsPersonAccount') ? ['IsPersonAccount = false'] : []),
       toRecord: (r, o) => ({
         kind: 'contacts',
         ...base('Contact', r),
@@ -140,6 +144,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
         email: text(r.Email),
         phone: text(r.Phone) ?? text(r.MobilePhone),
         links: { accounts: ids(r.AccountId), contacts: [], deals: [], leads: [] },
+        ...localeOf(r, o, 'contacts'),
         ...customOf(r, o, 'contacts'),
       }),
     },
@@ -152,7 +157,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
       describe: false,
       custom: 'leads',
       soql: (o) =>
-        select(['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId', ...customFields(o, 'leads')], 'Lead', []),
+        select(['Id', 'FirstName', 'LastName', 'Company', 'Email', 'Phone', 'MobilePhone', 'Status', 'OwnerId', 'IsConverted', 'ConvertedContactId', 'ConvertedAccountId', 'ConvertedOpportunityId', ...customFields(o, 'leads'), ...localeFields(o, 'leads')], 'Lead', []),
       toRecord: (r, o) => ({
         kind: 'leads',
         ...base('Lead', r),
@@ -161,6 +166,7 @@ const PLANS: Record<ImportObject, Plan[]> = {
         links: { accounts: [], contacts: [], deals: [], leads: [] },
         person: { firstName: text(r.FirstName), lastName: text(r.LastName), email: text(r.Email), phone: text(r.Phone) ?? text(r.MobilePhone), companyName: text(r.Company) },
         converted: r.IsConverted === 'true' ? { contactId: salesforceId18(r.ConvertedContactId), accountId: salesforceId18(r.ConvertedAccountId), dealId: salesforceId18(r.ConvertedOpportunityId) } : null,
+        ...localeOf(r, o, 'leads'),
         ...customOf(r, o, 'leads'),
       }),
     },
@@ -422,9 +428,10 @@ export function salesforceAdapter(opts: SalesforceOptions): ImportAdapter {
   }
 
   async function createJob(plan: Plan, options: ReadOptions, c: OutboundCall): Promise<string> {
-    const custom = plan.custom ? customFields(options, plan.custom) : []
+    const locale = plan.custom === 'contacts' || plan.custom === 'leads' ? localeFields(options, plan.custom) : []
+    const custom = [...(plan.custom ? customFields(options, plan.custom) : []), ...locale]
     const fields = plan.describe || custom.length ? await describedFields(plan.sobject, c) : null
-    // Vlastnosti z mapování musí být platný název pole viditelný integračnímu uživateli, jinak by úloha selhala až ve zdroji.
+    // Vlastnosti z mapování (vlastní pole i jazyk) musí být platný název pole viditelný integračnímu uživateli, jinak by úloha selhala až ve zdroji.
     if (custom.some((n) => !SOQL_FIELD.test(n) || !fields!.has(n))) throw new SourceError('source_query_rejected', false)
     if (plan.sobject === 'Account' && options.icoProperty) {
       // Pole IČO musí existovat a být integračnímu uživateli viditelné, jinak by úloha selhala až ve zdroji.

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { contract, createTestApp, type TestApp } from './helpers.js'
-import { checkMessage } from '../src/platform/messages.js'
+import { checkMessage } from '@crm/i18n-runtime'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
 const ADMIN = randomUUID()

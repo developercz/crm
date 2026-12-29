@@ -1,6 +1,6 @@
 import type { ReportCell, ReportColumn, ReportDisplay, ReportRefValue, ReportResult } from '../../api/types'
 import { localized, type I18n } from '../../i18n/I18n'
-import { addDays } from '../../i18n/format'
+import { addDays } from '@crm/i18n-runtime'
 import { enumLabel, periodLabel } from './labels'
 
 // Převod výsledku reportu na data grafu (ADR-189). Graf je jen jiná podoba téhož výsledku: kategorie jsou skupiny první

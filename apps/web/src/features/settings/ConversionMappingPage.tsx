@@ -29,6 +29,9 @@ export function compatible(source: CustomField, target: CustomField): boolean {
   return true
 }
 
+// Pole spravované integrací (owner_client_id) nesmí být zdrojem ani cílem mapování, editor ho nenabízí a API ho odmítne (ADR-254).
+export const managedByIntegration = (f: CustomField | undefined) => !!f?.owner_client_id
+
 // Přenos vlastních polí leadu do nové firmy, kontaktu a obchodu při konverzi (ADR-203).
 export function ConversionMappingPage() {
   const i18n = useI18n()
@@ -51,7 +54,8 @@ export function ConversionMappingPage() {
   if (mapping.error || fields.error) return <ProblemAlert error={mapping.error ?? fields.error} />
   const all = fields.data!.items
   const find = (entity: string, key: string) => all.find((f) => f.entity === entity && f.key === key)
-  const leadFields = all.filter((f) => f.entity === 'lead' && (f.status === 'active' || items.some((i) => i.lead_field === f.key)))
+  // Uložená položka s polem, které mezitím začala spravovat integrace, zůstane vidět, aby ji šlo odebrat.
+  const leadFields = all.filter((f) => f.entity === 'lead' && ((f.status === 'active' && !managedByIntegration(f)) || items.some((i) => i.lead_field === f.key)))
   const serverErrors = save.error instanceof ApiError && save.error.status === 422 ? save.error.fieldErrors() : {}
   const errors = { ...serverErrors, ...clientErrors }
   // Úprava skryje chyby posledního uložení, aby označené pole neblokovalo další odeslání formuláře.
@@ -68,7 +72,9 @@ export function ConversionMappingPage() {
       const source = find('lead', it.lead_field)
       const target = find(it.target_entity, it.target_field)
       if (!source) found[`items.${i}.lead_field`] = t('conversion_mapping.source_required')
+      else if (managedByIntegration(source)) found[`items.${i}.lead_field`] = t('api.conversion_mapping.pole_spravuje_integrace')
       if (!target) found[`items.${i}.target_field`] = t('conversion_mapping.target_required')
+      else if (managedByIntegration(target)) found[`items.${i}.target_field`] = t('api.conversion_mapping.pole_spravuje_integrace')
       else if (source && !compatible(source, target)) found[`items.${i}.target_field`] = t('api.conversion_mapping.typy_nesedi', { source: source.type, target: target.type })
       const key = `${it.target_entity}:${it.target_field}`
       if (targets.has(key)) found[`items.${i}.target_field`] = t('api.conversion_mapping.cil_ma_vic_zdroju')
@@ -106,7 +112,7 @@ export function ConversionMappingPage() {
         <ol className={styles.conditionList}>
           {items.map((it, i) => {
             const source = find('lead', it.lead_field)
-            const targets = all.filter((f) => f.entity === it.target_entity && (f.status === 'active' || f.key === it.target_field) && (!source || compatible(source, f)))
+            const targets = all.filter((f) => f.entity === it.target_entity && ((f.status === 'active' && !managedByIntegration(f)) || f.key === it.target_field) && (!source || compatible(source, f)))
             return (
               <li key={i} className={styles.mappingRow}>
                 <Select selectedKey={it.lead_field || null} onSelectionChange={(k) => set(i, { lead_field: String(k), target_field: '' })} isInvalid={!!errors[`items.${i}.lead_field`]} className={ui.field}>

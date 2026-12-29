@@ -47,7 +47,7 @@ describe('pravidla importu (ADR-143, ADR-146)', () => {
     const fake = fakeApi()
     const draft = toDraft(fake.imports.mapping)
     expect(unmapped(fake.imports.catalog, draft)).toEqual({ deals: 1, leads: 1, owners: 2 })
-    expect(toWrite(draft)).toEqual({ deal_stages: fake.imports.mapping.deal_stages, lead_stages: fake.imports.mapping.lead_stages, owners: fake.imports.mapping.owners, ico_property: null, custom_fields: fake.imports.mapping.custom_fields })
+    expect(toWrite(draft)).toEqual({ deal_stages: fake.imports.mapping.deal_stages, lead_stages: fake.imports.mapping.lead_stages, owners: fake.imports.mapping.owners, ico_property: null, custom_fields: fake.imports.mapping.custom_fields, preferred_locale: fake.imports.mapping.preferred_locale })
   })
 
   it('mapování vlastních polí: rozpracovaný řádek se neukládá, chyby se stejnými cestami jako API (ADR-204)', () => {

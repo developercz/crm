@@ -43,6 +43,10 @@ export async function replaceMapping(tx: Tx, items: MappingItem[], ifMatch: numb
     const target = find(it.target_entity, it.target_field)
     if (!source || source.status !== 'active') errors.push({ field: `items.${i}.lead_field`, message: msg('api.conversion_mapping.zdroj_neni_aktivni_pole') })
     if (!target || target.status !== 'active') errors.push({ field: `items.${i}.target_field`, message: msg('api.conversion_mapping.cil_neni_aktivni_pole') })
+    // Pole spravované integrací nepatří uživatelům: jako cíl by ho konverze nezapsala (ADR-235), jako zdroj by vznikla kopie
+    // údaje integrace v poli, které spravují uživatelé, a údaj by měl dva vlastníky (ADR-224, ADR-254).
+    if (source?.ownerClientId) errors.push({ field: `items.${i}.lead_field`, message: msg('api.conversion_mapping.pole_spravuje_integrace') })
+    if (target?.ownerClientId) errors.push({ field: `items.${i}.target_field`, message: msg('api.conversion_mapping.pole_spravuje_integrace') })
     if (source && target && !compatible(source, target)) {
       errors.push({ field: `items.${i}.target_field`, message: msg('api.conversion_mapping.typy_nesedi', { source: source.type, target: target.type }) })
     }
@@ -63,13 +67,21 @@ export async function replaceMapping(tx: Tx, items: MappingItem[], ifMatch: numb
 
 // Hodnoty vlastních polí leadu rozdělené podle cílové entity podle mapování. Pole leadu bez hodnoty se nepřenáší.
 // Archivované nebo neexistující cílové pole hodnotu odmítne při ověření a konverze ho uvede v nepřenesených.
-export async function mappedCustomValues(db: Db | Tx, leadCustom: Record<string, unknown>): Promise<Record<MappingTarget, Record<string, unknown>>> {
+// Uložená položka, jejíž zdroj se mezitím stal polem spravovaným integrací, se nepřenese a vrátí se v skipped (ADR-254).
+// Cíl spravovaný integrací odmítne ověření zápisu stejně jako jiný nepřijatý cíl (ADR-235).
+export async function mappedCustomValues(db: Db | Tx, leadCustom: Record<string, unknown>): Promise<{ values: Record<MappingTarget, Record<string, unknown>>; skipped: { entity: MappingTarget; key: string }[] }> {
   const { items } = await loadMapping(db)
-  const out: Record<MappingTarget, Record<string, unknown>> = { account: {}, contact: {}, deal: {} }
+  const values: Record<MappingTarget, Record<string, unknown>> = { account: {}, contact: {}, deal: {} }
+  const skipped: { entity: MappingTarget; key: string }[] = []
+  const managed = new Set((await loadCustomFields(db)).filter((d) => d.entity === 'lead' && d.ownerClientId).map((d) => d.key))
   for (const it of items) {
     const value = leadCustom[it.lead_field]
     if (value === undefined || value === null) continue
-    out[it.target_entity][it.target_field] = value
+    if (managed.has(it.lead_field)) {
+      skipped.push({ entity: it.target_entity, key: it.target_field })
+      continue
+    }
+    values[it.target_entity][it.target_field] = value
   }
-  return out
+  return { values, skipped }
 }

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { checkTargetUrl, domainAllowed, isPublicAddress, newWebhookSecret, resolvePublic, signWebhook } from '../src/platform/webhook-target.js'
+import { checkTargetUrl, domainAllowed, isPublicAddress, resolvePublic } from '@crm/outbound-gateway'
+import { newSecret as newWebhookSecret, sign as signWebhook } from '@crm/standard-webhooks'
 import { SecretBox } from '../src/platform/secret-box.js'
 import { backoffSeconds } from '../src/modules/webhooks/index.js'
 import { fakeResolver, verifyStandardWebhook } from './webhook-receiver.js'

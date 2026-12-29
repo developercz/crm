@@ -11,7 +11,7 @@ import { INTEGRATION_DAILY_KEY, integrationClientsPort, type IntegrationClientRe
 import type { DataScope } from '../../platform/permissions.js'
 import { resolveLegalEntity } from '../core/legal-entities.js'
 import { erasureParticipantsPort } from '../privacy/ports.js'
-import { erasureNoticeHandler, erasureNoticeOperations, erasureParticipants, overdueConfirmationsGauge, PARTICIPATE } from './erasure.js'
+import { erasureNoticeHandler, erasureNoticeOperations, erasureParticipants, erasureWaiverOperations, overdueConfirmationsGauge, overdueConfirmationsJob, PARTICIPATE, waiverReplay } from './erasure.js'
 
 // Modul integrations (ADR-214 až ADR-216). Registr integračních klientů: oprávnění, rozsah dat, právní subjekt, stav,
 // vlastník a kvóty. Klienta v Keycloaku zakládá Terraform s revizí druhou osobou (docs/provoz/integrace.md), CRM ho
@@ -143,6 +143,7 @@ export function createIntegrationsModule(): ModuleDefinition {
     implements: [implement(integrationClientsPort, clientRegistry), implement(erasureParticipantsPort, erasureParticipants)],
     eventHandlers: [erasureNoticeHandler],
     gauges: [overdueConfirmationsGauge],
+    jobs: [overdueConfirmationsJob],
     anonymization: {
       personal: {},
       safe: [
@@ -157,11 +158,13 @@ export function createIntegrationsModule(): ModuleDefinition {
         'integrations.erasure_notices.records',
         'integrations.erasure_confirmations.status',
         'integrations.erasure_confirmations.counts',
+        'integrations.erasure_confirmations.waiver_reason',
       ],
     },
-    replays: { createIntegrationClient: replayById('getIntegrationClient'), confirmErasureNotice: replayById('getErasureNotice') },
+    replays: { createIntegrationClient: replayById('getIntegrationClient'), confirmErasureNotice: replayById('getErasureNotice'), waiveErasureConfirmation: waiverReplay },
     operations: {
       ...erasureNoticeOperations,
+      ...erasureWaiverOperations,
 
       async getIntegrationClientSelf(ctx) {
         const c = ctx.principal.integrationClient

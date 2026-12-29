@@ -27,9 +27,16 @@ function defaults(catalog: Catalog, role: string): Set<string> {
   return new Set([...catalog].filter(([, v]) => v.roles.includes(role)).map(([k]) => k))
 }
 
+// Oprávnění jen pro integrační klienty (x-client-only) přiřadit roli nejde (ADR-252).
+function rejectClientOnly(catalog: Catalog, permissions: string[]) {
+  const bad = permissions.filter((p) => catalog.get(p)?.clientOnly)
+  if (bad.length) throw problems.validation(bad.map((p) => ({ field: 'permissions', message: msg('api.access.opravneni_jen_pro_klienty', { p }) })))
+}
+
 async function roleState(db: Db | Tx, catalog: Catalog, role: string, forUpdate = false) {
   const row = await readRolePermissions(db, role, forUpdate)
-  const perms = row ? new Set(row.permissions.filter((p) => catalog.has(p))) : defaults(catalog, role)
+  // Oprávnění jen pro integrační klienty roli nepatří ani z dříve uloženého řádku (ADR-252).
+  const perms = row ? new Set(row.permissions.filter((p) => catalog.has(p) && !catalog.get(p)!.clientOnly)) : defaults(catalog, role)
   return { row, perms, version: row?.version ?? 1 }
 }
 
@@ -150,6 +157,7 @@ const roleConfigKind: ConfigKind = {
     const catalog = ctx.permissionCatalog
     const unknown = permissions.filter((p) => !catalog.has(p))
     if (unknown.length) throw problems.validation(unknown.map((p) => ({ field: 'permissions', message: msg('api.access.nezname_opravneni', { p }) })))
+    rejectClientOnly(catalog, permissions)
     const wanted = new Set(permissions)
     if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: msg('api.access.roli_admin_nelze_odebrat') }])
     const state = await roleState(tx, catalog, role, true)
@@ -209,6 +217,7 @@ export const accessModule: ModuleDefinition = {
       const b = ctx.body
       const unknown = (b.permissions as string[]).filter((p) => !catalog.has(p))
       if (unknown.length) throw problems.validation(unknown.map((p) => ({ field: 'permissions', message: msg('api.access.nezname_opravneni', { p }) })))
+      rejectClientOnly(catalog, b.permissions)
       const wanted = new Set<string>(b.permissions)
       if (role === 'admin' && !wanted.has('crm:settings:admin')) throw problems.validation([{ field: 'permissions', message: msg('api.access.roli_admin_nelze_odebrat') }])
       const state = await roleState(tx, catalog, role, true)

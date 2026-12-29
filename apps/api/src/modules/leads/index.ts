@@ -150,7 +150,7 @@ async function firstResponseDue(tx: Tx, policies: Pick<PolicyReader, 'get'>, now
 export type ImportedLeadStatus = 'new' | 'contacted' | 'qualified' | 'disqualified'
 export async function importLead(
   w: ImportWriter,
-  b: { first_name: string | null; last_name: string; company_name: string | null; email: string | null; phone: string | null; owner_id: string | null; status: ImportedLeadStatus; disqualification_reason_code: string | null; custom?: Record<string, unknown> },
+  b: { first_name: string | null; last_name: string; company_name: string | null; email: string | null; phone: string | null; owner_id: string | null; status: ImportedLeadStatus; disqualification_reason_code: string | null; custom?: Record<string, unknown>; preferred_locale?: string | null },
   origin: RecordOrigin,
 ): Promise<{ result: 'created'; id: string; view: () => Promise<Record<string, unknown>> } | { result: 'existing'; id: string }> {
   const existing = await w.tx.selectFrom('leads.leads').select('id').where('origin_system', '=', origin.system).where('origin_object', '=', origin.object).where('origin_id', '=', origin.id).executeTakeFirst()
@@ -184,6 +184,7 @@ export async function importLead(
       converted_account_id: null,
       converted_contact_id: null,
       converted_deal_id: null,
+      preferred_locale: b.preferred_locale ?? null,
       custom: JSON.stringify(b.custom ?? {}),
       version: 1,
       created_at: now,
@@ -603,8 +604,8 @@ export function createLeadsModule(ports: PortResolver): ModuleDefinition {
 
         // Vlastní pole leadu podle mapování (ADR-203). Hodnotu, kterou cílové pole nepřijme, konverze vynechá a uvede v odpovědi,
         // ostatní vlastní pole nových záznamů dostanou výchozí hodnoty a povinnost se nevynucuje (ADR-197).
-        const mapped = await mappedCustomValues(tx, (lead.custom ?? {}) as Record<string, unknown>)
-        const notTransferred: { entity: 'account' | 'contact' | 'deal'; key: string }[] = []
+        const { values: mapped, skipped } = await mappedCustomValues(tx, (lead.custom ?? {}) as Record<string, unknown>)
+        const notTransferred: { entity: 'account' | 'contact' | 'deal'; key: string }[] = [...skipped]
         const accepted = async (entity: 'account' | 'contact' | 'deal') => {
           const r = await ctx.customFields.filterValid(entity, mapped[entity])
           notTransferred.push(...r.rejected.map((key) => ({ entity, key })))

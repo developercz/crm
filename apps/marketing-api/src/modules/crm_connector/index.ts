@@ -27,7 +27,10 @@ export type CrmConnectorDeps = {
   tenants: TenantsPort
 }
 
-const RECORD_EVENTS = new Set(['contact.created', 'contact.updated', 'contact.archived', 'contact.merged', 'lead.created', 'lead.updated', 'lead.status_changed', 'lead.converted', 'lead.merged'])
+// Události záznamů, které konektor zpracuje dočtením záznamu. Lead událost úpravy nemá (ADR-234), změny jeho údajů
+// zachytí rekonciliace podle updated_since. Že CRM všechny tyto typy nabízí k odběru, hlídá test/crm-contract.test.ts (ADR-256).
+export const RECORD_EVENTS = new Set(['contact.created', 'contact.updated', 'contact.archived', 'contact.merged', 'lead.created', 'lead.status_changed', 'lead.converted', 'lead.merged'])
+export const ERASURE_EVENTS = ['privacy.erasure_lock_acquired', 'privacy.erasure_lock_released', 'privacy.erasure_completed'] as const
 // Další běh rekonciliace začíná od začátku předchozího úspěšného běhu minus 15 minut, protože updated_at je čas zápisu
 // v transakci CRM a transakce potvrzená později může mít dřívější čas (docs/integrace/synchronizace.md, ADR-234).
 const RECONCILE_OVERLAP_MS = 15 * 60_000
@@ -181,7 +184,7 @@ export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
       await syncOne(item.tenantId, type, String(item.payload.record_id))
       return 'done'
     }
-    if (item.type.startsWith('privacy.erasure_') && item.payload.record_type === 'erasure_notice') return onErasureEvent(item)
+    if ((ERASURE_EVENTS as readonly string[]).includes(item.type) && item.payload.record_type === 'erasure_notice') return onErasureEvent(item)
     // Ostatní typy (webhook.ping, activity.created pro zastavení řad v M10) se vědomě nezpracovávají.
     return 'ignored'
   }

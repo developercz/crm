@@ -91,4 +91,22 @@ describe.skipIf(!DATABASE_URL)('oprávnění rolí a schválení druhou osobou (
     expect((await put('manager', manager.permissions.filter((p: string) => p !== 'crm:processes:write'))).statusCode).toBe(409)
     expect((await req('GET', '/v1/settings/roles', 'sales')).statusCode).toBe(403)
   })
+
+  it('oprávnění jen pro integrační klienty role nedostane ani z uloženého řádku a přiřadit ho roli nejde (ADR-252)', async () => {
+    const admin = await role('admin')
+    expect(admin.permissions).not.toContain('crm:privacy:participate')
+    const res = await put('admin', [...admin.permissions, 'crm:privacy:participate'])
+    expect(res.statusCode).toBe(422)
+    expect(res.json().errors).toEqual([{ field: 'permissions', message: expect.stringContaining('crm:privacy:participate') }])
+    // Uložit vlastní oprávnění role admin jde, i s crm:i18n:translate (vzor názvu oprávnění s číslicí).
+    expect((await put('admin', admin.permissions)).statusCode).toBe(200)
+    // Řádek uložený dřív, než oprávnění dostalo x-client-only, roli oprávnění nedá.
+    const before = await role('service')
+    await t.db.insertInto('platform.role_permissions').values({ role: 'service', permissions: [...before.permissions, 'crm:privacy:participate'], version: before.version + 1, changed_by: null, changed_at: new Date() }).onConflict((oc) => oc.column('role').doUpdateSet({ permissions: [...before.permissions, 'crm:privacy:participate'], version: before.version + 1 })).execute()
+    expect((await role('service')).permissions).not.toContain('crm:privacy:participate')
+    const me = await t.app.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: `Bearer ${await t.token(randomUUID(), ['service'])}` } })
+    expect(me.json().permissions).not.toContain('crm:privacy:participate')
+    // Uživatel s rolí admin operace oznámení výmazu nesplní, dostane 403.
+    expect((await req('GET', '/v1/erasure-notices', 'admin1')).statusCode).toBe(403)
+  })
 })

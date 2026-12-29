@@ -84,6 +84,8 @@ export function fakeImport(deps: { me: string; other: string; stages: { open: st
     owners: [{ source_owner_id: '101', user_id: deps.me }],
     ico_property: null,
     custom_fields: [{ object: 'accounts', source_property: 'industry', field_key: 'obor', value_map: [{ source_value: 'TECHNOLOGY', code: 'it' }, { source_value: 'ENERGY', code: 'energetika' }] }],
+    // Výchozí jazyk komunikace HubSpotu je standardní vlastnost hs_language (ADR-253).
+    preferred_locale: { contacts: { source_property: 'hs_language' }, leads: { source_property: 'hs_language' } },
     changed_by: deps.other,
     changed_at: '2026-12-09T09:00:00Z',
   }

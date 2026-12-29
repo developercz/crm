@@ -52,7 +52,7 @@ export type FeatureCatalogEntry = { key: string; module: string; defaultEnabled:
 export type Contract = {
   version: string
   operations: Map<string, Operation>
-  permissions: Map<string, { roles: string[]; sensitive: boolean }>
+  permissions: Map<string, { roles: string[]; sensitive: boolean; clientOnly?: boolean }>
   authenticatedOnly: Set<string>
   featureCatalog: FeatureCatalogEntry[]
   // Známé schopnosti modulů z x-feature-catalog, například nákupní ceny z ERP (ADR-155).
@@ -314,6 +314,37 @@ export function checkIntegrationRules(doc: Doc): { errors: string[]; permissions
   return { errors, permissions: [...assignable].sort() }
 }
 
+// Položky katalogu oprávnění (ADR-56, ADR-252). Neznámá vlastnost zastaví start. Oprávnění s x-client-only true dostává jen
+// integrační klient z registru: nemá výchozí roli, není citlivé (klientovi jde přiřadit jen necitlivé, ADR-215) a každá
+// operace, která ho vyžaduje, má x-integration-access, jinak by ji nemohl splnit nikdo.
+export const PERMISSION_KEYS = ['description', 'roles', 'sensitive', 'x-client-only'] as const
+export function checkPermissionCatalog(doc: Doc): string[] {
+  const errors: string[] = []
+  const catalog = (doc['x-permission-catalog']?.permissions ?? {}) as Record<string, Doc>
+  const clientOnly = new Set<string>()
+  for (const [name, v] of Object.entries(catalog)) {
+    for (const k of Object.keys(v ?? {})) if (!(PERMISSION_KEYS as readonly string[]).includes(k)) errors.push(`${name}: neznámá vlastnost ${k}`)
+    const flag = v?.['x-client-only']
+    if (flag === undefined) continue
+    if (flag !== true) {
+      errors.push(`${name}: x-client-only smí mít jen hodnotu true`)
+      continue
+    }
+    clientOnly.add(name)
+    if ((v.roles ?? []).length) errors.push(`${name}: oprávnění jen pro klienty nesmí mít výchozí role`)
+    if (v.sensitive === true) errors.push(`${name}: oprávnění jen pro klienty nesmí být citlivé`)
+  }
+  for (const item of Object.values<Doc>(doc.paths ?? {})) {
+    for (const method of METHODS) {
+      const op = item[method]
+      if (!op) continue
+      const needed = [...(op['x-required-permissions'] ?? []), ...(op['x-required-permissions-any'] ?? [])] as string[]
+      for (const p of needed) if (clientOnly.has(p) && op['x-integration-access'] !== true) errors.push(`${op.operationId}: oprávnění jen pro klienty ${p} bez x-integration-access`)
+    }
+  }
+  return errors
+}
+
 // Katalog odebíratelných událostí x-webhook-events (ADR-217). Neplatná položka zastaví start.
 export function readWebhookEvents(doc: Doc): Map<string, WebhookEventSpec> {
   const events = doc['x-webhook-events']?.events ?? {}
@@ -410,6 +441,8 @@ export function loadContract(path: string): Contract {
   const ruleOpErrors = checkValidationRuleOps(doc)
   if (ruleOpErrors.length) throw new Error(`Kontrakt porušuje pravidla validačních pravidel (ADR-201):\n${ruleOpErrors.join('\n')}`)
   const recordFields = readRecordFields(doc)
+  const catalogErrors = checkPermissionCatalog(doc)
+  if (catalogErrors.length) throw new Error(`Kontrakt porušuje pravidla katalogu oprávnění (ADR-252):\n${catalogErrors.join('\n')}`)
   const integration = checkIntegrationRules(doc)
   if (integration.errors.length) throw new Error(`Kontrakt porušuje pravidla operací pro integrace (ADR-215):\n${integration.errors.join('\n')}`)
   const webhookEvents = readWebhookEvents(doc)
@@ -492,9 +525,10 @@ export function loadContract(path: string): Contract {
     }
   }
 
-  const permissions = new Map<string, { roles: string[]; sensitive: boolean }>()
+  const permissions = new Map<string, { roles: string[]; sensitive: boolean; clientOnly?: boolean }>()
   for (const [name, v] of Object.entries<Doc>(doc['x-permission-catalog'].permissions)) {
-    permissions.set(name, { roles: v.roles ?? [], sensitive: v.sensitive === true })
+    // Příznak jen pro integrační klienty nesou jen oprávnění s x-client-only (ADR-252).
+    permissions.set(name, { roles: v.roles ?? [], sensitive: v.sensitive === true, ...(v['x-client-only'] === true ? { clientOnly: true } : {}) })
   }
   const schemaValidators = new Map<string, ValidateFunction>()
   const featureCatalog = readFeatureCatalog(doc)

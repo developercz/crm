@@ -11,7 +11,7 @@ Idempotency-Key: <uuid>
 { "url": "https://hooks.example.com/crm", "event_types": ["account.created", "deal.stage_changed"] }
 ```
 
-- Klient potřebuje oprávnění `crm:webhooks:manage` a ke každému typu oprávnění ke čtení jeho záznamů. Seznam typů vrací `GET /v1/webhook-event-types`.
+- Klient potřebuje oprávnění `crm:webhooks:manage` a ke každému typu oprávnění ke čtení jeho záznamů. Seznam typů vrací `GET /v1/webhook-event-types`, strojově čitelný katalog s verzí, druhem záznamu a oprávněním nese i veřejná část kontraktu `crm-public-api.yaml` v rozšíření `x-webhook-events` pro kontraktové testy klientů (ADR-256).
 - Adresa musí používat https na portu 443, doménu z povolených domén CRM (domluvte se správcem CRM), bez IP adresy, jména a hesla a části za `#`. Doména se nesmí přeložit na neveřejnou adresu.
 - Odpověď nese `secret` jen jednou. Uložte ho bezpečně, znovu ho CRM nevydá. Nové tajemství vydá `POST /v1/webhook-subscriptions/{id}/secret-rotation`, předchozí pak ještě 24 hodin platí a doručení nese oba podpisy.
 - `POST /v1/webhook-subscriptions/{id}/ping` pošle testovací událost `webhook.ping`.

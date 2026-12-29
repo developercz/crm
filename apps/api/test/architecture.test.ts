@@ -12,7 +12,7 @@ import { LOCKED_MODULES, checkFeatures, featureDefinitions } from '../src/platfo
 import { jobsOf } from '../src/platform/scheduler.js'
 import { REDIS_CLIENT_ACCESS, globalFetchUses, redisClientImports, SETTINGS_TABLES, checkImportGraph, checkJournalImports, JOURNAL_ACCESS, checkRegistryImports, checkSchemaRefs, checkSettingsWrites, importEdges, readSources, settingsWriteSites, tableRefs, tablesOf, type Source } from './arch-scan.js'
 import { CONTRACT_PATH, EVENTS_DIR, MIGRATIONS_DIR, contract } from './helpers.js'
-import { checkIntegrationRules, INTEGRATION_FORBIDDEN_PREFIXES } from '../src/platform/contract.js'
+import { checkIntegrationRules, checkPermissionCatalog, INTEGRATION_FORBIDDEN_PREFIXES } from '../src/platform/contract.js'
 import { WEBHOOK_EVENTS } from '../src/modules/webhooks/index.js'
 
 const mod = (id: string, dependsOn: string[], extra: Partial<ModuleDefinition> = {}): ModuleDefinition => ({
@@ -648,6 +648,41 @@ describe('operace pro integrace a odebíratelné události (ADR-215, ADR-217)', 
       'val: x-integration-access smí mít jen hodnotu true',
       'ext: neznámé rozšíření x-integration-scope',
       'any: x-required-permissions-any nejde splnit necitlivým oprávněním',
+    ])
+  })
+
+  it('role admin má ve výchozím stavu všechna oprávnění kromě crm:mail:body a oprávnění jen pro integrační klienty (ADR-27, ADR-252)', () => {
+    const notAdmin = [...contract.permissions].filter(([, d]) => !d.roles.includes('admin')).map(([p]) => p).sort()
+    const clientOnly = [...contract.permissions].filter(([, d]) => d.clientOnly).map(([p]) => p).sort()
+    expect(clientOnly).toEqual(['crm:privacy:participate'])
+    expect(notAdmin).toEqual(['crm:mail:body', ...clientOnly].sort())
+    // Oprávnění jen pro klienty jde přiřadit integračnímu klientovi.
+    for (const p of clientOnly) expect(contract.integrationPermissions).toContain(p)
+  })
+
+  it('kontrola katalogu oprávnění pozná výchozí roli, citlivost a operaci bez x-integration-access u oprávnění jen pro klienty', () => {
+    const doc = {
+      'x-permission-catalog': {
+        permissions: {
+          'a:ok': { roles: [], 'x-client-only': true },
+          'b:role': { roles: ['admin'], 'x-client-only': true },
+          'c:sens': { roles: [], sensitive: true, 'x-client-only': true },
+          'd:val': { roles: [], 'x-client-only': 'ano' },
+          'e:ext': { roles: [], 'x-neco': 1 },
+        },
+      },
+      paths: {
+        '/v1/a': { get: { operationId: 'klient', 'x-integration-access': true, 'x-required-permissions': ['a:ok'] }, post: { operationId: 'uzivatel', 'x-required-permissions': ['a:ok'] } },
+        '/v1/b': { get: { operationId: 'nektere', 'x-required-permissions': [], 'x-required-permissions-any': ['a:ok', 'e:ext'] } },
+      },
+    }
+    expect(checkPermissionCatalog(doc)).toEqual([
+      'b:role: oprávnění jen pro klienty nesmí mít výchozí role',
+      'c:sens: oprávnění jen pro klienty nesmí být citlivé',
+      'd:val: x-client-only smí mít jen hodnotu true',
+      'e:ext: neznámá vlastnost x-neco',
+      'uzivatel: oprávnění jen pro klienty a:ok bez x-integration-access',
+      'nektere: oprávnění jen pro klienty a:ok bez x-integration-access',
     ])
   })
 

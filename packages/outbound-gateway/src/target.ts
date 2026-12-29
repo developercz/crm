@@ -1,13 +1,13 @@
-import { createHmac, randomBytes } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import type { TLSSocket } from 'node:tls'
 
-// Cíl odchozích webhooků (ADR-217, ADR-218). Ochrana proti SSRF má tři vrstvy: statická kontrola adresy při založení
-// odběru (https, port 443, bez přihlašovacích údajů a IP literálu, doména z allowlistu), překlad DNS s odmítnutím každé
-// neveřejné adresy a připnutí spojení na adresu ověřenou těsně před připojením, takže změna DNS mezi kontrolou a spojením
-// (DNS rebinding) nic neobejde. Přesměrování se nikdy nesleduje.
+// Cíl odchozího volání na adresu zadanou uživatelem nebo integrací, například odběr webhooků (ADR-217, ADR-218), vyčleněný
+// z CRM do sdíleného balíčku (ADR-246). Ochrana proti SSRF má tři vrstvy: statická kontrola adresy (https, port 443, bez
+// přihlašovacích údajů a IP literálu, doména z allowlistu), překlad DNS s odmítnutím každé neveřejné adresy a připnutí
+// spojení na adresu ověřenou těsně před připojením, takže změna DNS mezi kontrolou a spojením (DNS rebinding) nic neobejde.
+// Přesměrování se nikdy nesleduje.
 
 export type TargetError =
   | 'invalid_url'
@@ -158,9 +158,10 @@ export type TransportOptions = {
 export type TransportRequest = { url: URL; method: 'POST'; headers: Record<string, string>; body: string; timeoutMs: number; signal?: AbortSignal }
 export type TransportResponse = { status: number; retryAfter: string | null }
 
-// Odeslání jednoho doručení. Přeložení a kontrola adresy, spojení na tuto adresu (lookup vrací jen ji), časový limit na celý
-// pokus, bez sledování přesměrování a s přečtením nejvýš maxResponseBytes. Chyby jsou DeliveryError s kódem.
-export function webhookTransport(opts: TransportOptions = {}) {
+// Odeslání jednoho požadavku (například doručení webhooku). Přeložení a kontrola adresy, spojení na tuto adresu (lookup
+// vrací jen ji), časový limit na celý pokus, bez sledování přesměrování a s přečtením nejvýš maxResponseBytes. Chyby jsou
+// DeliveryError s kódem.
+export function pinnedHttpsTransport(opts: TransportOptions = {}) {
   const resolve = opts.resolve ?? systemResolver
   const maxBytes = opts.maxResponseBytes ?? 64 * 1024
   return async (req: TransportRequest): Promise<TransportResponse> => {
@@ -225,24 +226,4 @@ function errorCode(e: NodeJS.ErrnoException): string {
   if (code === 'ETIMEDOUT') return 'timeout'
   if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') return 'unreachable'
   return 'network'
-}
-
-// ---------- podpis podle Standard Webhooks ----------
-
-export const SECRET_PREFIX = 'whsec_'
-
-// Nové tajemství odběru: whsec_ a base64 32 náhodných bajtů.
-export function newWebhookSecret(): string {
-  return SECRET_PREFIX + randomBytes(32).toString('base64')
-}
-
-// Podpis v1 HMAC-SHA256 nad id.časové_razítko.tělo s klíčem z base64 části tajemství. Více tajemství (během rotace) dá
-// více podpisů oddělených mezerou, příjemce přijme kterýkoli z nich.
-export function signWebhook(secrets: string[], id: string, timestamp: number, body: string): string {
-  return secrets
-    .map((s) => {
-      const key = Buffer.from(s.startsWith(SECRET_PREFIX) ? s.slice(SECRET_PREFIX.length) : s, 'base64')
-      return `v1,${createHmac('sha256', key).update(`${id}.${timestamp}.${body}`).digest('base64')}`
-    })
-    .join(' ')
 }

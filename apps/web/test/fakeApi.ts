@@ -11,7 +11,7 @@ import { fakeImport, NOT_HANDLED } from './fakeImport'
 import { CZ_CALENDAR, fakeCalendars } from './fakeCalendars'
 import { fakeFx } from './fakeFx'
 import { fakeReports, type ReportRecord } from './fakeReports'
-import { zonedInput } from '../src/i18n/format'
+import { zonedInput } from '@crm/i18n-runtime'
 import { fakeCustomFieldSeed, fakeCustomFields, fakeManagedFieldSeed } from './fakeCustomFields'
 import { fakeLayouts } from './fakeLayouts'
 import { fakeConfig } from './fakeConfig'
@@ -296,7 +296,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       id: '96000000-0000-4000-8000-000000000002', subject_type: 'lead', subject_id: '60000000-0000-4000-8000-000000000003', status: 'failed', reason_code: 'consent_withdrawn',
       requested_by: ME, requested_at: '2026-11-20T10:00:00Z', included_records: [{ record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
       modules: [{ module_id: 'dedupe', phase: 1, status: 'completed', counts: { candidates: 2 } }, { module_id: 'activities', phase: 2, status: 'failed', error_code: 'timeout' }], version: 3,
-      participants: [{ client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', status: 'pending', due_at: null, overdue: false, confirmed_at: null, counts: {} }],
+      participants: [{ client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', client_status: 'active', status: 'pending', due_at: null, overdue: false, confirmed_at: null, counts: {}, waiver: null }],
     },
     // Dokončený výmaz, jehož potvrzení v Marketingu chybí po lhůtě (ADR-233).
     {
@@ -305,8 +305,10 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       included_records: [{ record_type: 'contact', record_id: '20000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
       modules: [{ module_id: 'core', phase: 3, status: 'completed', counts: { contacts: 1 } }], version: 4,
       participants: [
-        { client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {} },
-        { client_id: '1a7e0000-0000-4000-8000-0000000000bb', client_name: 'E-shop', status: 'confirmed', due_at: '2026-11-15T10:00:00Z', overdue: false, confirmed_at: '2026-11-12T11:00:00Z', counts: { customers: 1, orders: 3 } },
+        { client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', client_status: 'active', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, waiver: null },
+        { client_id: '1a7e0000-0000-4000-8000-0000000000bb', client_name: 'E-shop', client_status: 'active', status: 'confirmed', due_at: '2026-11-15T10:00:00Z', overdue: false, confirmed_at: '2026-11-12T11:00:00Z', counts: { customers: 1, orders: 3 }, waiver: null },
+        // Vyřazený klient, jehož potvrzení jde prominout (ADR-250).
+        { client_id: '1a7e0000-0000-4000-8000-0000000000cc', client_name: 'Archivní pokladna', client_status: 'suspended', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, waiver: null },
       ],
     },
   ]
@@ -323,6 +325,8 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
     { id: '99000000-0000-4000-8000-000000000001', kind: 'approval_assigned', entity_type: 'process', entity_id: P(2), details: { process_type: 'discount_approval', level: 1 }, created_at: '2026-12-04T08:00:00Z', read_at: null },
     // Zneplatnění schválení dostává vlastník obchodu, proto jde o obchod Jany.
     { id: '99000000-0000-4000-8000-000000000002', kind: 'approval_invalidated', entity_type: 'deal', entity_id: '30000000-0000-4000-8000-000000000004', details: { cause: 'amount_changed' }, created_at: '2026-12-03T08:00:00Z', read_at: '2026-12-03T09:00:00Z' },
+    // Chybějící potvrzení výmazu po lhůtě pro adminy (ADR-251).
+    { id: '99000000-0000-4000-8000-000000000003', kind: 'erasure_confirmation_overdue', entity_type: 'erasure_request', entity_id: '96000000-0000-4000-8000-000000000003', details: { client_id: '1a7e0000-0000-4000-8000-0000000000cc', due_at: '2026-11-15T10:00:00Z' }, created_at: '2026-11-15T10:05:00Z', read_at: '2026-11-15T12:00:00Z' },
     ...structuredClone(opts.notifications ?? []),
   ]
   const links: RecordLink[] = [{ id: '97000000-0000-4000-8000-000000000001', entity_type: 'contact', record_ids: [C1, C3], source: 'dedupe', status: 'active', created_at: '2026-11-01T00:00:00Z', version: 1 }]
@@ -1042,6 +1046,18 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         const r: ErasureRequest = { id: '96000000-0000-4000-8000-000000000099', subject_type: b.subject_type, subject_id: b.subject_id, status: 'requested', reason_code: b.reason_code, requested_by: SELF, requested_at: '2026-12-03T12:00:00Z', included_records: [{ record_type: b.subject_type, record_id: b.subject_id, inclusion: 'subject' }], version: 1 }
         erasures.unshift(r)
         return structuredClone(r) as T
+      }
+      // Prominutí potvrzení pozastaveného klienta (ADR-250): jen čekající potvrzení, jen pozastavený klient, jen schvalovatel.
+      const wv = path.match(/^\/v1\/privacy\/erasure-requests\/([^/]+)\/participants\/([^/]+)\/waiver$/)
+      if (wv) {
+        if (!user.permissions!.includes('crm:privacy:approve')) throw apiProblem(403, 'forbidden')
+        const r = erasures.find((x) => x.id === wv[1])
+        const p = r?.participants?.find((x) => x.client_id === wv[2])
+        if (!r || !p) throw apiProblem(404, 'not-found')
+        if (p.status !== 'due') throw apiProblem(409, 'invalid-transition', { key: 'api.privacy.prominout_jen_cekajici_potvrzeni' })
+        if (p.client_status !== 'suspended') throw apiProblem(409, 'invalid-transition', { key: 'api.privacy.prominout_jen_pozastaveneho_klienta' })
+        Object.assign(p, { status: 'waived', overdue: false, waiver: { reason_code: (body as { reason_code: string }).reason_code, waived_by: SELF, waived_at: '2026-12-29T10:00:00Z' } })
+        return structuredClone(p) as T
       }
       const er = path.match(/^\/v1\/privacy\/erasure-requests\/(.+)\/(decision|withdraw|retry)$/)
       if (er) {

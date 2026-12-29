@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, createFormats, isSupportedTimeZone, parseAmount, parseDecimal, todayIn, zonedInput, zonedInstant } from '../src/i18n/format'
+import { addDays, createFormats, isSupportedTimeZone, parseAmount, parseDecimal, todayIn, zonedInput, zonedInstant } from '@crm/i18n-runtime'
 import { createI18n } from '../src/i18n/I18n'
 
 // Formáty prvních zemí (Česko, Německo, Polsko, Španělsko, Itálie, Spojené království, USA). Mezery v očekávaných

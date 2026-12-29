@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Form, Input, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
-import type { ApprovalDecision, ErasureRequest, ErasureWithdraw, Page } from '../../api/types'
+import type { ApprovalDecision, ErasureParticipant, ErasureRequest, ErasureWaiverReason, ErasureWithdraw, Page } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useI18n, useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
@@ -18,6 +18,7 @@ import { SubmitButton } from '../../components/SubmitButton'
 const FILTERS = ['requested', 'processing', 'failed', 'completed', 'all'] as const
 type Filter = (typeof FILTERS)[number]
 const WITHDRAW_REASONS: ErasureWithdraw['reason_code'][] = ['subject_withdrew', 'duplicate_request', 'wrong_subject', 'other']
+const WAIVER_REASONS: ErasureWaiverReason[] = ['client_retired_data_destroyed', 'confirmed_outside_crm', 'no_copy_held']
 
 // Žádosti o výmaz (UX 12, ADR-59, ADR-67, ADR-83, ADR-89). Schvalovatel vidí celý rozsah zahrnutých záznamů před rozhodnutím
 // a žadatel tlačítko Schválit nevidí. Průběh po modulech je bez osobních údajů. Selhání jde opakovat.
@@ -264,12 +265,18 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
 }
 
 // Externí účastníci výmazu a stav jejich potvrzení (ADR-233). Výmaz v CRM na potvrzení nečeká, chybějící potvrzení po lhůtě
-// je samostatně viditelné. Bez modulu integrations API účastníky nevrací (null) a detail to řekne.
+// je samostatně viditelné. Bez modulu integrations API účastníky nevrací (null) a detail to řekne. Čekající potvrzení
+// pozastaveného klienta smí držitel crm:privacy:approve prominout s kódem důvodu (ADR-250).
 function Participants({ request }: { request: ErasureRequest }) {
   const t = useT()
   const i18n = useI18n()
+  const { can } = useSession()
+  const { nameOf } = useUsers()
+  const [waiving, setWaiving] = useState<string | null>(null)
   if (request.participants === null) return <p className={ui.hint}>{t('privacy.participants_unavailable')}</p>
   if (!request.participants?.length) return null
+  const waivable = (p: ErasureParticipant) => p.status === 'due' && p.client_status === 'suspended' && can('crm:privacy:approve')
+  const selected = request.participants.find((p) => p.client_id === waiving)
   return (
     <>
       <h4 id="erasure-participants-title">{t('privacy.participants')}</h4>
@@ -282,16 +289,25 @@ function Participants({ request }: { request: ErasureRequest }) {
               <th scope="col">{t('privacy.participant_status_label')}</th>
               <th scope="col">{t('privacy.participant_due')}</th>
               <th scope="col">{t('privacy.participant_counts')}</th>
+              <th scope="col">{t('privacy.participant_actions')}</th>
             </tr>
           </thead>
           <tbody>
             {request.participants.map((p) => (
               <tr key={p.client_id}>
-                <td>{p.client_name}</td>
+                <td>
+                  {p.client_name}
+                  {p.client_status === 'suspended' ? <span className={ui.badge}> {t('privacy.participant_client_suspended')}</span> : null}
+                </td>
                 <td>
                   {t('privacy.participant_status', { status: p.status })}
                   {p.overdue ? <strong>{` · ${t('privacy.participant_overdue')}`}</strong> : null}
                   {p.confirmed_at ? ` · ${i18n.dateTime(p.confirmed_at)}` : ''}
+                  {p.waiver ? (
+                    <span className={`${ui.hint} ${styles.block}`}>
+                      {t('privacy.participant_waiver', { reason: p.waiver.reason_code, name: nameOf(p.waiver.waived_by), date: i18n.dateTime(p.waiver.waived_at) })}
+                    </span>
+                  ) : null}
                 </td>
                 <td>{p.due_at ? i18n.dateTime(p.due_at) : '—'}</td>
                 <td>
@@ -300,11 +316,73 @@ function Participants({ request }: { request: ErasureRequest }) {
                     'unit',
                   ) || '—'}
                 </td>
+                <td>
+                  {waivable(p) ? (
+                    <Button className={ui.button} onPress={() => setWaiving(p.client_id)} aria-label={t('privacy.waive_for', { client: p.client_name })}>
+                      {t('privacy.waive')}
+                    </Button>
+                  ) : (
+                    '—'
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {selected ? <WaiveForm key={selected.client_id} request={request} participant={selected} onDone={() => setWaiving(null)} /> : null}
     </>
+  )
+}
+
+// Prominutí potvrzení s povinným kódem důvodu. Volný text se nepřijímá, evidence výmazu nesmí nést osobní údaj (ADR-250).
+function WaiveForm({ request, participant, onDone }: { request: ErasureRequest; participant: ErasureParticipant; onDone(): void }) {
+  const t = useT()
+  const api = useApi()
+  const queryClient = useQueryClient()
+  const [reason, setReason] = useState<ErasureWaiverReason | null>(null)
+  const key = useRef(crypto.randomUUID())
+  const waive = useMutation({
+    mutationFn: (reason_code: ErasureWaiverReason) => api.post<ErasureParticipant>(`/v1/privacy/erasure-requests/${request.id}/participants/${participant.client_id}/waiver`, { reason_code }, { idempotencyKey: key.current }),
+    onSuccess: async () => {
+      onDone()
+      await queryClient.invalidateQueries({ queryKey: ['erasure-requests'] })
+    },
+  })
+  return (
+    <Form
+      aria-labelledby="erasure-waive-title"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (reason) waive.mutate(reason)
+      }}
+    >
+      <h4 id="erasure-waive-title">{t('privacy.waive_title', { client: participant.client_name })}</h4>
+      <p className={ui.hint}>{t('privacy.waive_hint')}</p>
+      <Select selectedKey={reason} onSelectionChange={(k) => setReason(k as ErasureWaiverReason)} isRequired className={ui.field} autoFocus>
+        <Label>{t('privacy.waive_reason')}</Label>
+        <Button>
+          <SelectValue />
+        </Button>
+        <Popover className={ui.popover}>
+          <ListBox className={ui.listBox}>
+            {WAIVER_REASONS.map((r) => (
+              <ListBoxItem key={r} id={r} className={ui.option}>
+                {t('privacy.waiver_reason', { reason: r })}
+              </ListBoxItem>
+            ))}
+          </ListBox>
+        </Popover>
+      </Select>
+      <ProblemAlert error={waive.error} listErrors />
+      <div className={ui.rowActions}>
+        <Button className={ui.button} onPress={onDone}>
+          {t('common.cancel')}
+        </Button>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!reason || waive.isPending}>
+          {t('privacy.waive')}
+        </SubmitButton>
+      </div>
+    </Form>
   )
 }
