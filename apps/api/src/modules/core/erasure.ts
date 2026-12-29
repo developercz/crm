@@ -11,7 +11,7 @@ export const eraseContacts: ErasureHandler = async (tx, scope) => {
   if (!scope.contactIds.length) return { contacts: 0, contact_custom_history: 0 }
   const done = await tx
     .updateTable('core.contacts')
-    .set((eb) => ({ first_name: null, last_name: ANONYMIZED, email: null, phone: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
+    .set((eb) => ({ first_name: null, last_name: ANONYMIZED, email: null, phone: null, preferred_locale: null, custom: '{}', anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
     .where('id', 'in', scope.contactIds)
     .where('anonymized_at', 'is', null)
     .returning('id')

@@ -42,6 +42,8 @@ Tajemství klienta předá správce realmu integrátorovi bezpečným kanálem m
 
 Nastavení, Integrace, Registrace integračního klienta (oprávnění `crm:integrations:manage`, citlivé, výchozí jen role admin). Identifikátor je `client_id` z Keycloaku. Oprávnění jsou jen necitlivá oprávnění operací pro integrace, rozsah dat se počítá vůči vlastníkovi klienta. Pozastavení platí od dalšího požadavku. Klient neaktivního vlastníka je zastavený, dokud správce neurčí nového vlastníka.
 
+Účastník výmazu (ADR-232, ADR-233): u aplikace, která drží kopii kontaktů nebo leadů (Marketing), zapne správce integrací příznak Účastník výmazu osobních údajů spolu s oprávněním `crm:privacy:participate`. Klient pak dostává události výmazu bez ohledu na rozsah dat a potvrzuje výmaz, chybějící potvrzení hlídá alert `CrmErasureParticipantOverdue` (`docs/provoz/zadosti-o-vymaz.md`). Pole spravovaná integrací (skóre, stav předání) založí držitel `crm:settings:fields` v Nastavení, Vlastní pole, s volbou Zapisuje (ADR-235).
+
 Nouzové zastavení všech klientů je kill switch modulu `integrations` (Nastavení, Moduly a funkce). Modul `webhooks` na něm závisí a vypíná se napřed.
 
 ## 3. Klíč šifrování tajemství odběrů
@@ -84,4 +86,15 @@ Přehrání vrátí doručení do čekajících s novým počtem pokusů, uzavř
 
 ## 7. Audit
 
-Audit nese akce `integration.client_created`, `integration.client_updated`, `integration.client_suspended`, `integration.client_activated`, `auth.client_rejected`, `webhooks.subscription_created`, `webhooks.subscription_updated`, `webhooks.subscription_archived`, `webhooks.subscription_suspended`, `webhooks.secret_rotated`, `webhooks.ping_requested`, `webhooks.delivery_retried`, `webhooks.dead_letter_replayed` a `webhooks.dead_letter_closed`. Změny dat provedené klientem mají aktéra typu client s id klienta z registru.
+Audit nese akce `integration.client_created`, `integration.client_updated`, `integration.client_suspended`, `integration.client_activated`, `auth.client_rejected`, `webhooks.subscription_created`, `webhooks.subscription_updated`, `webhooks.subscription_archived`, `webhooks.subscription_suspended`, `webhooks.secret_rotated`, `webhooks.ping_requested`, `webhooks.delivery_retried`, `webhooks.dead_letter_replayed` a `webhooks.dead_letter_closed`. Změny dat provedené klientem mají aktéra typu client s id klienta z registru. Potvrzení výmazu účastníkem má akci `integration.erasure_confirmed` s aktérem client.
+
+## 8. Konektor marketing pro stav souhlasu
+
+Detail kontaktu a leadu ukazuje stav souhlasů z aplikace Marketing (ADR-237). Zapnutí v prostředí:
+
+1. V realmu `marketing` Terraform založí důvěrný klient `crm` jen s client credentials a oprávněním číst stav souhlasu (kontrakt Marketingu), s revizí druhou osobou (ADR-223).
+2. Tajemství klienta uložit do správce klíčů pod `crm/marketing`, vlastnost `client_secret`.
+3. Overlay přidá komponentu `deploy/components/marketing` a do ConfigMapy `crm-api` adresy `MARKETING_API_URL` (končí lomítkem), `MARKETING_TOKEN_URL` a `MARKETING_CLIENT_ID`. Komponenta zapne `MARKETING_ENABLED`, přidá ExternalSecret a NetworkPolicy na namespace `marketing` port 443. Běží-li Marketing mimo cluster, je potřeba egress podle FQDN (otevřený bod provozu).
+4. Bez komponenty nebo při výpadku Marketingu vrací operace stavu souhlasu 503 a detail ukáže, že stav není dostupný. Do SLO se to nepočítá (ADR-164). Nouzové vypnutí je kill switch modulu `marketing`.
+
+Kontrakt odpovědi, kterou CRM od Marketingu čte, je v `docs/integrace/marketing-souhlas.md`.

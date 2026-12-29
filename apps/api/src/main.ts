@@ -63,7 +63,7 @@ const outbound = new OutboundGateway({
 })
 // Balíček konfigurace ověřuje schéma z image a nese verzi kontraktu a název prostředí (ADR-211).
 const configPackage = { validate: packageValidator(config.configPackageSchemaPath), contractVersion: contract.version, environment: config.environmentName }
-const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx, recordFields: contract.recordFields, configPackage, webhooks: { secretBox: config.webhookSecretKeys, metrics } })
+const modules = createModules({ storage, erasureJournal, messages, import: config.import, docusign: config.docusign, outbound, fx: config.fx, marketing: config.marketing, recordFields: contract.recordFields, configPackage, webhooks: { secretBox: config.webhookSecretKeys, metrics } })
 const events = new EventWriter('crm', config.validateEvents ? new EventSchemas(config.eventsSchemaDir) : null)
 const permissions = new PermissionService(db, contract, config.permissionCacheSeconds)
 const ports = portsOf(modules)

@@ -42,7 +42,7 @@ describe('registr modulů (ADR-33, ADR-37)', () => {
   })
 
   it('migrace závislosti běží dřív', () => {
-    expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'views', 'notifications', 'inbound', 'import', 'fx', 'integrations', 'reports', 'privacy', 'webhooks', 'config'])
+    expect(migrationOrder(modules)).toEqual(['platform', 'i18n', 'org', 'settings', 'core', 'deals', 'leads', 'processes', 'tasks', 'access', 'activities', 'dedupe', 'attachments', 'views', 'notifications', 'inbound', 'import', 'fx', 'privacy', 'integrations', 'reports', 'webhooks', 'config'])
   })
 
   it('hledání pokrývá právě typy z kontraktu, každý jedním modulem (ADR-112)', () => {
@@ -104,7 +104,8 @@ describe('feature flagy a kill switch (ADR-137, ADR-151, ADR-155)', () => {
   it('každý handler a úloha mají modul z registru, běží vždy jen účastníci výmazu', () => {
     const handlers = eventHandlersOf(modules)
     for (const h of handlers) expect(ids, h.name).toContain(h.module)
-    expect(handlers.filter((h) => h.always).map((h) => h.name).sort()).toEqual(modules.filter((m) => m.erase).map((m) => `erasure:${m.id}`).sort())
+    // Vždy běží účastníci výmazu v modulech a zápis oznámení výmazu pro externí účastníky (ADR-83, ADR-232).
+    expect(handlers.filter((h) => h.always).map((h) => h.name).sort()).toEqual([...modules.filter((m) => m.erase).map((m) => `erasure:${m.id}`), 'integrations.erasure_notices'].sort())
     for (const h of handlers.filter((x) => x.name.startsWith('erasure:'))) expect(h.module).toBe(h.name.slice('erasure:'.length))
     const jobs = jobsOf(modules)
     for (const j of jobs) expect(ids, j.name).toContain(j.module)

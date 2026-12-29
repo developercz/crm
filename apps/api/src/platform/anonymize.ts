@@ -62,6 +62,7 @@ export const PLATFORM_ANONYMIZATION: AnonymizationSpec = {
     'platform.custom_fields.ref_entity',
     'platform.custom_fields.status',
     'platform.custom_fields.type',
+    'platform.custom_value_history.actor_type',
     'platform.custom_value_history.entity',
     'platform.custom_value_history.field_key',
     'platform.custom_value_history.source',

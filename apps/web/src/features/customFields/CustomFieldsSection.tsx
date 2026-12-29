@@ -51,6 +51,7 @@ export function CustomValueRow({ field: f, values }: { field: CustomField; value
       <dt className={f.status === 'archived' ? styles.archived : undefined}>
         {fieldLabel(f, i18n.locale)}
         {f.status === 'archived' ? ` (${i18n.t('custom_fields.archived')})` : ''}
+        {f.owner_client_id ? ` (${i18n.t('custom_fields.managed_short')})` : ''}
       </dt>
       <dd>{text}</dd>
     </>

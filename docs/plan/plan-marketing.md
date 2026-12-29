@@ -170,6 +170,8 @@ CRM se nic nestane. Webhooky čekají a opakují se, odběr se po 24 hodinách s
 
 ## 6. Změny v CRM, které Marketing potřebuje
 
+**Stav 29. 12. 2026:** C-M1 až C-M7 implementované ve větvi `feat/mk1-crm` jako kontrakt CRM v1.53, ADR-232 až ADR-238 čekají na schválení vlastníkem. C-M1 ADR-232 (události výmazu a oznámení výmazu v `/v1/erasure-notices` mimo `/v1/privacy`, takže výjimka z ADR-215 není potřeba), C-M2 ADR-233 (potvrzení, lhůta `erasure_participant_due_hours`, alert `CrmErasureParticipantOverdue`, účastníci v detailu žádosti), C-M3 ADR-234, C-M4 ADR-235, C-M5 ADR-236 (`activity.created` se směrem `direction` a `GET /v1/activities/{id}`, signály skóre z oddílu 12 už odebírat šlo), C-M6 ADR-237 (kontrakt odpovědi Marketingu v `docs/integrace/marketing-souhlas.md`), C-M7 ADR-238. Průvodce pro Marketing je v `docs/integrace`.
+
 Každá je samostatná změna kontraktu CRM s novým ADR při implementaci, tady jen jako požadavek:
 
 - **C-M1 události výmazu pro integrace** (ADR-225): `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released` a `privacy.erasure_completed` v `x-webhook-events` s odkazy na zahrnuté záznamy jen id. Nové oprávnění klienta `crm:privacy:participate` (necitlivé, nedává čtení žádostí) a výjimka v ADR-215 bod 1 jen pro operaci potvrzení účastníka.

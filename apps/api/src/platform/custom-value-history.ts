@@ -10,6 +10,8 @@ import { decodeCursor, encodeCursor } from './http.js'
 // historie anonymizuje. Hodnoty nejdou do auditu, událostí, logu ani metrik (ADR-198).
 
 export type HistorySource = 'user' | 'merge'
+// Zápis integračním klientem do pole spravovaného integrací má aktéra client s id klienta z registru (ADR-235).
+export type HistoryActorType = 'user' | 'client'
 export type HistoryChange = { key: string; oldValue: unknown; newValue: unknown }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -21,7 +23,7 @@ export function changesBetween(before: Record<string, unknown>, after: Record<st
 
 export async function recordCustomValueChanges(
   tx: Db | Tx,
-  entry: { entity: CustomEntity; recordId: string; changes: HistoryChange[]; source: HistorySource; actorId: string | null },
+  entry: { entity: CustomEntity; recordId: string; changes: HistoryChange[]; source: HistorySource; actorId: string | null; actorType?: HistoryActorType },
 ): Promise<number> {
   if (!entry.changes.length) return 0
   const now = new Date()
@@ -35,6 +37,7 @@ export async function recordCustomValueChanges(
         old_value: c.oldValue === null || c.oldValue === undefined ? null : JSON.stringify(c.oldValue),
         new_value: c.newValue === null || c.newValue === undefined ? null : JSON.stringify(c.newValue),
         source: entry.source,
+        actor_type: entry.actorType ?? 'user',
         actor_id: entry.actorId,
         changed_at: now,
         anonymized_at: null,
@@ -66,6 +69,7 @@ export type HistoryRow = {
   oldValue: unknown
   newValue: unknown
   source: HistorySource
+  actorType: HistoryActorType
   actorId: string | null
   changedAt: Date
   anonymized: boolean
@@ -87,6 +91,7 @@ export async function listCustomValueHistory(db: Db | Tx, entity: CustomEntity, 
       oldValue: r.old_value ?? null,
       newValue: r.new_value ?? null,
       source: r.source as HistorySource,
+      actorType: r.actor_type as HistoryActorType,
       actorId: r.actor_id,
       changedAt: new Date(r.changed_at as unknown as string),
       anonymized: r.anonymized_at !== null,

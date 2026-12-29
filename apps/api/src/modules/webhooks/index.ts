@@ -14,6 +14,8 @@ import { OutboundDeferred, type OutboundGateway } from '../../platform/outbound.
 import type { SecretBox } from '../../platform/secret-box.js'
 import { checkTargetUrl, DeliveryError, newWebhookSecret, resolvePublic, signWebhook, systemResolver, webhookTransport, type Resolver, type TransportRequest, type TransportResponse } from '../../platform/webhook-target.js'
 import { integrationClient } from '../integrations/index.js'
+import { erasureNoticeDelivery, PARTICIPATE } from '../integrations/erasure.js'
+import type { WebhookRecord } from '../../platform/contract.js'
 
 // Modul webhooks (ADR-217 až ADR-219). Odběry integračních klientů, rozeslání událostí z outboxu do fronty doručení,
 // doručení přes bránu odchozích volání s podpisem podle Standard Webhooks, opakování s exponenciálním odstupem, dead letter
@@ -22,26 +24,32 @@ import { integrationClient } from '../integrations/index.js'
 
 type SubRow = Selectable<Database['webhooks.subscriptions']>
 type DeliveryRow = Selectable<Database['webhooks.deliveries']>
-type RecordType = 'account' | 'contact' | 'lead' | 'deal'
+type RecordType = WebhookRecord
 
 const MANAGE = 'crm:integrations:manage'
 const OWN = 'crm:webhooks:manage'
 
 // Odebíratelné události, záznam a oprávnění ke čtení. Shodu s x-webhook-events kontraktu hlídá architektonický test.
-export const WEBHOOK_EVENTS: Record<string, { version: number; record: RecordType; permission: string }> = Object.fromEntries(
-  [
+export const WEBHOOK_EVENTS: Record<string, { version: number; record: RecordType; permission: string }> = Object.fromEntries([
+  ...[
     ...['account.created', 'account.updated', 'account.archived', 'account.merged'].map((t) => [t, 'account'] as const),
     ...['contact.created', 'contact.updated', 'contact.archived', 'contact.merged'].map((t) => [t, 'contact'] as const),
     ...['lead.created', 'lead.status_changed', 'lead.converted', 'lead.merged'].map((t) => [t, 'lead'] as const),
     ...['deal.created', 'deal.stage_changed', 'deal.amount_changed', 'deal.owner_changed', 'deal.hold_changed', 'deal.close_corrected', 'deal.account_changed', 'deal.pipeline_changed', 'deal.line_items_changed'].map((t) => [t, 'deal'] as const),
-  ].map(([t, r]) => [t, { version: 1, record: r, permission: `crm:${r}s:read` }]),
-)
+    // Aktivita s rozsahem podle autora, například odpověď kontaktu pro zastavení řady v Marketingu (ADR-236).
+    ['activity.created', 'activity'] as const,
+  ].map(([t, r]) => [t, { version: 1, record: r as RecordType, permission: `crm:${r === 'activity' ? 'activities' : `${r}s`}:read` }]),
+  // Události výmazu jen pro účastníky výmazu, bez rozsahu dat (ADR-232).
+  ...['privacy.erasure_lock_acquired', 'privacy.erasure_lock_released', 'privacy.erasure_completed'].map((t) => [t, { version: 1, record: 'erasure_notice' as RecordType, permission: PARTICIPATE }]),
+])
 
 // Doba běhu jedné dávky doručení a velikost dávky. Lease doručení pokryje časový limit pokusu s rezervou.
 const DELIVER_BUDGET_MS = 45_000
 const BATCH = 20
 // Odklad doručení pozastaveného odběru nebo pozastaveného klienta bez započítání pokusu.
 const PAUSED_RECHECK_SECONDS = 300
+// Odklad doručení události výmazu, kterou odběratel modulu integrations ještě nezapsal do oznámení (ADR-232).
+const NOTICE_RECHECK_SECONDS = 15
 const PING_TYPE = 'webhook.ping'
 const USER_AGENT = 'CRM-Webhooks/1'
 
@@ -159,6 +167,9 @@ function checkEventTypes(types: string[], client: IntegrationClientRecord, assig
   const perms = new Set(client.permissions.filter((p) => assignable.includes(p)))
   const denied = types.filter((t) => !perms.has(WEBHOOK_EVENTS[t]!.permission))
   if (denied.length) throw problems.validation([{ field: 'event_types', message: msg('api.webhooks.typ_bez_opravneni', { types: denied }) }])
+  // Události výmazu odebírá jen účastník výmazu (ADR-232).
+  const notParticipant = client.erasureParticipant ? [] : types.filter((t) => WEBHOOK_EVENTS[t]!.record === 'erasure_notice')
+  if (notParticipant.length) throw problems.validation([{ field: 'event_types', message: msg('api.webhooks.typ_jen_pro_ucastnika_vymazu', { types: notParticipant }) }])
 }
 
 async function audit(ctx: RequestContext, action: string, entityId: string, changedFields: string[] = []) {
@@ -230,13 +241,24 @@ export function createWebhooksModule(deps: WebhooksDeps): ModuleDefinition {
       const spec = WEBHOOK_EVENTS[d.event_type]
       if (!spec || !sub.event_types.includes(d.event_type)) return finish({ status: 'skipped', skip_reason: 'event_not_subscribed', next_attempt_at: null })
       if (!client.permissions.includes(spec.permission)) return finish({ status: 'skipped', skip_reason: 'permission_missing', next_attempt_at: null })
-      if (!d.aggregate_id || !(await inScope(db, client, spec.record, d.aggregate_id, today))) return finish({ status: 'skipped', skip_reason: 'out_of_scope', next_attempt_at: null })
+      if (spec.record === 'erasure_notice') {
+        // Účastník dostane událost výmazu bez ohledu na rozsah dat, protože výmaz se musí propsat i do kopie záznamu, který
+        // klient už nevidí. Doručení nese jen id žádosti, zahrnuté záznamy klient dočte z oznámení (ADR-232).
+        if (!client.erasureParticipant || !d.aggregate_id) return finish({ status: 'skipped', skip_reason: 'permission_missing', next_attempt_at: null })
+        const state = await erasureNoticeDelivery(db, d.aggregate_id, client.id, d.event_type)
+        if (state === 'not_participant') return finish({ status: 'skipped', skip_reason: 'out_of_scope', next_attempt_at: null })
+        if (state === 'waiting') {
+          const maxAgeHours = await job.policies.get<number>('webhook_max_age_hours')
+          if (now() - new Date(d.created_at).getTime() < maxAgeHours * 3_600_000) return finish({ next_attempt_at: new Date(now() + NOTICE_RECHECK_SECONDS * 1000) })
+          return finish({ status: 'dead', last_error_code: 'notice_missing', next_attempt_at: null })
+        }
+      } else if (!d.aggregate_id || !(await inScope(db, client, spec.record, d.aggregate_id, today))) return finish({ status: 'skipped', skip_reason: 'out_of_scope', next_attempt_at: null })
     }
     const timestamp = Math.floor(now() / 1000)
     const body = JSON.stringify(
       d.ping
         ? { id: d.id, type: PING_TYPE, version: 1, timestamp: new Date(d.occurred_at).toISOString(), data: { subscription_id: sub.id } }
-        : { id: d.id, type: d.event_type, version: d.event_version, timestamp: new Date(d.occurred_at).toISOString(), data: { event_id: d.event_id, record_type: d.aggregate_type, record_id: d.aggregate_id, record_version: d.aggregate_version } },
+        : { id: d.id, type: d.event_type, version: d.event_version, timestamp: new Date(d.occurred_at).toISOString(), data: { event_id: d.event_id, record_type: WEBHOOK_EVENTS[d.event_type]?.record ?? d.aggregate_type, record_id: d.aggregate_id, record_version: d.aggregate_version } },
     )
     const started = now()
     let status: number | null = null

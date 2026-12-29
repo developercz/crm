@@ -20,3 +20,14 @@ Alert hlídá jen rozhodnutí. Selhání schválené anonymizace hlásí `privac
 4. **Žádost je neplatná** (duplicitní, omylem podaná): žadatel ji stáhne (`POST /v1/privacy/erasure-requests/{id}/withdraw`), tím se uvolní zámek subjektu.
 5. Alert trvá i po rozhodnutí: ověřit, že rozhodnutí prošlo (stav `approved`, `processing` nebo `rejected`). Hodnota metriky se počítá při každém sběru, alert skončí nejpozději po dalším vyhodnocení pravidla.
 6. Opakované překročení lhůty řešit s vlastníkem procesu výmazu (počet schvalovatelů, upozornění, délka `erasure_decision_due_days`). Prodloužení politiky nepůsobí na podané žádosti.
+
+## Chybějící potvrzení externího účastníka
+
+Postup při alertu `CrmErasureParticipantOverdue` (warning). Řídí se ADR-225, ADR-232 a ADR-233.
+
+Integrační klient s příznakem účastník výmazu (například Marketing) dostává události výmazu a po dokončení výmazu v CRM potvrzuje výmaz své kopie (`POST /v1/erasure-notices/{id}/confirmation`). Lhůta je čas dokončení plus politika `erasure_participant_due_hours` (výchozí 72 hodin), uložená při dokončení. Výmaz v CRM na potvrzení nečeká. Metrika `crm_erasure_participant_confirmations_overdue` (gauge bez štítků) je počet potvrzení po lhůtě z databáze, alert se spustí po 15 minutách nad nulou.
+
+1. Nastavení, Soukromí, filtr Dokončené. Žádost s chybějícím potvrzením má ve sloupci stavu označení potvrzení po lhůtě, detail žádosti ukáže v tabulce Potvrzení výmazu v dalších aplikacích, která aplikace chybí. Přes API `GET /v1/privacy/erasure-requests/{id}` (`participants` s `overdue: true`).
+2. Ověřit u vlastníka aplikace, zda události výmazu dostává: odběr webhooků klienta (Nastavení, Integrace, klient, odběry) a historie doručení. Pozastavený odběr nebo klient doručení odkládá, dead letter řeší kapitola 6 v `docs/provoz/integrace.md`.
+3. Aplikace si oznámení může dohledat sama (`GET /v1/erasure-notices?confirmation_status=due`) a výmaz potvrdit. Potvrzení alert ukončí při dalším sběru.
+4. Klient vyřazený z provozu potvrzení nedodá. Prominutí potvrzení zatím CRM nemá (otevřený bod vlastníka u ADR-233), do rozhodnutí se výmaz v aplikaci doloží mimo CRM s odkazem na tiket žádosti.

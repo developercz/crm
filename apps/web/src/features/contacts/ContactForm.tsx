@@ -5,7 +5,7 @@ import type { Contact, ContactCreate, ContactUpdate } from '../../api/types'
 import { useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
-import { AccountPicker, OwnerField } from '../../components/fields'
+import { AccountPicker, OwnerField, PreferredLocaleField, readPreferredLocale } from '../../components/fields'
 import { normalizePhone } from './phone'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -67,6 +67,7 @@ export function ContactForm(props: {
     ),
     ...(props.fixedAccountId ? {} : { account_id: ({ required }: { required: boolean }) => <AccountPicker value={account} onChange={setAccount} isRequired={required} defaultText={props.accountName ?? ''} /> }),
     owner_id: () => <OwnerField defaultOwner={contact?.owner_id ?? user.id} />,
+    preferred_locale: ({ required }) => <PreferredLocaleField defaultValue={contact?.preferred_locale} isRequired={required} />,
   }
   const layout = useFormLayout('contact', Object.keys(standard), custom.fields)
   // Hodnoty polí, která rozložení ve formuláři nemá, zůstávají podle uloženého kontaktu a neodešlou se.
@@ -82,8 +83,10 @@ export function ContactForm(props: {
       account_id: account,
       owner_id: String(data.get('owner_id') ?? ''),
     }
+    const locale = readPreferredLocale(data)
     if (!contact) {
       return {
+        ...(locale ? { preferred_locale: locale } : {}),
         last_name: v.last_name,
         owner_id: v.owner_id,
         ...(v.first_name ? { first_name: v.first_name } : {}),
@@ -101,6 +104,7 @@ export function ContactForm(props: {
     if (v.phone !== (contact.phone ?? '')) changes.phone = v.phone || null
     if (v.account_id !== (contact.account_id ?? null)) changes.account_id = v.account_id
     if (v.owner_id && v.owner_id !== contact.owner_id) changes.owner_id = v.owner_id
+    if (locale !== undefined && locale !== (contact.preferred_locale ?? null)) changes.preferred_locale = locale
     return changes
   }
   const submit = (data: FormData) => {

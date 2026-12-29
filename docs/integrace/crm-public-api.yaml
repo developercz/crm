@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: CRM API pro integrace
-  version: 1.52.0
+  version: 1.53.0
   description: Veřejná část kontraktu CRM pro integrační klienty, vygenerovaná z docs/api skriptem tools/ci/public-contract.py.
     Obsahuje jen operace dostupné integracím. Přihlášení, kvóty, idempotence, chyby, webhooky a zastarávání popisuje průvodce
     docs/integrace.
@@ -301,7 +301,25 @@ paths:
           - -last_name
           - created_at
           - -created_at
+          - updated_at
+          - -updated_at
           default: -created_at
+      - name: updated_since
+        in: query
+        description: 'Jen záznamy změněné v tomto okamžiku nebo později (updated_at >= updated_since), pro rekonciliaci integrace
+          (ADR-234).
+
+          Spolu s řazením updated_at a kurzorem projde všechny změny bez vynechání, záznam změněný během procházení se objeví
+
+          znovu na konci. updated_at je čas zápisu v transakci, změna potvrzená později může mít dřívější čas, proto další
+          běh
+
+          začíná od začátku předchozího běhu minus rezerva podle docs/integrace/synchronizace.md.
+
+          '
+        schema:
+          type: string
+          format: date-time
       - $ref: '#/components/parameters/Search'
       - name: account_id
         in: query
@@ -499,7 +517,25 @@ paths:
           - -first_response_due_at
           - created_at
           - -created_at
+          - updated_at
+          - -updated_at
           default: -created_at
+      - name: updated_since
+        in: query
+        description: 'Jen záznamy změněné v tomto okamžiku nebo později (updated_at >= updated_since), pro rekonciliaci integrace
+          (ADR-234).
+
+          Spolu s řazením updated_at a kurzorem projde všechny změny bez vynechání, záznam změněný během procházení se objeví
+
+          znovu na konci. updated_at je čas zápisu v transakci, změna potvrzená později může mít dřívější čas, proto další
+          běh
+
+          začíná od začátku předchozího běhu minus rezerva podle docs/integrace/synchronizace.md.
+
+          '
+        schema:
+          type: string
+          format: date-time
       - name: status
         in: query
         description: Jen leady v daném stavu (ADR-114)
@@ -1148,6 +1184,36 @@ paths:
         '503':
           $ref: '#/components/responses/ModuleDisabled'
       description: 'Oprávnění klienta: crm:activities:write.'
+  /v1/activities/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      tags:
+      - activities
+      operationId: getActivity
+      description: 'Jedna aktivita, například po doručení události activity.created (ADR-236). Rozsah dat stejný jako u seznamu
+        bez filtru:
+
+        autor aktivity musí být v rozsahu dat a e-mail autora se skrytými metadaty (ADR-42) vrací 404.
+
+        Oprávnění klienta: crm:activities:read.'
+      responses:
+        '200':
+          description: Aktivita
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Activity'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ModuleDisabled'
   /v1/tasks:
     get:
       tags:
@@ -1458,6 +1524,142 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ModuleDisabled'
+  /v1/erasure-notices:
+    get:
+      tags:
+      - integrations
+      operationId: listErasureNotices
+      description: 'Oznámení výmazu, jejichž účastníkem je přihlášený integrační klient s příznakem erasure_participant (ADR-232),
+        řazená
+
+        podle updated_at a id vzestupně. S updated_since slouží k dohledání událostí výmazu, které webhook nedoručil, například
+
+        po výpadku příjemce delším než doba opakování. Uživateli a klientovi bez příznaku vrací 403.
+
+        Oprávnění klienta: crm:privacy:participate.'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: updated_since
+        in: query
+        description: Jen oznámení změněná v tomto okamžiku nebo později
+        schema:
+          type: string
+          format: date-time
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - locked
+          - released
+          - completed
+      - name: confirmation_status
+        in: query
+        description: Jen oznámení s tímto stavem potvrzení klienta, například due pro nepotvrzené dokončené výmazy
+        schema:
+          type: string
+          enum:
+          - pending
+          - due
+          - confirmed
+          - not_required
+      responses:
+        '200':
+          description: Oznámení výmazu
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Page'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/ErasureNotice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ModuleDisabled'
+  /v1/erasure-notices/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    get:
+      tags:
+      - integrations
+      operationId: getErasureNotice
+      description: 'Oznámení výmazu pro přihlášeného účastníka (ADR-232). Žádost, jejímž účastníkem klient není, vrací 404.
+
+        Oprávnění klienta: crm:privacy:participate.'
+      responses:
+        '200':
+          description: Oznámení výmazu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureNotice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ModuleDisabled'
+  /v1/erasure-notices/{id}/confirmation:
+    parameters:
+    - $ref: '#/components/parameters/Id'
+    post:
+      tags:
+      - integrations
+      operationId: confirmErasureNotice
+      description: 'Potvrzení výmazu účastníkem po dokončení výmazu v CRM (ADR-233). Nese jen počty bez osobních údajů. Potvrdit
+        jde jen
+
+        oznámení ve stavu completed a jen jednou, jinak 409. Potvrzení se audituje s aktérem client a žádost o výmaz ho ukáže.
+
+        Oprávnění klienta: crm:privacy:participate.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ErasureConfirmation'
+      responses:
+        '200':
+          description: Potvrzeno
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErasureNotice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Problem'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -1838,12 +2040,12 @@ webhooks:
       operationId: receiveCrmEvent
       summary: Doručení události odběru webhooků
       description: 'Tenká událost bez dat záznamu, podepsaná podle Standard Webhooks v hlavičkách webhook-id, webhook-timestamp
-        a webhook-signature. Odebírat jde tyto typy: account.archived, account.created, account.merged, account.updated, contact.archived,
-        contact.created, contact.merged, contact.updated, deal.account_changed, deal.amount_changed, deal.close_corrected,
+        a webhook-signature. Odebírat jde tyto typy: account.archived, account.created, account.merged, account.updated, activity.created,
+        contact.archived, contact.created, contact.merged, contact.updated, deal.account_changed, deal.amount_changed, deal.close_corrected,
         deal.created, deal.hold_changed, deal.line_items_changed, deal.owner_changed, deal.pipeline_changed, deal.stage_changed,
-        lead.converted, lead.created, lead.merged, lead.status_changed. Testovací událost má typ webhook.ping. Odpověď 2xx
-        potvrdí doručení, 410 odběr pozastaví, jiná odpověď nebo chyba spojení vede k opakování s exponenciálním odstupem.
-        Přesměrování se nesleduje.'
+        lead.converted, lead.created, lead.merged, lead.status_changed, privacy.erasure_completed, privacy.erasure_lock_acquired,
+        privacy.erasure_lock_released. Testovací událost má typ webhook.ping. Odpověď 2xx potvrdí doručení, 410 odběr pozastaví,
+        jiná odpověď nebo chyba spojení vede k opakování s exponenciálním odstupem. Přesměrování se nesleduje.'
       parameters:
       - name: webhook-id
         in: header
@@ -2222,6 +2424,16 @@ components:
           type:
           - integer
           - 'null'
+        direction:
+          type:
+          - string
+          - 'null'
+          enum:
+          - inbound
+          - outbound
+          - null
+          description: 'Směr komunikace z pohledu firmy: inbound od kontaktu nebo leadu, outbound od firmy. Null u poznámky
+            a tam, kde ho zdroj nezná. Integrace podle inbound pozná odpověď kontaktu (ADR-236).'
         origin:
           anyOf:
           - $ref: '#/components/schemas/RecordOrigin'
@@ -2271,6 +2483,12 @@ components:
         lead_id:
           type: string
           format: uuid
+        direction:
+          type: string
+          enum:
+          - inbound
+          - outbound
+          description: Směr hovoru nebo schůzky, u poznámky 422 (ADR-236)
     ConditionFieldType:
       type: string
       enum:
@@ -2369,6 +2587,13 @@ components:
           readOnly: true
           description: Na kontakt běží neukončená žádost o výmaz. Úprava, archivace, sloučení a vznik navázaných záznamů vrací
             409 (ADR-83, ADR-89).
+        preferred_locale:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z]{2,3}(-[A-Z]{2})?$
+          description: Preferovaný jazyk komunikace jako kód jazyka BCP 47 (cs, de, en-GB). Nezávisí na jazycích UI, Marketing
+            podle něj volí jazykovou variantu zprávy. Null znamená neuvedeno (ADR-238).
         custom:
           $ref: '#/components/schemas/CustomValues'
         origin:
@@ -2377,6 +2602,11 @@ components:
           - type: 'null'
           readOnly: true
           description: Původ záznamu převedeného importem, jinak null (ADR-143)
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Čas poslední změny záznamu. Podle něj filtruje a řadí seznam s updated_since pro synchronizaci (ADR-234).
         version:
           type: integer
           readOnly: true
@@ -2406,6 +2636,12 @@ components:
           type: string
           format: uuid
           description: Známý aktivní uživatel CRM, jinak 422 (ADR-138)
+        preferred_locale:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z]{2,3}(-[A-Z]{2})?$
+          description: Kód jazyka BCP 47, null jazyk vymaže (ADR-238)
         custom:
           $ref: '#/components/schemas/CustomValuesInput'
         legal_entity_id:
@@ -2443,6 +2679,12 @@ components:
           type: string
           format: uuid
           description: Známý aktivní uživatel CRM, jinak 422 (ADR-138)
+        preferred_locale:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z]{2,3}(-[A-Z]{2})?$
+          description: Kód jazyka BCP 47, null jazyk vymaže (ADR-238)
         custom:
           $ref: '#/components/schemas/CustomValuesInput'
     CustomField:
@@ -2465,6 +2707,7 @@ components:
       - max_length
       - scale
       - ref_entity
+      - owner_client_id
       - version
       - created_at
       description: Metadata vlastního pole (ADR-197). Změny se auditují a projeví se ve všech instancích do několika sekund
@@ -2547,6 +2790,20 @@ components:
           - deal
           - null
           description: Entita odkazu typu record, jinak null. Nemění se.
+        owner_client_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: 'Pole spravované integrací (ADR-235): hodnotu zapisuje jen integrační klient s tímto id z registru,
+            uživatelům a ostatním klientům je jen pro čtení a zápis vrací 422 u custom.<klíč>. Pole spravované integrací nesmí
+            být povinné ani mít výchozí hodnotu. Null znamená běžné pole. Klient musí v registru existovat, změna nepůsobí
+            na uložené hodnoty.'
+        writable:
+          type: boolean
+          readOnly: true
+          description: 'Jen ve schématu GET /v1/custom-fields/schemas/{entity}: smí volající novou hodnotu pole zapsat. False
+            u pole spravovaného jiným integračním klientem nebo u uživatele (ADR-235).'
         version:
           type: integer
           readOnly: true
@@ -2612,7 +2869,9 @@ components:
 
         nové hodnoty, stejné, jakým API zápis ověřuje, bez kontrol, které potřebují data (odkaz v rozsahu dat, aktivní uživatel,
 
-        povolená měna, neaktivní volba a velikost všech hodnot).
+        povolená měna, neaktivní volba a velikost všech hodnot). Pole spravovaná integrací, která volající zapsat nesmí,
+
+        values_schema nenabízí a v fields mají writable false (ADR-235).
 
         '
       properties:
@@ -3295,6 +3554,126 @@ components:
           maxLength: 500
         custom:
           $ref: '#/components/schemas/CustomValuesInput'
+    ErasureConfirmation:
+      type: object
+      additionalProperties: false
+      required:
+      - counts
+      properties:
+        counts:
+          $ref: '#/components/schemas/ErasureConfirmationCounts'
+    ErasureConfirmationCounts:
+      type: object
+      maxProperties: 20
+      propertyNames:
+        pattern: ^[a-z][a-z0-9_]{0,39}$
+      additionalProperties:
+        type: integer
+        minimum: 0
+        maximum: 100000000
+      description: Počty vymazaných nebo anonymizovaných položek v aplikaci účastníka podle druhu, bez osobních údajů (ADR-233).
+    ErasureNotice:
+      type: object
+      required:
+      - id
+      - status
+      - release_cause
+      - records
+      - locked_at
+      - released_at
+      - completed_at
+      - confirmation
+      - updated_at
+      description: 'Oznámení výmazu pro integračního klienta s příznakem erasure_participant (ADR-232). id je id žádosti o
+        výmaz. Nese jen
+
+        identifikátory zahrnutých kontaktů a leadů bez ohledu na rozsah dat klienta, žádný osobní údaj, kód důvodu ani žadatele.
+
+        locked: záznamy jsou zamčené, klient zastaví zpracování (odesílání, kroky, předání). released: žádost zamítnuta nebo
+
+        stažena (release_cause), zámek skončil. completed: výmaz v CRM dokončen, klient vymaže svou kopii a potvrdí výmaz.
+
+        '
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - locked
+          - released
+          - completed
+        release_cause:
+          type:
+          - string
+          - 'null'
+          enum:
+          - rejected
+          - withdrawn
+          - null
+        records:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+            - record_type
+            - record_id
+            additionalProperties: false
+            properties:
+              record_type:
+                type: string
+                enum:
+                - contact
+                - lead
+              record_id:
+                type: string
+                format: uuid
+        locked_at:
+          type: string
+          format: date-time
+        released_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        confirmation:
+          type: object
+          required:
+          - status
+          - due_at
+          - confirmed_at
+          - counts
+          properties:
+            status:
+              type: string
+              enum:
+              - pending
+              - due
+              - confirmed
+              - not_required
+            due_at:
+              type:
+              - string
+              - 'null'
+              format: date-time
+            confirmed_at:
+              type:
+              - string
+              - 'null'
+              format: date-time
+            counts:
+              $ref: '#/components/schemas/ErasureConfirmationCounts'
+        updated_at:
+          type: string
+          format: date-time
+          description: Čas poslední změny oznámení nebo potvrzení, podle něj filtruje updated_since
     IntegrationClientSelf:
       type: object
       required:
@@ -3304,6 +3683,7 @@ components:
       - permissions
       - data_scope
       - legal_entity_id
+      - erasure_participant
       - quota
       - used_today
       description: Přihlášený integrační klient, jeho oprávnění, rozsah a kvóta (ADR-214).
@@ -3326,6 +3706,8 @@ components:
         legal_entity_id:
           type: string
           format: uuid
+        erasure_participant:
+          type: boolean
         quota:
           $ref: '#/components/schemas/IntegrationQuota'
         used_today:
@@ -3479,6 +3861,13 @@ components:
           format: uuid
           readOnly: true
           description: Obchod z konverze
+        preferred_locale:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z]{2,3}(-[A-Z]{2})?$
+          description: Preferovaný jazyk komunikace jako kód jazyka BCP 47 (cs, de, en-GB). Nezávisí na jazycích UI, Marketing
+            podle něj volí jazykovou variantu zprávy. Null znamená neuvedeno Konverze ho předá novému kontaktu (ADR-238).
         custom:
           $ref: '#/components/schemas/CustomValues'
         origin:
@@ -3487,6 +3876,11 @@ components:
           - type: 'null'
           readOnly: true
           description: Původ záznamu převedeného importem, jinak null (ADR-143)
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Čas poslední změny záznamu. Podle něj filtruje a řadí seznam s updated_since pro synchronizaci (ADR-234).
         version:
           type: integer
           readOnly: true
@@ -3529,6 +3923,12 @@ components:
           type: string
           format: uuid
           description: Aktivní právní subjekt, jinak 422. Bez hodnoty výchozí subjekt (ADR-176).
+        preferred_locale:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z]{2,3}(-[A-Z]{2})?$
+          description: Kód jazyka BCP 47, null jazyk vymaže (ADR-238)
         custom:
           $ref: '#/components/schemas/CustomValuesInput'
     LeadStatusChange:
@@ -3596,6 +3996,12 @@ components:
           - 'null'
           format: uuid
           description: Známý aktivní uživatel CRM, jinak 422 (ADR-138). Null vlastníka odebere a neověřuje se.
+        preferred_locale:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z]{2,3}(-[A-Z]{2})?$
+          description: Kód jazyka BCP 47, null jazyk vymaže (ADR-238)
         custom:
           $ref: '#/components/schemas/CustomValuesInput'
     LegalEntity:
@@ -4405,10 +4811,11 @@ components:
       description: 'Doručení jedné události jednomu odběru (ADR-218). Historie nenese tělo odpovědi příjemce ani osobní údaje.
         skipped znamená,
 
-        že klient v okamžiku doručení neměl oprávnění nebo záznam nebyl v jeho rozsahu dat (skip_reason), closed uzavřená
-        položka
+        že klient v okamžiku doručení neměl oprávnění nebo záznam nebyl v jeho rozsahu dat (skip_reason), u události výmazu
 
-        dead letter.
+        permission_missing klient bez příznaku erasure_participant a out_of_scope klient, který nebyl účastníkem žádosti
+
+        (ADR-232), closed uzavřená položka dead letter.
 
         '
       properties:
@@ -4546,6 +4953,8 @@ components:
           - contact
           - lead
           - deal
+          - activity
+          - erasure_notice
         permission:
           type: string
     WebhookPayload:
@@ -4586,6 +4995,8 @@ components:
               - contact
               - lead
               - deal
+              - activity
+              - erasure_notice
             record_id:
               type: string
               format: uuid

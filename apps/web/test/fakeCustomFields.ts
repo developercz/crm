@@ -23,7 +23,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 const invalid = (errors: FieldText[]) => apiProblem(422, 'validation', undefined, errors)
 
 export function fakeCustomFieldSeed(changedBy: string): CustomField[] {
-  const base = { help_text: null, help_text_translations: {}, required: false, default_value: null, status: 'active' as const, max_length: null, scale: null, ref_entity: null, version: 1, created_at: '2026-12-20T09:00:00Z', changed_by: changedBy, changed_at: '2026-12-20T09:00:00Z' }
+  const base = { help_text: null, help_text_translations: {}, required: false, default_value: null, status: 'active' as const, max_length: null, scale: null, ref_entity: null, owner_client_id: null, version: 1, created_at: '2026-12-20T09:00:00Z', changed_by: changedBy, changed_at: '2026-12-20T09:00:00Z' }
   return [
     {
       ...base,
@@ -58,6 +58,36 @@ export function fakeCustomFieldSeed(changedBy: string): CustomField[] {
   ]
 }
 
+// Pole spravované integrací Marketing (ADR-235): skóre kontaktu, uživatel ho jen čte.
+export function fakeManagedFieldSeed(changedBy: string, ownerClientId: string): CustomField[] {
+  return [
+    {
+      id: 'cf000000-0000-4000-8000-0000000000a1',
+      entity: 'contact',
+      key: 'mk_skore',
+      type: 'number',
+      label: 'Skóre z Marketingu',
+      label_translations: { en: 'Marketing score' },
+      help_text: null,
+      help_text_translations: {},
+      required: false,
+      default_value: null,
+      personal: false,
+      status: 'active',
+      position: 20,
+      options: [],
+      max_length: null,
+      scale: 0,
+      ref_entity: null,
+      owner_client_id: ownerClientId,
+      version: 1,
+      created_at: '2026-12-29T09:00:00Z',
+      changed_by: changedBy,
+      changed_at: '2026-12-29T09:00:00Z',
+    },
+  ]
+}
+
 export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
   const fields = seed.map((f) => structuredClone(f))
   let nextId = 10
@@ -67,7 +97,7 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
   function recordChanges(entity: CustomFieldEntity, recordId: string, before: CustomValues = {}, after: CustomValues = {}, source: 'user' | 'merge' = 'user', at = new Date().toISOString()) {
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (same(before[key], after[key])) continue
-      history.push({ id: historyId++, entity, record_id: recordId, field_key: key, old_value: before[key] ?? null, new_value: after[key] ?? null, value_restricted: false, anonymized: false, source, actor_id: deps.me, changed_at: at })
+      history.push({ id: historyId++, entity, record_id: recordId, field_key: key, old_value: before[key] ?? null, new_value: after[key] ?? null, value_restricted: false, anonymized: false, source, actor_type: 'user', actor_id: deps.me, changed_at: at })
     }
   }
   // Sloučení vlastních polí jako mergeCustomValues v API (ADR-205): bez volby doplní prázdná pole přeživšího.
@@ -144,6 +174,11 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
         errors.push({ field: at, key: 'api.custom_fields.pole_je_archivovane' })
         continue
       }
+      // Web je vždy uživatel, pole spravované integrací nezapíše (ADR-235).
+      if (f.owner_client_id) {
+        errors.push({ field: at, key: 'api.custom_fields.pole_spravuje_integrace' })
+        continue
+      }
       if (raw === null) {
         if (f.required) errors.push({ field: at, key: 'api.custom_fields.povinne_pole' })
         else delete out[key]
@@ -211,6 +246,8 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
       if (f.type === 'user' || f.type === 'record') errors.push({ field: 'default_value', key: 'api.custom_fields.vychozi_hodnota_nejde' })
       else errors.push(...valueErrors(f, f.default_value, 'default_value'))
     }
+    if (f.owner_client_id && f.required) errors.push({ field: 'required', key: 'api.custom_fields.spravovane_nemuze_byt_povinne' })
+    if (f.owner_client_id && f.default_value !== null) errors.push({ field: 'default_value', key: 'api.custom_fields.spravovane_bez_vychozi_hodnoty' })
     return errors
   }
 
@@ -238,7 +275,7 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
         if (!deps.can(READ[entity])) throw forbidden(READ[entity])
         return {
           entity,
-          fields: fields.filter((f) => f.entity === entity).sort((a, b) => a.position - b.position).map((f) => structuredClone(f)),
+          fields: fields.filter((f) => f.entity === entity).sort((a, b) => a.position - b.position).map((f) => ({ ...structuredClone(f), writable: !f.owner_client_id })),
           values_schema: { type: 'object' },
           limits: { values_max_bytes: deps.policy<number>('custom_values_max_bytes'), text_max_length: limits().text, long_text_max_length: limits().long },
         }
@@ -303,6 +340,7 @@ export function fakeCustomFields(deps: Deps, seed: CustomField[]) {
         max_length: b.max_length ?? null,
         scale: b.type === 'number' ? (b.scale ?? 0) : null,
         ref_entity: b.ref_entity ?? null,
+        owner_client_id: b.owner_client_id ?? null,
         version: 1,
         created_at: '2026-12-26T10:00:00Z',
         changed_by: deps.me,

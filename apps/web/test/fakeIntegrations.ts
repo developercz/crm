@@ -8,12 +8,16 @@ import { NOT_HANDLED } from './fakeImport'
 
 type Deps = { me: string; other: string; can(permission: string): boolean }
 
-const ASSIGNABLE = ['crm:accounts:read', 'crm:accounts:write', 'crm:activities:read', 'crm:activities:write', 'crm:contacts:read', 'crm:contacts:write', 'crm:deals:read', 'crm:deals:write', 'crm:leads:read', 'crm:leads:write', 'crm:tasks:read', 'crm:tasks:write', 'crm:users:read', 'crm:webhooks:manage']
+const ASSIGNABLE = ['crm:accounts:read', 'crm:accounts:write', 'crm:activities:read', 'crm:activities:write', 'crm:contacts:read', 'crm:contacts:write', 'crm:deals:read', 'crm:deals:write', 'crm:leads:read', 'crm:leads:write', 'crm:privacy:participate', 'crm:tasks:read', 'crm:tasks:write', 'crm:users:read', 'crm:webhooks:manage']
 const ALLOWED_DOMAINS = ['hooks.zapier.com', 'n8n.firma.cz']
+// Klient Marketing ukázky: účastník výmazu a vlastník polí spravovaných integrací (ADR-232, ADR-235).
+export const MARKETING_CLIENT_ID = '1a7e0000-0000-4000-8000-0000000000aa'
 const EVENT_TYPES: WebhookEventType[] = [
   ...['account.created', 'account.updated', 'account.archived'].map((type) => ({ type, version: 1, record_type: 'account' as const, permission: 'crm:accounts:read' })),
   ...['contact.created', 'contact.updated'].map((type) => ({ type, version: 1, record_type: 'contact' as const, permission: 'crm:contacts:read' })),
   ...['deal.created', 'deal.stage_changed'].map((type) => ({ type, version: 1, record_type: 'deal' as const, permission: 'crm:deals:read' })),
+  // Události výmazu jen pro účastníky výmazu (ADR-232).
+  ...['privacy.erasure_lock_acquired', 'privacy.erasure_completed'].map((type) => ({ type, version: 1, record_type: 'erasure_notice' as const, permission: 'crm:privacy:participate' })),
 ]
 
 export function fakeIntegrations(deps: Deps) {
@@ -34,6 +38,7 @@ export function fakeIntegrations(deps: Deps) {
     quota_per_minute: null,
     quota_burst: null,
     daily_limit: null,
+    erasure_participant: false,
     service_account_bound: true,
     last_used_at: '2026-12-27T15:20:00Z',
     created_by: deps.me,
@@ -98,6 +103,8 @@ export function fakeIntegrations(deps: Deps) {
     delivery({ status: 'skipped', skip_reason: 'out_of_scope', attempts: 0, last_status_code: null, last_duration_ms: null, delivered_at: null, created_at: '2026-12-23T09:00:00Z' }),
     delivery({ subscription_id: subs[1]!.id, event_type: 'account.updated', status: 'retrying', attempts: 4, last_status_code: null, last_error_code: 'timeout', last_duration_ms: 10000, delivered_at: null, next_attempt_at: '2026-12-27T16:00:00Z' }),
   ]
+  // Klient Marketing až po odběrech a doručeních, aby se neposunula id ukázky, na která odkazují testy.
+  clients.push(client({ id: MARKETING_CLIENT_ID, name: 'Marketing', keycloak_client_id: 'marketing', permissions: ['crm:activities:read', 'crm:contacts:read', 'crm:leads:read', 'crm:privacy:participate', 'crm:webhooks:manage'], data_scope: 'all', erasure_participant: true }))
   const need = () => {
     if (!deps.can('crm:integrations:manage')) throw forbidden('crm:integrations:manage')
   }
@@ -112,6 +119,10 @@ export function fakeIntegrations(deps: Deps) {
     return s
   }
   const badPermissions = (perms: string[]) => perms.filter((p) => !ASSIGNABLE.includes(p))
+  // Účastník výmazu potřebuje crm:privacy:participate jako v API (ADR-232).
+  const checkParticipant = (participant: boolean, perms: string[]) => {
+    if (participant && !perms.includes('crm:privacy:participate')) throw apiProblem(422, 'validation', undefined, [{ field: 'erasure_participant', key: 'api.integrations.ucastnik_bez_opravneni', params: { permission: 'crm:privacy:participate' } }])
+  }
   const checkUrl = (url: string) => {
     let u: URL
     try {
@@ -174,7 +185,8 @@ export function fakeIntegrations(deps: Deps) {
         if (bad.length) throw apiProblem(422, 'validation', undefined, [{ field: 'permissions', key: 'api.integrations.opravneni_neprirazitelna', params: { permissions: bad } }])
         if (!body.owner_id) throw apiProblem(422, 'validation', undefined, [{ field: 'owner_id', key: 'api.schema.required', params: { missingProperty: 'owner_id' } }])
         if (clients.some((c) => c.keycloak_client_id === body.keycloak_client_id)) throw apiProblem(409, 'conflict', { key: 'api.integrations.klient_existuje' })
-        const c = client({ name: body.name as string, keycloak_client_id: body.keycloak_client_id as string, description: (body.description as string | null) ?? null, permissions: [...(body.permissions as string[])].sort(), data_scope: body.data_scope as IntegrationClient['data_scope'], owner_id: body.owner_id as string, last_used_at: null, service_account_bound: false })
+        checkParticipant(body.erasure_participant === true, body.permissions as string[])
+        const c = client({ name: body.name as string, keycloak_client_id: body.keycloak_client_id as string, description: (body.description as string | null) ?? null, permissions: [...(body.permissions as string[])].sort(), data_scope: body.data_scope as IntegrationClient['data_scope'], owner_id: body.owner_id as string, erasure_participant: body.erasure_participant === true, last_used_at: null, service_account_bound: false })
         clients.push(c)
         return clone(c)
       }
@@ -185,6 +197,8 @@ export function fakeIntegrations(deps: Deps) {
         const types = body.event_types as string[]
         const denied = types.filter((t) => !c.permissions.includes(EVENT_TYPES.find((e) => e.type === t)?.permission ?? '-'))
         if (denied.length) throw apiProblem(422, 'validation', undefined, [{ field: 'event_types', key: 'api.webhooks.typ_bez_opravneni', params: { types: denied } }])
+        const notParticipant = c.erasure_participant ? [] : types.filter((t) => EVENT_TYPES.find((e) => e.type === t)?.record_type === 'erasure_notice')
+        if (notParticipant.length) throw apiProblem(422, 'validation', undefined, [{ field: 'event_types', key: 'api.webhooks.typ_jen_pro_ucastnika_vymazu', params: { types: notParticipant } }])
         const s = sub({ client_id: c.id, url: body.url as string, event_types: [...types].sort(), description: (body.description as string | null) ?? null, last_success_at: null, created_at: '2026-12-27T16:00:00Z' })
         subs.push(s)
         return { ...clone(s), secret: secret() }
@@ -230,6 +244,7 @@ export function fakeIntegrations(deps: Deps) {
         for (const k of ['quota_per_minute', 'quota_burst', 'daily_limit'] as const) {
           if (typeof body[k] === 'string') throw apiProblem(422, 'validation', undefined, [{ field: k, key: 'api.schema.type', params: { type: 'integer,null' } }])
         }
+        checkParticipant((body.erasure_participant as boolean | undefined) ?? x.erasure_participant, (body.permissions as string[] | undefined) ?? x.permissions)
         Object.assign(x, body, { version: x.version + 1, changed_by: deps.me, changed_at: '2026-12-27T16:20:00Z' })
         return clone(x)
       }

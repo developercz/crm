@@ -4,7 +4,7 @@ import type { Lead, LeadCreate, LeadUpdate } from '../../api/types'
 import { useT } from '../../i18n/I18n'
 import { useSession } from '../../app/Session'
 import { ProblemAlert } from '../../components/ProblemAlert'
-import { OwnerField } from '../../components/fields'
+import { OwnerField, PreferredLocaleField, readPreferredLocale } from '../../components/fields'
 import { normalizePhone } from '../contacts/phone'
 import ui from '../../components/ui.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
@@ -90,6 +90,7 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
           ),
         }),
     owner_id: () => <OwnerField defaultOwner={lead?.owner_id ?? user.id} />,
+    preferred_locale: ({ required }) => <PreferredLocaleField defaultValue={lead?.preferred_locale} isRequired={required} />,
   }
   const layout = useFormLayout('lead', Object.keys(standard), custom.fields)
   const build = (data: FormData): LeadCreate | LeadUpdate | null => {
@@ -101,9 +102,10 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
     const stored = (k: 'first_name' | 'last_name' | 'company_name' | 'email' | 'phone' | 'owner_id') => String(lead?.[k] ?? '')
     const v = (k: 'first_name' | 'last_name' | 'company_name' | 'email' | 'phone' | 'owner_id' | 'source') =>
       !data.has(k) ? (k === 'source' ? '' : stored(k)) : k === 'phone' ? (normalizePhone(String(data.get(k) ?? '')) ?? '') : String(data.get(k) ?? '').trim()
+    const locale = readPreferredLocale(data)
     if (!lead) {
       const opt = (k: 'first_name' | 'company_name' | 'email' | 'phone') => (v(k) ? { [k]: v(k) } : {})
-      return { last_name: v('last_name'), source: v('source') as LeadCreate['source'], owner_id: v('owner_id'), ...opt('first_name'), ...opt('company_name'), ...opt('email'), ...opt('phone'), ...extra }
+      return { last_name: v('last_name'), source: v('source') as LeadCreate['source'], owner_id: v('owner_id'), ...opt('first_name'), ...opt('company_name'), ...opt('email'), ...opt('phone'), ...(locale ? { preferred_locale: locale } : {}), ...extra }
     }
     const changes: LeadUpdate = { ...extra }
     if (v('first_name') !== (lead.first_name ?? '')) changes.first_name = v('first_name')
@@ -112,6 +114,7 @@ export function LeadForm(props: { lead?: Lead; pending: boolean; error: unknown;
     if (v('email') !== (lead.email ?? '')) changes.email = v('email') || null
     if (v('phone') !== (lead.phone ?? '')) changes.phone = v('phone') || null
     if (v('owner_id') && v('owner_id') !== lead.owner_id) changes.owner_id = v('owner_id')
+    if (locale !== undefined && locale !== (lead.preferred_locale ?? null)) changes.preferred_locale = locale
     return changes
   }
   const submit = (data: FormData) => {

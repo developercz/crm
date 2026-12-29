@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button, Dialog, FieldError, FileTrigger, Form, Heading, Input, Label, Modal, ModalOverlay, TextArea, TextField } from 'react-aria-components'
+import { Button, Dialog, FieldError, FileTrigger, Form, Heading, Input, Label, Modal, ModalOverlay, Radio, RadioGroup, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
 import { ApiError } from '../../api/client'
 import type { Activity, ActivityCreate } from '../../api/types'
@@ -70,6 +70,7 @@ export function Timeline({ record, writable = true }: { record: RecordRef; writa
                 <p className={styles.meta}>
                   {i18n.dateTime(a.occurred_at)} · {nameOf(a.actor_id)}
                   {a.source_system !== 'crm' ? ` · ${t('activities.source', { source: a.source_system })}` : ''}
+                  {a.direction ? ` · ${t('activities.direction', { direction: a.direction })}` : ''}
                 </p>
                 {a.body_snippet ? <p className={styles.snippet}>{a.body_snippet}</p> : null}
                 {canReadFiles ? <ActivityAttachments activity={a} canAttach={canAttach && a.source_system === 'crm' && a.kind !== 'email'} /> : null}
@@ -162,7 +163,15 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
               const data = new FormData(e.currentTarget)
               const subject = String(data.get('subject') ?? '').trim()
               const body = String(data.get('body_snippet') ?? '').trim()
-              log.mutate({ kind, occurred_at: i18n.instant(String(data.get('occurred_at'))), ...record, ...(subject ? { subject } : {}), ...(body ? { body_snippet: body } : {}) })
+              const direction = String(data.get('direction') ?? '')
+              log.mutate({
+                kind,
+                occurred_at: i18n.instant(String(data.get('occurred_at'))),
+                ...record,
+                ...(subject ? { subject } : {}),
+                ...(body ? { body_snippet: body } : {}),
+                ...(direction === 'inbound' || direction === 'outbound' ? { direction } : {}),
+              })
             }}
           >
             {log.error && !Object.keys(fieldErrors).length ? <ProblemAlert error={log.error} /> : null}
@@ -171,6 +180,18 @@ function LogDialog({ kind, record, canAttach, onClose }: { kind: Kind; record: R
               <Input />
               <FieldError className={ui.fieldError} />
             </TextField>
+            {kind !== 'note' ? (
+              // Směr hovoru nebo schůzky z pohledu firmy. Integrace podle příchozího pozná odpověď kontaktu (ADR-236).
+              <RadioGroup name="direction" isDisabled={!!saved} className={ui.field}>
+                <Label>{t('activities.field_direction')}</Label>
+                {(['inbound', 'outbound'] as const).map((d) => (
+                  <Radio key={d} value={d} className={ui.radio}>
+                    {t('activities.direction', { direction: d })}
+                  </Radio>
+                ))}
+                <span className={ui.hint}>{t('activities.direction_hint')}</span>
+              </RadioGroup>
+            ) : null}
             <TextField isReadOnly={!!saved} name="subject" maxLength={300} className={ui.field} autoFocus>
               <Label>{t('activities.field_subject')}</Label>
               <Input />

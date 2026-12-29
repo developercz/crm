@@ -10,6 +10,8 @@ import { activeUserIds } from '../../platform/custom-fields.js'
 import { INTEGRATION_DAILY_KEY, integrationClientsPort, type IntegrationClientRecord, type IntegrationClients } from '../../platform/integration-clients.js'
 import type { DataScope } from '../../platform/permissions.js'
 import { resolveLegalEntity } from '../core/legal-entities.js'
+import { erasureParticipantsPort } from '../privacy/ports.js'
+import { erasureNoticeHandler, erasureNoticeOperations, erasureParticipants, overdueConfirmationsGauge, PARTICIPATE } from './erasure.js'
 
 // Modul integrations (ADR-214 až ADR-216). Registr integračních klientů: oprávnění, rozsah dat, právní subjekt, stav,
 // vlastník a kvóty. Klienta v Keycloaku zakládá Terraform s revizí druhou osobou (docs/provoz/integrace.md), CRM ho
@@ -31,6 +33,7 @@ export function toRecord(r: Row): IntegrationClientRecord {
     quotaBurst: r.quota_burst,
     dailyLimit: r.daily_limit,
     serviceAccountSub: r.service_account_sub,
+    erasureParticipant: r.erasure_participant,
   }
 }
 
@@ -49,6 +52,7 @@ function toClient(r: Row) {
     quota_per_minute: r.quota_per_minute,
     quota_burst: r.quota_burst,
     daily_limit: r.daily_limit,
+    erasure_participant: r.erasure_participant,
     service_account_bound: r.service_account_sub !== null,
     last_used_at: time(r.last_used_at),
     created_by: r.created_by,
@@ -82,6 +86,13 @@ function checkPermissions(ctx: RequestContext, permissions: string[]) {
 
 const assignableOf = (ctx: RequestContext) => ctx.integrationPermissions
 
+// Účastník výmazu potřebuje oprávnění crm:privacy:participate, jinak by události výmazu ani potvrzení nedostal (ADR-232).
+function checkParticipant(participant: boolean, permissions: string[]) {
+  if (participant && !permissions.includes(PARTICIPATE)) {
+    throw problems.validation([{ field: 'erasure_participant', message: msg('api.integrations.ucastnik_bez_opravneni', { permission: PARTICIPATE }) }])
+  }
+}
+
 async function load(ctx: RequestContext, id: string, forUpdate = false): Promise<Row> {
   let q = ctx.db.selectFrom('integrations.clients').selectAll().where('id', '=', id)
   if (forUpdate) q = q.forUpdate()
@@ -107,6 +118,9 @@ export const clientRegistry: IntegrationClients = {
     return (await activeUserIds(db, [client.ownerId])).has(client.ownerId)
   },
   // Čas posledního použití nejvýš jednou za minutu, aby každý požadavek nezapisoval. Vazba na účet služby jen poprvé.
+  async get(db, id) {
+    return integrationClient(db, id)
+  },
   async touch(db, client, sub) {
     await db
       .updateTable('integrations.clients')
@@ -121,11 +135,14 @@ export function createIntegrationsModule(): ModuleDefinition {
   return {
     id: 'integrations',
     category: 'extension',
-    dependsOn: ['platform', 'core'],
+    // Na soukromí závisí jen kvůli implementaci volitelného portu účastníků výmazu (ADR-233).
+    dependsOn: ['platform', 'core', 'privacy'],
     migrations: 'integrations',
     personalData: false,
     erasurePhase: null,
-    implements: [implement(integrationClientsPort, clientRegistry)],
+    implements: [implement(integrationClientsPort, clientRegistry), implement(erasureParticipantsPort, erasureParticipants)],
+    eventHandlers: [erasureNoticeHandler],
+    gauges: [overdueConfirmationsGauge],
     anonymization: {
       personal: {},
       safe: [
@@ -135,10 +152,17 @@ export function createIntegrationsModule(): ModuleDefinition {
         'integrations.clients.status',
         'integrations.clients.permissions',
         'integrations.clients.data_scope',
+        'integrations.erasure_notices.status',
+        'integrations.erasure_notices.release_cause',
+        'integrations.erasure_notices.records',
+        'integrations.erasure_confirmations.status',
+        'integrations.erasure_confirmations.counts',
       ],
     },
-    replays: { createIntegrationClient: replayById('getIntegrationClient') },
+    replays: { createIntegrationClient: replayById('getIntegrationClient'), confirmErasureNotice: replayById('getErasureNotice') },
     operations: {
+      ...erasureNoticeOperations,
+
       async getIntegrationClientSelf(ctx) {
         const c = ctx.principal.integrationClient
         if (ctx.principal.kind !== 'client' || !c) throw problems.notFound()
@@ -157,6 +181,7 @@ export function createIntegrationsModule(): ModuleDefinition {
             permissions: [...ctx.principal.permissions].sort(),
             data_scope: c.dataScope,
             legal_entity_id: c.legalEntityId,
+            erasure_participant: c.erasureParticipant,
             quota: { per_minute: perMinute, burst, daily_limit: daily },
             used_today: today?.requests ?? 0,
           },
@@ -179,6 +204,7 @@ export function createIntegrationsModule(): ModuleDefinition {
         const b = ctx.body
         const tx = ctx.db as Tx
         checkPermissions(ctx, b.permissions)
+        checkParticipant(b.erasure_participant ?? false, b.permissions)
         await requireActiveUsers(tx, [{ field: 'owner_id', id: b.owner_id }])
         const legalEntityId = await resolveLegalEntity(tx, b.legal_entity_id, null)
         const taken = await tx.selectFrom('integrations.clients').select('id').where('keycloak_client_id', '=', b.keycloak_client_id).executeTakeFirst()
@@ -198,6 +224,7 @@ export function createIntegrationsModule(): ModuleDefinition {
             quota_per_minute: b.quota_per_minute ?? null,
             quota_burst: b.quota_burst ?? null,
             daily_limit: b.daily_limit ?? null,
+            erasure_participant: b.erasure_participant ?? false,
             service_account_sub: null,
             last_used_at: null,
             created_by: ctx.principal.id,
@@ -206,7 +233,7 @@ export function createIntegrationsModule(): ModuleDefinition {
           })
           .returningAll()
           .executeTakeFirstOrThrow()
-        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'integration.client_created', entityType: 'integration_client', entityId: row.id, changedFields: ['permissions', 'data_scope', 'owner_id', 'status'], correlationId: ctx.correlationId })
+        await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'integration.client_created', entityType: 'integration_client', entityId: row.id, changedFields: ['permissions', 'data_scope', 'owner_id', 'status', ...(b.erasure_participant ? ['erasure_participant'] : [])], correlationId: ctx.correlationId })
         return { status: 201, body: toClient(row), headers: { ETag: etag(row.version) } }
       },
 
@@ -216,7 +243,7 @@ export function createIntegrationsModule(): ModuleDefinition {
         requireVersion(ctx.ifMatch, r.version)
         const b = ctx.body
         const changes: Record<string, unknown> = {}
-        for (const k of ['name', 'description', 'status', 'data_scope', 'legal_entity_id', 'owner_id', 'quota_per_minute', 'quota_burst', 'daily_limit'] as const) {
+        for (const k of ['name', 'description', 'status', 'data_scope', 'legal_entity_id', 'owner_id', 'quota_per_minute', 'quota_burst', 'daily_limit', 'erasure_participant'] as const) {
           if (b[k] !== undefined && b[k] !== r[k]) changes[k] = b[k]
         }
         if (b.permissions !== undefined) {
@@ -224,6 +251,7 @@ export function createIntegrationsModule(): ModuleDefinition {
           const next = [...new Set<string>(b.permissions)].sort()
           if (next.join() !== [...r.permissions].sort().join()) changes.permissions = next
         }
+        checkParticipant((changes.erasure_participant as boolean | undefined) ?? r.erasure_participant, (changes.permissions as string[] | undefined) ?? r.permissions)
         if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: changes.owner_id as string }])
         if (changes.legal_entity_id) await resolveLegalEntity(tx, changes.legal_entity_id as string, null)
         if (!Object.keys(changes).length) return { status: 200, body: toClient(r), headers: { ETag: etag(r.version) } }

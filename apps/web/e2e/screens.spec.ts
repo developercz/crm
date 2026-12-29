@@ -7,6 +7,8 @@ const SCREENS: [string, string | RegExp][] = [
   ['/accounts/10000000-0000-4000-8000-000000000000', 'Firma 00'],
   ['/contacts', 'Kontakty'],
   ['/contacts/20000000-0000-4000-8000-000000000001', 'Eva Malá'],
+  // Kontakt, u kterého Marketing neodpovídá: stav souhlasu jako klidné sdělení (ADR-237).
+  ['/contacts/20000000-0000-4000-8000-000000000003', 'Eva Malová'],
   ['/leads', 'Leady'],
   ['/leads/60000000-0000-4000-8000-000000000001', 'Jan Nový'],
   ['/deals', 'Obchody'],
@@ -65,6 +67,8 @@ const SETTINGS: [string, string | RegExp][] = [
   // Integrační klienti, detail klienta s odběry a detail odběru s historií doručení (ADR-214 až ADR-219).
   ['/settings/integrations', 'Integrace'],
   ['/settings/integrations/1a7e0000-0000-4000-8000-000000000001', 'Zapier – marketing'],
+  // Klient Marketing jako účastník výmazu osobních údajů (ADR-232).
+  ['/settings/integrations/1a7e0000-0000-4000-8000-0000000000aa', 'Marketing'],
   ['/settings/integrations/subscriptions/5ab50000-0000-4000-8000-000000000004', /Odběr n8n\.firma\.cz/],
   ['/settings/config/imports/c0f10000-0000-4000-8000-000000000002', 'Náhled importu konfigurace'],
   ['/settings/org', 'Organizace'],

@@ -42,6 +42,8 @@ export type CustomFieldDef = {
   maxLength: number | null
   scale: number | null
   refEntity: CustomEntity | null
+  // Pole spravované integrací: hodnotu zapisuje jen tento integrační klient (ADR-235).
+  ownerClientId: string | null
   version: number
   createdAt: Date
   changedBy: string | null
@@ -69,6 +71,7 @@ function toDef(r: Row): CustomFieldDef {
     maxLength: r.max_length,
     scale: r.scale,
     refEntity: (r.ref_entity as CustomEntity | null) ?? null,
+    ownerClientId: r.owner_client_id ?? null,
     version: r.version,
     createdAt: new Date(r.created_at),
     changedBy: r.changed_by,
@@ -96,6 +99,7 @@ export function customFieldView(d: CustomFieldDef) {
     max_length: d.maxLength,
     scale: d.scale,
     ref_entity: d.refEntity,
+    owner_client_id: d.ownerClientId,
     version: d.version,
     created_at: d.createdAt.toISOString(),
     changed_by: d.changedBy,
@@ -196,9 +200,14 @@ export function customValueSchema(d: Pick<CustomFieldDef, 'type' | 'maxLength' |
   }
 }
 
-// Schéma objektu custom pro zápis nových hodnot: aktivní pole, null hodnotu vymaže, jiný klíč neprojde.
-export function customValuesSchema(defs: CustomFieldDef[], limits: CustomLimits): Record<string, unknown> {
-  const active = defs.filter((d) => d.status === 'active')
+// Smí zapisovatel novou hodnotu pole? Pole spravované integrací zapisuje jen jeho klient, uživatel ani jiný klient ne (ADR-235).
+// writerClientId je id integračního klienta požadavku, u uživatele null.
+export const canWriteField = (d: Pick<CustomFieldDef, 'ownerClientId'>, writerClientId: string | null) => d.ownerClientId === null || d.ownerClientId === writerClientId
+
+// Schéma objektu custom pro zápis nových hodnot: aktivní pole, null hodnotu vymaže, jiný klíč neprojde. S writerClientId
+// (undefined znamená bez ohledu na zapisovatele) vynechá pole spravovaná integrací, která zapisovatel zapsat nesmí.
+export function customValuesSchema(defs: CustomFieldDef[], limits: CustomLimits, writerClientId?: string | null): Record<string, unknown> {
+  const active = defs.filter((d) => d.status === 'active' && (writerClientId === undefined || canWriteField(d, writerClientId)))
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     type: 'object',
@@ -256,6 +265,8 @@ export type PrepareDeps = {
   policies: Pick<PolicyReader, 'get'>
   records: RecordRefCheck
   users: UserRefCheck
+  // Integrační klient požadavku, u uživatele, importu a konverze null. Pole spravované integrací zapíše jen jeho klient (ADR-235).
+  writerClientId?: string | null
 }
 
 export type PrepareResult = { values: Record<string, unknown>; changed: string[] }
@@ -295,6 +306,11 @@ export async function prepareCustomValues(
     if (raw === null ? stored === undefined : stored !== undefined && same(raw, stored)) continue
     if (d.status === 'archived') {
       errors.push({ field: at, message: msg('api.custom_fields.pole_je_archivovane') })
+      continue
+    }
+    // Hodnotu shodnou s uloženou přijme od kohokoli (formulář posílá celé custom), změnu jen od vlastníka pole (ADR-235).
+    if (!canWriteField(d, deps.writerClientId ?? null)) {
+      errors.push({ field: at, message: msg('api.custom_fields.pole_spravuje_integrace') })
       continue
     }
     if (raw === null) {
@@ -403,6 +419,7 @@ export type CustomFieldInput = {
   max_length?: number | null
   scale?: number | null
   ref_entity?: CustomEntity | null
+  owner_client_id?: string | null
 }
 
 export type CustomFieldChange = 'created' | 'updated' | 'archived' | 'restored'
@@ -441,6 +458,10 @@ function shapeErrors(d: CustomFieldDef, limits: CustomLimits): FieldError[] {
     }
   }
   if (d.status === 'archived' && d.required) errors.push({ field: 'required', message: msg('api.custom_fields.archivovane_nemuze_byt_povinne') })
+  // Pole spravované integrací nesmí být povinné ani mít výchozí hodnotu, uživatel by jinak záznam nezaložil nebo by hodnotu
+  // vyplnil někdo jiný než vlastník (ADR-235).
+  if (d.ownerClientId !== null && d.required) errors.push({ field: 'required', message: msg('api.custom_fields.spravovane_nemuze_byt_povinne') })
+  if (d.ownerClientId !== null && d.defaultValue !== null && d.defaultValue !== undefined) errors.push({ field: 'default_value', message: msg('api.custom_fields.spravovane_bez_vychozi_hodnoty') })
   return errors
 }
 
@@ -476,6 +497,7 @@ export async function createCustomField(tx: Tx, b: CustomFieldInput, actorId: st
     maxLength: b.max_length ?? null,
     scale: b.type === 'number' ? (b.scale ?? 0) : (b.scale ?? null),
     refEntity: b.ref_entity ?? null,
+    ownerClientId: b.owner_client_id ?? null,
     version: 1,
     createdAt: new Date(),
     changedBy: actorId,
@@ -504,6 +526,7 @@ export async function createCustomField(tx: Tx, b: CustomFieldInput, actorId: st
       max_length: draft.maxLength,
       scale: draft.scale,
       ref_entity: draft.refEntity,
+      owner_client_id: draft.ownerClientId,
       version: 1,
       created_by: actorId,
       changed_by: actorId,
@@ -564,6 +587,7 @@ export async function updateCustomField(
     next.options = incoming
   }
   if (b.status !== undefined) next.status = b.status
+  if (b.owner_client_id !== undefined) next.ownerClientId = b.owner_client_id
   if (next.status === 'archived' && b.required === undefined) next.required = false
   errors.push(...shapeErrors(next, limits))
   if (before.status === 'archived' && next.status === 'active') {
@@ -574,7 +598,7 @@ export async function updateCustomField(
   const columns: [keyof CustomFieldDef, string][] = [
     ['type', 'type'], ['label', 'label'], ['labelTranslations', 'label_translations'], ['helpText', 'help_text'], ['helpTextTranslations', 'help_text_translations'],
     ['required', 'required'], ['defaultValue', 'default_value'], ['personal', 'personal'], ['status', 'status'], ['position', 'position'],
-    ['options', 'options'], ['maxLength', 'max_length'], ['scale', 'scale'],
+    ['options', 'options'], ['maxLength', 'max_length'], ['scale', 'scale'], ['ownerClientId', 'owner_client_id'],
   ]
   const changed = columns.filter(([k]) => !same(before[k] ?? null, next[k] ?? null)).map(([, c]) => c)
   if (!changed.length) return { def: before, changed, change: 'updated' }
@@ -594,6 +618,7 @@ export async function updateCustomField(
       options: JSON.stringify(next.options),
       max_length: next.maxLength,
       scale: next.scale,
+      owner_client_id: next.ownerClientId,
       version: before.version + 1,
       changed_by: actorId,
       changed_at: new Date(),
@@ -627,6 +652,7 @@ export type CustomFieldsContext = {
 }
 
 export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps & { labels: CustomFieldsContext['refLabels']; actorId: string }, prepared: Set<CustomEntity>): CustomFieldsContext {
+  const actorType = deps.writerClientId ? 'client' : 'user'
   return {
     refLabels: deps.labels,
     async definitions(entity) {
@@ -636,7 +662,7 @@ export function customFieldsContext(cache: CustomFieldCache, deps: PrepareDeps &
     async prepare(entity, mode, input, current, opts) {
       if (mode === 'update' && !opts?.recordId) throw new Error(`Úprava vlastních polí ${entity} bez id záznamu nezapíše historii`)
       const r = await prepareCustomValues(deps, entity, mode, input, current, opts)
-      if (mode === 'update') await recordCustomValueChanges(deps.db, { entity, recordId: opts!.recordId!, changes: changesBetween(current, r.values, r.changed), source: 'user', actorId: deps.actorId })
+      if (mode === 'update') await recordCustomValueChanges(deps.db, { entity, recordId: opts!.recordId!, changes: changesBetween(current, r.values, r.changed), source: 'user', actorId: deps.actorId, actorType })
       prepared.add(entity)
       return r
     },
