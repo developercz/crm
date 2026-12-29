@@ -421,6 +421,21 @@ Integrační klienti, kvóty, odběry, tajemství, doručení a pozastavení (AD
 | 29.12 | ondrej.obchodnik | Kontakt, Upravit, Jazyk komunikace němčina, uložit. Lead s jazykem angličtina konvertovat. | Detail ukazuje němčina (de). Kontakt z konverze má jazyk z leadu. |
 | 29.13 | ondrej.obchodnik | Detail kontaktu bez běžícího Marketingu, pak s ním. | Bez Marketingu sekce Souhlasy s marketingem říká Stav souhlasu není dostupný a zbytek stránky funguje. S Marketingem ukáže účely a stavy. Vypnutý modul marketing v Moduly a funkce vede na stejné sdělení. |
 
+## 30. Navazující úpravy po MK1
+
+Prominutí potvrzení výmazu, upozornění adminů, oprávnění jen pro klienty, jazyk komunikace v importu a mapování konverze (ADR-250 až ADR-254). Předpoklad: kapitola 29, žádost z 29.6 s potvrzením po lhůtě.
+
+| # | Uživatel | Kroky | Očekávaný výsledek |
+|---|---|---|---|
+| 30.1 | alena.adminova | Po lhůtě z 29.6 otevřít zvonek. | Upozornění Integrace nepotvrdila výmaz osobních údajů ve lhůtě, odkaz vede do Soukromí. Petr (druhý admin) ho má také, Ondřej ne. Upozornění přijde jen jednou. |
+| 30.2 | petr.spravce | Detail žádosti, řádek `zkusebni-integrace`. | Klient je aktivní, tlačítko Prominout potvrzení chybí. |
+| 30.3 | alena.adminova | Integrace, klient `zkusebni-integrace`, Pozastavit s důvodem. | Klient pozastavený, detail žádosti ukáže štítek pozastavený klient. |
+| 30.4 | petr.spravce | Prominout potvrzení, bez důvodu zkusit odeslat, pak zvolit Klient je vyřazený a jeho data byla zničena. | Bez důvodu odeslat nejde. Po odeslání stav Prominuto s důvodem, jménem a časem, označení po lhůtě zmizí. Audit `privacy.erasure_confirmation_waived` s id klienta a kódem. Alert CrmErasureParticipantOverdue do 15 minut odezní. |
+| 30.5 | ondrej.obchodnik | Totéž přes curl s tokenem Ondřeje. | 403 s auditem odmítnutí. |
+| 30.6 | alena.adminova | Role a oprávnění, upravit roli Admin. | Oprávnění Účast integrace na výmazu se nenabízí, uložení role projde. |
+| 30.7 | alena.adminova | Import, HubSpot, mapování. Sekce Jazyk komunikace, u kontaktů přidat hodnotu English s kódem english, pak en. | Kód english ukáže chybu a Uložit nejde, s en se uloží. Zkušební běh hlásí u kontaktu s nepřevoditelným jazykem varování Jazyk komunikace ze zdroje nejde převést. Ostrý běh uloží jazyk ostatním kontaktům. |
+| 30.8 | alena.adminova | Přenos při konverzi, přidat přenos. | Skóre spravované integrací se nenabízí jako pole leadu ani jako cílové pole. |
+
 ## Záznam výsledků
 
 | Scénář | Datum | Kdo testoval | Výsledek (prošlo, selhalo, nelze) | Poznámka |

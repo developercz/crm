@@ -1,11 +1,12 @@
 import { sql, type Selectable } from 'kysely'
-import type { Gauge, RequestContext } from '../../platform/modules.js'
+import type { Gauge, ReplaySpec, RequestContext } from '../../platform/modules.js'
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
+import type { Job } from '../../platform/scheduler.js'
 import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform/http.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { writeAudit } from '../../platform/audit.js'
-import type { ErasureParticipants, ErasureParticipantView } from '../privacy/ports.js'
+import type { ErasureParticipants, ErasureParticipantView, ErasureWaiverReason } from '../privacy/ports.js'
 
 // Externí účastníci výmazu (ADR-232, ADR-233). Modul integrations zachytí při zámku žádosti klienty s příznakem
 // erasure_participant a oprávněním crm:privacy:participate, vede oznámení výmazu jen s id zahrnutých záznamů a potvrzení
@@ -21,6 +22,9 @@ type ErasureRecordRef = { record_type: 'contact' | 'lead'; record_id: string }
 const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null)
 const records = (r: NoticeRow) => (r.records as ErasureRecordRef[]).map(({ record_type, record_id }) => ({ record_type, record_id }))
 
+// Prominuté čekající potvrzení má navenek stav waived, v databázi zůstává due s údaji o prominutí (ADR-250).
+const confirmationStatus = (c: Pick<ConfirmationRow, 'status' | 'waived_at'>) => (c.status === 'due' && c.waived_at ? 'waived' : c.status)
+
 function toNotice(n: NoticeRow, c: ConfirmationRow) {
   return {
     id: n.request_id,
@@ -30,7 +34,7 @@ function toNotice(n: NoticeRow, c: ConfirmationRow) {
     locked_at: iso(n.locked_at)!,
     released_at: iso(n.released_at),
     completed_at: iso(n.completed_at),
-    confirmation: { status: c.status, due_at: iso(c.due_at), confirmed_at: iso(c.confirmed_at), counts: (c.counts ?? {}) as unknown as Record<string, number> },
+    confirmation: { status: confirmationStatus(c), due_at: iso(c.due_at), confirmed_at: iso(c.confirmed_at), counts: (c.counts ?? {}) as unknown as Record<string, number> },
     updated_at: iso(c.updated_at)!,
   }
 }
@@ -112,7 +116,7 @@ async function loadNotice(db: Db | Tx, requestId: string, clientId: string, forU
     .selectFrom('integrations.erasure_confirmations as c')
     .innerJoin('integrations.erasure_notices as n', 'n.request_id', 'c.request_id')
     .selectAll('n')
-    .select(['c.client_id', 'c.status as c_status', 'c.due_at', 'c.confirmed_at', 'c.counts', 'c.updated_at'])
+    .select(['c.client_id', 'c.status as c_status', 'c.due_at', 'c.confirmed_at', 'c.counts', 'c.updated_at', 'c.waived_at', 'c.waived_by', 'c.waiver_reason', 'c.overdue_notified_at'])
     .where('c.request_id', '=', requestId)
     .where('c.client_id', '=', clientId)
   if (forUpdate) q = q.forUpdate()
@@ -124,7 +128,7 @@ async function loadNotice(db: Db | Tx, requestId: string, clientId: string, forU
 function split(r: any): { n: NoticeRow; c: ConfirmationRow } {
   return {
     n: { request_id: r.request_id, status: r.status, release_cause: r.release_cause, records: r.records, locked_at: r.locked_at, released_at: r.released_at, completed_at: r.completed_at },
-    c: { request_id: r.request_id, client_id: r.client_id, status: r.c_status, due_at: r.due_at, confirmed_at: r.confirmed_at, counts: r.counts, updated_at: r.updated_at },
+    c: { request_id: r.request_id, client_id: r.client_id, status: r.c_status, due_at: r.due_at, confirmed_at: r.confirmed_at, counts: r.counts, updated_at: r.updated_at, waived_at: r.waived_at, waived_by: r.waived_by, waiver_reason: r.waiver_reason, overdue_notified_at: r.overdue_notified_at },
   }
 }
 
@@ -137,12 +141,14 @@ export const erasureNoticeOperations = {
       .selectFrom('integrations.erasure_confirmations as c')
       .innerJoin('integrations.erasure_notices as n', 'n.request_id', 'c.request_id')
       .selectAll('n')
-      .select(['c.client_id', 'c.status as c_status', 'c.due_at', 'c.confirmed_at', 'c.counts', 'c.updated_at'])
+      .select(['c.client_id', 'c.status as c_status', 'c.due_at', 'c.confirmed_at', 'c.counts', 'c.updated_at', 'c.waived_at', 'c.waived_by', 'c.waiver_reason', 'c.overdue_notified_at'])
       .select(timeText('c.updated_at'))
       .where('c.client_id', '=', clientId)
     if (ctx.query.updated_since) q = q.where('c.updated_at', '>=', new Date(ctx.query.updated_since))
     if (ctx.query.status) q = q.where('n.status', '=', ctx.query.status)
-    if (ctx.query.confirmation_status) q = q.where('c.status', '=', ctx.query.confirmation_status)
+    if (ctx.query.confirmation_status === 'waived') q = q.where('c.status', '=', 'due').where('c.waived_at', 'is not', null)
+    else if (ctx.query.confirmation_status === 'due') q = q.where('c.status', '=', 'due').where('c.waived_at', 'is', null)
+    else if (ctx.query.confirmation_status) q = q.where('c.status', '=', ctx.query.confirmation_status)
     if (cursor) {
       const t = cursorTime(cursor.t)
       q = q.where((eb) => eb.or([eb('c.updated_at', '>', t), eb.and([eb('c.updated_at', '=', t), eb('c.request_id', '>', cursor.id)])]))
@@ -187,33 +193,86 @@ export const erasureNoticeOperations = {
   },
 }
 
+const participantRows = (db: Db | Tx) =>
+  db
+    .selectFrom('integrations.erasure_confirmations as c')
+    .innerJoin('integrations.clients as k', 'k.id', 'c.client_id')
+    .select(['c.request_id', 'c.client_id', 'k.name', 'k.status as client_status', 'c.status', 'c.due_at', 'c.confirmed_at', 'c.counts', 'c.waived_at', 'c.waived_by', 'c.waiver_reason'])
+
+type ParticipantRow = Awaited<ReturnType<ReturnType<typeof participantRows>['executeTakeFirstOrThrow']>>
+
+function participantView(r: ParticipantRow, now: number): ErasureParticipantView {
+  return {
+    client_id: r.client_id,
+    client_name: r.name,
+    client_status: r.client_status as ErasureParticipantView['client_status'],
+    status: confirmationStatus(r) as ErasureParticipantView['status'],
+    due_at: iso(r.due_at),
+    overdue: r.status === 'due' && !r.waived_at && !!r.due_at && new Date(r.due_at).getTime() < now,
+    confirmed_at: iso(r.confirmed_at),
+    counts: (r.counts ?? {}) as unknown as Record<string, number>,
+    waiver: r.waived_at ? { reason_code: r.waiver_reason as ErasureWaiverReason, waived_by: r.waived_by!, waived_at: iso(r.waived_at)! } : null,
+  }
+}
+
+async function loadParticipant(db: Db | Tx, requestId: string, clientId: string, forUpdate = false) {
+  let q = participantRows(db).where('c.request_id', '=', requestId).where('c.client_id', '=', clientId)
+  if (forUpdate) q = q.forUpdate('c')
+  const r = await q.executeTakeFirst()
+  if (!r) throw problems.notFound()
+  return r
+}
+
+// Prominutí chybějícího potvrzení výmazu pozastaveného integračního klienta (ADR-250). Operace patří modulu integrations,
+// který účast vlastní, takže vypnutý modul vrací 503 a modul soukromí se nemění. Oprávnění crm:privacy:approve, protože
+// jde o rozhodnutí o evidenci výmazu, ne o správu klienta: kdo klienta pozastaví (crm:integrations:manage), nemá sám
+// zavřít mezeru v evidenci výmazu. Prominout jde jen čekající potvrzení pozastaveného klienta, aktivní klient potvrdí sám.
+// Důvod je jen kód. Změna posune updated_at, aby ji klient po znovuaktivaci našel přes updated_since.
+export const erasureWaiverOperations = {
+  async waiveErasureConfirmation(ctx: RequestContext) {
+    const tx = ctx.db as Tx
+    const requestId: string = ctx.params.id
+    const clientId: string = ctx.params.client_id
+    const reason = (ctx.body as { reason_code: ErasureWaiverReason }).reason_code
+    const row = await loadParticipant(tx, requestId, clientId, true)
+    if (row.status !== 'due' || row.waived_at) throw problems.invalidTransition(msg('api.privacy.prominout_jen_cekajici_potvrzeni'))
+    if (row.client_status !== 'suspended') throw problems.invalidTransition(msg('api.privacy.prominout_jen_pozastaveneho_klienta'))
+    await tx
+      .updateTable('integrations.erasure_confirmations')
+      .set({ waived_at: new Date(), waived_by: ctx.principal.id, waiver_reason: reason, updated_at: new Date() })
+      .where('request_id', '=', requestId)
+      .where('client_id', '=', clientId)
+      .execute()
+    // Audit nese kód důvodu a id klienta, žádný volný text (ADR-171).
+    await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'privacy.erasure_confirmation_waived', entityType: 'erasure_request', entityId: requestId, changedFields: [`participants.${clientId}`], reason, correlationId: ctx.correlationId })
+    return { status: 200, body: participantView(await loadParticipant(tx, requestId, clientId), Date.now()) }
+  },
+}
+
+// Opakování prominutí s klíčem idempotence vrátí aktuální stav účasti (ADR-142).
+// Žádost je v cestě opakovaného požadavku, klient v odkazu.
+export const waiverReplay: ReplaySpec = {
+  ref: (body: { client_id: string }) => ({ resourceId: body.client_id, resultIds: null }),
+  read: async (ctx, ref) => ({ status: 200, body: participantView(await loadParticipant(ctx.db, ctx.params.id, ref.resourceId!), Date.now()) }),
+}
+
 // Účastníci žádostí pro detail žádosti o výmaz v modulu soukromí (port privacy.erasure_participants).
 export const erasureParticipants: ErasureParticipants = {
   async forRequests(db, requestIds) {
     const out = new Map<string, ErasureParticipantView[]>(requestIds.map((id) => [id, []]))
     if (!requestIds.length) return out
-    const rows = await db
-      .selectFrom('integrations.erasure_confirmations as c')
-      .innerJoin('integrations.clients as k', 'k.id', 'c.client_id')
-      .select(['c.request_id', 'c.client_id', 'k.name', 'c.status', 'c.due_at', 'c.confirmed_at', 'c.counts'])
+    const rows = await participantRows(db)
       .where('c.request_id', 'in', requestIds)
       .orderBy('k.name')
       .orderBy('c.client_id')
       .execute()
     const now = Date.now()
     for (const r of rows) {
-      out.get(r.request_id)!.push({
-        client_id: r.client_id,
-        client_name: r.name,
-        status: r.status as ErasureParticipantView['status'],
-        due_at: iso(r.due_at),
-        overdue: r.status === 'due' && !!r.due_at && new Date(r.due_at).getTime() < now,
-        confirmed_at: iso(r.confirmed_at),
-        counts: (r.counts ?? {}) as unknown as Record<string, number>,
-      })
+      out.get(r.request_id)!.push(participantView(r, now))
     }
     return out
   },
+
 }
 
 // Chybějící potvrzení po lhůtě pro alert CrmErasureParticipantOverdue (ADR-233). Bez štítků, id klienta by zvýšilo kardinalitu.
@@ -225,8 +284,48 @@ export const overdueConfirmationsGauge: Gauge = {
       .selectFrom('integrations.erasure_confirmations')
       .select(sql<string>`count(*)`.as('n'))
       .where('status', '=', 'due')
+      .where('waived_at', 'is', null)
       .where('due_at', '<', new Date())
       .executeTakeFirstOrThrow()
     return Number(r.n)
+  },
+}
+
+// Upozornění adminů v aplikaci na chybějící potvrzení po lhůtě (ADR-251), stejným mechanismem jako citlivá oprávnění
+// (ADR-165): úloha publikuje jednou za účast událost erasure_notice.confirmation_overdue a modul upozornění ji doručí
+// aktivním držitelům crm:settings:admin. Prominuté a potvrzené účasti se neupozorňují.
+export const overdueConfirmationsJob: Job = {
+  name: 'integrations.erasure_confirmation_overdue',
+  intervalSeconds: 300,
+  async run(job) {
+    const due = await job.tx
+      .updateTable('integrations.erasure_confirmations')
+      .set({ overdue_notified_at: new Date() })
+      .where('status', '=', 'due')
+      .where('waived_at', 'is', null)
+      .where('due_at', '<', new Date())
+      .where('overdue_notified_at', 'is', null)
+      .returning(['request_id', 'client_id', 'due_at'])
+      .execute()
+    // Verze agregátu oznámení je pořadí upozornění na téže žádosti, aby příjemce podle aggregate_version nezahodil upozornění
+    // na dalšího klienta stejné žádosti (katalog událostí, pravidlo pořadí).
+    const sorted = [...due].sort((a, b) => a.request_id.localeCompare(b.request_id) || a.client_id.localeCompare(b.client_id))
+    const notified = new Map<string, number>()
+    for (const id of new Set(sorted.map((r) => r.request_id))) {
+      const c = await job.tx.selectFrom('integrations.erasure_confirmations').select(sql<string>`count(*)`.as('n')).where('request_id', '=', id).where('overdue_notified_at', 'is not', null).executeTakeFirstOrThrow()
+      notified.set(id, Number(c.n) - sorted.filter((r) => r.request_id === id).length)
+    }
+    for (const r of sorted) {
+      const version = notified.get(r.request_id)! + 1
+      notified.set(r.request_id, version)
+      await job.event({
+        type: 'erasure_notice.confirmation_overdue',
+        aggregateType: 'erasure_notice',
+        aggregateId: r.request_id,
+        aggregateVersion: version,
+        data: { erasure_request_id: r.request_id, client_id: r.client_id, due_at: iso(r.due_at) },
+      })
+    }
+    return due.length
   },
 }

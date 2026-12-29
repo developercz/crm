@@ -1,10 +1,10 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { I18nProvider as AriaI18nProvider } from 'react-aria-components'
 import { IntlMessageFormat } from 'intl-messageformat'
-import { createFormats, type Formats } from './format'
+import { createFormats, type Formats } from '@crm/i18n-runtime'
 
 // Texty UI z /v1/i18n/messages/{locale} s doplněním z fallbacků (ADR-96, ADR-108). Klíč se nikdy nezobrazí,
-// výsledný balíček obsahuje všechny klíče zdrojového jazyka. Formátování čísel, částek, dat a časů je v format.ts.
+// výsledný balíček obsahuje všechny klíče zdrojového jazyka. Formátování čísel, částek, dat a časů je ve sdíleném balíčku @crm/i18n-runtime (ADR-246).
 export type I18n = Formats & {
   t(key: string, params?: Record<string, string | number>): string
 }

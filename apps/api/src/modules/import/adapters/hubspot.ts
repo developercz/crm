@@ -166,7 +166,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
   }
 
   async function list(type: string, after: string | null, extraProperties: string[], c: OutboundCall): Promise<HubSpotList> {
-    const query: Record<string, string> = { limit: String(PAGE_SIZE), archived: 'false', properties: [...PROPERTIES[type]!, ...extraProperties].join(',') }
+    const query: Record<string, string> = { limit: String(PAGE_SIZE), archived: 'false', properties: [...new Set([...PROPERTIES[type]!, ...extraProperties])].join(',') }
     if (ASSOCIATIONS[type]!.length) query.associations = ASSOCIATIONS[type]!.join(',')
     if (after) query.after = after
     const body = await call<HubSpotList>(`/crm/objects/${HUBSPOT_API_VERSION}/${type}`, query, c)
@@ -266,17 +266,19 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
       // filtrovat neumí a vyhledávání má nižší limity a strop počtu výsledků, proto se kontakty čtou dvakrát.
       if (object === 'contacts') {
         const cp = options.customProperties?.contacts ?? []
-        const b = await list('contacts', cursor, cp, c)
+        const lp = options.localeProperties?.contacts ?? null
+        const b = await list('contacts', cursor, [...cp, ...(lp ? [lp] : [])], c)
         return {
           records: b.results
             .filter((o) => !isLead(o))
-            .map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), links: links(o), ...customOf(o, cp) })),
+            .map((o) => ({ kind: 'contacts', object: 'contacts', id: String(o.id), ownerId: owner(o), firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), links: links(o), ...(lp ? { locale: text(o.properties[lp]) } : {}), ...customOf(o, cp) })),
           next: next(b),
         }
       }
       if (object === 'leads') {
         const cp = options.customProperties?.leads ?? []
-        const b = await list('contacts', cursor, cp, c)
+        const lp = options.localeProperties?.leads ?? null
+        const b = await list('contacts', cursor, [...cp, ...(lp ? [lp] : [])], c)
         return {
           records: b.results.filter(isLead).map((o) => {
             const l = links(o)
@@ -290,6 +292,7 @@ export function hubspotAdapter(opts: HubSpotOptions): ImportAdapter {
               links: { accounts: l.accounts, contacts: [], deals: [], leads: [] },
               person: { firstName: text(o.properties.firstname), lastName: text(o.properties.lastname), email: text(o.properties.email), phone: phone(o), companyName: text(o.properties.company) },
               converted: null,
+              ...(lp ? { locale: text(o.properties[lp]) } : {}),
               ...customOf(o, cp),
             }
           }),

@@ -25,6 +25,8 @@ Provozní postup převodu dat z HubSpotu a Salesforce do CRM modulem import. Ř�
 | calls, emails, meetings, notes | aktivita | druh call, email, meeting, note. Předmět do 300 znaků, úryvek těla bez HTML do 1000 znaků, plné tělo se neukládá (ADR-27). Délka hovoru z `hs_call_duration`, schůzky z času začátku a konce. Jen od `activities_since`. Vazba na kontakt ve fázi lead vede na lead. |
 | tasks | úkol | jen otevřené (stav jiný než COMPLETED), termín z `hs_timestamp`, navázaný obchod, jinak firma, jinak lead |
 
+Jazyk komunikace kontaktu a leadu (`preferred_locale`, ADR-253) se čte ze standardní vlastnosti `hs_language` (Preferred language) s interními hodnotami jako `cs`, `en-us` nebo `pt-br`, pokud mapování neurčí jinou vlastnost nebo null. Hodnota se převede na kód BCP 47 (`en-us` na `en-US`), jiný tvar (například `zh-hant`) se vynechá s varováním `jazyk_nejde_prevest`, mapa hodnot v mapování převede i popisky.
+
 Kontakty i leady čtou stejný seznam kontaktů a dělí ho podle fáze životního cyklu v okamžiku čtení. Seznam kontaktů filtrovat neumí a vyhledávání má nižší limity a strop počtu výsledků, proto se seznam čte dvakrát. Kontakt, který mezi dvěma ostrými běhy přejde z fáze lead do jiné fáze (nebo obráceně), založí další běh i jako kontakt (nebo lead) a osoba bude v CRM dvakrát. Pokud k tomu dojde, řeší se to v CRM konverzí nebo vazbou záznamů, ne importem.
 
 ## Převod záznamů ze Salesforce
@@ -39,6 +41,8 @@ Kontakty i leady čtou stejný seznam kontaktů a dělí ho podle fáze životn�
 | Task uzavřený | aktivita | druh podle `TaskSubtype`: Call na hovor, Email a ListEmail na e-mail, ostatní poznámka. Čas z `ActivityDate`, bez něj z `CreatedDate`, jako u pravidla archivace. `Subject`, úryvek `Description` do 1000 znaků (ADR-27), délka hovoru `CallDurationInSeconds`. Čte se přes `queryAll` kvůli archivaci aktivit starších než rok, smazané se vynechají. |
 | Event | aktivita schůzka | čas `StartDateTime`, délka `DurationInMinutes`, jinak konec minus začátek. Kopie pro pozvané (`IsChild`) a hlavní záznam opakované řady (`IsRecurrence`) se vynechají. Přes `queryAll`. |
 | Task otevřený | úkol | `Subject`, termín `ActivityDate` jako půlnoc UTC, úkol bez termínu se nepřevede s problémem `chybi_cas`. Hlavní záznam opakované řady se vynechá. |
+
+Jazyk komunikace: Contact ani Lead nemá standardní pole jazyka (objektová reference Contact, ověřeno 29. 12. 2026). Výchozí mapování jazyk nepřevádí, admin v mapování zdroje uvede vlastní pole organizace pro kontakty a leady (například `Language__c`) a u číselníku s popisky mapu hodnot na kód jazyka. Pole musí existovat a být integračnímu uživateli viditelné, jinak běh skončí `source_query_rejected` (ADR-253).
 
 `WhoId` (kontakt nebo lead) a `WhatId` (firma, obchod a další objekty) jsou polymorfní vazby. Adaptér id vloží ke všem druhům, které vazba může znamenat, a modul import cíl najde podle uloženého původu s objektem, ne podle předpony id. Patnáctiznaková id adaptér převede na osmnáctiznaková s kontrolní příponou. Vazby na objekty, které import nepřevádí (například Case nebo Campaign), se ignorují a aktivita bez jiné vazby se nepřevede s problémem.
 

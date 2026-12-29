@@ -27,7 +27,9 @@ export type SourceLinks = { accounts: string[]; contacts: string[]; deals: strin
 
 // object je název objektu ve zdroji a s id tvoří původ záznamu v CRM. custom nese surové hodnoty vlastností zdroje
 // z mapování vlastních polí (ReadOptions.customProperties) jako text, převod podle metadat dělá modul import (ADR-204).
-type Base = { object: string; id: string; ownerId: string | null; custom?: Record<string, string | null> }
+// locale nese surovou hodnotu vlastnosti jazyka komunikace z mapování (ReadOptions.localeProperties), převod na BCP 47 dělá
+// modul import (ADR-253).
+type Base = { object: string; id: string; ownerId: string | null; custom?: Record<string, string | null>; locale?: string | null }
 export type SourceAccount = Base & { kind: 'accounts'; name: string | null; ico: string | null }
 export type SourceContact = Base & { kind: 'contacts'; firstName: string | null; lastName: string | null; email: string | null; phone: string | null; links: SourceLinks }
 // Osoba leadu na záznamu zdroje: kontakt HubSpotu ve fázi životního cyklu lead (ADR-160) nebo Lead Salesforce.
@@ -66,7 +68,8 @@ export type SourceRecord = SourceAccount | SourceContact | SourceLead | SourceDe
 // deadline je konec rozpočtu průchodu pracovníka (ms od epochy). Brána odchozích volání do něj čeká na limit zdroje
 // a potom průchod ukončí bez chyby výjimkou OutboundDeferred (ADR-163).
 // customProperties jsou vlastnosti zdroje z mapování vlastních polí podle druhu záznamu, adaptér je přečte navíc.
-export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null; deadline?: number; customProperties?: Partial<Record<SourcePropertyObject, string[]>> }
+// localeProperties jsou vlastnosti zdroje s jazykem komunikace kontaktů a leadů z mapování (ADR-253).
+export type ReadOptions = { signal: AbortSignal; icoProperty: string | null; activitiesSince: string; minRemainingApiRequests: number | null; deadline?: number; customProperties?: Partial<Record<SourcePropertyObject, string[]>>; localeProperties?: Partial<Record<'contacts' | 'leads', string | null>> }
 // Pool volání katalogu: realtime pro operaci API, na kterou čeká admin, bulk pro pracovníka běhu (ADR-163).
 export type CatalogCall = { pool: Pool; deadline?: number; properties?: boolean }
 export type SourcePage = { records: SourceRecord[]; next: string | null }

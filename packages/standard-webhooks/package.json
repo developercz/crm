@@ -2,7 +2,7 @@
   "name": "@crm/standard-webhooks",
   "private": true,
   "type": "module",
-  "description": "Podpis a ověření webhooků podle Standard Webhooks (ADR-222). Sdílený balíček bez závislostí na apps/, používá ho Marketing. CRM na něj přejde v navazujícím kroku.",
+  "description": "Podpis a ověření webhooků podle Standard Webhooks (ADR-222, ADR-246). Sdílený balíček bez závislostí na apps/, používá ho CRM (odchozí webhooky) i Marketing (příjem webhooků CRM).",
   "exports": {
     ".": {
       "crm-source": "./src/index.ts",
@@ -10,7 +10,9 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

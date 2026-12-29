@@ -2,7 +2,7 @@ import { RetryableError } from '../src/platform/problem.js'
 import type { CrmClient, CrmRecord, ErasureConfirmation, ErasureNotice } from '../src/modules/crm_connector/client.js'
 import type { CrmType } from '../src/modules/audience/index.js'
 
-// Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.53. Drží záznamy a oznámení výmazu, umí výpadek
+// Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.54. Drží záznamy a oznámení výmazu, umí výpadek
 // a stránkování podle updated_since (ADR-232 až ADR-234).
 export class FakeCrm implements CrmClient {
   readonly records = new Map<string, CrmRecord & { updatedAt: Date }>()

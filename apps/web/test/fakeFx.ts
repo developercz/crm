@@ -2,7 +2,7 @@ import type { CurrencyConversion, ExchangeRateFetch, ExchangeRateFetchCreate, Ex
 import type { Query } from '../src/api/client'
 import { apiProblem, forbidden, moduleDisabled } from './problem'
 import { ruleDate } from './fakeCalendars'
-import { addDays, zonedInput } from '../src/i18n/format'
+import { addDays, zonedInput } from '@crm/i18n-runtime'
 
 // Kurzy ČNB v paměti pro testy obrazovek a ukázku (ADR-177). Tvar odpovídá kontraktu v1.50 a pravidla kurzu k datu
 // pravidlům API (apps/api/src/modules/fx/rates.ts): potvrzený den má svůj lístek, víkend a svátek lístek posledního

@@ -48,7 +48,8 @@ Idempotency-Key: <uuid>
 
 - Jen u oznámení `completed` a jen jednou, jinak 409. Klíč idempotence chrání opakování.
 - `counts` nese jen počty podle druhu, klíč je identifikátor (`^[a-z][a-z0-9_]{0,39}$`), nejvýš 20 druhů. Žádný text ani osobní údaj.
-- Lhůta je doba dokončení plus politika `erasure_participant_due_hours` (výchozí 72 hodin). Chybějící potvrzení po lhůtě vidí správce v žádosti o výmaz a provoz dostane upozornění. Výmaz v CRM na potvrzení nečeká.
+- Lhůta je doba dokončení plus politika `erasure_participant_due_hours` (výchozí 72 hodin). Chybějící potvrzení po lhůtě vidí správce v žádosti o výmaz, admini CRM dostanou upozornění v aplikaci a provoz alert. Výmaz v CRM na potvrzení nečeká.
+- Stav `waived`: potvrzení prominul správce CRM, protože klient byl vyřazený (pozastavený v registru). Klient, který byl znovu aktivován, smí výmaz přesto potvrdit a stav bude `confirmed`. `confirmation_status=due` prominutá oznámení nevrací, `confirmation_status=waived` ano (ADR-250).
 
 ## Dohledání po výpadku
 

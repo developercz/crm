@@ -1,22 +1,10 @@
 // Text chyby jako klíč katalogu textů a parametry ICU (ADR-96, ADR-110). Přeloží se až při odeslání odpovědi.
 // Číslo zůstává číslem a seznam polem, aby je překlad naformátoval podle jazyka uživatele (Intl.ListFormat),
 // ne pevným oddělovačem v kódu.
-export type MsgParam = string | number | string[]
-export type Msg = { key: string; params?: Record<string, MsgParam> }
-export const msg = (key: string, params?: Record<string, unknown>): Msg => ({
-  key,
-  ...(params ? { params: Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'number' ? v : Array.isArray(v) ? v.map(String) : String(v)])) } : {}),
-})
-
-// Parametry pro IntlMessageFormat: seznam jako výčet v jazyce překladu (cs „a, b a c“, en „a, b, and c“).
-export function icuParams(params: Msg['params'], locale: string): Record<string, string | number> {
-  if (!params) return {}
-  let list: Intl.ListFormat | undefined
-  return Object.fromEntries(Object.entries(params).map(([k, v]) => [k, Array.isArray(v) ? (list ??= new Intl.ListFormat(locale, { type: 'conjunction' })).format(v) : v]))
-}
+export { icuParams, msg, type Msg, type MsgParam, type Translate } from '@crm/i18n-runtime'
+import { msg, type Msg, type Translate } from '@crm/i18n-runtime'
 
 export type FieldError = { field: string; message: Msg }
-export type Translate = (m: Msg) => string
 
 const BASE = 'https://crm.example.cz/problems/'
 

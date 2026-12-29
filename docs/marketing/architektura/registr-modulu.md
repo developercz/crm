@@ -29,7 +29,7 @@ Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`
 | privacy | doménový | tenants, audience, consent, delivery | `PrivacyPort` (výmaz s deníkem, přehrání) | |
 | crm_connector | konektor | tenants, audience, privacy | | inbox CRM, outbox `crm_connector.confirm_erasure`, úloha `crm_connector.reconcile` |
 
-Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
+Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Konektor CRM zpracuje události kontaktů `contact.created`, `contact.updated`, `contact.archived`, `contact.merged` a leadů `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged` (lead nemá událost úpravy, změny zachytí rekonciliace) a události výmazu. Že je CRM všechny nabízí a že klient CRM volá jen operace, parametry a pole veřejné části kontraktu CRM, hlídá `test/crm-contract.test.ts` (ADR-256). Sdílené balíčky: `@crm/standard-webhooks` a `@crm/i18n-runtime`, `@crm/outbound-gateway` přibude s M6 (ADR-255). Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
 
 ## Fronty a úlohy
 
@@ -40,7 +40,7 @@ Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_ba
 | `delivery.send_doi` | outbox | potvrzovací zpráva přes port poskytovatele, odloží se při blokaci odesílání |
 | `consent.complaint_received` | outbox | stížnost odvolá souhlas s obchodním sdělením (P4) |
 | `crm_connector.confirm_erasure` | outbox | potvrzení výmazu do CRM |
-| `crm` | inbox | události kontaktů a leadů, zámek, uvolnění a dokončení výmazu |
+| `crm` | inbox | události kontaktů a leadů, zámek, uvolnění a dokončení výmazu (stav potvrzení `waived` se potvrdí, ADR-250) |
 | `provider` | inbox | doručení, odrazy a stížnosti |
 | `consent.pending_cleanup` | úloha, hodinově | smaže nepotvrzená přihlášení po `pending_subscriber_retention_days` |
 | `crm_connector.reconcile` | úloha, `crm_reconciliation_interval_hours` | rekonciliace změn z CRM |

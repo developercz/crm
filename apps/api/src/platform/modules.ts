@@ -40,7 +40,7 @@ export type RequestContext = {
   snapshotPolicies(processType: string): string[]
   // maxQuotaCost je nejvyšší x-quota-cost operace, kapacita bucketu poolu nesmí být menší (ADR-163).
   policyCatalog: { keys: string[]; defaultOf(key: string): unknown; maxQuotaCost: number }
-  permissionCatalog: Map<string, { roles: string[]; sensitive: boolean }>
+  permissionCatalog: Map<string, { roles: string[]; sensitive: boolean; clientOnly?: boolean }>
   // Necitlivá oprávnění operací pro integrace, která lze přiřadit integračnímu klientovi (ADR-215).
   integrationPermissions: string[]
   // Parametry dotazu operace z kontraktu a jejich validace, například pro filtry uložených pohledů (ADR-121).

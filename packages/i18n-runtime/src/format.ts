@@ -1,6 +1,6 @@
-// Formátování a čtení čísel, částek, dat a časů podle jazyka uživatele (okruh G, úkol G6, ADR-180). Kopie apps/web/src/i18n/format.ts
-// beze změny chování, vyčleněná do sdíleného balíčku podle ADR-222. Web CRM na balíček přejde v navazujícím kroku, do té doby
-// shodu hlídá test balíčku (test/same-as-crm.test.ts). Modul je bez Reactu a bez Node, běží v prohlížeči i na serveru.
+// Formátování a čtení čísel, částek, dat a časů podle jazyka uživatele (okruh G, úkol G6, ADR-180). Jediné místo, které
+// volá formátovače Intl ve webu CRM i Marketingu, ostatní kód je dostává přes useI18n (ADR-246). Vyčleněno z webu CRM
+// beze změny chování. Modul je bez Reactu a bez Node, běží v prohlížeči i na serveru.
 
 // Kalendářní den bez času ve tvaru API (RRRR-MM-DD).
 const DAY = /^\d{4}-\d{2}-\d{2}$/

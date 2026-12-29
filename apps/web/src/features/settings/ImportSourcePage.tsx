@@ -12,7 +12,7 @@ import { ConflictAlert } from '../../components/ConflictAlert'
 import { Skeleton } from '../../components/Skeleton'
 import { Changed } from './ChangedCell'
 import { sourceState, useImportSources } from './ImportPage'
-import { activitiesDefault, CUSTOM_OBJECT_ENTITY, CUSTOM_OBJECTS, customMappingErrors, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type CustomMappingDraft, type CustomObject, type LeadStatus, type MappingDraft } from './importRules'
+import { activitiesDefault, CUSTOM_OBJECT_ENTITY, CUSTOM_OBJECTS, customMappingErrors, dryRunBody, IMPORT_OBJECTS, LEAD_STATUSES, LOCALE_OBJECTS, localeMappingErrors, missingReasons, sameDraft, sourceKey, targetStages, toDraft, toWrite, unmapped, type CustomMappingDraft, type CustomObject, type LeadStatus, type LocaleObject, type MappingDraft } from './importRules'
 import { useCustomFieldSchema } from '../customFields/hooks'
 import ui from '../../components/ui.module.css'
 import styles from './Settings.module.css'
@@ -140,6 +140,7 @@ function MappingEditor(props: {
   const icoInvalid = draft.ico.trim() !== '' && !ICO_PATTERN.test(draft.ico.trim())
   const schemas = { account: useCustomFieldSchema('account'), contact: useCustomFieldSchema('contact'), lead: useCustomFieldSchema('lead'), deal: useCustomFieldSchema('deal') }
   const customErrors = customMappingErrors(draft, Object.fromEntries(Object.entries(schemas).map(([e, q]) => [e, q.data?.fields ?? []])))
+  const localeErrors = localeMappingErrors(draft)
   // Položky mapování, které se netýkají ničeho v aktuálním katalogu zdroje.
   const known = new Set([...catalog.deal_pipelines, ...catalog.lead_pipelines].flatMap((p) => p.stages.map((s) => sourceKey(p.id, s.id))))
   const owners = new Set(catalog.owners.map((o) => o.id))
@@ -197,7 +198,7 @@ function MappingEditor(props: {
       aria-labelledby="import-mapping-title"
       onSubmit={(e) => {
         e.preventDefault()
-        if (dirty && !reasonsMissing && !icoInvalid && !customErrors.size) save.mutate()
+        if (dirty && !reasonsMissing && !icoInvalid && !customErrors.size && !localeErrors.size) save.mutate()
       }}
     >
       <div className={ui.toolbar}>
@@ -343,6 +344,8 @@ function MappingEditor(props: {
 
       <CustomFieldMapping catalog={catalog} draft={draft} setDraft={setDraft} errors={customErrors} />
 
+      <LocaleMapping catalog={catalog} draft={draft} setDraft={setDraft} errors={localeErrors} />
+
       <TextField value={draft.ico} onChange={(v) => setDraft((d) => ({ ...d, ico: v }))} isInvalid={icoInvalid} maxLength={100} className={ui.field}>
         <Label>{t('import.ico_property')}</Label>
         <Input />
@@ -355,11 +358,67 @@ function MappingEditor(props: {
       {conflict ? <ConflictAlert onReload={() => void reload()} /> : <ProblemAlert error={save.error} listErrors />}
       <div className={ui.actions}>
         {reasonsMissing ? <p className={ui.hint}>{t('import.reason_missing')}</p> : null}
-        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid || customErrors.size > 0}>
+        <SubmitButton type="submit" className={`${ui.button} ${ui.primary}`} isDisabled={!dirty || save.isPending || reasonsMissing > 0 || icoInvalid || customErrors.size > 0 || localeErrors.size > 0}>
           {t('import.save_mapping')}
         </SubmitButton>
       </div>
     </Form>
+  )
+}
+
+// Jazyk komunikace kontaktů a leadů (ADR-253). Vlastnost zdroje se zadá názvem jako vlastnost s IČO, výchozí je u HubSpotu
+// hs_language. Hodnotu ve tvaru kódu jazyka (en-us, pt_BR) převede import sám, jiné hodnoty (popisek English) převede mapa.
+function LocaleMapping({ catalog, draft, setDraft, errors }: { catalog: ImportSourceCatalog; draft: MappingDraft; setDraft(update: (d: MappingDraft) => MappingDraft): void; errors: Map<string, string> }) {
+  const t = useT()
+  const set = (object: LocaleObject, update: (m: MappingDraft['locale'][LocaleObject]) => MappingDraft['locale'][LocaleObject]) => setDraft((d) => ({ ...d, locale: { ...d.locale, [object]: update(d.locale[object]) } }))
+  return (
+    <section aria-labelledby="import-locale-title">
+      <h3 id="import-locale-title">{t('import.locale_title')}</h3>
+      <p className={ui.hint}>{t('import.locale_hint', { source: catalog.source })}</p>
+      {LOCALE_OBJECTS.map((object) => {
+        const m = draft.locale[object]
+        const at = `preferred_locale.${object}`
+        const propertyError = errors.get(`${at}.source_property`)
+        return (
+          <fieldset key={object} className={styles.mappingItem}>
+            <legend>{t('import.object_value', { object })}</legend>
+            <TextField value={m.property} onChange={(v) => set(object, (x) => ({ ...x, property: v }))} isInvalid={!!propertyError} maxLength={100} className={ui.field}>
+              <Label>{t('import.locale_property', { object: t('import.object_value', { object }) })}</Label>
+              <Input />
+              <Text slot="description" className={ui.hint}>
+                {t('import.locale_property_hint')}
+              </Text>
+              <FieldError className={ui.fieldError}>{propertyError ? t(propertyError) : ''}</FieldError>
+            </TextField>
+            {m.valueMap.map((v, i) => {
+              const sourceError = errors.get(`${at}.value_map[${i}].source_value`)
+              const localeError = errors.get(`${at}.value_map[${i}].locale`)
+              const row = (patch: Partial<{ source: string; locale: string }>) => set(object, (x) => ({ ...x, valueMap: x.valueMap.map((y, j) => (j === i ? { ...y, ...patch } : y)) }))
+              return (
+                <div key={i} className={styles.mappingRow}>
+                  <TextField value={v.source} onChange={(source) => row({ source })} isInvalid={!!sourceError} maxLength={200} className={ui.field}>
+                    <Label>{t('import.locale_source_value_n', { n: i + 1 })}</Label>
+                    <Input />
+                    <FieldError className={ui.fieldError}>{sourceError ? t(sourceError) : ''}</FieldError>
+                  </TextField>
+                  <TextField value={v.locale} onChange={(locale) => row({ locale })} isInvalid={!!localeError} maxLength={6} className={ui.field}>
+                    <Label>{t('import.locale_code_n', { n: i + 1 })}</Label>
+                    <Input />
+                    <FieldError className={ui.fieldError}>{localeError ? t(localeError) : ''}</FieldError>
+                  </TextField>
+                  <Button className={ui.button} onPress={() => set(object, (x) => ({ ...x, valueMap: x.valueMap.filter((_, j) => j !== i) }))} aria-label={t('import.locale_remove_n', { n: i + 1 })}>
+                    {t('conversion_mapping.remove')}
+                  </Button>
+                </div>
+              )
+            })}
+            <Button className={ui.button} isDisabled={!m.property.trim()} onPress={() => set(object, (x) => ({ ...x, valueMap: [...x.valueMap, { source: '', locale: '' }] }))}>
+              {t('import.locale_add_value')}
+            </Button>
+          </fieldset>
+        )
+      })}
+    </section>
   )
 }
 

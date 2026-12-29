@@ -14,7 +14,7 @@ import { migrationOrder, portsOf } from '../src/platform/modules.js'
 import { createModules, noErasureJournal, noStorage, type ModuleDeps } from '../src/modules/index.js'
 import { createLocalization } from '../src/modules/i18n/index.js'
 import { legacyErasureJournal, s3ErasureJournalReader, s3ErasureJournalWriter, s3Storage, type ErasureJournalStorageConfig } from '../src/platform/storage.js'
-import { loadShippedMessages } from '../src/platform/messages.js'
+import { loadShippedMessages } from '@crm/i18n-runtime/node'
 import { buildApp } from '../src/app.js'
 import { policyStorePort, storedPolicies, type PolicyReader } from '../src/platform/policies.js'
 import { Scheduler, jobsOf } from '../src/platform/scheduler.js'
@@ -34,7 +34,7 @@ import { CustomFieldCache } from '../src/platform/custom-fields.js'
 import { packageValidator } from '../src/platform/config-package.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.53.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/api/crm-openapi-v1.54.yaml')
 export const EVENTS_DIR = resolve(ROOT, 'docs/events/schemas')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 // Výchozí právní subjekt, který zakládá migrace jádra (ADR-176).

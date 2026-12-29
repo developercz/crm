@@ -128,7 +128,11 @@ def build(doc):
         refs(value, pending)
     # Pořadí druhů i položek nezávisí na pořadí průchodu množinou, výstup je stejný při každém spuštění.
     public['components'] = {kind: dict(sorted(public_comps[kind].items())) for kind in sorted(public_comps)}
-    return strip_extensions(public)
+    out = strip_extensions(public)
+    # Strojově čitelný katalog odebíratelných událostí pro klienty a jejich kontraktové testy (ADR-256). Jediné rozšíření
+    # x-* ve veřejné části, ostatní interní rozšíření se odstraní.
+    out['x-webhook-events'] = {t: {k: webhook_events[t][k] for k in ('version', 'record', 'permission')} for t in sorted(webhook_events)}
+    return out
 
 
 def render(doc):

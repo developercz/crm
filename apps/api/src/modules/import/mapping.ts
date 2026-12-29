@@ -14,26 +14,42 @@ export type CustomObject = 'accounts' | 'contacts' | 'leads' | 'deals'
 export const CUSTOM_OBJECTS: readonly CustomObject[] = ['accounts', 'contacts', 'leads', 'deals']
 export const CUSTOM_TARGET: Record<CustomObject, CustomEntity> = { accounts: 'account', contacts: 'contact', leads: 'lead', deals: 'deal' }
 export type CustomFieldMapping = { object: CustomObject; source_property: string; field_key: string; value_map?: { source_value: string; code: string }[] }
+// Vlastnost zdroje s jazykem komunikace pro preferred_locale kontaktu a leadu a volitelná mapa hodnot na kód (ADR-253).
+export type LocaleMapping = { source_property: string; value_map?: { source_value: string; locale: string }[] } | null
+export type LocaleMappings = { contacts: LocaleMapping; leads: LocaleMapping }
+// HubSpot má standardní vlastnost kontaktu hs_language a leady z HubSpotu jsou kontakty (ADR-160). Contact ani Lead
+// v Salesforce standardní pole jazyka nemají, jazyk je ve vlastním poli organizace, proto bez výchozí hodnoty.
+export function defaultLocaleMappings(source: string): LocaleMappings {
+  if (source === 'hubspot') return { contacts: { source_property: 'hs_language' }, leads: { source_property: 'hs_language' } }
+  return { contacts: null, leads: null }
+}
+
 export type MappingDocument = {
   deal_stages: { source_pipeline_id: string; source_stage_id: string; stage_id: string }[]
   lead_stages: { source_pipeline_id: string; source_stage_id: string; status: LeadStatusTarget; disqualification_reason_code: string | null }[]
   owners: { source_owner_id: string; user_id: string }[]
   ico_property: string | null
   custom_fields: CustomFieldMapping[]
+  preferred_locale: LocaleMappings
 }
 export type StoredMapping = { version: number; document: MappingDocument; changedBy: string | null; changedAt: Date | null }
 
-export const EMPTY_MAPPING: MappingDocument = { deal_stages: [], lead_stages: [], owners: [], ico_property: null, custom_fields: [] }
+export const emptyMapping = (source: string): MappingDocument => ({ deal_stages: [], lead_stages: [], owners: [], ico_property: null, custom_fields: [], preferred_locale: defaultLocaleMappings(source) })
 
-// Dokument uložený před mapováním vlastních polí je nemá (ADR-204).
-export const withDefaults = (d: Partial<MappingDocument>): MappingDocument => ({ ...EMPTY_MAPPING, ...d, custom_fields: d.custom_fields ?? [] })
+// Dokument uložený před mapováním vlastních polí je nemá (ADR-204), dokument před mapováním jazyka nemá jazyk (ADR-253).
+export const withDefaults = (d: Partial<MappingDocument>, source: string): MappingDocument => ({
+  ...emptyMapping(source),
+  ...d,
+  custom_fields: d.custom_fields ?? [],
+  preferred_locale: d.preferred_locale ?? defaultLocaleMappings(source),
+})
 
 export async function loadMapping(db: Db | Tx, source: string, forUpdate = false): Promise<StoredMapping> {
   let q = db.selectFrom('import.mappings').selectAll().where('source', '=', source)
   if (forUpdate) q = q.forUpdate()
   const row = await q.executeTakeFirst()
-  if (!row) return { version: 0, document: EMPTY_MAPPING, changedBy: null, changedAt: null }
-  return { version: row.version, document: withDefaults(row.document as Partial<MappingDocument>), changedBy: row.changed_by, changedAt: new Date(row.changed_at) }
+  if (!row) return { version: 0, document: emptyMapping(source), changedBy: null, changedAt: null }
+  return { version: row.version, document: withDefaults(row.document as Partial<MappingDocument>, source), changedBy: row.changed_by, changedAt: new Date(row.changed_at) }
 }
 
 export function toMapping(source: string, m: StoredMapping) {
@@ -68,6 +84,9 @@ async function validate(db: Db | Tx, d: MappingDocument): Promise<FieldError[]> 
     } else if (m.disqualification_reason_code) errors.push({ field, message: msg('api.import.duvod_jen_u_diskvalifikace') })
   }
   errors.push(...(await customFieldErrors(db, d.custom_fields)))
+  for (const object of ['contacts', 'leads'] as const) {
+    twice((d.preferred_locale[object]?.value_map ?? []).map((v) => v.source_value), (i) => `preferred_locale.${object}.value_map[${i}].source_value`)
+  }
   try {
     await requireActiveUsers(db, d.owners.map((m, i) => ({ field: `owners[${i}].user_id`, id: m.user_id })))
   } catch (e) {
@@ -103,6 +122,16 @@ async function customFieldErrors(db: Db | Tx, items: CustomFieldMapping[]): Prom
   return errors
 }
 
+function localeMappings(b: Partial<LocaleMappings> | undefined, source: string): LocaleMappings {
+  const def = defaultLocaleMappings(source)
+  const one = (m: LocaleMapping | undefined, fallback: LocaleMapping): LocaleMapping => {
+    if (m === undefined) return fallback
+    if (m === null) return null
+    return { source_property: m.source_property, ...(m.value_map?.length ? { value_map: m.value_map.map((v) => ({ source_value: v.source_value, locale: v.locale })) } : {}) }
+  }
+  return b === undefined ? def : { contacts: one(b.contacts, def.contacts), leads: one(b.leads, def.leads) }
+}
+
 // JSON se seřazenými klíči. jsonb pořadí klíčů objektu nezachovává, porovnání podle JSON.stringify by hlásilo změnu i bez ní.
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`
@@ -124,6 +153,8 @@ export async function replaceMapping(ctx: RequestContext, source: string) {
     owners: b.owners.map((m) => ({ source_owner_id: m.source_owner_id, user_id: m.user_id })),
     ico_property: b.ico_property,
     custom_fields: (b.custom_fields ?? []).map((m) => ({ object: m.object, source_property: m.source_property, field_key: m.field_key, ...(m.value_map?.length ? { value_map: m.value_map.map((v) => ({ source_value: v.source_value, code: v.code })) } : {}) })),
+    // Neuvedené mapování jazyka je výchozí hodnota zdroje a uloží se výslovně, pozdější změna výchozí hodnoty uložené nemění.
+    preferred_locale: localeMappings(b.preferred_locale, source),
   }
   const errors = await validate(tx, document)
   if (errors.length) throw problems.validation(errors)

@@ -790,7 +790,7 @@ Sekce jsou plochý seznam v pořadí z `SECTIONS`. Sekce může nést modul a sk
  [Přidat přenos]                                                             [Uložit]
 ```
 
-Uložení nese If-Match, konflikt 412 nabídne načíst znovu. Po konverzi dialog konverze ukáže hodnoty, které cílová pole nepřijala, a teprve pak přejde na obchod nebo firmu.
+Pole spravovaná integrací (owner_client_id) editor nenabízí jako zdroj ani cíl, uloženou položku s takovým polem ukáže s chybou Pole spravuje integrace, do mapování konverze nepatří (ADR-254). Uložení nese If-Match, konflikt 412 nabídne načíst znovu. Po konverzi dialog konverze ukáže hodnoty, které cílová pole nepřijala, a teprve pak přejde na obchod nebo firmu.
 
 **Číselníky** (`ReasonCodesPage.tsx`)
 
@@ -850,7 +850,7 @@ Prahy částek se zadávají pro každou měnu politiky `allowed_currencies`, pr
 
 U schválení slevy se fáze neupravují a role řešitelů nejsou, úrovně určují pravidla slev. Role řešitelů omezují, kdo smí řešit fáze bez fronty, fáze s frontou role připouští jen tuto roli a fronta mimo vybrané role je chyba editoru (ADR-175). Pravidla hlídá `definitionRules.ts`, oprávnění rolí fronty kontroluje API. 412 `ConflictAlert`.
 
-**Role a oprávnění** (`RolesPage.tsx`)
+**Role a oprávnění** (`RolesPage.tsx`). Matice ani editor role nenabízí oprávnění jen pro integrační klienty (x-client-only, ADR-252).
 
 ```text
  Role a oprávnění
@@ -921,6 +921,9 @@ Operace vypnutého modulu vrací 503 `module-disabled` a `ProblemAlert` ukáže 
   Fáze ve zdroji | Stav leadu v CRM | Důvod diskvalifikace
  Vlastníci
   Vlastník ve zdroji | Uživatel CRM [Nemapováno ▾]
+ Jazyk komunikace
+  Kontakty: Vlastnost s jazykem [hs_language]  Hodnota ve zdroji 1 [English] Kód jazyka 1 [en] [Odebrat]  [Přidat hodnotu]
+  Leady:    Vlastnost s jazykem [hs_language]                                                              [Přidat hodnotu]
  Vlastnost firmy s IČO [        ]                           [Uložit mapování]
  Zkušební běh
   Druhy záznamů ☑ Firmy ☑ Kontakty ☑ Leady ☑ Obchody ☑ Aktivity ☑ Úkoly
@@ -1315,7 +1318,7 @@ Oddíl nastavení Integrace (`/settings/integrations`) vidí držitel citlivého
 
 ### 2.24 Změny pro Marketing (ADR-232 až ADR-238)
 
-**Žádost o výmaz** (`/settings/privacy`, detail žádosti). Pod průběhem po modulech tabulka Potvrzení výmazu v dalších aplikacích (Aplikace, Potvrzení, Potvrdit do, Vymazáno v aplikaci) s úvodní nápovědou, že výmaz v CRM na potvrzení nečeká. Stav potvrzení Čeká na dokončení výmazu, Čeká na potvrzení, Potvrzeno s časem nebo Není potřeba, chybějící potvrzení po lhůtě s tučným označením po lhůtě. V seznamu žádostí nese sloupec stavu označení potvrzení po lhůtě. Bez modulu integrací nápověda, že stav potvrzení není dostupný. Tabulka je posuvná oblast s fokusem pro reflow.
+**Žádost o výmaz** (`/settings/privacy`, detail žádosti). Pod průběhem po modulech tabulka Potvrzení výmazu v dalších aplikacích (Aplikace, Potvrzení, Potvrdit do, Vymazáno v aplikaci) s úvodní nápovědou, že výmaz v CRM na potvrzení nečeká. Stav potvrzení Čeká na dokončení výmazu, Čeká na potvrzení, Potvrzeno s časem nebo Není potřeba, chybějící potvrzení po lhůtě s tučným označením po lhůtě. V seznamu žádostí nese sloupec stavu označení potvrzení po lhůtě. Bez modulu integrací nápověda, že stav potvrzení není dostupný. Tabulka je posuvná oblast s fokusem pro reflow. Sloupec Akce: u pozastaveného klienta (štítek pozastavený klient) ve stavu Čeká na potvrzení vidí držitel `crm:privacy:approve` tlačítko Prominout potvrzení, které pod tabulkou otevře formulář Prominutí potvrzení výmazu klientem X s povinným výběrem Důvod prominutí (tři kódy, žádný volný text) a tlačítky Zrušit a Prominout potvrzení. Prominuté potvrzení má stav Prominuto a pod ním důvod, kdo a kdy (ADR-250). Upozornění Integrace nepotvrdila výmaz osobních údajů ve lhůtě ve zvonku vede sem (ADR-251).
 
 **Integrace** (`/settings/integrations` a detail klienta). Formulář registrace i nastavení klienta má zaškrtávací pole Účastník výmazu osobních údajů s nápovědou. Bez oprávnění `crm:privacy:participate` ukáže chybu u pole a uložení nedovolí. Souhrn klienta uvádí, zda je účastníkem. Výběr událostí odběru nabídne události výmazu jen účastníkovi.
 

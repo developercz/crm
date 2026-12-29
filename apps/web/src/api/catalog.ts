@@ -10,7 +10,9 @@ export type PolicyMeta = {
   default: unknown
   evaluation: { mode: 'current' | 'snapshot'; process_types?: string[] }
 }
-export type PermissionMeta = { name: string; roles: string[]; sensitive: boolean }
+export type PermissionMeta = { name: string; roles: string[]; sensitive: boolean; clientOnly: boolean }
 
 export const POLICIES = catalog.policies as PolicyMeta[]
 export const PERMISSIONS = catalog.permissions as PermissionMeta[]
+// Oprávnění, která jde přiřadit rolím. Oprávnění jen pro integrační klienty správa rolí nenabízí (ADR-252).
+export const ROLE_PERMISSIONS = PERMISSIONS.filter((p) => !p.clientOnly)

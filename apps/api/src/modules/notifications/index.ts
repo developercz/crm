@@ -10,7 +10,7 @@ import { dealInfo } from '../deals/index.js'
 import { slaRecipients } from '../processes/index.js'
 
 type Row = Selectable<Database['notifications.notifications']>
-type Kind = 'process_assigned' | 'approval_assigned' | 'sla_breached' | 'approval_invalidated' | 'erasure_decision_overdue' | 'role_change_requested' | 'sensitive_access_granted' | 'webhook_subscription_suspended'
+type Kind = 'process_assigned' | 'approval_assigned' | 'sla_breached' | 'approval_invalidated' | 'erasure_decision_overdue' | 'role_change_requested' | 'sensitive_access_granted' | 'webhook_subscription_suspended' | 'erasure_confirmation_overdue'
 type Draft = { kind: Kind; entityType: 'process' | 'deal' | 'erasure_request' | 'role_change' | 'user' | 'webhook_subscription'; entityId: string; details: Record<string, unknown>; recipients: string[] }
 
 function toNotification(r: Row) {
@@ -79,6 +79,10 @@ async function draft(e: EventEnvelope, tools: HandlerTools): Promise<Draft | nul
     // Automaticky pozastavený odběr webhooků oznámí vlastníkovi integračního klienta a správcům integrací (ADR-218). Jen id a kód důvodu.
     case 'webhook.subscription_suspended':
       return { kind: 'webhook_subscription_suspended', entityType: 'webhook_subscription', entityId: String(d.subscription_id), details: { cause: String(d.reason) }, recipients: [String(d.owner_id), ...(await tools.holders.usersWith('crm:integrations:manage'))] }
+    // Chybějící potvrzení výmazu externím účastníkem po lhůtě upozorní adminy stejně jako nový držitel citlivého oprávnění
+    // (ADR-165, ADR-251). Admin se pozná podle crm:settings:admin. Jen id žádosti, id klienta a lhůta.
+    case 'erasure_notice.confirmation_overdue':
+      return { kind: 'erasure_confirmation_overdue', entityType: 'erasure_request', entityId: String(d.erasure_request_id), details: pick(d, ['client_id', 'due_at']), recipients: await tools.holders.usersWith('crm:settings:admin') }
     default:
       return null
   }
@@ -86,7 +90,7 @@ async function draft(e: EventEnvelope, tools: HandlerTools): Promise<Draft | nul
 
 const notify: Handler = {
   name: 'notifications.notify',
-  types: ['process.assignee_changed', 'discount_approval.step_assigned', 'process.sla_breached', 'discount_approval.invalidated', 'privacy.erasure_decision_overdue', 'settings.role_change_requested', 'user.sensitive_access_changed', 'webhook.subscription_suspended'],
+  types: ['process.assignee_changed', 'discount_approval.step_assigned', 'process.sla_breached', 'discount_approval.invalidated', 'privacy.erasure_decision_overdue', 'settings.role_change_requested', 'user.sensitive_access_changed', 'webhook.subscription_suspended', 'erasure_notice.confirmation_overdue'],
   async handle(e, tools) {
     const n = await draft(e, tools)
     if (!n) return

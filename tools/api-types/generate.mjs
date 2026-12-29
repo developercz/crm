@@ -36,7 +36,8 @@ if (catalogPath) {
   })
   const perms = doc['x-permission-catalog']?.permissions
   if (!perms) throw new Error('Kontrakt nemá x-permission-catalog')
-  const permissions = Object.entries(perms).map(([name, p]) => ({ name, roles: p.roles ?? [], sensitive: p.sensitive === true }))
+  // clientOnly: oprávnění jen pro integrační klienty, roli ho přiřadit nejde (ADR-252).
+  const permissions = Object.entries(perms).map(([name, p]) => ({ name, roles: p.roles ?? [], sensitive: p.sensitive === true, clientOnly: p['x-client-only'] === true }))
   // Sémantická vrstva reportů (ADR-183) pro ukázku a testy webu. Obrazovky berou katalog z GET /v1/reports/catalog,
   // který je zúžený podle oprávnění uživatele, tento výpis slouží jen ukázce bez backendu.
   const reports = doc['x-report-catalog']

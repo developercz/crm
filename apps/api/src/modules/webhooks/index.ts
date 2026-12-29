@@ -12,7 +12,8 @@ import type { ReportLookup } from '../../platform/reports.js'
 import type { IntegrationClientRecord } from '../../platform/integration-clients.js'
 import { OutboundDeferred, type OutboundGateway } from '../../platform/outbound.js'
 import type { SecretBox } from '../../platform/secret-box.js'
-import { checkTargetUrl, DeliveryError, newWebhookSecret, resolvePublic, signWebhook, systemResolver, webhookTransport, type Resolver, type TransportRequest, type TransportResponse } from '../../platform/webhook-target.js'
+import { checkTargetUrl, DeliveryError, pinnedHttpsTransport, resolvePublic, systemResolver, type Resolver, type TransportRequest, type TransportResponse } from '@crm/outbound-gateway'
+import { newSecret as newWebhookSecret, sign as signWebhook } from '@crm/standard-webhooks'
 import { integrationClient } from '../integrations/index.js'
 import { erasureNoticeDelivery, PARTICIPATE } from '../integrations/erasure.js'
 import type { WebhookRecord } from '../../platform/contract.js'
@@ -178,7 +179,7 @@ async function audit(ctx: RequestContext, action: string, entityId: string, chan
 
 export function createWebhooksModule(deps: WebhooksDeps): ModuleDefinition {
   const resolve = deps.resolve ?? systemResolver
-  const transport = deps.transport ?? webhookTransport({ resolve })
+  const transport = deps.transport ?? pinnedHttpsTransport({ resolve })
   const random = deps.random ?? Math.random
   const now = deps.now ?? Date.now
   const box = () => {

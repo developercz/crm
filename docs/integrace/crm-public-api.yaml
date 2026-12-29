@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: CRM API pro integrace
-  version: 1.53.0
+  version: 1.54.0
   description: Veřejná část kontraktu CRM pro integrační klienty, vygenerovaná z docs/api skriptem tools/ci/public-contract.py.
     Obsahuje jen operace dostupné integracím. Přihlášení, kvóty, idempotence, chyby, webhooky a zastarávání popisuje průvodce
     docs/integrace.
@@ -1560,7 +1560,8 @@ paths:
           - completed
       - name: confirmation_status
         in: query
-        description: Jen oznámení s tímto stavem potvrzení klienta, například due pro nepotvrzené dokončené výmazy
+        description: Jen oznámení s tímto stavem potvrzení klienta, například due pro nepotvrzené dokončené výmazy. waived
+          jsou prominutá potvrzení, due je nezahrnuje (ADR-250).
         schema:
           type: string
           enum:
@@ -1568,6 +1569,7 @@ paths:
           - due
           - confirmed
           - not_required
+          - waived
       responses:
         '200':
           description: Oznámení výmazu
@@ -3658,6 +3660,8 @@ components:
               - due
               - confirmed
               - not_required
+              - waived
+              description: waived potvrzení prominul správce CRM, klient ho posílat nemusí, ale smí (ADR-250)
             due_at:
               type:
               - string
@@ -5169,3 +5173,104 @@ components:
         clientCredentials:
           tokenUrl: https://auth.example.cz/realms/crm/protocol/openid-connect/token
           scopes: {}
+x-webhook-events:
+  account.archived:
+    version: 1
+    record: account
+    permission: crm:accounts:read
+  account.created:
+    version: 1
+    record: account
+    permission: crm:accounts:read
+  account.merged:
+    version: 1
+    record: account
+    permission: crm:accounts:read
+  account.updated:
+    version: 1
+    record: account
+    permission: crm:accounts:read
+  activity.created:
+    version: 1
+    record: activity
+    permission: crm:activities:read
+  contact.archived:
+    version: 1
+    record: contact
+    permission: crm:contacts:read
+  contact.created:
+    version: 1
+    record: contact
+    permission: crm:contacts:read
+  contact.merged:
+    version: 1
+    record: contact
+    permission: crm:contacts:read
+  contact.updated:
+    version: 1
+    record: contact
+    permission: crm:contacts:read
+  deal.account_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.amount_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.close_corrected:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.created:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.hold_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.line_items_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.owner_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.pipeline_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  deal.stage_changed:
+    version: 1
+    record: deal
+    permission: crm:deals:read
+  lead.converted:
+    version: 1
+    record: lead
+    permission: crm:leads:read
+  lead.created:
+    version: 1
+    record: lead
+    permission: crm:leads:read
+  lead.merged:
+    version: 1
+    record: lead
+    permission: crm:leads:read
+  lead.status_changed:
+    version: 1
+    record: lead
+    permission: crm:leads:read
+  privacy.erasure_completed:
+    version: 1
+    record: erasure_notice
+    permission: crm:privacy:participate
+  privacy.erasure_lock_acquired:
+    version: 1
+    record: erasure_notice
+    permission: crm:privacy:participate
+  privacy.erasure_lock_released:
+    version: 1
+    record: erasure_notice
+    permission: crm:privacy:participate

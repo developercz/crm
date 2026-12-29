@@ -1,3 +1,5 @@
+import type { SystemLimits } from '@crm/outbound-gateway'
+
 // Katalog limitů externích systémů pro bránu odchozích volání (ADR-163). Jsou to fakta o cizím API s odkazem
 // na dokumentaci výrobce, ne pravidla firmy, proto patří ke kódu a mění se se změnou adaptéru. Limity závislé
 // na tarifu zákazníka se neodhadují, brána je čte z hlaviček odpovědí zdroje. Katalog je horní mez, brána vždy
@@ -6,25 +8,8 @@
 export const OUTBOUND_SYSTEMS = ['graph', 'docusign', 'erp', 'hubspot', 'salesforce', 'cnb', 'webhook', 'marketing'] as const
 export type OutboundSystem = (typeof OUTBOUND_SYSTEMS)[number]
 
-// Okno limitu: počet volání za počet sekund.
-export type RateWindow = { limit: number; windowSeconds: number }
-
-// Zbývající kapacita hlášená zdrojem v odpovědi. windowMs je doba do obnovení okna, daily znamená klouzavý denní
-// limit bez pevného konce okna (Salesforce), u kterého rozhoduje rezerva běhu min_remaining_api_requests (ADR-160, C7).
-export type ReportedCapacity = { remaining: number; max: number; windowMs: number | 'daily' }
-
-export type SystemLimits = {
-  // Limity výrobce na rozsah (účet, schránka). Prázdný seznam znamená limit podle tarifu, jen z odpovědí zdroje.
-  rates: RateWindow[]
-  // Nejvyšší počet souběžných volání na rozsah, null bez limitu.
-  concurrency: number | null
-  // Dokumentace výrobce, ze které katalog vychází (ověřeno 21. 12. 2026, zadání kvót kapitola 15).
-  source: string
-  // Zbývající kapacita z hlaviček odpovědi.
-  reported?(headers: Headers, now: number): ReportedCapacity | null
-  // Čekání v ms po 429 nebo 503 bez hlavičky Retry-After, null když ho zdroj neurčuje (pak odstup řídí adaptér).
-  throttledWaitMs?(headers: Headers): number | null
-}
+// Tvar limitů systému je ve sdíleném balíčku brány odchozích volání (ADR-246).
+export type { RateWindow, ReportedCapacity, SystemLimits } from '@crm/outbound-gateway'
 
 const num = (h: Headers, name: string): number | null => {
   const v = h.get(name)

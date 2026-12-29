@@ -983,6 +983,11 @@ export type Database = {
     confirmed_at: Timestamp | null
     counts: Json
     updated_at: Timestamp
+    // Prominutí potvrzení pozastaveného klienta a upozornění po lhůtě (ADR-250, ADR-251).
+    waived_at: Timestamp | null
+    waived_by: string | null
+    waiver_reason: string | null
+    overdue_notified_at: Timestamp | null
   }
   'webhooks.subscriptions': {
     id: string

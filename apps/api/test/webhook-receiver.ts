@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { createServer, type Server } from 'node:https'
 import { connect } from 'node:tls'
 import type { AddressInfo } from 'node:net'
-import type { Dialer, Resolver } from '../src/platform/webhook-target.js'
+import type { Dialer, Resolver } from '@crm/outbound-gateway'
 
 // Testovací příjemce webhooků: lokální HTTPS server s certifikátem vlastní testovací CA. Produkční transport se k němu
 // připojí přes náhradu připojení (dial), která jen nasměruje už ověřenou veřejnou adresu na lokální server a důvěřuje

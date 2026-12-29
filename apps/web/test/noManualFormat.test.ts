@@ -2,13 +2,13 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// Čísla, částky, data, časy, procenta a seznamy se ve webu formátují jen přes useI18n (src/i18n/format.ts) podle jazyka
+// Čísla, částky, data, časy, procenta a seznamy se ve webu formátují jen přes useI18n (formátování ze sdíleného balíčku @crm/i18n-runtime, ADR-246) podle jazyka
 // a pásma, nikdy ručně (okruh G, úkol G6). Test hledá ve zdrojích vzory ručního formátování. Výjimka platí jen pro
 // uvedený soubor a vzor s důvodem a musí se v souboru skutečně vyskytovat, aby nezůstala po úpravě kódu viset.
 const SRC = join(import.meta.dirname, '../src')
 
 const RULES: { id: string; pattern: RegExp; why: string }[] = [
-  { id: 'intl', pattern: /new Intl\.(NumberFormat|DateTimeFormat|ListFormat|RelativeTimeFormat|PluralRules|DurationFormat|DisplayNames)\b/, why: 'formátovač Intl patří do src/i18n/format.ts' },
+  { id: 'intl', pattern: /new Intl\.(NumberFormat|DateTimeFormat|ListFormat|RelativeTimeFormat|PluralRules|DurationFormat|DisplayNames)\b/, why: 'formátovač Intl patří do sdíleného balíčku @crm/i18n-runtime (format.ts)' },
   { id: 'to-locale', pattern: /\.toLocale(String|DateString|TimeString)\(/, why: 'jazyk prohlížeče a pásmo prohlížeče místo jazyka a pásma uživatele' },
   { id: 'to-fixed', pattern: /\.toFixed\(/, why: 'pevná tečka a žádný oddělovač tisíců' },
   { id: 'local-getters', pattern: /\.get(FullYear|Month|Date|Day|Hours|Minutes|Seconds)\(\)/, why: 'místní čas prohlížeče místo pásma uživatele' },
@@ -21,9 +21,6 @@ const RULES: { id: string; pattern: RegExp; why: string }[] = [
 ]
 
 const EXCEPTIONS: { file: string; rule: string; why: string }[] = [
-  { file: 'i18n/format.ts', rule: 'intl', why: 'jediné místo s formátovači' },
-  { file: 'i18n/format.ts', rule: 'fixed-locale', why: 'strojový mezikrok pro části data v pásmu, výstup je RRRR-MM-DD' },
-  { file: 'i18n/format.ts', rule: 'pad-date', why: 'kalendářní den ve tvaru API (RRRR-MM-DD), ne zobrazení' },
   { file: 'features/deals/money.ts', rule: 'pad-date', why: 'součet ve tvaru Money.amount pro API, ne zobrazení' },
   { file: 'attachments/upload.ts', rule: 'pad-date', why: 'šestnáctkový zápis otisku SHA-256, ne datum' },
   { file: 'components/fields.tsx', rule: 'fixed-locale', why: 'kódy jazyků komunikace jako hodnoty pole kontaktu (ADR-238), ne formát' },

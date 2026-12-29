@@ -30,7 +30,8 @@ class PublicContractTest(unittest.TestCase):
             self.assertFalse(path.startswith('/v1/settings'), path)
 
     def test_bez_internich_rozsireni_a_s_uzavrenymi_odkazy(self):
-        text = yaml.safe_dump(self.public)
+        # Jediné povolené rozšíření je katalog odebíratelných událostí na nejvyšší úrovni (ADR-256).
+        text = yaml.safe_dump({k: v for k, v in self.public.items() if k != 'x-webhook-events'})
         self.assertIsNone(re.search(r'^\s*x-', text, re.M))
         refs = set(re.findall(r"#/components/(\w+)/(\w+)", text))
         for kind, name in refs:
@@ -38,6 +39,10 @@ class PublicContractTest(unittest.TestCase):
         self.assertIn('webhooks', self.public)
         self.assertIn('WebhookPayload', self.public['components']['schemas'])
         self.assertNotIn('IntegrationClientCreate', self.public['components']['schemas'])
+
+    def test_katalog_udalosti_odpovida_kontraktu(self):
+        events = self.doc['x-webhook-events']['events']
+        self.assertEqual(self.public['x-webhook-events'], {t: {k: events[t][k] for k in ('version', 'record', 'permission')} for t in sorted(events)})
 
     def test_ulozeny_soubor_odpovida_kontraktu(self):
         self.assertEqual(pc.OUT.read_text(encoding='utf-8'), pc.render(self.doc))

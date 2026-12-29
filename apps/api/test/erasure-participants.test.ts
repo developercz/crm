@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { sql } from 'kysely'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 import { SecretBox } from '../src/platform/secret-box.js'
-import { webhookTransport } from '../src/platform/webhook-target.js'
+import { pinnedHttpsTransport as webhookTransport } from '@crm/outbound-gateway'
 import { buildManagement, Metrics } from '../src/platform/metrics.js'
 import { fakeResolver, webhookReceiver } from './webhook-receiver.js'
 
@@ -254,5 +254,94 @@ describe('externí účastníci výmazu (ADR-232, ADR-233)', () => {
     for (const id of ['integrations', 'webhooks']) {
       expect((await send(auth.requester!, 'PUT', `/v1/settings/features/module.${id}`, { ifMatch: versions[id], payload: { enabled: true, reason: 'konec údržby' } })).statusCode).toBe(200)
     }
+  })
+
+  // Účastník s potvrzením po lhůtě: výmaz dokončený, lhůta posunutá do minulosti.
+  const overdueParticipant = async () => {
+    const c = await register()
+    const r = await requestErasure(await contact(OWNER))
+    await t.deliver()
+    await approve(r)
+    await t.db.updateTable('integrations.erasure_confirmations').set({ due_at: new Date(Date.now() - 60_000) }).where('request_id', '=', r.id).execute()
+    return { c, r }
+  }
+  const participantOf = async (requestId: string, clientId: string) =>
+    (await send(auth.approver!, 'GET', `/v1/privacy/erasure-requests/${requestId}`)).json().participants.find((p: { client_id: string }) => p.client_id === clientId)
+  const overdueOf = (requestId: string, clientId: string) =>
+    t.db.selectFrom('integrations.erasure_confirmations').select('client_id').where('request_id', '=', requestId).where('client_id', '=', clientId).where('status', '=', 'due').where('waived_at', 'is', null).where('due_at', '<', new Date()).execute()
+
+  it('prominutí potvrzení jen u pozastaveného klienta, jen s kódem důvodu a jen se schvalováním výmazu, s auditem a bez alertu (ADR-250)', async () => {
+    const { c, r } = await overdueParticipant()
+    const url = `/v1/privacy/erasure-requests/${r.id}/participants/${c.id}/waiver`
+    const reason = { reason_code: 'client_retired_data_destroyed' }
+    // Aktivní klient může potvrdit sám, prominutí 409.
+    expect((await send(auth.approver!, 'POST', url, { key: randomUUID(), payload: reason })).statusCode).toBe(409)
+    expect((await participantOf(r.id, c.id)).client_status).toBe('active')
+    const suspended = await send(auth.requester!, 'PATCH', `/v1/settings/integration-clients/${c.id}`, { ifMatch: c.version, payload: { status: 'suspended', reason: 'vyřazení' } })
+    expect(suspended.statusCode, suspended.body).toBe(200)
+    // Bez crm:privacy:approve 403 s auditem, volný text místo kódu 422, neznámý účastník 404.
+    expect((await send(auth.owner!, 'POST', url, { key: randomUUID(), payload: reason })).statusCode).toBe(403)
+    expect((await send(auth.approver!, 'POST', url, { key: randomUUID(), payload: { reason_code: 'klient zrušen paní Novákovou' } })).statusCode).toBe(422)
+    expect((await send(auth.approver!, 'POST', url, { key: randomUUID(), payload: { ...reason, note: 'text' } })).statusCode).toBe(422)
+    expect((await send(auth.approver!, 'POST', `/v1/privacy/erasure-requests/${r.id}/participants/${randomUUID()}/waiver`, { key: randomUUID(), payload: reason })).statusCode).toBe(404)
+    expect(await overdueOf(r.id, c.id)).toHaveLength(1)
+
+    const key = randomUUID()
+    const ok = await send(auth.approver!, 'POST', url, { key, payload: reason })
+    expect(ok.statusCode, ok.body).toBe(200)
+    expect(contract.validateSchema('ErasureParticipant', ok.json())).toEqual([])
+    expect(await participantOf(r.id, c.id)).toEqual(ok.json())
+    const waived = ok.json()
+    expect(waived).toMatchObject({ client_status: 'suspended', status: 'waived', overdue: false, waiver: { reason_code: 'client_retired_data_destroyed', waived_by: APPROVER } })
+    // Alert nad metrikou chybějících potvrzení prominutou účast nepočítá.
+    expect(await overdueOf(r.id, c.id)).toEqual([])
+    const replay = await send(auth.approver!, 'POST', url, { key, payload: reason })
+    expect(replay.statusCode).toBe(200)
+    expect(replay.headers['idempotent-replayed']).toBe('true')
+    expect((await send(auth.approver!, 'POST', url, { key: randomUUID(), payload: reason })).statusCode).toBe(409)
+    const audit = await t.db.selectFrom('platform.audit_events').select(['actor_id', 'changed_fields', 'reason']).where('action', '=', 'privacy.erasure_confirmation_waived').where('entity_id', '=', r.id).execute()
+    expect(audit).toEqual([{ actor_id: APPROVER, changed_fields: [`participants.${c.id}`], reason: 'client_retired_data_destroyed' }])
+
+    // Znovu aktivovaný klient vidí prominutí a smí výmaz přesto potvrdit, platí pak potvrzení.
+    const current = (await send(auth.requester!, 'GET', `/v1/settings/integration-clients/${c.id}`)).json()
+    expect((await send(auth.requester!, 'PATCH', `/v1/settings/integration-clients/${c.id}`, { ifMatch: current.version, payload: { status: 'active' } })).statusCode).toBe(200)
+    const notice = (await send(c.token, 'GET', `/v1/erasure-notices/${r.id}`)).json()
+    expect(notice.confirmation.status).toBe('waived')
+    expect(contract.validateSchema('ErasureNotice', notice)).toEqual([])
+    expect((await send(c.token, 'GET', `/v1/erasure-notices?confirmation_status=waived&limit=100`)).json().items.map((n: { id: string }) => n.id)).toContain(r.id)
+    const confirmed = await send(c.token, 'POST', `/v1/erasure-notices/${r.id}/confirmation`, { key: randomUUID(), payload: { counts: { subscribers: 1 } } })
+    expect(confirmed.statusCode, confirmed.body).toBe(200)
+    expect(await participantOf(r.id, c.id)).toMatchObject({ status: 'confirmed', waiver: { reason_code: 'client_retired_data_destroyed' } })
+  })
+
+  it('chybějící potvrzení po lhůtě upozorní adminy v aplikaci jednou, prominuté ne (ADR-251)', async () => {
+    const a = await overdueParticipant()
+    const b = await overdueParticipant()
+    const bv = (await send(auth.requester!, 'GET', `/v1/settings/integration-clients/${b.c.id}`)).json()
+    await send(auth.requester!, 'PATCH', `/v1/settings/integration-clients/${b.c.id}`, { ifMatch: bv.version, payload: { status: 'suspended' } })
+    expect((await send(auth.approver!, 'POST', `/v1/privacy/erasure-requests/${b.r.id}/participants/${b.c.id}/waiver`, { key: randomUUID(), payload: { reason_code: 'no_copy_held' } })).statusCode).toBe(200)
+    await t.scheduler.run('integrations.erasure_confirmation_overdue')
+    await t.scheduler.run('integrations.erasure_confirmation_overdue')
+    await t.deliver()
+    const events = await t.db.selectFrom('platform.outbox').select(['data', 'aggregate_type', 'aggregate_version']).where('type', '=', 'erasure_notice.confirmation_overdue').execute()
+    const data = (e: (typeof events)[number]) => e.data as { erasure_request_id: string; client_id: string }
+    // Každá žádost má účast všech dříve registrovaných klientů. Klient a je účastníkem obou žádostí, klient b jen žádosti b,
+    // kde je jeho potvrzení prominuté. Upozornění jde jednou za účast i po druhém běhu úlohy.
+    const mine = events.filter((e) => [a.c.id, b.c.id].includes(data(e).client_id) && [a.r.id, b.r.id].includes(data(e).erasure_request_id))
+    expect(mine.map((e) => `${data(e).erasure_request_id}:${data(e).client_id}`).sort()).toEqual([`${a.r.id}:${a.c.id}`, `${b.r.id}:${a.c.id}`].sort())
+    expect(mine.every((e) => e.aggregate_type === 'erasure_notice')).toBe(true)
+    // Verze agregátu jsou pořadí upozornění na téže žádosti bez opakování.
+    const versions = events.filter((e) => data(e).erasure_request_id === a.r.id).map((e) => e.aggregate_version).sort((x, y) => x - y)
+    expect(versions).toEqual(versions.map((_, i) => i + 1))
+    const inbox = async (authorization: string) =>
+      (await send(authorization, 'GET', '/v1/notifications?limit=100')).json().items.filter((n: { kind: string; details: { client_id?: string } }) => n.kind === 'erasure_confirmation_overdue' && [a.c.id, b.c.id].includes(n.details.client_id ?? ''))
+    for (const admin of [auth.requester!, auth.approver!]) {
+      const items = await inbox(admin)
+      expect(items.map((n: { entity_id: string }) => n.entity_id).sort()).toEqual([a.r.id, b.r.id].sort())
+      expect(items[0]).toMatchObject({ entity_type: 'erasure_request', details: { client_id: a.c.id } })
+      expect(contract.validateSchema('Notification', items[0])).toEqual([])
+    }
+    // Upozornění jde jen adminům podle crm:settings:admin, obchodník ho nedostane.
+    expect(await inbox(auth.owner!)).toEqual([])
   })
 })

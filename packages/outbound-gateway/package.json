@@ -1,0 +1,24 @@
+{
+  "name": "@crm/outbound-gateway",
+  "private": true,
+  "type": "module",
+  "description": "Brána odchozích volání (ADR-163, ADR-222, ADR-246): token bucket a semafor přes port úložiště kvót, sdílené Retry-After, lokální záloha při výpadku úložiště a transport HTTPS s ochranou proti SSRF bez sledování přesměrování. Sdílený balíček bez závislostí na apps/.",
+  "exports": {
+    ".": {
+      "crm-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

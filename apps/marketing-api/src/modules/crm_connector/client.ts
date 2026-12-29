@@ -3,8 +3,17 @@ import { PermanentError, RetryableError } from '../../platform/problem.js'
 import type { CrmType } from '../audience/index.js'
 
 // Port klienta CRM (ADR-224, ADR-245). Marketing je pro CRM obyčejný integrační klient s client credentials (ADR-214,
-// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.53 (docs/integrace/crm-public-api.yaml): filtr updated_since
-// s řazením updated_at (ADR-234), oznámení výmazu a potvrzení účastníka (ADR-232, ADR-233), preferred_locale (ADR-238).
+// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.54 (docs/integrace/crm-public-api.yaml): filtr updated_since
+// s řazením updated_at (ADR-234), oznámení výmazu a potvrzení účastníka (ADR-232, ADR-233), prominutí potvrzení (ADR-250)
+// a preferred_locale (ADR-238). Shodu operací, parametrů, těl a čtených polí s veřejným kontraktem hlídá kontraktový
+// test test/crm-contract.test.ts (ADR-256).
+
+// Výčty, které klient z CRM přijímá. Kontraktový test je porovná s výčty veřejného kontraktu.
+export const NOTICE_STATUSES = ['locked', 'released', 'completed'] as const
+export const RELEASE_CAUSES = ['rejected', 'withdrawn'] as const
+export const CONFIRMATION_STATUSES = ['pending', 'due', 'confirmed', 'not_required', 'waived'] as const
+export const RECORD_TYPES = ['contact', 'lead'] as const
+export const LOCALE_PATTERN = /^[a-z]{2,3}(-[A-Z]{2})?$/
 
 export type CrmRecord = {
   type: CrmType
@@ -27,10 +36,11 @@ export type ErasureConfirmation = { subscribers: number; consent_states: number;
 // Oznámení výmazu pro účastníka (GET /v1/erasure-notices/{id}). Nese jen id zahrnutých záznamů bez osobních údajů.
 export type ErasureNotice = {
   id: string
-  status: 'locked' | 'released' | 'completed'
-  releaseCause: 'rejected' | 'withdrawn' | null
-  records: { record_type: 'contact' | 'lead'; record_id: string }[]
-  confirmationStatus: 'pending' | 'due' | 'confirmed' | 'not_required'
+  status: (typeof NOTICE_STATUSES)[number]
+  releaseCause: (typeof RELEASE_CAUSES)[number] | null
+  records: { record_type: (typeof RECORD_TYPES)[number]; record_id: string }[]
+  // waived: správce CRM potvrzení prominul. Potvrzení se přesto pošle, CRM ho přijme a stav bude confirmed (ADR-250).
+  confirmationStatus: (typeof CONFIRMATION_STATUSES)[number]
   updatedAt: string
 }
 
@@ -50,14 +60,14 @@ export interface CrmClient {
 export function noticeFromApi(r: Record<string, unknown>): ErasureNotice {
   const status = r.status
   const conf = (r.confirmation ?? {}) as { status?: unknown }
-  if (typeof r.id !== 'string' || !['locked', 'released', 'completed'].includes(String(status)) || !Array.isArray(r.records)) throw new PermanentError('crm_invalid_notice')
-  const records = (r.records as Record<string, unknown>[]).filter((x) => (x.record_type === 'contact' || x.record_type === 'lead') && typeof x.record_id === 'string') as ErasureNotice['records']
+  if (typeof r.id !== 'string' || !(NOTICE_STATUSES as readonly unknown[]).includes(status) || !Array.isArray(r.records)) throw new PermanentError('crm_invalid_notice')
+  const records = (r.records as Record<string, unknown>[]).filter((x) => (RECORD_TYPES as readonly unknown[]).includes(x.record_type) && typeof x.record_id === 'string') as ErasureNotice['records']
   return {
     id: r.id,
     status: status as ErasureNotice['status'],
-    releaseCause: r.release_cause === 'rejected' || r.release_cause === 'withdrawn' ? r.release_cause : null,
+    releaseCause: (RELEASE_CAUSES as readonly unknown[]).includes(r.release_cause) ? (r.release_cause as ErasureNotice['releaseCause']) : null,
     records,
-    confirmationStatus: (['pending', 'due', 'confirmed', 'not_required'].includes(String(conf.status)) ? conf.status : 'pending') as ErasureNotice['confirmationStatus'],
+    confirmationStatus: ((CONFIRMATION_STATUSES as readonly unknown[]).includes(conf.status) ? conf.status : 'pending') as ErasureNotice['confirmationStatus'],
     updatedAt: typeof r.updated_at === 'string' ? r.updated_at : '',
   }
 }
@@ -77,7 +87,7 @@ export function recordFromApi(type: CrmType, r: Record<string, unknown>): CrmRec
     status: s('status'),
     mergedIntoId: s('merged_into_id'),
     anonymized: r.anonymized_at !== null && r.anonymized_at !== undefined,
-    preferredLocale: typeof r.preferred_locale === 'string' && /^[a-z]{2,3}(-[A-Z]{2})?$/.test(r.preferred_locale) ? r.preferred_locale : null,
+    preferredLocale: typeof r.preferred_locale === 'string' && LOCALE_PATTERN.test(r.preferred_locale) ? r.preferred_locale : null,
   }
 }
 
