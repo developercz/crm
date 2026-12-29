@@ -1,0 +1,62 @@
+# Alerty Marketingu první části okruhu MK (plán oddíl 15). Postupy jsou v docs/marketing/provoz/.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: marketing
+spec:
+  groups:
+    - name: marketing-journals
+      rules:
+        # Selhání zápisu do deníku souhlasů nebo výmazů změnu nepotvrdí a odhlášení vrátí 503 (ADR-243). Odhlášení musí
+        # fungovat vždy, proto critical.
+        - alert: MarketingJournalWriteFailing
+          expr: sum(increase(marketing_journal_writes_total{outcome=~"failed|invalid"}[5m])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Zápis do deníku souhlasů nebo výmazů selhává, odhlášení a souhlasy se nepotvrzují
+            runbook: docs/marketing/provoz/provoz.md
+    - name: marketing-queues
+      rules:
+        - alert: MarketingDeadLetter
+          expr: max(marketing_dead_letter_items) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Položka inboxu nebo outboxu Marketingu je v dead letter
+            runbook: docs/marketing/provoz/provoz.md
+        - alert: MarketingCrmSyncFailing
+          expr: sum(increase(marketing_crm_sync_total{outcome="error"}[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Rekonciliace s CRM selhává déle než hodinu
+            runbook: docs/marketing/provoz/provoz.md
+    - name: marketing-public
+      rules:
+        # Veřejný host má SLO 99,9 % za 30 dní, protože nedostupné odhlášení porušuje požadavky Gmailu, Yahoo i zákon (plán oddíl 15).
+        - alert: MarketingPublicErrors
+          expr: sum(rate(marketing_http_requests_total{process="public",status=~"5.."}[10m])) / clamp_min(sum(rate(marketing_http_requests_total{process="public"}[10m])), 1e-9) > 0.001
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Veřejný host Marketingu (formuláře a odhlášení) vrací chyby serveru nad 0,1 %
+            runbook: docs/marketing/provoz/provoz.md
+        - alert: MarketingQuotaBackendDown
+          expr: sum(increase(marketing_quota_backend_fallback_total[5m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Valkey kvót Marketingu je nedostupný, kvóty běží lokálně v podech
+            runbook: docs/marketing/provoz/provoz.md
+        - alert: MarketingAccessTokenLifetimeRejected
+          expr: sum(increase(marketing_access_token_rejected_total[5m])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Marketing odmítá přístupové tokeny delší než 5 minut nebo bez iat, zkontrolujte realm marketing
+            runbook: docs/marketing/provoz/identita.md

@@ -1,0 +1,1201 @@
+openapi: 3.1.0
+info:
+  title: Marketing API
+  version: 0.1.0
+  description: |
+    Kontrakt samostatné aplikace Marketing (ADR-221, ADR-222), první část okruhu MK: kostra, identita, odběratelé, souhlasy,
+    formuláře, potlačovací seznam, synchronizace s CRM a výmaz. Stejná pravidla jako kontrakt CRM: kontrakt je zdroj tras,
+    validace a oprávnění, trasa mimo kontrakt zastaví start, vyhodnocení oprávnění je fail-closed (ADR-94, ADR-240).
+    Nulovatelnost se píše type s 'null', nikdy nullable.
+
+    Procesy (ADR-222, ADR-240): každá operace nese x-process. api jsou operace pro přihlášené uživatele a klienty,
+    public veřejné operace bez přihlášení na hostu marketing-public (formuláře, potvrzení double opt-in, centrum preferencí,
+    odhlášení jedním klikem), inbound příjem webhooků z CRM a od poskytovatele s ověřením podpisu na hostu marketing-inbound.
+    Proces obslouží jen operace své role, ostatní jsou pro něj neexistující trasy. Proces worker nemá žádné trasy.
+
+    Tenant (ADR-229, ADR-241): přihlášený má tenanta podle vydavatele tokenu z registru tenantů. Veřejná operace ho bere
+    z podepsaného klíče formuláře nebo podepsaného tokenu odkazu, inbound z cesty a ověří ho podpisem tajemstvím tenanta.
+
+    Jazyky: API odpovídá v jazyce z Accept-Language, pokud je dostupný, jinak ve výchozím jazyce tenanta. title a detail
+    v Problem jsou přeložené, type, kódy a výčty ne (ADR-96, ADR-110).
+
+    Hlavičky: PATCH vyžaduje If-Match s verzí záznamu, zápisy vrací ETag.
+  x-crm-alignment: |
+    Napojení na operace a události CRM je za portem CrmClient podle veřejného kontraktu CRM v1.53 (ADR-232 až ADR-238).
+    Stav sladění je v docs/marketing/provoz/sladeni-s-crm.md.
+servers:
+  - url: https://marketing.example.cz
+    description: Aplikační host marketing (proces api)
+  - url: https://forms.example.cz
+    description: Veřejný host marketing-public (proces public)
+  - url: https://inbound.marketing.example.cz
+    description: Host příjmu webhooků marketing-inbound (proces inbound)
+security:
+  - oidc: []
+
+x-permission-catalog:
+  description: |
+    Katalog oprávnění a výchozí přiřazení rolím realmu marketing (ADR-223, ADR-242). Token nese jen role, oprávnění odvozuje
+    Marketing z tohoto katalogu. Role přiřazuje Terraform realmu s revizí druhou osobou. Citlivá oprávnění (sensitive true)
+    dostane nový držitel jen přes Terraform s revizí druhou osobou a změna katalogu je nová verze kontraktu a ADR.
+    Role crm_integration má účet služby důvěrného klienta crm v realmu marketing, kterým CRM čte stav souhlasu (ADR-224 bod 5).
+  roles: [admin, marketer, analyst, crm_integration]
+  permissions:
+    mk:subscribers:read: { description: 'Čtení odběratelů a jejich souhlasů', roles: [admin, marketer, analyst], sensitive: false }
+    mk:consents:read: { description: 'Čtení stavu souhlasu podle záznamu CRM', roles: [admin, marketer, analyst, crm_integration], sensitive: false }
+    mk:consents:withdraw: { description: 'Zápis odvolání souhlasu za odběratele, například na jeho žádost telefonem', roles: [admin, marketer], sensitive: false }
+    mk:purposes:read: { description: 'Čtení účelů souhlasu', roles: [admin, marketer, analyst], sensitive: false }
+    mk:purposes:write: { description: 'Založení a úprava účelů souhlasu a jejich textů', roles: [admin], sensitive: true }
+    mk:forms:read: { description: 'Čtení formulářů a kódu pro vložení', roles: [admin, marketer, analyst], sensitive: false }
+    mk:forms:write: { description: 'Založení a úprava formulářů', roles: [admin, marketer], sensitive: false }
+    mk:suppressions:read: { description: 'Čtení potlačovacího seznamu', roles: [admin, marketer, analyst], sensitive: false }
+    mk:suppressions:write: { description: 'Ruční přidání adresy do potlačovacího seznamu', roles: [admin, marketer], sensitive: false }
+    mk:suppressions:remove: { description: 'Odebrání ručně přidané adresy z potlačovacího seznamu', roles: [admin], sensitive: true }
+    mk:settings:read: { description: 'Čtení politik a povolených původů', roles: [admin, marketer, analyst], sensitive: false }
+    mk:settings:admin: { description: 'Změna politik a povolených původů formulářů', roles: [admin], sensitive: true }
+    mk:audit:read: { description: 'Čtení auditu', roles: [admin], sensitive: false }
+
+x-permission-rules:
+  description: |
+    Pravidla vyhodnocení oprávnění (ADR-94, ADR-240). Každá operace procesu api má x-required-permissions. Prázdný seznam je
+    povolený jen u operací v x-authenticated-only. Neznámé rozšíření x-required-permissions*, x-authenticated-only, x-process,
+    x-public* nebo x-inbound* zastaví start. Veřejná a inbound operace má security prázdné a oprávnění nemá.
+    Odmítnutí 403 se zapisuje do auditu jako permission.denied bez těla požadavku.
+  x-authenticated-only:
+    - getCurrentUser
+    - getMessageBundle
+
+x-policy-catalog:
+  description: |
+    Politiky tenanta s výchozí hodnotou (CLAUDE.md, ADR-62, ADR-74). Hodnoty jsou ve schématu PolicySet s x-default
+    a x-policy-evaluation. Změna platí pro akce po změně a nepůsobí zpětně.
+
+components:
+  securitySchemes:
+    oidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Verze záznamu z ETag ve tvaru "<verze>"
+      schema: { type: string, pattern: '^(W/)?"\d+"$' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 200, pattern: '^[A-Za-z0-9_-]+$' }
+    FormKey:
+      name: form_key
+      in: path
+      required: true
+      description: Podepsaný klíč formuláře s tenantem a id formuláře (ADR-241)
+      schema: { type: string, minLength: 40, maxLength: 120, pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' }
+    LinkToken:
+      name: token
+      in: query
+      required: true
+      description: Podepsaný token odkazu z e-mailu (ADR-241)
+      schema: { type: string, minLength: 20, maxLength: 600, pattern: '^v1\.[A-Za-z0-9._-]+$' }
+    TenantPath:
+      name: tenant_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Unauthorized:
+      description: Chybí nebo je neplatný token
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Forbidden:
+      description: Chybí oprávnění
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    NotFound:
+      description: Záznam neexistuje nebo není v tenantu
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Conflict:
+      description: Stavový konflikt
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    PreconditionFailed:
+      description: Verze z If-Match neodpovídá
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Validation:
+      description: Neplatný požadavek
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    RateLimited:
+      description: Překročená kvóta, hlavička Retry-After
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Unavailable:
+      description: Dočasně nedostupné, například deník souhlasů. Hlavička Retry-After
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    HtmlPage:
+      description: Stránka pro člověka
+      content: { text/html: { schema: { type: string } } }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    Page:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: {} }
+        next_cursor: { type: [string, 'null'] }
+
+    Locale:
+      type: string
+      pattern: '^[a-z]{2,3}(-[A-Z]{2})?$'
+
+    CurrentUser:
+      type: object
+      required: [id, display_name, roles, permissions, tenant]
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { type: string }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+        tenant:
+          type: object
+          required: [id, name, default_locale, time_zone]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            default_locale: { $ref: '#/components/schemas/Locale' }
+            time_zone: { type: string }
+
+    MessageBundle:
+      type: object
+      required: [locale, messages]
+      properties:
+        locale: { $ref: '#/components/schemas/Locale' }
+        messages: { type: object, additionalProperties: { type: string } }
+
+    ConsentState:
+      type: string
+      enum: [none, pending, granted, withdrawn, objected]
+      description: Stav odběratele vůči účelu (ADR-227 bod 1). Odesílání čte stav v okamžiku odeslání každé zprávy.
+
+    Subscriber:
+      type: object
+      required: [id, email, locale, status, locked, crm_contact_id, crm_lead_id, source, confirmed_at, suppressed, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: [string, 'null'], description: 'Adresa příjemce, null po výmazu' }
+        locale: { $ref: '#/components/schemas/Locale' }
+        status: { type: string, enum: [active, erased] }
+        locked: { type: boolean, description: 'Zamčený žádostí o výmaz z CRM, nic se mu neodešle (ADR-225)' }
+        crm_contact_id: { type: [string, 'null'], format: uuid }
+        crm_lead_id: { type: [string, 'null'], format: uuid }
+        source: { type: string, enum: [form, crm, api] }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        suppressed: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    SubscriberConsent:
+      type: object
+      required: [purpose_id, purpose_key, state, purpose_version, changed_at]
+      properties:
+        purpose_id: { type: string, format: uuid }
+        purpose_key: { type: string }
+        state: { $ref: '#/components/schemas/ConsentState' }
+        purpose_version: { type: [integer, 'null'] }
+        changed_at: { type: [string, 'null'], format: date-time }
+
+    ConsentEvidence:
+      type: object
+      required: [id, purpose_key, action, state_after, purpose_version, locale, channel, form_id, doi_confirmed_at, occurred_at]
+      description: Neměnný důkaz udělení, žádosti nebo odvolání souhlasu (ADR-227 bod 2). Bez IP adresy a user agenta, rozsah určí právník (P5).
+      properties:
+        id: { type: string, format: uuid }
+        purpose_key: { type: string }
+        action: { type: string, enum: [request, grant, withdraw, unsubscribe, object] }
+        state_after: { $ref: '#/components/schemas/ConsentState' }
+        purpose_version: { type: integer }
+        locale: { $ref: '#/components/schemas/Locale' }
+        channel: { type: string, enum: [form, double_opt_in, preference_center, one_click, admin, complaint, erasure, journal_replay] }
+        form_id: { type: [string, 'null'], format: uuid }
+        doi_confirmed_at: { type: [string, 'null'], format: date-time }
+        occurred_at: { type: string, format: date-time }
+
+    SubscriberDetail:
+      allOf:
+        - $ref: '#/components/schemas/Subscriber'
+        - type: object
+          required: [consents, evidence]
+          properties:
+            consents: { type: array, items: { $ref: '#/components/schemas/SubscriberConsent' } }
+            evidence: { type: array, items: { $ref: '#/components/schemas/ConsentEvidence' } }
+
+    ConsentWithdraw:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, description: 'Důvod zápisu za odběratele, do auditu se nepřenáší' }
+
+    CrmConsentStatus:
+      type: object
+      required: [suppressed, consents]
+      description: |
+        Stav souhlasu pro detail kontaktu nebo leadu v CRM podle docs/integrace/marketing-souhlas.md (ADR-224 bod 5, ADR-237).
+        Bez adresy, historie a důkazů. Je-li k záznamu více aktivních odběratelů, platí naposledy změněný.
+      properties:
+        suppressed: { type: boolean, description: 'Adresa je na potlačovacím seznamu tenanta' }
+        consents:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [purpose, purpose_type, label, status, changed_at]
+            properties:
+              purpose: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+              purpose_type: { type: string, enum: [marketing, tracking] }
+              label: { type: string, minLength: 1, maxLength: 200, description: 'Popisek ve výchozím jazyce tenanta' }
+              label_translations: { type: object, additionalProperties: { type: string, minLength: 1, maxLength: 200 } }
+              status: { $ref: '#/components/schemas/ConsentState' }
+              changed_at: { type: [string, 'null'], format: date-time }
+
+    PurposeTexts:
+      type: object
+      minProperties: 1
+      description: Texty účelu po jazycích. Klíčem je kód jazyka. Musí obsahovat výchozí jazyk tenanta.
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties:
+        type: object
+        required: [label, description]
+        additionalProperties: false
+        properties:
+          label: { type: string, minLength: 1, maxLength: 120 }
+          description: { type: string, minLength: 1, maxLength: 2000 }
+
+    Purpose:
+      type: object
+      required: [id, key, type, legal_basis, status, current_version, texts, created_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        type: { type: string, enum: [marketing, tracking], description: 'marketing pro obchodní sdělení, tracking pro měření (ADR-227)' }
+        legal_basis: { type: string, enum: [consent, customer_exemption], description: 'customer_exemption podle § 7 odst. 3 zákona 480/2004 Sb., jen se stanoviskem právníka (P3)' }
+        status: { type: string, enum: [active, archived] }
+        current_version: { type: integer }
+        texts: { $ref: '#/components/schemas/PurposeTexts' }
+        created_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    PurposeCreate:
+      type: object
+      required: [key, type, legal_basis, texts]
+      additionalProperties: false
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        type: { type: string, enum: [marketing, tracking] }
+        legal_basis: { type: string, enum: [consent, customer_exemption] }
+        texts: { $ref: '#/components/schemas/PurposeTexts' }
+
+    PurposeUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Změna textů vytvoří novou verzi účelu. Souhlasy se starou verzí zůstávají platné (ADR-227 bod 1). Klíč, typ a právní základ se nemění.
+      properties:
+        texts: { $ref: '#/components/schemas/PurposeTexts' }
+        status: { type: string, enum: [active, archived] }
+
+    FormField:
+      type: string
+      enum: [first_name, last_name]
+
+    Form:
+      type: object
+      required: [id, name, status, locale, purpose_ids, fields, allowed_origins, allow_without_script, form_key, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, archived] }
+        locale: { $ref: '#/components/schemas/Locale' }
+        purpose_ids: { type: array, items: { type: string, format: uuid } }
+        fields: { type: array, items: { $ref: '#/components/schemas/FormField' } }
+        allowed_origins: { type: array, items: { type: string } }
+        allow_without_script: { type: boolean, description: 'Přijímat odeslání HTML formuláře bez JavaScriptu, tedy bez výpočetní výzvy (ADR-231 bod 1)' }
+        form_key: { type: string, description: 'Podepsaný klíč pro vložení' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    FormCreate:
+      type: object
+      required: [name, locale, purpose_ids]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        locale: { $ref: '#/components/schemas/Locale' }
+        purpose_ids: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { type: string, format: uuid } }
+        fields: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/FormField' }, default: [] }
+        allowed_origins: { type: array, maxItems: 20, uniqueItems: true, items: { type: string, maxLength: 200 }, default: [] }
+        allow_without_script: { type: boolean, default: true }
+
+    FormUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        locale: { $ref: '#/components/schemas/Locale' }
+        purpose_ids: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { type: string, format: uuid } }
+        fields: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/FormField' } }
+        allowed_origins: { type: array, maxItems: 20, uniqueItems: true, items: { type: string, maxLength: 200 } }
+        allow_without_script: { type: boolean }
+        status: { type: string, enum: [active, archived] }
+
+    FormEmbed:
+      type: object
+      required: [form_key, hosted_url, html, script]
+      properties:
+        form_key: { type: string }
+        hosted_url: { type: string, description: 'Hostovaná stránka formuláře' }
+        html: { type: string, description: 'HTML formulář bez JavaScriptu s akcí na veřejný host' }
+        script: { type: string, description: 'Malý skript bez cookies a bez měření, odesílá fetch s CORS' }
+
+    Suppression:
+      type: object
+      required: [id, reason, subscriber_id, email, created_at, created_by]
+      description: Položka potlačovacího seznamu. Adresa je uložená jen jako klíčovaný otisk, email se ukáže jen u existujícího odběratele (ADR-225 bod 3).
+      properties:
+        id: { type: string, format: uuid }
+        reason: { type: string, enum: [manual, hard_bounce, soft_bounce, complaint, erasure] }
+        subscriber_id: { type: [string, 'null'], format: uuid }
+        email: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        created_by: { type: [string, 'null'], format: uuid }
+
+    SuppressionCreate:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+
+    AllowedOrigin:
+      type: object
+      required: [id, origin, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        origin: { type: string }
+        created_at: { type: string, format: date-time }
+
+    AllowedOriginCreate:
+      type: object
+      required: [origin]
+      additionalProperties: false
+      properties:
+        origin: { type: string, minLength: 8, maxLength: 200, pattern: '^https://[a-z0-9.-]+(:[0-9]{1,5})?$', description: 'Původ https bez cesty, jen malá písmena' }
+
+    PolicySet:
+      type: object
+      additionalProperties: false
+      description: |
+        Politiky tenanta. Výchozí hodnota je v x-default, x-policy-evaluation current znamená aktuální hodnotu v okamžiku akce.
+      properties:
+        double_opt_in_ttl_hours:
+          type: integer
+          minimum: 1
+          maximum: 720
+          x-default: 72
+          x-policy-evaluation: { mode: current }
+          description: 'Platnost odkazu potvrzení double opt-in v hodinách (ADR-227 bod 4).'
+        double_opt_in_max_per_address_per_day:
+          type: integer
+          minimum: 1
+          maximum: 20
+          x-default: 3
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet potvrzovacích zpráv na adresu za den, ochrana proti zasílání cizím adresám (ADR-231 bod 4).'
+        pending_subscriber_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          x-default: 7
+          x-policy-evaluation: { mode: current }
+          description: 'Po kolika dnech se smaže nepotvrzené přihlášení bez jiného souhlasu a bez vazby na CRM (ADR-231 bod 3).'
+        form_min_fill_seconds:
+          type: integer
+          minimum: 0
+          maximum: 120
+          x-default: 3
+          x-policy-evaluation: { mode: current }
+          description: 'Nejkratší doba od načtení formuláře do odeslání, rychlejší odeslání se tiše zahodí (ADR-231 bod 3).'
+        form_token_ttl_seconds:
+          type: integer
+          minimum: 300
+          maximum: 86400
+          x-default: 7200
+          x-policy-evaluation: { mode: current }
+          description: 'Platnost časového tokenu formuláře.'
+        form_pow_difficulty:
+          type: integer
+          minimum: 8
+          maximum: 24
+          x-default: 16
+          x-policy-evaluation: { mode: current }
+          description: 'Počet nulových bitů na začátku SHA-256 výpočetní výzvy formuláře.'
+        form_quota_per_minute:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          x-default: 120
+          x-policy-evaluation: { mode: current }
+          description: 'Odeslání jednoho formuláře za minutu ze všech adres.'
+        form_quota_per_ip_per_minute:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          x-default: 10
+          x-policy-evaluation: { mode: current }
+          description: 'Odeslání formulářů z jedné IP adresy za minutu. IP se neukládá, je jen klíčem bucketu s krátkou expirací.'
+        unsubscribe_quota_per_ip_per_minute:
+          type: integer
+          minimum: 10
+          maximum: 10000
+          x-default: 120
+          x-policy-evaluation: { mode: current }
+          description: 'Odhlášení a změny preferencí z jedné IP adresy za minutu. Platný token se nikdy neodmítne, nad limit se jen zpomalí (plán oddíl 14).'
+        crm_reconciliation_interval_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          x-default: 24
+          x-policy-evaluation: { mode: current }
+          description: 'Interval rekonciliace kontaktů a leadů z CRM podle updated_since (ADR-224 bod 3).'
+        crm_sync_page_size:
+          type: integer
+          minimum: 10
+          maximum: 200
+          x-default: 100
+          x-policy-evaluation: { mode: current }
+          description: 'Velikost stránky čtení z CRM při rekonciliaci.'
+        outbox_retry_base_seconds:
+          type: integer
+          minimum: 5
+          maximum: 3600
+          x-default: 30
+          x-policy-evaluation: { mode: current }
+          description: 'Základ exponenciálního odstupu opakování zpráv outboxu a inboxu.'
+        outbox_retry_max_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          x-default: 21600
+          x-policy-evaluation: { mode: current }
+          description: 'Nejdelší odstup opakování.'
+        outbox_max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 50
+          x-default: 15
+          x-policy-evaluation: { mode: current }
+          description: 'Po tolika neúspěšných pokusech jde položka do dead letter (ADR-135).'
+        soft_bounce_suppress_after:
+          type: integer
+          minimum: 1
+          maximum: 50
+          x-default: 5
+          x-policy-evaluation: { mode: current }
+          description: 'Počet dočasných odrazů za 30 dní, po kterém se adresa potlačí (ADR-226 bod 5).'
+
+    Policies:
+      type: object
+      required: [values, defaults, version]
+      properties:
+        values: { $ref: '#/components/schemas/PolicySet' }
+        defaults: { $ref: '#/components/schemas/PolicySet' }
+        version: { type: integer }
+
+    PoliciesUpdate:
+      type: object
+      required: [values, reason]
+      additionalProperties: false
+      properties:
+        values:
+          allOf:
+            - $ref: '#/components/schemas/PolicySet'
+            - minProperties: 1
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    AuditEntry:
+      type: object
+      required: [id, actor_type, actor_id, action, entity_type, entity_id, outcome, correlation_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_type: { type: string, enum: [user, client, system, public] }
+        actor_id: { type: [string, 'null'] }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'] }
+        outcome: { type: string, enum: [success, denied] }
+        correlation_id: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+
+    FormChallenge:
+      type: object
+      required: [token, pow_difficulty, min_fill_seconds]
+      properties:
+        token: { type: string, description: 'Podepsaný časový token formuláře, zároveň výzva proof-of-work' }
+        pow_difficulty: { type: integer }
+        min_fill_seconds: { type: integer }
+
+    FormSubmission:
+      type: object
+      required: [email]
+      additionalProperties: false
+      description: |
+        Odeslání formuláře. Pole website je skryté pole proti botům a musí zůstat prázdné. token je časový token z výzvy
+        nebo hostované stránky, pow řešení výpočetní výzvy. Bez tokenu a pow projde jen formulář s allow_without_script.
+        Odpověď je stejná pro novou i existující adresu (ADR-231 bod 4).
+      properties:
+        email: { type: string, maxLength: 254 }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        purposes: { description: 'Klíče zaškrtnutých účelů, z HTML formuláře jeden nebo více', oneOf: [{ type: string, maxLength: 40 }, { type: array, maxItems: 10, items: { type: string, maxLength: 40 } }] }
+        website: { type: string, maxLength: 200 }
+        token: { type: string, maxLength: 400 }
+        pow: { type: string, maxLength: 40, pattern: '^[0-9]{1,20}$' }
+        locale: { $ref: '#/components/schemas/Locale' }
+
+    FormSubmissionAccepted:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [check_email] }
+
+    ConfirmForm:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 20, maxLength: 600 }
+
+    PreferencesForm:
+      type: object
+      required: [token, action]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 20, maxLength: 600 }
+        action: { type: string, enum: [save, unsubscribe_all] }
+        purposes: { oneOf: [{ type: string, maxLength: 40 }, { type: array, maxItems: 20, items: { type: string, maxLength: 40 } }] }
+
+    OneClickUnsubscribe:
+      type: object
+      required: [List-Unsubscribe]
+      description: Tělo podle RFC 8058, právě List-Unsubscribe=One-Click
+      properties:
+        List-Unsubscribe: { type: string, const: One-Click }
+
+    CrmWebhookDelivery:
+      type: object
+      required: [id, type, version, timestamp, data]
+      description: |
+        Tenké doručení webhooku CRM (ADR-219, docs/integrace/webhooky.md). Data záznamu nenese, Marketing ho dočte přes API.
+        Události výmazu mají record_type erasure_notice a record_id id žádosti, zahrnuté záznamy Marketing čte z oznámení výmazu
+        (docs/integrace/vymaz.md v CRM, ADR-232).
+      properties:
+        id: { type: string, minLength: 1, maxLength: 100 }
+        type: { type: string, minLength: 3, maxLength: 100, pattern: '^[a-z_]+\.[a-z_]+$' }
+        version: { type: integer, minimum: 1 }
+        timestamp: { type: string, format: date-time }
+        data:
+          type: object
+          properties:
+            event_id: { type: string, maxLength: 100 }
+            record_type: { type: string, maxLength: 40 }
+            record_id: { type: string, format: uuid }
+            record_version: { type: integer }
+            request_id: { type: string, format: uuid }
+            cause: { type: string, maxLength: 40 }
+            records:
+              type: array
+              maxItems: 1000
+              items:
+                type: object
+                required: [record_type, record_id]
+                properties:
+                  record_type: { type: string, maxLength: 40 }
+                  record_id: { type: string, format: uuid }
+
+    InboundAccepted:
+      type: object
+      required: [accepted, duplicate]
+      properties:
+        accepted: { type: boolean }
+        duplicate: { type: boolean }
+
+paths:
+  /v1/me:
+    get:
+      operationId: getCurrentUser
+      x-process: api
+      x-required-permissions: []
+      responses:
+        '200': { description: Přihlášený uživatel, content: { application/json: { schema: { $ref: '#/components/schemas/CurrentUser' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/i18n/messages/{locale}:
+    get:
+      operationId: getMessageBundle
+      x-process: api
+      x-required-permissions: []
+      parameters:
+        - { name: locale, in: path, required: true, schema: { $ref: '#/components/schemas/Locale' } }
+      responses:
+        '200': { description: Texty UI jazyka doplněné ze zdrojového jazyka, content: { application/json: { schema: { $ref: '#/components/schemas/MessageBundle' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/subscribers:
+    get:
+      operationId: listSubscribers
+      x-process: api
+      x-required-permissions: [mk:subscribers:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: email, in: query, description: 'Přesná shoda adresy, hledání podle části adresy není', schema: { type: string, maxLength: 254 } }
+        - { name: status, in: query, schema: { type: string, enum: [active, erased] } }
+      responses:
+        '200':
+          description: Seznam odběratelů od nejnovějšího
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Subscriber' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/subscribers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSubscriber
+      x-process: api
+      x-required-permissions: [mk:subscribers:read]
+      responses:
+        '200': { description: Odběratel se souhlasy a důkazy, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SubscriberDetail' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/subscribers/{id}/consents/{purpose_key}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: purpose_key, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' } }
+    post:
+      operationId: withdrawConsent
+      x-process: api
+      x-required-permissions: [mk:consents:withdraw]
+      description: Odvolání souhlasu za odběratele s kanálem admin, synchronně se zápisem do deníku souhlasů (ADR-227 bod 3).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ConsentWithdraw' } } }
+      responses:
+        '200': { description: Aktuální stav odběratele, content: { application/json: { schema: { $ref: '#/components/schemas/SubscriberDetail' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/subscribers/by-crm-ref/{crm_type}/{crm_id}/consents:
+    parameters:
+      - { name: crm_type, in: path, required: true, schema: { type: string, enum: [contact, lead] } }
+      - { name: crm_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getConsentsByCrmRef
+      x-process: api
+      x-required-permissions: [mk:consents:read]
+      description: Stav souhlasu pro detail kontaktu nebo leadu v CRM podle docs/integrace/marketing-souhlas.md (ADR-224 bod 5). Záznam bez aktivního odběratele vrací 404.
+      responses:
+        '200': { description: Stav souhlasu, content: { application/json: { schema: { $ref: '#/components/schemas/CrmConsentStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/consent-purposes:
+    get:
+      operationId: listPurposes
+      x-process: api
+      x-required-permissions: [mk:purposes:read]
+      responses:
+        '200': { description: Účely souhlasu, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Purpose' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createPurpose
+      x-process: api
+      x-required-permissions: [mk:purposes:write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurposeCreate' } } }
+      responses:
+        '201': { description: Založený účel, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Purpose' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/consent-purposes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getPurpose
+      x-process: api
+      x-required-permissions: [mk:purposes:read]
+      responses:
+        '200': { description: Účel, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Purpose' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updatePurpose
+      x-process: api
+      x-required-permissions: [mk:purposes:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurposeUpdate' } } }
+      responses:
+        '200': { description: Upravený účel, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Purpose' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/forms:
+    get:
+      operationId: listForms
+      x-process: api
+      x-required-permissions: [mk:forms:read]
+      responses:
+        '200': { description: Formuláře, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Form' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createForm
+      x-process: api
+      x-required-permissions: [mk:forms:write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/FormCreate' } } }
+      responses:
+        '201': { description: Založený formulář, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Form' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/forms/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getForm
+      x-process: api
+      x-required-permissions: [mk:forms:read]
+      responses:
+        '200': { description: Formulář, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Form' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateForm
+      x-process: api
+      x-required-permissions: [mk:forms:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/FormUpdate' } } }
+      responses:
+        '200': { description: Upravený formulář, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Form' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/forms/{id}/embed:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getFormEmbed
+      x-process: api
+      x-required-permissions: [mk:forms:read]
+      responses:
+        '200': { description: Kód pro vložení, content: { application/json: { schema: { $ref: '#/components/schemas/FormEmbed' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/suppressions:
+    get:
+      operationId: listSuppressions
+      x-process: api
+      x-required-permissions: [mk:suppressions:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: reason, in: query, schema: { type: string, enum: [manual, hard_bounce, soft_bounce, complaint, erasure] } }
+      responses:
+        '200':
+          description: Potlačovací seznam od nejnovějšího
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Suppression' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createSuppression
+      x-process: api
+      x-required-permissions: [mk:suppressions:write]
+      description: Ruční přidání adresy. Adresa se uloží jen jako klíčovaný otisk. Už potlačená adresa vrátí existující položku s 200.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SuppressionCreate' } } }
+      responses:
+        '200': { description: Adresa už byla potlačená, content: { application/json: { schema: { $ref: '#/components/schemas/Suppression' } } } }
+        '201': { description: Přidaná položka, content: { application/json: { schema: { $ref: '#/components/schemas/Suppression' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/suppressions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      operationId: removeSuppression
+      x-process: api
+      x-required-permissions: [mk:suppressions:remove]
+      description: Odebere jen ručně přidanou položku. Odraz, stížnost a výmaz odebrat nejde (409), potlačovací seznam má přednost před souhlasem (ADR-226 bod 5).
+      responses:
+        '204': { description: Odebráno }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/settings/policies:
+    get:
+      operationId: getPolicies
+      x-process: api
+      x-required-permissions: [mk:settings:read]
+      responses:
+        '200': { description: Politiky tenanta, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Policies' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      operationId: updatePolicies
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PoliciesUpdate' } } }
+      responses:
+        '200': { description: Politiky po změně, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Policies' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/settings/allowed-origins:
+    get:
+      operationId: listAllowedOrigins
+      x-process: api
+      x-required-permissions: [mk:settings:read]
+      responses:
+        '200': { description: Povolené původy formulářů tenanta, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/AllowedOrigin' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createAllowedOrigin
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AllowedOriginCreate' } } }
+      responses:
+        '201': { description: Přidaný původ, content: { application/json: { schema: { $ref: '#/components/schemas/AllowedOrigin' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/settings/allowed-origins/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      operationId: removeAllowedOrigin
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      description: Odebere původ z tenanta i ze všech formulářů. Nepůsobí na odeslání, která už prošla.
+      responses:
+        '204': { description: Odebráno }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/audit:
+    get:
+      operationId: listAudit
+      x-process: api
+      x-required-permissions: [mk:audit:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Audit od nejnovějšího
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/public/embed.js:
+    get:
+      operationId: getEmbedScript
+      x-process: public
+      security: []
+      description: Skript pro vložení formuláře bez cookies a bez měření (ADR-231 bod 1). Cachuje se den.
+      responses:
+        '200': { description: Skript, content: { text/javascript: { schema: { type: string } } } }
+
+  /v1/public/forms/{form_key}:
+    parameters:
+      - $ref: '#/components/parameters/FormKey'
+    get:
+      operationId: getHostedForm
+      x-process: public
+      security: []
+      x-public-format: html
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '404': { $ref: '#/components/responses/HtmlPage' }
+        '429': { $ref: '#/components/responses/HtmlPage' }
+
+  /v1/public/forms/{form_key}/challenge:
+    parameters:
+      - $ref: '#/components/parameters/FormKey'
+    get:
+      operationId: getFormChallenge
+      x-process: public
+      security: []
+      x-public-cors: form
+      responses:
+        '200': { description: Časový token a výzva, content: { application/json: { schema: { $ref: '#/components/schemas/FormChallenge' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    options:
+      operationId: preflightFormChallenge
+      x-process: public
+      security: []
+      x-public-cors: form
+      responses:
+        '204': { description: 'Odpověď na předběžný dotaz CORS jen pro povolený původ formuláře' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/public/forms/{form_key}/submissions:
+    parameters:
+      - $ref: '#/components/parameters/FormKey'
+    post:
+      operationId: submitForm
+      x-process: public
+      security: []
+      x-public-cors: form
+      x-public-format: auto
+      description: |
+        Přihlášení k odběru (ADR-227, ADR-231). JSON ze skriptu s CORS, nebo HTML formulář bez JavaScriptu s kontrolou Origin,
+        jinak Referer. Nová i existující adresa dostane stejnou odpověď. Potvrzovací zpráva odejde přes outbox.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/FormSubmission' } }
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/FormSubmission' } }
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '202': { description: Přijato, content: { application/json: { schema: { $ref: '#/components/schemas/FormSubmissionAccepted' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    options:
+      operationId: preflightFormSubmission
+      x-process: public
+      security: []
+      x-public-cors: form
+      responses:
+        '204': { description: 'Odpověď na předběžný dotaz CORS jen pro povolený původ formuláře' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/public/confirm:
+    get:
+      operationId: getConfirmPage
+      x-process: public
+      security: []
+      x-public-format: html
+      description: Stránka s tlačítkem potvrzení. Samotné otevření odkazu nic nepotvrdí, protože odkazy otevírají skenery pošty (ADR-227 bod 4).
+      parameters:
+        - $ref: '#/components/parameters/LinkToken'
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+    post:
+      operationId: confirmSubscription
+      x-process: public
+      security: []
+      x-public-format: html
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/ConfirmForm' } }
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+        '503': { $ref: '#/components/responses/HtmlPage' }
+
+  /v1/public/preferences:
+    get:
+      operationId: getPreferencesPage
+      x-process: public
+      security: []
+      x-public-format: html
+      description: Centrum preferencí bez přihlášení a bez zadání adresy, s tlačítkem odhlásit vše (plán oddíl 7).
+      parameters:
+        - $ref: '#/components/parameters/LinkToken'
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+    post:
+      operationId: savePreferences
+      x-process: public
+      security: []
+      x-public-format: html
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/PreferencesForm' } }
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+        '503': { $ref: '#/components/responses/HtmlPage' }
+
+  /v1/public/unsubscribe:
+    post:
+      operationId: oneClickUnsubscribe
+      x-process: public
+      security: []
+      x-public-format: text
+      description: |
+        Odhlášení jedním kliknutím podle RFC 8058. Tělo List-Unsubscribe=One-Click jako application/x-www-form-urlencoded
+        nebo multipart/form-data, bez cookies a autorizace. Zpracuje se synchronně v transakci požadavku se zápisem do deníku
+        souhlasů. Odpověď 200 bez přesměrování.
+      parameters:
+        - $ref: '#/components/parameters/LinkToken'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/OneClickUnsubscribe' } }
+          multipart/form-data: { schema: { $ref: '#/components/schemas/OneClickUnsubscribe' } }
+      responses:
+        '200': { description: Odhlášeno, content: { text/plain: { schema: { type: string } } } }
+        '400': { description: Neplatný token nebo tělo, content: { text/plain: { schema: { type: string } } } }
+        '503': { description: 'Deník souhlasů je nedostupný a je třeba to zkusit znovu', content: { text/plain: { schema: { type: string } } } }
+
+  /v1/inbound/crm/{tenant_id}/webhooks:
+    parameters:
+      - $ref: '#/components/parameters/TenantPath'
+    post:
+      operationId: receiveCrmWebhook
+      x-process: inbound
+      x-inbound-source: crm
+      security: []
+      description: Webhook CRM podepsaný podle Standard Webhooks tajemstvím odběru tenanta. Uloží se do inboxu a vrátí 202 (ADR-25, ADR-224).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CrmWebhookDelivery' } } }
+      responses:
+        '202': { description: Uloženo nebo duplicitní, content: { application/json: { schema: { $ref: '#/components/schemas/InboundAccepted' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/inbound/provider/{tenant_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/TenantPath'
+    post:
+      operationId: receiveProviderEvents
+      x-process: inbound
+      x-inbound-source: provider
+      security: []
+      description: Události poskytovatele e-mailu. Podpis a tvar ověří adaptér poskytovatele (ADR-226 bod 5), události se normalizují a uloží do inboxu.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: [object, array] } } }
+      responses:
+        '202': { description: Uloženo, content: { application/json: { schema: { $ref: '#/components/schemas/InboundAccepted' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }

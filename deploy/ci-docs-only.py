@@ -8,12 +8,14 @@ Kontrakt v docs/api, schémata událostí v docs/events a schéma deníku výmaz
 protože je načítá API a kopíruje image. Definice podprocesů v docs/provoz/definice dokumentace nejsou, protože je načítají
 testy API, lokální seed a ukázka webu. Schéma balíčku konfigurace v docs/config dokumentace není, protože ho kopíruje image
 a API podle něj ověřuje balíčky. Balíčky konfigurace v config/ jsou kód, protože je kontrolují testy API.
+Kontrakt Marketingu v docs/marketing/api a schémata deníků Marketingu v docs/marketing/provoz/schemas dokumentace nejsou,
+protože je načítá API Marketingu, generátor typů webu a image (ADR-222).
 Prázdný seznam vrací false, aby chyba při zjišťování rozdílu nikdy nepřeskočila kontroly.
 """
 import sys
 
 # Cesty, které načítá API, testy nebo image. Mají přednost před obecným pravidlem pro docs/.
-CODE_PREFIXES = ('docs/api/', 'docs/events/', 'docs/provoz/schemas/', 'docs/provoz/definice/', 'docs/config/')
+CODE_PREFIXES = ('docs/api/', 'docs/events/', 'docs/provoz/schemas/', 'docs/provoz/definice/', 'docs/config/', 'docs/marketing/api/', 'docs/marketing/provoz/schemas/')
 
 
 def is_doc(path: str) -> bool:

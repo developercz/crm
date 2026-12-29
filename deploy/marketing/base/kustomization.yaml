@@ -1,0 +1,42 @@
+# Base manifestů Marketingu (ADR-60, ADR-222). Vlastní namespace, image, tajemství a databáze, nic sdíleného s CRM.
+# Overlay určuje namespace, hosty, digest image a hodnoty prostředí.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: marketing
+    includeSelectors: false
+resources:
+  - serviceaccount.yaml
+  - externalsecret.yaml
+  - migrate-job.yaml
+  - api-deployment.yaml
+  - api-service.yaml
+  - api-hpa.yaml
+  - api-pdb.yaml
+  - public-deployment.yaml
+  - public-service.yaml
+  - public-hpa.yaml
+  - public-pdb.yaml
+  - inbound-deployment.yaml
+  - inbound-service.yaml
+  - inbound-pdb.yaml
+  - worker-deployment.yaml
+  - worker-pdb.yaml
+  - web-deployment.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+  - podmonitor.yaml
+  - prometheusrule.yaml
+configMapGenerator:
+  - name: marketing
+    literals:
+      - LOG_LEVEL=info
+      - SOURCE_LOCALE=cs-CZ
+      - OIDC_AUDIENCE=marketing-api
+      - S3_REGION=eu-central-1
+      - S3_FORCE_PATH_STYLE=true
+      # Poskytovatel e-mailu zatím není vybraný (O1). Potvrzovací zprávy čekají v outboxu, dokud nepřibude adaptér (ADR-226).
+      - EMAIL_TRANSPORT=disabled
+      - QUOTA_BACKEND=valkey
+      - CRM_TIMEOUT_MS=10000

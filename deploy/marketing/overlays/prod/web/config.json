@@ -1,0 +1,6 @@
+{
+  "oidc": {
+    "authority": "https://auth.example.cz/realms/marketing",
+    "clientId": "marketing-web"
+  }
+}

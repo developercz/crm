@@ -35,6 +35,12 @@ class DocsOnly(unittest.TestCase):
         self.assertFalse(docs.docs_only(['config/staging/konfigurace.json']))
         self.assertFalse(docs.docs_only(['config/README.md']))
 
+    def test_kontrakt_a_schemata_marketingu_nejsou_dokumentace(self):
+        # Kontrakt Marketingu načítá API a generátor typů webu, schémata deníků kopíruje image (ADR-222).
+        self.assertFalse(docs.docs_only(['docs/marketing/api/marketing-openapi-v0.1.yaml']))
+        self.assertFalse(docs.docs_only(['docs/marketing/provoz/schemas/consent-journal-entry.v1.json']))
+        self.assertTrue(docs.docs_only(['docs/marketing/provoz/provoz.md']))
+
     def test_kod_neni_dokumentace(self):
         self.assertFalse(docs.docs_only(['docs/plan/backlog-po-revizi.md', 'apps/api/src/app.ts']))
 

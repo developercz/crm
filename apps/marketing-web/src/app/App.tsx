@@ -1,0 +1,108 @@
+import { useEffect, useState } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createBrowserRouter, createMemoryRouter, Navigate, NavLink, Outlet, RouterProvider, type RouteObject } from 'react-router'
+import { ApiProvider, useSession, type Session } from '../api/ApiContext'
+import type { Api, Schemas } from '../api/client'
+import { createI18n, I18nProvider, useI18n, type I18n } from '../i18n/I18n'
+import { SubscribersPage } from '../features/subscribers/SubscribersPage'
+import { SubscriberPage } from '../features/subscribers/SubscriberPage'
+import { PurposesPage } from '../features/purposes/PurposesPage'
+import { FormsPage } from '../features/forms/FormsPage'
+import { FormEditorPage } from '../features/forms/FormEditorPage'
+import { SuppressionsPage } from '../features/suppressions/SuppressionsPage'
+import { SettingsPage } from '../features/settings/SettingsPage'
+
+// Navigace Marketingu podle oprávnění z katalogu kontraktu. Položka bez oprávnění se nezobrazí, API ji stejně odmítne.
+export const NAV = [
+  { to: '/subscribers', key: 'web.nav.subscribers', permission: 'mk:subscribers:read' },
+  { to: '/purposes', key: 'web.nav.purposes', permission: 'mk:purposes:read' },
+  { to: '/forms', key: 'web.nav.forms', permission: 'mk:forms:read' },
+  { to: '/suppressions', key: 'web.nav.suppressions', permission: 'mk:suppressions:read' },
+  { to: '/settings', key: 'web.nav.settings', permission: 'mk:settings:read' },
+] as const
+
+function Shell({ logout }: { logout(): void }) {
+  const { t } = useI18n()
+  const session = useSession()
+  return (
+    <div className="shell">
+      <a className="skip" href="#main">
+        {t('web.nav.skip')}
+      </a>
+      <header className="topbar">
+        <span className="brand">{t('web.app.name')}</span>
+        <span className="user">{session.user.display_name}</span>
+        <button type="button" className="link-button" onClick={logout}>
+          {t('web.nav.logout')}
+        </button>
+      </header>
+      <nav className="sidenav" aria-label={t('web.nav.label')}>
+        <ul>
+          {NAV.filter((n) => session.can(n.permission)).map((n) => (
+            <li key={n.to}>
+              <NavLink to={n.to}>{t(n.key)}</NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <main id="main" className="content">
+        <Outlet />
+      </main>
+    </div>
+  )
+}
+
+function Home() {
+  const session = useSession()
+  const first = NAV.find((n) => session.can(n.permission))
+  const { t } = useI18n()
+  return first ? <Navigate to={first.to} replace /> : <p>{t('web.app.no_access')}</p>
+}
+
+export function routes(logout: () => void): RouteObject[] {
+  return [
+    {
+      element: <Shell logout={logout} />,
+      children: [
+        { index: true, element: <Home /> },
+        { path: 'subscribers', element: <SubscribersPage /> },
+        { path: 'subscribers/:id', element: <SubscriberPage /> },
+        { path: 'purposes', element: <PurposesPage /> },
+        { path: 'forms', element: <FormsPage /> },
+        { path: 'forms/new', element: <FormEditorPage /> },
+        { path: 'forms/:id', element: <FormEditorPage /> },
+        { path: 'suppressions', element: <SuppressionsPage /> },
+        { path: 'settings', element: <SettingsPage /> },
+      ],
+    },
+  ]
+}
+
+export function App({ api, logout, initialPath }: { api: Api; logout(): void; initialPath?: string }) {
+  const [state, setState] = useState<{ session: Session; i18n: I18n } | { error: true } | null>(null)
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }))
+  useEffect(() => {
+    void (async () => {
+      try {
+        const user = await api.get<Schemas['CurrentUser']>('/v1/me')
+        const bundle = await api.get<Schemas['MessageBundle']>(`/v1/i18n/messages/${user.tenant.default_locale}`)
+        setState({ session: { user, can: (p) => user.permissions.includes(p) }, i18n: createI18n(bundle.locale, user.tenant.time_zone, bundle.messages) })
+      } catch {
+        setState({ error: true })
+      }
+    })()
+  }, [api])
+  const [router] = useState(() => (initialPath ? createMemoryRouter(routes(logout), { initialEntries: [initialPath] }) : createBrowserRouter(routes(logout))))
+  if (!state) return <p role="status">…</p>
+  // Bez textů z API se chyba ukáže jen jako stav bez textu v kódu, texty UI nesmí být natvrdo (ADR-96).
+  if ('error' in state) return <div role="alert" aria-label="error" className="boot-error" />
+  return (
+    <I18nProvider value={state.i18n}>
+      <ApiProvider api={api} session={state.session}>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </ApiProvider>
+    </I18nProvider>
+  )
+}

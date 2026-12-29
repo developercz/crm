@@ -1,0 +1,73 @@
+import { Kysely, PostgresDialect, sql, type ColumnType, type Generated, type Transaction } from 'kysely'
+import pg from 'pg'
+
+// Typy tabulek Marketingu podle migrací. Modul přistupuje jen do svého schématu, hlídá to architektonický test (ADR-35, ADR-240).
+type Ts = ColumnType<Date, Date | string | undefined, Date | string>
+type TsNull = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
+type Json<T = unknown> = ColumnType<T, string, string>
+
+export type Database = {
+  'platform.outbox': { tenant_id: string; id: Generated<string>; type: string; payload: Json; status: Generated<string>; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; last_error_code: string | null; correlation_id: string | null; created_at: Ts; done_at: TsNull }
+  'platform.inbox': { tenant_id: string; id: Generated<string>; source: string; sender_event_id: string; type: string; payload: Json; status: Generated<string>; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; last_error_code: string | null; received_at: Ts; processed_at: TsNull }
+  'platform.job_runs': { tenant_id: string; job: string; next_run_at: Ts; last_started_at: TsNull; last_finished_at: TsNull; last_error_code: string | null; lease_until: TsNull }
+  'tenants.tenants': { id: string; key: string; name: string; default_locale: string; time_zone: string; status: string; created_at: Ts }
+  'tenants.identities': { tenant_id: string; issuer: string; organization: string }
+  'settings.policy_state': { tenant_id: string; version: Generated<number>; changed_by: string | null; changed_at: TsNull }
+  'settings.policies': { tenant_id: string; key: string; value: Json; changed_by: string | null; changed_at: Ts }
+  'settings.allowed_origins': { tenant_id: string; id: Generated<string>; origin: string; created_by: string | null; created_at: Ts; removed_at: TsNull }
+  'audit.log': { tenant_id: string; id: Generated<string>; actor_type: string; actor_id: string | null; action: string; entity_type: string; entity_id: string | null; outcome: Generated<string>; changed_fields: Generated<string[]>; correlation_id: string | null; created_at: Ts }
+  'audience.subscribers': { tenant_id: string; id: Generated<string>; email: string | null; email_hash: Buffer | null; first_name: string | null; last_name: string | null; locale: string; status: Generated<string>; source: string; crm_contact_id: string | null; crm_lead_id: string | null; confirmed_at: TsNull; created_at: Ts; updated_at: Ts; erased_at: TsNull; version: Generated<number> }
+  'audience.erasure_locks': { tenant_id: string; subscriber_id: string; request_id: string; acquired_at: Ts }
+  'consent.purposes': { tenant_id: string; id: Generated<string>; key: string; type: string; legal_basis: string; status: Generated<string>; current_version: Generated<number>; created_at: Ts; version: Generated<number> }
+  'consent.purpose_versions': { tenant_id: string; purpose_id: string; version: number; texts: Json<Record<string, { label: string; description: string }>>; created_by: string | null; created_at: Ts }
+  'consent.states': { tenant_id: string; subscriber_id: string; purpose_id: string; state: string; purpose_version: number | null; changed_at: Ts }
+  'consent.evidence': { tenant_id: string; id: Generated<string>; subscriber_id: string; purpose_id: string; purpose_key: string; action: string; state_after: string; purpose_version: number; locale: string; channel: string; form_id: string | null; doi_request_id: string | null; doi_confirmed_at: TsNull; actor_id: string | null; journal_entry_id: string | null; occurred_at: Ts }
+  'consent.doi_requests': { tenant_id: string; id: Generated<string>; subscriber_id: string; purpose_ids: string[]; form_id: string | null; locale: string; message_id: Generated<string>; created_at: Ts; expires_at: Ts; confirmed_at: TsNull }
+  'consent.journal_replays': { tenant_id: string; entry_id: string; outcome: string; applied_at: Ts }
+  'forms.forms': { tenant_id: string; id: Generated<string>; name: string; status: Generated<string>; locale: string; purpose_ids: string[]; fields: string[]; allowed_origins: string[]; allow_without_script: boolean; created_by: string | null; created_at: Ts; updated_at: Ts; version: Generated<number> }
+  'delivery.suppressions': { tenant_id: string; id: Generated<string>; email_hash: Buffer; reason: string; created_by: string | null; created_at: Ts; removed_at: TsNull; removed_by: string | null }
+  'delivery.messages': { tenant_id: string; id: string; kind: string; stream: string; subscriber_id: string; status: Generated<string>; skip_reason: string | null; provider_message_id: string | null; created_at: Ts; sent_at: TsNull }
+  'delivery.doi_daily': { tenant_id: string; email_hash: Buffer; day: ColumnType<string, string, string>; count: number }
+  'delivery.soft_bounces': { tenant_id: string; email_hash: Buffer; occurred_at: Ts; provider_event_id: string }
+  'delivery.sending_gate': { tenant_id: string; state: string; restore_point: TsNull; changed_at: Ts }
+  'privacy.erasures': { tenant_id: string; id: Generated<string>; request_id: string | null; origin: string; subscriber_ids: string[]; counts: Json; journal_entry_id: string; erased_at: Ts }
+  'crm_connector.records': { tenant_id: string; crm_type: string; crm_id: string; record_version: number; email: string | null; first_name: string | null; last_name: string | null; owner_id: string | null; legal_entity_id: string | null; crm_status: string | null; merged_into_id: string | null; anonymized: boolean; synced_at: Ts }
+  'crm_connector.sync_state': { tenant_id: string; crm_type: string; updated_since: TsNull; last_success_at: TsNull; last_error_code: string | null }
+  'crm_connector.erasure_requests': { tenant_id: string; request_id: string; state: string; records: Json; subscriber_ids: string[]; counts: Json | null; acquired_at: Ts; completed_at: TsNull; confirmed_at: TsNull }
+}
+
+export type Db = Kysely<Database>
+// Transakce s nastaveným tenantem. Jen v ní RLS pustí řádky tenanta (ADR-229).
+export type TenantTx = Transaction<Database> & { readonly tenantId: string }
+
+export function createDb(connectionString: string, opts: { max?: number } = {}): { db: Db; pool: pg.Pool } {
+  const pool = new pg.Pool({ connectionString, max: opts.max ?? 10 })
+  return { db: new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+// Transakce s tenantem nastaveným přes set_config s platností jen pro transakci. Tenant mimo tvar UUID se odmítne dřív,
+// než se dostane do databáze.
+export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+  if (!UUID.test(tenantId)) throw new Error('Neplatné id tenanta')
+  return db.transaction().execute(async (tx) => {
+    await sql`SELECT set_config('marketing.tenant_id', ${tenantId}, true)`.execute(tx)
+    return fn(Object.assign(tx, { tenantId }) as TenantTx)
+  })
+}
+
+// Tenant podle vydavatele tokenu a organizace (funkce SECURITY DEFINER, ADR-241).
+export async function resolveTenant(db: Db, issuer: string, organization: string | null): Promise<string | null> {
+  const r = await sql<{ id: string | null }>`SELECT tenants.resolve_tenant(${issuer}, ${organization ?? ''}) AS id`.execute(db)
+  return r.rows[0]?.id ?? null
+}
+
+export async function activeTenants(db: Db): Promise<string[]> {
+  const r = await sql<{ id: string }>`SELECT id FROM tenants.active_tenant_ids() AS id`.execute(db)
+  return r.rows.map((x) => x.id)
+}
+
+export function json(value: unknown): string {
+  return JSON.stringify(value)
+}

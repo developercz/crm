@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://marketing.example.cz/schemas/erasure-journal-entry.v1.json",
+  "title": "Položka deníku výmazů Marketingu",
+  "description": "Výmaz odběratelů zapsaný do samostatného bucketu jen pro zápis před potvrzením výmazu (ADR-148, ADR-225 bod 5, ADR-244). Po obnově ze zálohy se výmazy novější než bod obnovy znovu aplikují dřív, než se zapne odesílání. Bez adresy, jen pseudonymní id a klíčované otisky HMAC pro potlačovací seznam.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "entry_id", "tenant_id", "occurred_at", "origin", "request_id", "subscriber_ids", "suppression_hashes", "crm_records", "counts"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "entry_id": { "type": "string", "format": "uuid" },
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "origin": { "enum": ["crm"] },
+    "request_id": { "type": "string", "format": "uuid" },
+    "subscriber_ids": { "type": "array", "maxItems": 1000, "items": { "type": "string", "format": "uuid" } },
+    "suppression_hashes": { "type": "array", "maxItems": 1000, "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+    "crm_records": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record_type", "record_id"],
+        "properties": { "record_type": { "enum": ["contact", "lead"] }, "record_id": { "type": "string", "format": "uuid" } }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subscribers", "consent_states", "doi_requests", "crm_records"],
+      "properties": {
+        "subscribers": { "type": "integer", "minimum": 0 },
+        "consent_states": { "type": "integer", "minimum": 0 },
+        "doi_requests": { "type": "integer", "minimum": 0 },
+        "crm_records": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "entry_id": "3a2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+      "tenant_id": "7e000000-0000-4000-8000-000000000001",
+      "occurred_at": "2026-12-29T11:00:00.000Z",
+      "origin": "crm",
+      "request_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+      "subscriber_ids": ["5d1b3c2a-1f0e-4d7c-9b8a-7a6b5c4d3e2f"],
+      "suppression_hashes": ["8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4"],
+      "crm_records": [{ "record_type": "contact", "record_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" }],
+      "counts": { "subscribers": 1, "consent_states": 2, "doi_requests": 1, "crm_records": 1 }
+    }
+  ]
+}

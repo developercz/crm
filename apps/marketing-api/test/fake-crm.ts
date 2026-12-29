@@ -1,0 +1,71 @@
+import { RetryableError } from '../src/platform/problem.js'
+import type { CrmClient, CrmRecord, ErasureConfirmation, ErasureNotice } from '../src/modules/crm_connector/client.js'
+import type { CrmType } from '../src/modules/audience/index.js'
+
+// Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.53. Drží záznamy a oznámení výmazu, umí výpadek
+// a stránkování podle updated_since (ADR-232 až ADR-234).
+export class FakeCrm implements CrmClient {
+  readonly records = new Map<string, CrmRecord & { updatedAt: Date }>()
+  readonly confirmations: { requestId: string; counts: ErasureConfirmation }[] = []
+  readonly notices = new Map<string, ErasureNotice>()
+  readonly listCalls: { type: CrmType; updatedSince: Date | null; cursor: string | null }[] = []
+  down = false
+  // Potvrzení výmazu selže jako při výpadku CRM, ostatní volání projdou.
+  failConfirm = false
+  pageSize = 2
+
+  put(r: Omit<CrmRecord, 'firstName' | 'lastName' | 'ownerId' | 'legalEntityId' | 'status' | 'mergedIntoId' | 'anonymized' | 'preferredLocale'> & Partial<CrmRecord>, updatedAt = new Date()) {
+    const full: CrmRecord & { updatedAt: Date } = { firstName: null, lastName: null, ownerId: null, legalEntityId: 'e0000000-0000-4000-8000-000000000001', status: 'active', mergedIntoId: null, anonymized: false, preferredLocale: null, ...r, updatedAt }
+    this.records.set(`${r.type}:${r.id}`, full)
+    return full
+  }
+
+  private check() {
+    if (this.down) throw new RetryableError('crm_unavailable')
+  }
+
+  async get(type: CrmType, id: string) {
+    this.check()
+    const r = this.records.get(`${type}:${id}`)
+    if (!r) return null
+    const { updatedAt: _u, ...rest } = r
+    return rest
+  }
+
+  async listChanged(type: CrmType, opts: { updatedSince: Date | null; cursor: string | null; limit: number }) {
+    this.check()
+    this.listCalls.push({ type, updatedSince: opts.updatedSince, cursor: opts.cursor })
+    const all = [...this.records.values()].filter((r) => r.type === type && (!opts.updatedSince || r.updatedAt >= opts.updatedSince)).sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime() || a.id.localeCompare(b.id))
+    const start = opts.cursor ? Number(opts.cursor) : 0
+    const items = all.slice(start, start + this.pageSize).map(({ updatedAt: _u, ...rest }) => rest)
+    return { items, nextCursor: start + this.pageSize < all.length ? String(start + this.pageSize) : null }
+  }
+
+  notice(id: string, status: ErasureNotice['status'], records: ErasureNotice['records'], extra: Partial<ErasureNotice> = {}) {
+    const n: ErasureNotice = { id, status, releaseCause: null, records, confirmationStatus: status === 'released' ? 'not_required' : 'pending', updatedAt: new Date().toISOString(), ...extra }
+    this.notices.set(id, n)
+    return n
+  }
+
+  async getErasureNotice(id: string) {
+    this.check()
+    return this.notices.get(id) ?? null
+  }
+
+  async listErasureNotices(opts: { updatedSince: Date | null; cursor: string | null; limit: number }) {
+    this.check()
+    const all = [...this.notices.values()].filter((n) => !opts.updatedSince || new Date(n.updatedAt) >= opts.updatedSince)
+    return { items: all, nextCursor: null }
+  }
+
+  // Potvrzení jen u completed a jen jednou jako v CRM (ADR-233).
+  async confirmErasure(requestId: string, counts: ErasureConfirmation) {
+    this.check()
+    if (this.failConfirm) throw new RetryableError('crm_unavailable')
+    const n = this.notices.get(requestId)
+    if (!n || n.status !== 'completed') throw new Error('crm_409')
+    if (n.confirmationStatus === 'confirmed') return
+    n.confirmationStatus = 'confirmed'
+    this.confirmations.push({ requestId, counts })
+  }
+}

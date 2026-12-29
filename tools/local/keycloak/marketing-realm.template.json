@@ -1,0 +1,230 @@
+{
+  "realm": "marketing",
+  "displayName": "Marketing (lokální prostředí)",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": false,
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(12)",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "cs"
+  ],
+  "defaultLocale": "cs",
+  "roles": {
+    "realm": [
+      {
+        "name": "admin",
+        "description": "Správce Marketingu (katalog rolí v kontraktu Marketingu, ADR-223)"
+      },
+      {
+        "name": "marketer",
+        "description": "Marketér: formuláře, potlačení a odvolání souhlasu za odběratele"
+      },
+      {
+        "name": "analyst",
+        "description": "Jen čtení"
+      },
+      {
+        "name": "crm_integration",
+        "description": "Účet služby klienta crm, čte stav souhlasu pro detail kontaktu v CRM (ADR-224 bod 5)"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "marketing-web",
+      "name": "Marketing web",
+      "description": "Veřejný klient webu Marketingu, authorization code s PKCE (ADR-223)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": true,
+      "rootUrl": "http://localhost:8090",
+      "baseUrl": "/",
+      "redirectUris": [
+        "http://localhost:8090/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8090"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8090"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-marketing-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "marketing-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "crm",
+      "name": "CRM",
+      "description": "Důvěrný klient CRM jen s client credentials pro čtení stavu souhlasu (ADR-223 bod 5)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__MK_CRM_CLIENT_SECRET__",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "attributes": {
+        "access.token.lifespan": "300"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-marketing-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "marketing-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "marketing-seed",
+      "name": "Marketing seed lokálních dat",
+      "description": "Jen lokální realm. Přímé udělení pro ruční zkoušky API, v ostatních prostředích neexistuje.",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__MK_SEED_CLIENT_SECRET__",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "protocolMappers": [
+        {
+          "name": "aud-marketing-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "marketing-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "identityProviders": [
+    {
+      "alias": "crm",
+      "displayName": "Účet CRM",
+      "providerId": "keycloak-oidc",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "firstBrokerLoginFlowAlias": "first broker login",
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "config": {
+        "clientId": "marketing-broker",
+        "clientSecret": "__MK_BROKER_CLIENT_SECRET__",
+        "clientAuthMethod": "client_secret_post",
+        "issuer": "http://localhost:8081/realms/crm",
+        "authorizationUrl": "http://localhost:8081/realms/crm/protocol/openid-connect/auth",
+        "tokenUrl": "http://local-keycloak:8080/realms/crm/protocol/openid-connect/token",
+        "jwksUrl": "http://local-keycloak:8080/realms/crm/protocol/openid-connect/certs",
+        "logoutUrl": "http://localhost:8081/realms/crm/protocol/openid-connect/logout",
+        "validateSignature": "true",
+        "useJwksUrl": "true",
+        "pkceEnabled": "true",
+        "pkceMethod": "S256",
+        "defaultScope": "openid profile email",
+        "syncMode": "IMPORT",
+        "backchannelSupported": "true"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "marie.marketingova",
+      "enabled": true,
+      "email": "marie.marketingova@example.cz",
+      "emailVerified": true,
+      "firstName": "Marie",
+      "lastName": "Marketingová",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "__LOCAL_USER_PASSWORD__",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "admin"
+      ]
+    },
+    {
+      "username": "milan.marketer",
+      "enabled": true,
+      "email": "milan.marketer@example.cz",
+      "emailVerified": true,
+      "firstName": "Milan",
+      "lastName": "Marketér",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "__LOCAL_USER_PASSWORD__",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "marketer"
+      ]
+    },
+    {
+      "username": "adam.analytik",
+      "enabled": true,
+      "email": "adam.analytik@example.cz",
+      "emailVerified": true,
+      "firstName": "Adam",
+      "lastName": "Analytik",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "__LOCAL_USER_PASSWORD__",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "analyst"
+      ]
+    },
+    {
+      "username": "service-account-crm",
+      "enabled": true,
+      "serviceAccountClientId": "crm",
+      "realmRoles": [
+        "crm_integration"
+      ]
+    }
+  ]
+}

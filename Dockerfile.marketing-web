@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.7
+# Image webu Marketingu (ADR-116, ADR-247). Build v Node, běh ve statickém nginx bez rootu, obrazy připnuté přes digest.
+ARG NODE_IMAGE=node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
+ARG NGINX_IMAGE=nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY tools/ci/install-pnpm.sh tools/ci/
+RUN sh tools/ci/install-pnpm.sh .
+COPY apps/marketing-web/package.json apps/marketing-web/
+COPY tools/api-types/package.json tools/api-types/
+COPY packages/i18n-runtime/package.json packages/i18n-runtime/
+RUN pnpm install --frozen-lockfile --filter @crm/marketing-web...
+COPY tools/api-types tools/api-types
+COPY packages/i18n-runtime packages/i18n-runtime
+COPY docs/marketing/api docs/marketing/api
+COPY i18n/marketing i18n/marketing
+COPY apps/marketing-web apps/marketing-web
+# config.json dodá každé prostředí ConfigMapou. Source mapy se nevydávají.
+RUN pnpm --filter @crm/marketing-web build && rm apps/marketing-web/dist/config.json && find apps/marketing-web/dist -name '*.map' -delete
+
+FROM ${NGINX_IMAGE} AS runtime
+RUN apk upgrade --no-cache
+COPY apps/marketing-web/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY apps/marketing-web/nginx/security.conf /etc/nginx/headers/security.conf
+COPY --from=build /src/apps/marketing-web/dist /usr/share/nginx/html
+USER 101:101
+EXPOSE 8080
+ENTRYPOINT ["nginx", "-g", "daemon off;"]

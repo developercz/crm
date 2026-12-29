@@ -1,6 +1,6 @@
 # Plán: vlastní marketingový nástroj
 
-Stav k 28. 12. 2026. Návrh čeká na schválení vlastníkem. Žádný kód, migrace ani manifesty, dokud vlastník nenapíše „kóduj“ (CLAUDE.md). Rozhodnutí jsou navržená jako ADR-221 až ADR-231 v `docs/adr/adr-register.md`.
+Stav k 29. 12. 2026. ADR-221 až ADR-231 schválené vlastníkem 29. 12. 2026, vlastník dal pokyn k implementaci. První část okruhu MK (kostra a souhlasy) je ve větvi `feat/mk1-marketing`, stav je v oddílu 22. Rozhodnutí z implementace jsou navržená jako ADR-240 až ADR-249.
 
 Pracovní název aplikace v dokumentu je **Marketing**. Obchodní název určí vlastník.
 
@@ -471,6 +471,22 @@ Do oddílu E-mail a soukromí:
 Do oddílu Otevřené body mimo tým:
 
 > Poskytovatel e-mailu, DNS odesílacích domén (SPF, DKIM, DMARC), realm `marketing` a klienti v Keycloaku, Postgres a buckety deníků Marketingu a stanovisko právníka k bodům P1 až P9 v `docs/plan/plan-marketing.md`.
+
+## 22. Stav implementace
+
+První část okruhu MK, větev `feat/mk1-marketing` (29. 12. 2026). Rozhodnutí implementace ADR-240 až ADR-249 čekají na schválení vlastníkem.
+
+| Úkol | Stav |
+|---|---|
+| M1 kostra | Hotovo: `apps/marketing-api` (procesy api, public, inbound a worker z jednoho image), registr modulů s porty a architektonickými testy, kontrakt `docs/marketing/api/marketing-openapi-v0.1.yaml` (fail-closed, trasa mimo kontrakt zastaví start), vlastní Postgres s `tenant_id` a vynucenou RLS a testem izolace, sondy a metriky na portu 9000, `apps/marketing-web` s ukázkou bez backendu, image, Kustomize base a overlay, CI. Sdílené balíčky `packages/standard-webhooks` a `packages/i18n-runtime` jsou nové, CRM na ně přejde v dalším kroku (ADR-246). Zbývá: `packages/outbound-gateway` s vyčleněním z CRM (s M6), release workflow image Marketingu, OpenTelemetry, replay-cli, překlady textů za běhu, ArgoCD aplikace. |
+| M1 identita | Hotovo: role a oprávnění v kontraktu, token 300 s s iat, tenant z vydavatele, realm marketing a zprostředkování identity z realmu CRM pro lokální prostředí (`tools/local/marketing`). Zbývá: Terraform realmu v prostředích (mimo tým), ruční průchod lokálního prostředí s Dockerem. |
+| M2 změny CRM | Ve větvi `feat/mk1-crm` (kontrakt v1.53, ADR-232 až ADR-238). Marketing je za portem sladěný s veřejnou částí kontraktu této větve, přehled v `docs/marketing/provoz/sladeni-s-crm.md`. |
+| M3 konektor CRM | Hotovo bez mapování polí: webhooky se Standard Webhooks, dočtení, pořadí podle verze, sloučení, změna adresy, rekonciliace podle `updated_since` včetně oznámení výmazu, `preferred_locale`, odpověď stavu souhlasu pro konektor CRM. Zbývá: konfigurovatelné mapování polí na atributy, kontraktový test klienta proti veřejnému kontraktu CRM po sloučení větví. |
+| M4 souhlasy | Hotovo: účely s verzemi textů, stav, neměnné důkazy, deník souhlasů před potvrzením, přehrání po obnově s blokací odesílání, double opt-in s tlačítkem, centrum preferencí, odhlášení podle RFC 8058, odvolání za odběratele. Zbývá: import se zdrojem souhlasu, texty veřejných stránek v dalších jazycích. |
+| M5 formuláře | Hotovo: editor, kód pro vložení, hostovaná stránka, skript bez cookies, CORS podle povolených původů, Origin a Referer, skryté pole, časový token, výpočetní výzva, kvóty ve Valkey, denní strop potvrzení, stejná odpověď. |
+| M6 doručení | Částečně: port `EmailTransport` s vypnutým a testovacím transportem, potvrzovací zpráva přes port, webhooky poskytovatele, potlačovací seznam, hlavičky RFC 8058. Zbývá: výběr poskytovatele (O1) a adaptér, brána odesílání a nahřívání. |
+| M12 výmaz | Částečně: zámek, výmaz s deníkem výmazů, potvrzení do CRM, přehrání po obnově. Zbývá: výmaz odběratele bez vazby na CRM se schválením druhou osobou. |
+| M7 až M11, M13, M14 | Nezačato. |
 
 ## Zdroje
 

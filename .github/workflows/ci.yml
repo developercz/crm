@@ -73,7 +73,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
       # Testy webu běží ve vlastní úloze web. Souběh s testy API na jednom runneru jim bral procesor a padaly na časových limitech (ADR-154).
-      - run: pnpm -r --filter '!@crm/web' test
+      # Testy Marketingu běží ve vlastní úloze marketing (ADR-248).
+      - run: pnpm -r --filter '!@crm/web' --filter '!@crm/marketing-api' --filter '!@crm/marketing-web' test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
           TEST_S3_ENDPOINT: http://localhost:9090
@@ -117,6 +118,80 @@ jobs:
             apps/web/playwright-report/
             apps/web/test-results/
 
+  marketing:
+    # API Marketingu a sdílené balíčky: typy, testy proti Postgresu, Valkey a S3Mock včetně testu hranice aplikací a izolace
+    # tenantů, build (ADR-222, ADR-248).
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.11-bookworm@sha256:a2420e9555e2224583fe84d0bb3f0b967e69354ae3a0be55a9c14e251388c4eb
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+      s3:
+        image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+        ports: ["9090:9090"]
+      redis:
+        image: valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping" --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crm/marketing-api --filter @crm/marketing-web --filter @crm/standard-webhooks --filter @crm/i18n-runtime typecheck
+      - run: pnpm --filter @crm/marketing-api --filter @crm/standard-webhooks --filter @crm/i18n-runtime test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+          TEST_S3_ENDPOINT: http://localhost:9090
+          TEST_REDIS_URL: redis://localhost:6379
+      - run: pnpm --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/marketing-api --filter @crm/marketing-web build
+
+  marketing-web:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: sh tools/ci/install-pnpm.sh
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crm/marketing-web test
+
+  marketing-e2e:
+    # Obrazovky Marketingu ve skutečném prohlížeči nad ukázkou, WCAG 2.2 AA včetně kontrastu a reflow 320 px (ADR-247).
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sh tools/ci/install-pnpm.sh
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @crm/marketing-web e2e
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: marketing-e2e-report
+          path: |
+            apps/marketing-web/playwright-report/
+            apps/marketing-web/test-results/
+
   contract:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -135,6 +210,15 @@ jobs:
           openapi-spec-validator docs/integrace/crm-public-api.yaml
       - name: Schémata událostí
         run: check-jsonschema --check-metaschema docs/events/schemas/*.json
+      # Kontrakt Marketingu a schémata deníků souhlasů a výmazů s příklady (ADR-222, ADR-243, ADR-244).
+      - name: Kontrakt a schémata Marketingu
+        run: |
+          openapi-spec-validator "$(ls docs/marketing/api/marketing-openapi-v*.yaml | sort -V | tail -1)"
+          check-jsonschema --check-metaschema docs/marketing/provoz/schemas/*.json
+          for f in docs/marketing/provoz/schemas/*.json; do
+            python -c "import json, sys; s = json.load(open(sys.argv[1])); json.dump(s['examples'][0], open('/tmp/mk-example.json', 'w'))" "$f"
+            check-jsonschema --schemafile "$f" /tmp/mk-example.json
+          done
       # Schéma položky deníku výmazů a jeho příklad (ADR-148).
       - name: Schéma deníku výmazů
         run: |
@@ -189,6 +273,19 @@ jobs:
             python deploy/check-docusign.py < "render/$env.yaml"
             python deploy/check-quota.py < "render/$env.yaml"
             python deploy/check-prometheus-rules.py --promtool "$RUNNER_TEMP/promtool" < "render/$env.yaml"
+          done
+      - name: Vyrenderovat a ověřit každé overlay Marketingu
+        # Vlastní namespace, tři hosty, tajemství pod marketing/ a alerty s runbooky (ADR-248, deploy/check-marketing.py).
+        run: |
+          for dir in deploy/marketing/overlays/*/; do
+            env=$(basename "$dir")
+            docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/marketing/overlays/$env" > "render/marketing-$env.yaml"
+            docker run --rm -i --network none -v "$PWD/deploy/schemas":/schemas:ro "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
+              -schema-location '/schemas/kubernetes/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
+              -schema-location '/schemas/crd/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              - < "render/marketing-$env.yaml"
+            python deploy/check-pod-security.py < "render/marketing-$env.yaml"
+            python deploy/check-marketing.py --promtool "$RUNNER_TEMP/promtool" < "render/marketing-$env.yaml"
           done
       - name: Vyrenderovat a ověřit každou komponentu nad overlay dev
         # Komponenta, kterou zatím žádné overlay nepoužívá, například zdroj importu (ADR-143), se ověří nad dočasným overlay.
@@ -264,6 +361,25 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/config.json)" = "404"
           curl -fsI http://localhost:8080/ | grep -qi '^content-security-policy:'
           docker rm -f crm-web
+      - run: docker build -f Dockerfile.marketing-api -t marketing-api:ci .
+      - name: Image Marketingu běží bez rootu a bez shellu a načte kontrakt, texty a schémata deníků (ADR-248)
+        run: |
+          test "$(docker inspect -f '{{.Config.User}}' marketing-api:ci)" = "65532:65532"
+          test "$(docker inspect -f '{{json .Config.Entrypoint}}' marketing-api:ci)" = "null"
+          if docker run --rm --entrypoint /bin/sh marketing-api:ci -c true 2>/dev/null; then echo "image Marketingu obsahuje /bin/sh" >&2; exit 1; fi
+          docker run --rm --read-only marketing-api:ci node -e "import('/app/dist/platform/contract.js').then(m => m.loadContract(process.env.CONTRACT_PATH))"
+          docker run --rm --read-only marketing-api:ci node -e "import('/app/dist/platform/journal.js').then(m => m.journalValidators(process.env.JOURNAL_SCHEMA_DIR))"
+          docker run --rm --read-only marketing-api:ci node -e "import('@crm/i18n-runtime/node').then(m => m.loadShippedMessages(process.env.MESSAGES_DIR, 'cs-CZ'))"
+      - run: docker build -f Dockerfile.marketing-web -t marketing-web:ci .
+      - name: Web Marketingu běží bez rootu s kořenem jen pro čtení (ADR-247)
+        run: |
+          test "$(docker run --rm --entrypoint id marketing-web:ci -u)" = "101"
+          docker run -d --name marketing-web --read-only --tmpfs /tmp -p 8081:8080 marketing-web:ci
+          for _ in $(seq 1 30); do curl -fs http://localhost:8081/healthz && break; sleep 1; done
+          curl -fs http://localhost:8081/forms | grep -q '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8081/v1/me)" = "404"
+          curl -fsI http://localhost:8081/ | grep -qi '^content-security-policy:'
+          docker rm -f marketing-web
       - name: Sken zranitelností image a lockfilu (ADR-166)
         # Zablokuje Critical a High s dostupnou opravou mimo platné výjimky VEX. Ostatní nálezy jsou v souhrnu a artefaktu.
         # Lockfile pokrývá i vývojové závislosti a balíčky, které se do image webu dostanou jen jako sestavený bundle.
@@ -273,6 +389,8 @@ jobs:
           sh security/scan.sh file:pnpm-lock.yaml lockfile "$RUNNER_TEMP/scan" || rc=1
           sh security/scan.sh docker:crm-api:ci crm-api "$RUNNER_TEMP/scan" || rc=1
           sh security/scan.sh docker:crm-web:ci crm-web "$RUNNER_TEMP/scan" || rc=1
+          sh security/scan.sh docker:marketing-api:ci marketing-api "$RUNNER_TEMP/scan" || rc=1
+          sh security/scan.sh docker:marketing-web:ci marketing-web "$RUNNER_TEMP/scan" || rc=1
           exit "$rc"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

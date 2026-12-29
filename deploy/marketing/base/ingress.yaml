@@ -1,0 +1,66 @@
+# Tři hosty Marketingu jako u CRM (ADR-29, ADR-141, ADR-222): aplikace (web a /v1 na proces api), veřejný host formulářů
+# a odhlášení (jen /v1/public na proces public) a host příjmu webhooků (jen /v1/inbound na proces inbound).
+# Přístupový log ingressu by nesl dotaz s tokenem odkazu nebo adresou, proto je vypnutý. Hosty a certifikáty určuje overlay.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: marketing
+  annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [marketing.example.invalid]
+      secretName: marketing-tls
+  rules:
+    - host: marketing.example.invalid
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service: { name: marketing-api, port: { name: http } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: marketing-web, port: { name: http } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: marketing-public
+  annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [forms.example.invalid]
+      secretName: marketing-public-tls
+  rules:
+    - host: forms.example.invalid
+      http:
+        paths:
+          - path: /v1/public
+            pathType: Prefix
+            backend:
+              service: { name: marketing-public, port: { name: http } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: marketing-inbound
+  annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [inbound.marketing.example.invalid]
+      secretName: marketing-inbound-tls
+  rules:
+    - host: inbound.marketing.example.invalid
+      http:
+        paths:
+          - path: /v1/inbound
+            pathType: Prefix
+            backend:
+              service: { name: marketing-inbound, port: { name: http } }

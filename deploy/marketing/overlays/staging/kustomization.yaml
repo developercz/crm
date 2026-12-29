@@ -1,0 +1,66 @@
+# Overlay staging Marketingu (ADR-60, ADR-222). Digesty image zapisuje release Marketingu, který přibude jako další krok.
+# Do té doby jsou digesty nulové, image s nimi neexistuje a ArgoCD aplikace pro Marketing se nezakládá
+# (docs/marketing/provoz/provoz.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: marketing-staging
+resources:
+  - ../../base
+configMapGenerator:
+  - name: marketing-web-config
+    files:
+      - config.json=web/config.json
+  - name: marketing-web-headers
+    files:
+      - security.conf=web/security.conf
+  - name: marketing
+    behavior: merge
+    literals:
+      - MARKETING_ENVIRONMENT=staging
+      - OIDC_ISSUER=https://auth.staging.example.cz/realms/marketing
+      - PUBLIC_BASE_URL=https://forms.staging.example.cz
+      - CONSENT_JOURNAL_S3_BUCKET=marketing-staging-consent-journal
+      - ERASURE_JOURNAL_S3_BUCKET=marketing-staging-erasure-journal
+      - S3_ENDPOINT=https://storage.staging.example.cz
+      # Odesílatel transakčních zpráv po tenantech na odesílací subdoméně mimo firemní poštu (ADR-226 bod 4).
+      - 'MARKETING_SENDERS={"7e000000-0000-4000-8000-000000000001":{"transactional":"Potvrzení odběru <potvrzeni@info.staging.example.cz>"}}'
+images:
+  - name: marketing-api
+    newName: ghcr.io/developercz/marketing-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: marketing-web
+    newName: ghcr.io/developercz/marketing-web
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  # Značka prostředí databáze. Zapíše se při prvním běhu migrací a neshoda pak migrace zastaví.
+  - target: { kind: Job, name: marketing-migrate }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: MARKETING_DB_ENVIRONMENT
+          value: staging
+  - target: { kind: Ingress, name: marketing }
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: marketing.staging.example.cz
+      - op: replace
+        path: /spec/rules/0/host
+        value: marketing.staging.example.cz
+  - target: { kind: Ingress, name: marketing-public }
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: forms.staging.example.cz
+      - op: replace
+        path: /spec/rules/0/host
+        value: forms.staging.example.cz
+  - target: { kind: Ingress, name: marketing-inbound }
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: inbound.marketing.staging.example.cz
+      - op: replace
+        path: /spec/rules/0/host
+        value: inbound.marketing.staging.example.cz
