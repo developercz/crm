@@ -16,6 +16,8 @@ export type Formats = {
   percent(fraction: number, maxFraction?: number): string
   money(amount: string, currency: string): string
   currencyName(code: string): string
+  // Název jazyka podle kódu BCP 47 v jazyce uživatele, například preferovaný jazyk komunikace kontaktu (ADR-238).
+  languageName(code: string): string
   date(value: string | Date): string
   dateTime(value: string | Date): string
   time(value: string | Date): string
@@ -169,6 +171,7 @@ export function createFormats(locale: string, timeZone: string): Formats {
   const twoDigits = nf('two-digits', { minimumIntegerDigits: 2, useGrouping: false })
   // Názvy měn podle jazyka uživatele. Kód, který Intl nezná, zůstane kódem.
   let currencyNames: Intl.DisplayNames | undefined
+  let languageNames: Intl.DisplayNames | undefined
   const plain = nf('plain', { useGrouping: false })
   return {
     locale,
@@ -181,6 +184,13 @@ export function createFormats(locale: string, timeZone: string): Formats {
     // Částky jsou v API řetězce, aby se neztratila přesnost. Formátují se jako řetězec, ne přes Number.
     money: (amount, currency) => nf(`c-${currency}`, { style: 'currency', currency }).format(amount as Intl.StringNumericLiteral),
     currencyName: (code) => (currencyNames ??= new Intl.DisplayNames([locale], { type: 'currency' })).of(code) ?? code,
+    languageName: (code) => {
+      try {
+        return (languageNames ??= new Intl.DisplayNames([locale], { type: 'language' })).of(code) ?? code
+      } catch {
+        return code
+      }
+    },
     date: (v) => (typeof v === 'string' && DAY.test(v) ? dayFmt : dateFmt).format(new Date(v)),
     dateTime: (v) => dateTimeFmt.format(new Date(v)),
     time: (v) => timeFmt.format(new Date(v)),
