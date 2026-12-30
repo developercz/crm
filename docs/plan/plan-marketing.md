@@ -525,3 +525,4 @@ Neověřeno a předáno právníkovi: přesné znění § 89 odst. 3 zákona 127
 - U Salesforce se jazyk komunikace převezme jen z vlastního pole zadaného v mapování, standardní pole neexistuje.
 - Brána odchozích volání nesleduje přesměrování u žádného systému včetně ERP, konektor s potřebou přesměrování dostane výjimku jen samostatným ADR.
 - Zmínka o verzi kontraktu CRM v kontraktu Marketingu se opraví s jeho další věcnou změnou.
+- 30. 12. 2026: ADR-257 schválen, široké okno oddělení povinností přijato (při pozastavení oběma adminy prominuje třetí držitel crm:privacy:approve), pořadí kontrol 409 před 403 ponecháno.
