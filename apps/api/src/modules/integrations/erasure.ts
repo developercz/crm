@@ -7,6 +7,7 @@ import { cursorTime, decodeCursor, encodeCursor, timeText } from '../../platform
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { ErasureParticipants, ErasureParticipantView, ErasureWaiverReason } from '../privacy/ports.js'
+import { lockClientShared, waiverExclusions, type WaiverExclusion } from './suspensions.js'
 
 // Externí účastníci výmazu (ADR-232, ADR-233). Modul integrations zachytí při zámku žádosti klienty s příznakem
 // erasure_participant a oprávněním crm:privacy:participate, vede oznámení výmazu jen s id zahrnutých záznamů a potvrzení
@@ -201,7 +202,7 @@ const participantRows = (db: Db | Tx) =>
 
 type ParticipantRow = Awaited<ReturnType<ReturnType<typeof participantRows>['executeTakeFirstOrThrow']>>
 
-function participantView(r: ParticipantRow, now: number): ErasureParticipantView {
+function participantView(r: ParticipantRow, now: number, exclusion: WaiverExclusion | undefined): ErasureParticipantView {
   return {
     client_id: r.client_id,
     client_name: r.name,
@@ -211,6 +212,8 @@ function participantView(r: ParticipantRow, now: number): ErasureParticipantView
     overdue: r.status === 'due' && !r.waived_at && !!r.due_at && new Date(r.due_at).getTime() < now,
     confirmed_at: iso(r.confirmed_at),
     counts: (r.counts ?? {}) as unknown as Record<string, number>,
+    suspended_by: exclusion?.suspendedBy ?? [],
+    suspended_by_unknown: exclusion?.unknown ?? false,
     waiver: r.waived_at ? { reason_code: r.waiver_reason as ErasureWaiverReason, waived_by: r.waived_by!, waived_at: iso(r.waived_at)! } : null,
   }
 }
@@ -221,6 +224,11 @@ async function loadParticipant(db: Db | Tx, requestId: string, clientId: string,
   const r = await q.executeTakeFirst()
   if (!r) throw problems.notFound()
   return r
+}
+
+async function participantBody(db: Db | Tx, requestId: string, clientId: string) {
+  const exclusions = await waiverExclusions(db, [requestId])
+  return participantView(await loadParticipant(db, requestId, clientId), Date.now(), exclusions.get(`${requestId}:${clientId}`))
 }
 
 // Prominutí chybějícího potvrzení výmazu pozastaveného integračního klienta (ADR-250). Operace patří modulu integrations,
@@ -234,9 +242,16 @@ export const erasureWaiverOperations = {
     const requestId: string = ctx.params.id
     const clientId: string = ctx.params.client_id
     const reason = (ctx.body as { reason_code: ErasureWaiverReason }).reason_code
+    // Klient se sdíleným zámkem, aby se mezi kontrolou a zápisem nezměnil stav ani období pozastavení (ADR-257).
+    await lockClientShared(tx, clientId)
     const row = await loadParticipant(tx, requestId, clientId, true)
     if (row.status !== 'due' || row.waived_at) throw problems.invalidTransition(msg('api.privacy.prominout_jen_cekajici_potvrzeni'))
     if (row.client_status !== 'suspended') throw problems.invalidTransition(msg('api.privacy.prominout_jen_pozastaveneho_klienta'))
+    // Oddělení povinností (ADR-257): kdo klienta v rozhodném okně pozastavil, neprominí. Pozastavení bez záznamu, kdo ho
+    // provedl, nedovolí prominout nikomu. Odmítnutí 403 zapíše platforma do auditu s kódem důvodu (x-audit-denied, ADR-149).
+    const exclusion = (await waiverExclusions(tx, [requestId])).get(`${requestId}:${clientId}`)
+    if (exclusion?.unknown) throw problems.separationOfDuties(msg('api.privacy.prominout_nelze_nezname_pozastaveni'), 'suspender_unknown')
+    if (exclusion?.suspendedBy.includes(ctx.principal.id)) throw problems.separationOfDuties(msg('api.privacy.prominout_nesmi_kdo_pozastavil'), 'separation_of_duties')
     await tx
       .updateTable('integrations.erasure_confirmations')
       .set({ waived_at: new Date(), waived_by: ctx.principal.id, waiver_reason: reason, updated_at: new Date() })
@@ -245,7 +260,7 @@ export const erasureWaiverOperations = {
       .execute()
     // Audit nese kód důvodu a id klienta, žádný volný text (ADR-171).
     await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'privacy.erasure_confirmation_waived', entityType: 'erasure_request', entityId: requestId, changedFields: [`participants.${clientId}`], reason, correlationId: ctx.correlationId })
-    return { status: 200, body: participantView(await loadParticipant(tx, requestId, clientId), Date.now()) }
+    return { status: 200, body: await participantBody(tx, requestId, clientId) }
   },
 }
 
@@ -253,7 +268,7 @@ export const erasureWaiverOperations = {
 // Žádost je v cestě opakovaného požadavku, klient v odkazu.
 export const waiverReplay: ReplaySpec = {
   ref: (body: { client_id: string }) => ({ resourceId: body.client_id, resultIds: null }),
-  read: async (ctx, ref) => ({ status: 200, body: participantView(await loadParticipant(ctx.db, ctx.params.id, ref.resourceId!), Date.now()) }),
+  read: async (ctx, ref) => ({ status: 200, body: await participantBody(ctx.db, ctx.params.id, ref.resourceId!) }),
 }
 
 // Účastníci žádostí pro detail žádosti o výmaz v modulu soukromí (port privacy.erasure_participants).
@@ -266,9 +281,10 @@ export const erasureParticipants: ErasureParticipants = {
       .orderBy('k.name')
       .orderBy('c.client_id')
       .execute()
+    const exclusions = await waiverExclusions(db, requestIds)
     const now = Date.now()
     for (const r of rows) {
-      out.get(r.request_id)!.push(participantView(r, now))
+      out.get(r.request_id)!.push(participantView(r, now, exclusions.get(`${r.request_id}:${r.client_id}`)))
     }
     return out
   },

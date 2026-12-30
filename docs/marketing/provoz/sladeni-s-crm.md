@@ -1,6 +1,6 @@
 # Sladění s větví CRM (C-M1 až C-M7)
 
-Změny CRM pro Marketing jsou v main (kontrakt CRM v1.53, ADR-232 až ADR-238, navazující úpravy v1.54, ADR-250 až ADR-256). Marketing je napsaný za portem `CrmClient` (`apps/marketing-api/src/modules/crm_connector/client.ts`) podle veřejné části kontraktu `docs/integrace/crm-public-api.yaml`. Shodu operací, parametrů, těl, čtených polí, výčtů a odebíraných událostí s veřejnou částí hlídá kontraktový test `apps/marketing-api/test/crm-contract.test.ts` (ADR-256). Náhradní CRM v testech (`apps/marketing-api/test/fake-crm.ts`) má stejné chování.
+Změny CRM pro Marketing jsou v main (kontrakt CRM v1.53, ADR-232 až ADR-238, navazující úpravy v1.54, ADR-250 až ADR-256, oddělení povinností u prominutí v1.55, ADR-257, veřejná část beze změny). Marketing je napsaný za portem `CrmClient` (`apps/marketing-api/src/modules/crm_connector/client.ts`) podle veřejné části kontraktu `docs/integrace/crm-public-api.yaml`. Shodu operací, parametrů, těl, čtených polí, výčtů a odebíraných událostí s veřejnou částí hlídá kontraktový test `apps/marketing-api/test/crm-contract.test.ts` (ADR-256). Náhradní CRM v testech (`apps/marketing-api/test/fake-crm.ts`) má stejné chování.
 
 | Bod CRM | Jak ho Marketing používá | Kde |
 |---|---|---|

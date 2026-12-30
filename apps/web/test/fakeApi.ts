@@ -296,7 +296,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       id: '96000000-0000-4000-8000-000000000002', subject_type: 'lead', subject_id: '60000000-0000-4000-8000-000000000003', status: 'failed', reason_code: 'consent_withdrawn',
       requested_by: ME, requested_at: '2026-11-20T10:00:00Z', included_records: [{ record_type: 'lead', record_id: '60000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
       modules: [{ module_id: 'dedupe', phase: 1, status: 'completed', counts: { candidates: 2 } }, { module_id: 'activities', phase: 2, status: 'failed', error_code: 'timeout' }], version: 3,
-      participants: [{ client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', client_status: 'active', status: 'pending', due_at: null, overdue: false, confirmed_at: null, counts: {}, waiver: null }],
+      participants: [{ client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', client_status: 'active', status: 'pending', due_at: null, overdue: false, confirmed_at: null, counts: {}, suspended_by: [], suspended_by_unknown: false, waiver: null }],
     },
     // Dokončený výmaz, jehož potvrzení v Marketingu chybí po lhůtě (ADR-233).
     {
@@ -305,10 +305,14 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
       included_records: [{ record_type: 'contact', record_id: '20000000-0000-4000-8000-000000000003', inclusion: 'subject' }],
       modules: [{ module_id: 'core', phase: 3, status: 'completed', counts: { contacts: 1 } }], version: 4,
       participants: [
-        { client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', client_status: 'active', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, waiver: null },
-        { client_id: '1a7e0000-0000-4000-8000-0000000000bb', client_name: 'E-shop', client_status: 'active', status: 'confirmed', due_at: '2026-11-15T10:00:00Z', overdue: false, confirmed_at: '2026-11-12T11:00:00Z', counts: { customers: 1, orders: 3 }, waiver: null },
+        { client_id: MARKETING_CLIENT_ID, client_name: 'Marketing', client_status: 'active', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, suspended_by: [], suspended_by_unknown: false, waiver: null },
+        { client_id: '1a7e0000-0000-4000-8000-0000000000bb', client_name: 'E-shop', client_status: 'active', status: 'confirmed', due_at: '2026-11-15T10:00:00Z', overdue: false, confirmed_at: '2026-11-12T11:00:00Z', counts: { customers: 1, orders: 3 }, suspended_by: [], suspended_by_unknown: false, waiver: null },
         // Vyřazený klient, jehož potvrzení jde prominout (ADR-250).
-        { client_id: '1a7e0000-0000-4000-8000-0000000000cc', client_name: 'Archivní pokladna', client_status: 'suspended', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, waiver: null },
+        { client_id: '1a7e0000-0000-4000-8000-0000000000cc', client_name: 'Archivní pokladna', client_status: 'suspended', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, suspended_by: [OTHER], suspended_by_unknown: false, waiver: null },
+        // Klient, kterého pozastavil přihlášený uživatel, takže potvrzení prominout nesmí (ADR-257).
+        { client_id: '1a7e0000-0000-4000-8000-0000000000dd', client_name: 'Starý web', client_status: 'suspended', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, suspended_by: [SELF], suspended_by_unknown: false, waiver: null },
+        // Pozastavení bez záznamu, kdo ho provedl, prominout nesmí nikdo (ADR-257).
+        { client_id: '1a7e0000-0000-4000-8000-0000000000ee', client_name: 'Pobočkový systém', client_status: 'suspended', status: 'due', due_at: '2026-11-15T10:00:00Z', overdue: true, confirmed_at: null, counts: {}, suspended_by: [], suspended_by_unknown: true, waiver: null },
       ],
     },
   ]
@@ -1056,6 +1060,9 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         if (!r || !p) throw apiProblem(404, 'not-found')
         if (p.status !== 'due') throw apiProblem(409, 'invalid-transition', { key: 'api.privacy.prominout_jen_cekajici_potvrzeni' })
         if (p.client_status !== 'suspended') throw apiProblem(409, 'invalid-transition', { key: 'api.privacy.prominout_jen_pozastaveneho_klienta' })
+        // Oddělení povinností stejně jako API (ADR-257).
+        if (p.suspended_by_unknown) throw apiProblem(403, 'forbidden', { key: 'api.privacy.prominout_nelze_nezname_pozastaveni' })
+        if (p.suspended_by.includes(SELF)) throw apiProblem(403, 'forbidden', { key: 'api.privacy.prominout_nesmi_kdo_pozastavil' })
         Object.assign(p, { status: 'waived', overdue: false, waiver: { reason_code: (body as { reason_code: string }).reason_code, waived_by: SELF, waived_at: '2026-12-29T10:00:00Z' } })
         return structuredClone(p) as T
       }

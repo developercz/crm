@@ -12,6 +12,7 @@ import type { DataScope } from '../../platform/permissions.js'
 import { resolveLegalEntity } from '../core/legal-entities.js'
 import { erasureParticipantsPort } from '../privacy/ports.js'
 import { erasureNoticeHandler, erasureNoticeOperations, erasureParticipants, erasureWaiverOperations, overdueConfirmationsGauge, overdueConfirmationsJob, PARTICIPATE, waiverReplay } from './erasure.js'
+import { currentSuspensions, recordStatusChange, type CurrentSuspension } from './suspensions.js'
 
 // Modul integrations (ADR-214 až ADR-216). Registr integračních klientů: oprávnění, rozsah dat, právní subjekt, stav,
 // vlastník a kvóty. Klienta v Keycloaku zakládá Terraform s revizí druhou osobou (docs/provoz/integrace.md), CRM ho
@@ -37,8 +38,10 @@ export function toRecord(r: Row): IntegrationClientRecord {
   }
 }
 
-function toClient(r: Row) {
+// suspension je trvající pozastavení klienta z registru období (ADR-257), u aktivního klienta chybí.
+function toClient(r: Row, suspension: CurrentSuspension | undefined) {
   const time = (d: Date | null) => (d ? new Date(d).toISOString() : null)
+  const suspended = r.status === 'suspended' ? suspension : undefined
   return {
     id: r.id,
     name: r.name,
@@ -55,6 +58,8 @@ function toClient(r: Row) {
     erasure_participant: r.erasure_participant,
     service_account_bound: r.service_account_sub !== null,
     last_used_at: time(r.last_used_at),
+    suspended_at: suspended ? suspended.suspended_at.toISOString() : null,
+    suspended_by: suspended?.suspended_by ?? null,
     created_by: r.created_by,
     created_at: new Date(r.created_at).toISOString(),
     changed_by: r.changed_by,
@@ -91,6 +96,10 @@ function checkParticipant(participant: boolean, permissions: string[]) {
   if (participant && !permissions.includes(PARTICIPATE)) {
     throw problems.validation([{ field: 'erasure_participant', message: msg('api.integrations.ucastnik_bez_opravneni', { permission: PARTICIPATE }) }])
   }
+}
+
+async function clientBody(db: Db | Tx, r: Row) {
+  return toClient(r, (await currentSuspensions(db, [r.id])).get(r.id))
 }
 
 async function load(ctx: RequestContext, id: string, forUpdate = false): Promise<Row> {
@@ -159,6 +168,7 @@ export function createIntegrationsModule(): ModuleDefinition {
         'integrations.erasure_confirmations.status',
         'integrations.erasure_confirmations.counts',
         'integrations.erasure_confirmations.waiver_reason',
+        'integrations.client_suspensions.origin',
       ],
     },
     replays: { createIntegrationClient: replayById('getIntegrationClient'), confirmErasureNotice: replayById('getErasureNotice'), waiveErasureConfirmation: waiverReplay },
@@ -195,12 +205,13 @@ export function createIntegrationsModule(): ModuleDefinition {
         let q = ctx.db.selectFrom('integrations.clients').selectAll()
         if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
         const rows = await q.orderBy('name').orderBy('id').execute()
-        return { status: 200, body: { items: rows.map(toClient), assignable_permissions: assignableOf(ctx) } }
+        const suspensions = await currentSuspensions(ctx.db, rows.filter((r) => r.status === 'suspended').map((r) => r.id))
+        return { status: 200, body: { items: rows.map((r) => toClient(r, suspensions.get(r.id))), assignable_permissions: assignableOf(ctx) } }
       },
 
       async getIntegrationClient(ctx) {
         const r = await load(ctx, ctx.params.id)
-        return { status: 200, body: toClient(r), headers: { ETag: etag(r.version) } }
+        return { status: 200, body: await clientBody(ctx.db, r), headers: { ETag: etag(r.version) } }
       },
 
       async createIntegrationClient(ctx) {
@@ -237,7 +248,7 @@ export function createIntegrationsModule(): ModuleDefinition {
           .returningAll()
           .executeTakeFirstOrThrow()
         await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action: 'integration.client_created', entityType: 'integration_client', entityId: row.id, changedFields: ['permissions', 'data_scope', 'owner_id', 'status', ...(b.erasure_participant ? ['erasure_participant'] : [])], correlationId: ctx.correlationId })
-        return { status: 201, body: toClient(row), headers: { ETag: etag(row.version) } }
+        return { status: 201, body: toClient(row, undefined), headers: { ETag: etag(row.version) } }
       },
 
       async updateIntegrationClient(ctx) {
@@ -257,16 +268,19 @@ export function createIntegrationsModule(): ModuleDefinition {
         checkParticipant((changes.erasure_participant as boolean | undefined) ?? r.erasure_participant, (changes.permissions as string[] | undefined) ?? r.permissions)
         if (changes.owner_id) await requireActiveUsers(tx, [{ field: 'owner_id', id: changes.owner_id as string }])
         if (changes.legal_entity_id) await resolveLegalEntity(tx, changes.legal_entity_id as string, null)
-        if (!Object.keys(changes).length) return { status: 200, body: toClient(r), headers: { ETag: etag(r.version) } }
+        if (!Object.keys(changes).length) return { status: 200, body: await clientBody(tx, r), headers: { ETag: etag(r.version) } }
+        const at = new Date()
         const row = await tx
           .updateTable('integrations.clients')
-          .set({ ...changes, changed_by: ctx.principal.id, changed_at: new Date(), version: r.version + 1 })
+          .set({ ...changes, changed_by: ctx.principal.id, changed_at: at, version: r.version + 1 })
           .where('id', '=', r.id)
           .returningAll()
           .executeTakeFirstOrThrow()
+        // Kdo klienta pozastavil, potvrzení výmazu neprominí (ADR-257). Období se zapíše ve stejné transakci jako stav.
+        if (changes.status) await recordStatusChange(tx, r.id, changes.status as 'active' | 'suspended', ctx.principal.id, at)
         const action = changes.status === 'suspended' ? 'integration.client_suspended' : changes.status === 'active' ? 'integration.client_activated' : 'integration.client_updated'
         await writeAudit(tx, { actorType: 'user', actorId: ctx.principal.id, action, entityType: 'integration_client', entityId: r.id, changedFields: Object.keys(changes).sort(), reason: b.reason ?? null, correlationId: ctx.correlationId })
-        return { status: 200, body: toClient(row), headers: { ETag: etag(row.version) } }
+        return { status: 200, body: await clientBody(tx, row), headers: { ETag: etag(row.version) } }
       },
 
       async getIntegrationClientUsage(ctx) {

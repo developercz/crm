@@ -27,6 +27,9 @@ export class ProblemError extends Error {
   // Odmítnutí už je v auditu, platforma ho nezapíše podruhé (ADR-149).
   audited = false
 
+  // Kód důvodu odmítnutí 403 do auditu, když nejde o chybějící oprávnění, například oddělení povinností (ADR-257).
+  auditReason: string | null = null
+
   get title(): Msg {
     return msg(`api.problem.${this.slug.replaceAll('-', '_')}`)
   }
@@ -50,6 +53,8 @@ export const problems = {
   auditUnavailable: () => new ProblemError(503, 'audit-unavailable'),
   // Oprávnění uživatel má, ale akce mu nepřísluší, například schválení vlastní žádosti.
   notAllowed: (detail: Msg) => new ProblemError(403, 'forbidden', detail),
+  // Akce by porušila oddělení povinností, důvod jde jako kód do auditu odmítnutí (ADR-149, ADR-257).
+  separationOfDuties: (detail: Msg, auditReason: string) => Object.assign(new ProblemError(403, 'forbidden', detail), { auditReason }),
   notFound: () => new ProblemError(404, 'not-found'),
   // Modul je vypnutý feature flagem nebo kill switchem (ADR-137).
   moduleDisabled: (moduleId: string) => new ProblemError(503, 'module-disabled', msg('api.platform.modul_je_vypnuty', { module: moduleId })),

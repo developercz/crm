@@ -3,7 +3,7 @@ import { PermanentError, RetryableError } from '../../platform/problem.js'
 import type { CrmType } from '../audience/index.js'
 
 // Port klienta CRM (ADR-224, ADR-245). Marketing je pro CRM obyčejný integrační klient s client credentials (ADR-214,
-// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.54 (docs/integrace/crm-public-api.yaml): filtr updated_since
+// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.55 (docs/integrace/crm-public-api.yaml): filtr updated_since
 // s řazením updated_at (ADR-234), oznámení výmazu a potvrzení účastníka (ADR-232, ADR-233), prominutí potvrzení (ADR-250)
 // a preferred_locale (ADR-238). Shodu operací, parametrů, těl a čtených polí s veřejným kontraktem hlídá kontraktový
 // test test/crm-contract.test.ts (ADR-256).

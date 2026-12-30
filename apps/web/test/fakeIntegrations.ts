@@ -41,6 +41,8 @@ export function fakeIntegrations(deps: Deps) {
     erasure_participant: false,
     service_account_bound: true,
     last_used_at: '2026-12-27T15:20:00Z',
+    suspended_at: null,
+    suspended_by: null,
     created_by: deps.me,
     created_at: '2026-12-20T09:00:00Z',
     changed_by: null,
@@ -50,7 +52,7 @@ export function fakeIntegrations(deps: Deps) {
   })
   const clients: IntegrationClient[] = [
     client({ name: 'Zapier – marketing', keycloak_client_id: 'zapier-marketing', permissions: ['crm:accounts:read', 'crm:contacts:read', 'crm:webhooks:manage'], data_scope: 'all', quota_per_minute: 300 }),
-    client({ name: 'n8n – fakturace', keycloak_client_id: 'n8n-fakturace', permissions: ['crm:accounts:read', 'crm:deals:read'], status: 'suspended', owner_id: deps.other, last_used_at: null, service_account_bound: false }),
+    client({ name: 'n8n – fakturace', keycloak_client_id: 'n8n-fakturace', permissions: ['crm:accounts:read', 'crm:deals:read'], status: 'suspended', owner_id: deps.other, last_used_at: null, service_account_bound: false, suspended_at: '2026-12-26T10:00:00Z', suspended_by: deps.other }),
   ]
   const sub = (over: Partial<WebhookSubscription>): WebhookSubscription => ({
     id: id('5ab50000'),
@@ -245,7 +247,9 @@ export function fakeIntegrations(deps: Deps) {
           if (typeof body[k] === 'string') throw apiProblem(422, 'validation', undefined, [{ field: k, key: 'api.schema.type', params: { type: 'integer,null' } }])
         }
         checkParticipant((body.erasure_participant as boolean | undefined) ?? x.erasure_participant, (body.permissions as string[] | undefined) ?? x.permissions)
-        Object.assign(x, body, { version: x.version + 1, changed_by: deps.me, changed_at: '2026-12-27T16:20:00Z' })
+        // Pozastavení zapíše, kdo a kdy klienta pozastavil, aktivace ho vymaže (ADR-257).
+        const suspension = body.status === 'suspended' && x.status !== 'suspended' ? { suspended_at: '2026-12-27T16:20:00Z', suspended_by: deps.me } : body.status === 'active' ? { suspended_at: null, suspended_by: null } : {}
+        Object.assign(x, body, suspension, { version: x.version + 1, changed_by: deps.me, changed_at: '2026-12-27T16:20:00Z' })
         return clone(x)
       }
       const s = /^\/v1\/webhook-subscriptions\/([^/]+)$/.exec(path)

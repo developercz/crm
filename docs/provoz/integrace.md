@@ -40,7 +40,7 @@ Tajemství klienta předá správce realmu integrátorovi bezpečným kanálem m
 
 ## 2. Registrace v CRM
 
-Nastavení, Integrace, Registrace integračního klienta (oprávnění `crm:integrations:manage`, citlivé, výchozí jen role admin). Identifikátor je `client_id` z Keycloaku. Oprávnění jsou jen necitlivá oprávnění operací pro integrace, rozsah dat se počítá vůči vlastníkovi klienta. Pozastavení platí od dalšího požadavku. Klient neaktivního vlastníka je zastavený, dokud správce neurčí nového vlastníka.
+Nastavení, Integrace, Registrace integračního klienta (oprávnění `crm:integrations:manage`, citlivé, výchozí jen role admin). Identifikátor je `client_id` z Keycloaku. Oprávnění jsou jen necitlivá oprávnění operací pro integrace, rozsah dat se počítá vůči vlastníkovi klienta. Pozastavení platí od dalšího požadavku. Registr zapíše, kdo a kdy klienta pozastavil (detail klienta, Pozastavil), a ten pak nesmí prominout chybějící potvrzení výmazu tohoto klienta (ADR-257). Klient neaktivního vlastníka je zastavený, dokud správce neurčí nového vlastníka.
 
 Účastník výmazu (ADR-232, ADR-233): u aplikace, která drží kopii kontaktů nebo leadů (Marketing), zapne správce integrací příznak Účastník výmazu osobních údajů spolu s oprávněním `crm:privacy:participate`. To je oprávnění jen pro integrační klienty (`x-client-only` v katalogu), roli ho přiřadit nejde a role admin ho nemá (ADR-252). Klient pak dostává události výmazu bez ohledu na rozsah dat a potvrzuje výmaz, chybějící potvrzení hlídá alert `CrmErasureParticipantOverdue` (`docs/provoz/zadosti-o-vymaz.md`). Pole spravovaná integrací (skóre, stav předání) založí držitel `crm:settings:fields` v Nastavení, Vlastní pole, s volbou Zapisuje (ADR-235).
 

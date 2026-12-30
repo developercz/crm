@@ -15,6 +15,9 @@ export type ErasureParticipantView = {
   overdue: boolean
   confirmed_at: string | null
   counts: Record<string, number>
+  // Kdo klienta pozastavil v rozhodném okně účasti a pozastavení bez záznamu, kdo ho provedl. Ti nebo nikdo neprominou (ADR-257).
+  suspended_by: string[]
+  suspended_by_unknown: boolean
   waiver: { reason_code: ErasureWaiverReason; waived_by: string; waived_at: string } | null
 }
 
