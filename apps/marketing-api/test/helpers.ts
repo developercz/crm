@@ -23,7 +23,7 @@ import { MemoryTransport } from '../src/modules/delivery/transport.js'
 import { FakeCrm } from './fake-crm.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.1.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.2.yaml')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/marketing')
 export const JOURNAL_SCHEMA_DIR = resolve(ROOT, 'docs/marketing/provoz/schemas')
@@ -76,7 +76,7 @@ export type TestEnv = {
   metrics: Metrics
   quota: QuotaBackend
   app(process: RouteProcess, opts?: { logStream?: { write(line: string): void } }): Promise<FastifyInstance>
-  token(opts?: { roles?: string[]; sub?: string; lifetime?: number; iat?: boolean; issuer?: string }): Promise<string>
+  token(opts?: { roles?: string[]; sub?: string; lifetime?: number; iat?: boolean; issuer?: string; email?: string | null; emailVerified?: boolean }): Promise<string>
   worker(): QueueWorker
   scheduler(): Scheduler
   drain(): Promise<number>
@@ -137,7 +137,7 @@ export async function createTestEnv(opts: { quota?: QuotaBackend } = {}): Promis
     metrics,
     transport,
     publicBaseUrl: PUBLIC_BASE,
-    senders: new Map([[TENANT, { transactional: 'Novinky <potvrzeni@info.example.cz>' }]]),
+    senders: new Map([[TENANT, { transactional: 'Novinky <potvrzeni@info.example.cz>', bulk: 'Novinky <novinky@news.example.cz>' }]]),
     providerWebhookSecrets: new Map([[TENANT, [providerSecret]]]),
     crm: new Map([[TENANT, { client: crm, webhookSecrets: [crmSecret] }]]),
   })
@@ -164,7 +164,8 @@ export async function createTestEnv(opts: { quota?: QuotaBackend } = {}): Promis
     },
     async token(o = {}) {
       const now = Math.floor(Date.now() / 1000)
-      const jwt = new SignJWT({ realm_access: { roles: o.roles ?? ['admin'] }, name: 'Testovací uživatel', azp: 'marketing-web' })
+      const email = o.email === undefined ? 'marie.marketingova@example.cz' : o.email
+      const jwt = new SignJWT({ realm_access: { roles: o.roles ?? ['admin'] }, name: 'Testovací uživatel', azp: 'marketing-web', ...(email ? { email, email_verified: o.emailVerified ?? true } : {}) })
         .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
         .setSubject(o.sub ?? '0b000000-0000-4000-8000-000000000001')
         .setIssuer(o.issuer ?? ISSUER)

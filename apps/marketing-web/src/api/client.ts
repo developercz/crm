@@ -29,6 +29,7 @@ export type Api = {
   get<T>(path: string, query?: Query): Promise<T>
   post<T>(path: string, body: unknown): Promise<T>
   patch<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
+  put<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
   delete(path: string): Promise<void>
 }
 
@@ -60,6 +61,7 @@ export function createApi(deps: ApiDeps): Api {
     get: (path, query) => request('GET', path, { query: query ?? {} }),
     post: (path, body) => request('POST', path, { body }),
     patch: (path, body, opts) => request('PATCH', path, { body, ifMatch: opts.ifMatch }),
+    put: (path, body, opts) => request('PUT', path, { body, ifMatch: opts.ifMatch }),
     delete: (path) => request('DELETE', path),
   }
 }

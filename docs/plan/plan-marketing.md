@@ -1,6 +1,6 @@
 # Plán: vlastní marketingový nástroj
 
-Stav k 29. 12. 2026. ADR-221 až ADR-231 schválené vlastníkem 29. 12. 2026, vlastník dal pokyn k implementaci. První část okruhu MK (kostra a souhlasy) je ve větvi `feat/mk1-marketing`, stav je v oddílu 22. Rozhodnutí z implementace jsou navržená jako ADR-240 až ADR-249.
+Stav k 31. 12. 2026. ADR-221 až ADR-231 schválené vlastníkem 29. 12. 2026, vlastník dal pokyn k implementaci. První část okruhu MK (kostra a souhlasy) je ve větvi `feat/mk1-marketing`, stav je v oddílu 22. Rozhodnutí z implementace jsou ADR-240 až ADR-249, šablony M7 ve větvi `feat/marketing-m7-sablony` jako ADR-258 až ADR-264.
 
 Pracovní název aplikace v dokumentu je **Marketing**. Obchodní název určí vlastník.
 
@@ -86,7 +86,7 @@ Pokud by vlastník později prodával zdrojový kód, vyčlení se `apps/marketi
 
 ### 3.2 Komponenty
 
-- **marketing-api** (Fastify, Kysely, Ajv jako CRM): API řízené kontraktem `docs/marketing/api/marketing-openapi-v0.1.yaml` (nový kontrakt, stejná pravidla jako CRM: fail-closed oprávnění, trasa mimo kontrakt zastaví start).
+- **marketing-api** (Fastify, Kysely, Ajv jako CRM): API řízené kontraktem `docs/marketing/api/marketing-openapi-v0.2.yaml` (nový kontrakt, stejná pravidla jako CRM: fail-closed oprávnění, trasa mimo kontrakt zastaví start).
 - **marketing-worker**: stejný image s jinou rolí procesu. Odesílání kampaní, kroky řad, synchronizace s CRM, zpracování událostí poskytovatele, rekonciliace, výmaz. Inbox a outbox se SKIP LOCKED a dead letter jako ADR-135.
 - **marketing-public**: samostatný host pro veřejné operace bez přihlášení (formuláře, potvrzení double opt-in, odhlášení jedním klikem, stránka preferencí, přesměrování měřených odkazů, pixel). Stejný image, jiný Deployment, jen veřejné trasy, vlastní kvóty. Obdoba hostu inbound (ADR-141).
 - **marketing-inbound**: příjem webhooků z CRM a od poskytovatele, ověření podpisu, inbox, 202 (ADR-25).
@@ -315,7 +315,9 @@ Z toho v návrhu: každá obchodní zpráva nese označení obchodního sdělen�
 
 **Dalších šest zemí (Německo, Polsko, Španělsko, Itálie, Spojené království, USA)** mají vlastní provedení ePrivacy, UK PECR a v USA CAN-SPAM. Neověřoval jsem je. Návrh je drží jako pravidla v konfiguraci účelu po zemi subjektu (právní základ, povinné texty patičky), obsah dodá právník (P9).
 
-## 11. Šablony (bez samostatného ADR, pravidla bezpečnosti v ADR-226)
+## 11. Šablony (pravidla bezpečnosti v ADR-226, implementace M7 v ADR-258 až ADR-264)
+
+Implementace upřesnila tento oddíl: sekce je vlastnost bloku (pozadí, odsazení), proměnné jsou uzly textu, sdílený balíček `packages/email-templates` nese model, kontrolu i vykreslení, snímek pro kampaň je neměnná připnutá verze a podmíněné bloky přijdou s M8 (ADR-258, ADR-261). Text níže je původní návrh.
 
 - **Editor bloků:** šablona je strom JSON bloků (sekce, sloupce, text, obrázek, tlačítko, oddělovač, patička, blok s proměnnou). Editor ve webu s přetažením i klávesnicí, náhled na šířce mobilu a počítače. Text v blocích je omezený rich text (tučné, kurzíva, odkaz, seznam), ne libovolné HTML.
 - **Vykreslení** na serveru ze stromu do HTML pro e-mail (tabulky a vložené styly kvůli klientům pošty) a vždy i textová verze. Knihovna pro e-mailové HTML (například MJML) se posoudí v M5 podle licence a závislostí, jinak vlastní vykreslovač. CSP webu (ADR-157) se náhledu netýká, náhled běží v sandboxovaném iframe bez skriptů.
@@ -488,7 +490,8 @@ První část okruhu MK, větev `feat/mk1-marketing` (29. 12. 2026), ADR-240 až
 | M5 formuláře | Hotovo: editor, kód pro vložení, hostovaná stránka, skript bez cookies, CORS podle povolených původů, Origin a Referer, skryté pole, časový token, výpočetní výzva, kvóty ve Valkey, denní strop potvrzení, stejná odpověď. |
 | M6 doručení | Částečně: port `EmailTransport` s vypnutým a testovacím transportem, potvrzovací zpráva přes port, webhooky poskytovatele, potlačovací seznam, hlavičky RFC 8058. Připraveno: `packages/outbound-gateway` s portem úložiště kvót `QuotaStore`, katalogem limitů od aplikace a transportem s ochranou proti SSRF (ADR-255). Zbývá: výběr poskytovatele (O1) a adaptér, implementace `QuotaStore` nad Valkey Marketingu, brána odesílání s pooly transactional a bulk a nahřívání. |
 | M12 výmaz | Částečně: zámek, výmaz s deníkem výmazů, potvrzení do CRM, přehrání po obnově. Zbývá: výmaz odběratele bez vazby na CRM se schválením druhou osobou. |
-| M7 až M11, M13, M14 | Nezačato. |
+| M7 šablony | Hotovo ve větvi `feat/marketing-m7-sablony` (kontrakt Marketingu v0.2, ADR-258 až ADR-264 čekají na schválení vlastníkem): sdílený balíček `packages/email-templates` (strom bloků, kontrola se stejnými cestami chyb v API i webu, vykreslení do HTML e-mailu a textové verze s očekávaným výstupem v testech, výběr jazykové varianty), šablony s neměnnými verzemi, připnutím pro kampaně (port `TemplatesPort`) a uchováním podle politiky, povinná patička s identifikací odesílatele, jazyky podle politiky a balíčku povinných textů (dodaný `en`), bezpečnost bez HTML od uživatele, náhled s ukázkovými daty a s daty odběratele s auditem, testovací odeslání na ověřenou adresu přes port `EmailTransport`, editor ve webu s přetažením, náhledem desktop a mobil a verzemi, CSP webu pro náhled. Zbývá: podmíněné bloky a atributy z CRM v proměnných (M8 a M3), nahrání obrázků do vlastního úložiště (volba bucketu), další jazyky balíčků patičky (překlady za běhu nebo balíčky, revize P9), správa politiky `template_locales` ve webu. |
+| M8 až M11, M13, M14 | Nezačato. |
 
 ## Zdroje
 
@@ -517,6 +520,10 @@ Neověřeno a předáno právníkovi: přesné znění § 89 odst. 3 zákona 127
 - Release workflow a aplikace ArgoCD pro Marketing až s první nasaditelnou verzí s poskytovatelem e-mailu.
 - Klient marketing má v CRM rozsah dat celé firmy.
 - Implementace bodů CRM a dalšího kroku: větev `feat/mk1-navazujici`, kontrakt CRM v1.54, ADR-250 až ADR-256 (stav v oddílu 22).
+
+## Rozhodnutí vlastníka k M7 (otevřené)
+
+Návrhy z implementace šablon ke schválení: ADR-258 až ADR-264, texty patičky v angličtině (`i18n/marketing/en.json`) ke kontrole s právníkem (P9), adresa `bulk` v `MARKETING_SENDERS` po prostředích a výchozí hodnoty politik `template_*`.
 
 ## Rozhodnutí vlastníka 29. 12. 2026 po navazujících úpravách
 

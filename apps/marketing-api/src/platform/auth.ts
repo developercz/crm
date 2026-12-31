@@ -15,6 +15,9 @@ export type Identity = {
   displayName: string
   // Klient, který token vydal (azp). Účet služby klienta crm čte stav souhlasu (ADR-224 bod 5).
   clientId: string | null
+  // Ověřená e-mailová adresa uživatele z nároků email a email_verified, jinak null. Jen na ni jde testovací odeslání
+  // šablony (ADR-263).
+  verifiedEmail: string | null
 }
 
 export type Authenticator = (authorization: string | undefined) => Promise<Identity>
@@ -59,6 +62,8 @@ export function createAuthenticator(opts: { issuer: string; audience: string; ro
     const raw = (payload as { realm_access?: { roles?: unknown } }).realm_access?.roles
     const roles = (Array.isArray(raw) ? raw : []).filter((r): r is string => typeof r === 'string' && opts.roles.includes(r))
     const claim = (k: string) => (typeof payload[k] === 'string' ? (payload[k] as string) : null)
-    return { subject: payload.sub.toLowerCase(), issuer: opts.issuer, organization, roles, displayName: claim('name') ?? claim('preferred_username') ?? payload.sub, clientId: claim('azp') }
+    const email = claim('email')
+    const verifiedEmail = email && payload.email_verified === true ? email : null
+    return { subject: payload.sub.toLowerCase(), issuer: opts.issuer, organization, roles, displayName: claim('name') ?? claim('preferred_username') ?? payload.sub, clientId: claim('azp'), verifiedEmail }
   }
 }

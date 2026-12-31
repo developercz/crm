@@ -147,6 +147,40 @@ export function checkContractRules(doc: Doc): string[] {
   return errors
 }
 
+// Discriminator s mapping je v kontraktu kvůli OpenAPI (bez mapping by hodnotou byl název schématu), Ajv mapping
+// nepodporuje a odvodí ho z const ve větvích. Mapping se proto ověří proti const každé větve a pro Ajv odebere. Rozpor
+// zastaví start (ADR-258).
+export function checkDiscriminators(doc: Doc): string[] {
+  const errors: string[] = []
+  const walk = (node: any, path: string) => {
+    if (Array.isArray(node)) return node.forEach((n, i) => walk(n, `${path}/${i}`))
+    if (!node || typeof node !== 'object') return
+    const d = node.discriminator
+    if (d) {
+      const branches: string[] = (node.oneOf ?? []).map((b: Doc) => b.$ref)
+      const mapping: Record<string, string> = d.mapping ?? {}
+      if (!d.mapping) errors.push(`${path}: discriminator bez mapping`)
+      for (const [value, ref] of Object.entries(mapping)) {
+        if (!branches.includes(ref)) errors.push(`${path}: mapping ${value} nevede na větev oneOf`)
+        else if (resolveRef(doc, ref)?.properties?.[d.propertyName]?.const !== value) errors.push(`${path}: mapping ${value} neodpovídá const větve ${ref}`)
+      }
+      if (branches.length !== Object.keys(mapping).length) errors.push(`${path}: mapping nepokrývá všechny větve`)
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== 'discriminator') walk(v, `${path}/${k}`)
+  }
+  walk(doc.components?.schemas ?? {}, '#/components/schemas')
+  walk(doc.paths ?? {}, '#/paths')
+  return errors
+}
+
+function stripMappings(doc: Doc, node: any): any {
+  if (Array.isArray(node)) return node.map((n) => stripMappings(doc, n))
+  if (!node || typeof node !== 'object') return node
+  const out: Doc = {}
+  for (const [k, v] of Object.entries(node)) out[k] = k === 'discriminator' ? { propertyName: (v as Doc).propertyName } : stripMappings(doc, v)
+  return out
+}
+
 // Required u polí jen pro čtení platí jen pro odpovědi (OpenAPI 3.1), v těle požadavku se nevyžadují.
 function forRequest(node: any): any {
   if (Array.isArray(node)) return node.map(forRequest)
@@ -164,14 +198,14 @@ export function loadContract(path: string): Contract {
 }
 
 export function contractFromDoc(doc: Doc): Contract {
-  const ruleErrors = checkContractRules(doc)
+  const ruleErrors = [...checkContractRules(doc), ...checkDiscriminators(doc)]
   if (ruleErrors.length) throw new Error(`Kontrakt Marketingu porušuje pravidla (ADR-94, ADR-240):\n${ruleErrors.join('\n')}`)
 
-  const rewrite = (schema: unknown) => JSON.parse(JSON.stringify(schema).replaceAll('#/components/schemas/', 'contract#/$defs/'))
+  const rewrite = (schema: unknown) => JSON.parse(JSON.stringify(stripMappings(doc, schema)).replaceAll('#/components/schemas/', 'contract#/$defs/'))
   const defs = rewrite(doc.components?.schemas ?? {})
   const makeAjv = (coerce: boolean, schemas: unknown) => {
     // Výchozí hodnoty jen do parametrů, do těla ne, aby PATCH nepřepsal neuvedená pole.
-    const ajv = new Ajv2020({ strict: false, allErrors: true, coerceTypes: coerce ? 'array' : false, useDefaults: coerce })
+    const ajv = new Ajv2020({ strict: false, discriminator: true, allErrors: true, coerceTypes: coerce ? 'array' : false, useDefaults: coerce })
     addFormats.default(ajv)
     ajv.addSchema({ $id: 'contract', $defs: schemas })
     return ajv

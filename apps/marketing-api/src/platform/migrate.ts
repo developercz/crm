@@ -45,7 +45,7 @@ export function findDestructive(sql: string): string[] {
 }
 
 // Schémata dat Marketingu, kde každá tabulka nese tenant_id s vynucenou RLS.
-export const DATA_SCHEMAS = ['platform', 'settings', 'audit', 'audience', 'consent', 'forms', 'delivery', 'privacy', 'crm_connector']
+export const DATA_SCHEMAS = ['platform', 'settings', 'audit', 'audience', 'consent', 'forms', 'delivery', 'templates', 'privacy', 'crm_connector']
 // Registr tenantů má RLS zapnutou bez FORCE, aby ho funkce vlastníka našly před nastavením tenanta (migrace tenants 0001).
 export const REGISTRY_TABLES = ['tenants.tenants', 'tenants.identities']
 // Tabulka historie migrací tenanta nemá.
@@ -86,6 +86,8 @@ export async function checkTenantIsolation(client: pg.ClientBase): Promise<Isola
 
 // Tabulky jen pro přidávání. Aplikační role je smí číst a přidávat, nikdy měnit ani mazat (ADR-131, ADR-227 bod 2).
 export const APPEND_ONLY = ['audit.log', 'consent.evidence']
+// Neměnné řádky, které uchování po lhůtě maže. Aplikační role je smí číst, přidávat a mazat, nikdy měnit (ADR-261).
+export const IMMUTABLE_ROWS = ['templates.template_versions']
 
 // Nastaví práva aplikační role. Role musí existovat, nesmí být superuživatel, mít BYPASSRLS ani vlastnit tabulky,
 // jinak by RLS neplatila a migrace skončí chybou (ADR-131, ADR-229).
@@ -108,6 +110,7 @@ export async function grantRuntime(client: pg.ClientBase, role: string): Promise
     await client.query(`REVOKE ALL ON ${t} FROM ${role}`)
     if (SYSTEM_TABLES.includes(t) || REGISTRY_TABLES.includes(t)) await client.query(`GRANT SELECT ON ${t} TO ${role}`)
     else if (APPEND_ONLY.includes(t)) await client.query(`GRANT SELECT, INSERT ON ${t} TO ${role}`)
+    else if (IMMUTABLE_ROWS.includes(t)) await client.query(`GRANT SELECT, INSERT, DELETE ON ${t} TO ${role}`)
     else await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${t} TO ${role}`)
   }
 }

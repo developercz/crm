@@ -4,10 +4,11 @@ Samostatná aplikace pro souhlasy, formuláře, kampaně a řady (ADR-221, ADR-2
 
 | Dokument | Obsah |
 |---|---|
-| `api/marketing-openapi-v0.1.yaml` | Kontrakt API Marketingu, zdroj tras, validace a oprávnění (ADR-240) |
+| `api/marketing-openapi-v0.2.yaml` | Kontrakt API Marketingu, zdroj tras, validace a oprávnění (ADR-240), verze 0.1 je historická |
 | `architektura/registr-modulu.md` | Moduly, procesy, porty a pravidla hranic |
 | `data/datovy-model.md` | Schémata a tabulky podle migrací, izolace tenantů |
 | `bezpecnost/threat-model.md` | Hrozby a opatření |
+| `ux/obrazovky.md` | Obrazovky webu Marketingu podle implementace |
 | `provoz/provoz.md` | Provoz, alerty, dead letter, blokace odesílání |
 | `provoz/obnova-ze-zalohy.md` | Obnova ze zálohy s deníky souhlasů a výmazů |
 | `provoz/identita.md` | Realm marketing, zprostředkování identity z CRM, klienti |
@@ -15,7 +16,7 @@ Samostatná aplikace pro souhlasy, formuláře, kampaně a řady (ADR-221, ADR-2
 | `provoz/sladeni-s-crm.md` | Co sladit po sloučení změn CRM C-M1 až C-M4 |
 | `provoz/schemas/` | Schémata položek deníku souhlasů a deníku výmazů |
 
-Kód je v `apps/marketing-api` a `apps/marketing-web`, sdílené balíčky v `packages/standard-webhooks` a `packages/i18n-runtime`, texty v `i18n/marketing`, nasazení v `deploy/marketing`.
+Kód je v `apps/marketing-api` a `apps/marketing-web`, sdílené balíčky v `packages/standard-webhooks`, `packages/i18n-runtime` a `packages/email-templates` (model, kontrola a vykreslení šablon, ADR-258), texty v `i18n/marketing`, nasazení v `deploy/marketing`.
 
 Příkazy:
 

@@ -22,8 +22,15 @@ describe('katalog textů webu', () => {
       'web.channel': ['form', 'double_opt_in', 'preference_center', 'one_click', 'admin', 'complaint', 'erasure', 'journal_replay'],
       'web.suppression_reason': ['manual', 'hard_bounce', 'soft_bounce', 'complaint', 'erasure'],
       'web.source': ['form', 'crm', 'api'],
+      'web.templates.block_': ['heading', 'text', 'image', 'button', 'divider', 'spacer', 'columns', 'footer'],
+      'web.templates.align_': ['left', 'center', 'right'],
+      'web.templates.padding_': ['none', 'small', 'medium', 'large'],
     }
-    for (const [prefix, values] of Object.entries(families)) for (const v of values) expect(catalog[`${prefix}.${v}`], `${prefix}.${v}`).toBeTruthy()
+    for (const [prefix, values] of Object.entries(families))
+      for (const v of values) {
+        const key = prefix.endsWith('_') ? `${prefix}${v}` : `${prefix}.${v}`
+        expect(catalog[key], key).toBeTruthy()
+      }
   })
 
   it('kód webu neformátuje ručně a nemá text natvrdo v JSX', () => {

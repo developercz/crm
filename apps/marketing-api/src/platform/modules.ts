@@ -6,7 +6,7 @@ import type { TenantTx } from './db.js'
 
 export type ModuleCategory = 'platform' | 'domain' | 'connector'
 
-export type Principal = { kind: 'user' | 'client'; id: string; roles: string[]; permissions: string[]; displayName: string; clientId: string | null }
+export type Principal = { kind: 'user' | 'client'; id: string; roles: string[]; permissions: string[]; displayName: string; clientId: string | null; verifiedEmail: string | null }
 
 export type HandlerResult = { status: number; body?: unknown; headers?: Record<string, string>; type?: string }
 

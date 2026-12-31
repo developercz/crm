@@ -471,3 +471,161 @@ code {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Editor šablon (ADR-264). Na úzké obrazovce jsou seznam bloků a vlastnosti pod sebou. */
+.field.wide {
+  max-inline-size: none;
+}
+.field select {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--mk-muted);
+  border-radius: var(--mk-radius);
+  background: var(--mk-card);
+  color: var(--mk-ink);
+  max-inline-size: 100%;
+}
+.editor-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--mk-space);
+  align-items: start;
+}
+@media (max-width: 60rem) {
+  .editor-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.block-list {
+  list-style: none;
+  margin: 0 0 var(--mk-space);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.block-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  background: var(--mk-card);
+  cursor: default;
+  outline: none;
+}
+.block-item[data-selected] {
+  border-color: var(--mk-accent);
+  box-shadow: inset 0.25rem 0 0 var(--mk-accent);
+  background: #eef6f4;
+}
+.block-item[data-focus-visible] {
+  outline: 3px solid var(--mk-focus);
+  outline-offset: 2px;
+}
+.block-item[data-dragging] {
+  opacity: 0.5;
+}
+.block-item.has-error {
+  border-color: var(--mk-danger);
+}
+.react-aria-DropIndicator[data-drop-target] {
+  outline: 2px solid var(--mk-accent);
+}
+.block-title {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.block-actions {
+  display: flex;
+  gap: 0.25rem;
+}
+.drag-handle,
+.icon-button {
+  font: inherit;
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  background: var(--mk-card);
+  color: var(--mk-ink);
+  cursor: pointer;
+}
+.drag-handle {
+  cursor: grab;
+}
+.drag-handle[data-focus-visible],
+.icon-button[data-focus-visible],
+.segmented [data-focus-visible] {
+  outline: 3px solid var(--mk-focus);
+  outline-offset: 2px;
+}
+.badge-error {
+  background: #fbeaec;
+  color: var(--mk-danger);
+}
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.column-edit {
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  margin: 0 0 var(--mk-space);
+  padding: 0.5rem var(--mk-space);
+}
+.block-errors {
+  padding-inline-start: 1.25rem;
+}
+.segmented {
+  display: inline-flex;
+  border: 2px solid var(--mk-accent);
+  border-radius: var(--mk-radius);
+  overflow: hidden;
+}
+.segmented .react-aria-ToggleButton {
+  font: inherit;
+  border: 0;
+  padding: 0.45rem 0.9rem;
+  background: var(--mk-card);
+  color: var(--mk-accent-strong);
+  cursor: pointer;
+}
+.segmented .react-aria-ToggleButton[data-selected] {
+  background: var(--mk-accent);
+  color: var(--mk-accent-ink);
+}
+.preview-frame {
+  overflow: auto;
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  background: var(--mk-surface);
+  max-inline-size: 100%;
+}
+.preview-frame iframe {
+  display: block;
+  border: 0;
+  block-size: 40rem;
+  background: #fff;
+}
+.preview-desktop iframe {
+  inline-size: 640px;
+}
+.preview-mobile iframe {
+  inline-size: 360px;
+}
+.warnings {
+  color: var(--mk-warn);
+  padding-inline-start: 1.25rem;
+}
+.preview-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--mk-surface);
+  padding: var(--mk-space);
+  border-radius: var(--mk-radius);
+}

@@ -8,7 +8,13 @@ import { msg, problems } from '../../platform/problem.js'
 
 // Politiky tenanta a povolené původy formulářů (CLAUDE.md, ADR-231). Odebraný původ přestane platit u všech formulářů,
 // protože formulář používá průnik svých původů s aktivními původy tenanta.
-export type SettingsPort = { activeOrigins(tx: TenantTx): Promise<string[]> }
+export type SenderIdentity = { legalName: string; address: string; registration: string | null }
+
+export type SettingsPort = {
+  activeOrigins(tx: TenantTx): Promise<string[]>
+  // Identifikace odesílatele pro patičku obchodního sdělení, null dokud ji správce nevyplní (ADR-260).
+  senderIdentity(tx: TenantTx): Promise<SenderIdentity | null>
+}
 
 async function policyVersion(tx: TenantTx): Promise<number> {
   await tx.insertInto('settings.policy_state').values({ tenant_id: tx.tenantId, changed_by: null, changed_at: null }).onConflict((oc) => oc.column('tenant_id').doNothing()).execute()
@@ -20,6 +26,14 @@ export function settingsModule(deps: { contract: Contract; policies: PolicyReade
     async activeOrigins(tx) {
       return (await tx.selectFrom('settings.allowed_origins').select('origin').where('removed_at', 'is', null).orderBy('origin').execute()).map((r) => r.origin)
     },
+    async senderIdentity(tx) {
+      const r = await tx.selectFrom('settings.sender_identity').select(['legal_name', 'address', 'registration']).executeTakeFirst()
+      return r ? { legalName: r.legal_name, address: r.address, registration: r.registration } : null
+    },
+  }
+  const identityBody = async (tx: TenantTx) => {
+    const r = await tx.selectFrom('settings.sender_identity').select(['legal_name', 'address', 'registration', 'version', 'changed_at']).executeTakeFirst()
+    return r ? { legal_name: r.legal_name, address: r.address, registration: r.registration, version: r.version, updated_at: r.changed_at.toISOString() } : { legal_name: null, address: null, registration: null, version: 0, updated_at: null }
   }
   const policiesBody = async (tx: TenantTx) => ({ values: await deps.policies.all(tx), defaults: deps.contract.policyDefaults, version: await policyVersion(tx) })
   return {
@@ -51,6 +65,26 @@ export function settingsModule(deps: { contract: Contract; policies: PolicyReade
           // Důvod změny se do auditu nepřenáší, mohl by obsahovat osobní údaj. Audit nese názvy politik.
           await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.policies_changed', entityType: 'policies', entityId: null, changedFields: Object.keys(values), correlationId: ctx.correlationId })
           const body = await policiesBody(ctx.tx)
+          return { status: 200, body, headers: { ETag: etag(body.version) } }
+        },
+        async getSenderIdentity(ctx) {
+          const body = await identityBody(ctx.tx)
+          return { status: 200, body, headers: { ETag: etag(body.version) } }
+        },
+        async updateSenderIdentity(ctx) {
+          const b = ctx.body as { legal_name: string; address: string; registration: string | null }
+          const current = await identityBody(ctx.tx)
+          requireVersion(ctx.ifMatch, current.version)
+          const values = { legal_name: b.legal_name.trim(), address: b.address.trim(), registration: b.registration?.trim() || null, changed_by: ctx.principal.id, changed_at: new Date() }
+          const errors = (['legal_name', 'address'] as const).filter((k) => !values[k]).map((k) => ({ field: k, message: msg('api.schema.min_length', { limit: 1 }) }))
+          if (errors.length) throw problems.validation(errors)
+          await ctx.tx
+            .insertInto('settings.sender_identity')
+            .values({ tenant_id: ctx.tenantId, ...values })
+            .onConflict((oc) => oc.column('tenant_id').doUpdateSet((eb) => ({ ...values, version: eb('settings.sender_identity.version', '+', 1) })))
+            .execute()
+          await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'settings.sender_identity_changed', entityType: 'sender_identity', entityId: null, changedFields: ['legal_name', 'address', 'registration'], correlationId: ctx.correlationId })
+          const body = await identityBody(ctx.tx)
           return { status: 200, body, headers: { ETag: etag(body.version) } }
         },
         async listAllowedOrigins(ctx) {

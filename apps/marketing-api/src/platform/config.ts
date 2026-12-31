@@ -12,6 +12,10 @@ export type S3JournalConfig = { endpoint: string | null; region: string; bucket:
 // Klíč otisku se nerotuje, protože podle otisku se hledá v potlačovacím seznamu (ADR-241).
 export type TenantSecrets = { linkKeys: Buffer[]; emailHashKey: Buffer }
 
+// Adresy From po tenantech: transakční zprávy (potvrzení odběru) a obchodní sdělení z oddělené subdomény (ADR-226 bod 4).
+// Obchodní adresu potřebuje testovací odeslání šablony a později kampaně, bez ní testovací odeslání vrátí 409.
+export type Senders = { transactional: string; bulk?: string }
+
 export type CrmConnection = { tenantId: string; baseUrl: string; tokenUrl: string; clientId: string; clientSecret: string; webhookSecrets: string[]; timeoutMs: number }
 
 export type Config = {
@@ -30,7 +34,7 @@ export type Config = {
   tenantSecrets: Map<string, TenantSecrets>
   quota: { backend: 'valkey' | 'local'; url: string | null; ca: string | null }
   crm: CrmConnection[]
-  email: { transport: 'disabled' | 'memory'; providerWebhookSecrets: Map<string, string[]>; senders: Map<string, { transactional: string }> }
+  email: { transport: 'disabled' | 'memory'; providerWebhookSecrets: Map<string, string[]>; senders: Map<string, Senders> }
   journals: { consent: S3JournalConfig; erasure: S3JournalConfig } | null
 }
 
@@ -90,6 +94,19 @@ function s3(env: Env, prefix: string): S3JournalConfig {
   }
 }
 
+export function parseSenders(raw: unknown): Map<string, Senders> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('MARKETING_SENDERS musí být objekt podle tenantů')
+  const out = new Map<string, Senders>()
+  for (const [tenant, v] of Object.entries(raw as Record<string, Record<string, unknown>>)) {
+    if (!UUID.test(tenant)) throw new Error(`MARKETING_SENDERS: ${tenant} není id tenanta`)
+    if (typeof v?.transactional !== 'string' || !v.transactional) throw new Error(`MARKETING_SENDERS: tenant ${tenant} nemá transactional`)
+    if (v.bulk !== undefined && (typeof v.bulk !== 'string' || !v.bulk)) throw new Error(`MARKETING_SENDERS: tenant ${tenant} má neplatné bulk`)
+    for (const k of Object.keys(v)) if (k !== 'transactional' && k !== 'bulk') throw new Error(`MARKETING_SENDERS: neznámá adresa ${k}`)
+    out.set(tenant, { transactional: v.transactional, ...(typeof v.bulk === 'string' ? { bulk: v.bulk } : {}) })
+  }
+  return out
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const proc = required(env, 'MARKETING_PROCESS') as ProcessRole
   if (!PROCESS_ROLES.includes(proc)) throw new Error(`MARKETING_PROCESS musí být ${PROCESS_ROLES.join(', ')}`)
@@ -138,7 +155,7 @@ export function loadConfig(env: Env = process.env): Config {
     email: {
       transport,
       providerWebhookSecrets: new Map(Object.entries(json<Record<string, string[]>>(env, 'PROVIDER_WEBHOOK_SECRETS', {}))),
-      senders: new Map(Object.entries(json<Record<string, { transactional: string }>>(env, 'MARKETING_SENDERS', {}))),
+      senders: parseSenders(json<unknown>(env, 'MARKETING_SENDERS', {})),
     },
     journals: writesJournals ? { consent: s3(env, 'CONSENT_JOURNAL'), erasure: s3(env, 'ERASURE_JOURNAL') } : null,
   }

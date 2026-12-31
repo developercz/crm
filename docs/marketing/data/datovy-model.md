@@ -8,7 +8,7 @@ Podle migrací v `apps/marketing-api/migrations/<modul>`. Vlastní Postgres Mark
 - Tenant nastaví platforma v transakci přes `set_config('marketing.tenant_id', id, true)`. Bez něj dotaz nevrátí nic a zápis neprojde.
 - `tenants.tenants` a `tenants.identities` mají RLS bez `FORCE`. Najdou je jen funkce `tenants.resolve_tenant(issuer, organization)` a `tenants.active_tenant_ids()` se `SECURITY DEFINER`.
 - Migrace po každém běhu ověří izolaci (`checkTenantIsolation`) a práva aplikační role. Role nesmí být superuživatel, mít BYPASSRLS ani vlastnit tabulky.
-- Aplikační role smí do `audit.log` a `consent.evidence` jen přidávat.
+- Aplikační role smí do `audit.log` a `consent.evidence` jen přidávat. Verze šablon `templates.template_versions` smí číst, přidávat a mazat (uchování), nikdy měnit (ADR-261).
 - Pozor: migrace pod vlastníkem, která mění data v datové tabulce, musí tenanta nastavit sama, jinak kvůli `FORCE` nic nezmění.
 
 Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `default`) zakládá migrace `tenants/0001`. Vydavatele tokenu (realm) přiřazuje tenantovi řádek v `tenants.identities`, který se zapisuje podle prostředí (`provoz/identita.md`).
@@ -24,6 +24,11 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | tenants.tenants, tenants.identities | registr tenantů a vydavatelů tokenů | ne |
 | settings.policies, settings.policy_state | hodnoty politik a verze pro If-Match | ne |
 | settings.allowed_origins | povolené původy formulářů | ne |
+| settings.sender_identity | identifikace odesílatele pro patičku obchodního sdělení: obchodní firma, sídlo, registrační údaje (ADR-260) | ne, údaje firmy |
+| templates.templates | šablony: název, stav, jazyky, výchozí jazyk, platná verze | ne |
+| templates.template_versions | neměnné verze obsahu jako strom bloků v JSON (ADR-258, ADR-261) | ne, obsah kampaně |
+| templates.version_pins | připnutí verze kampaní nebo čekajícím testovacím odesláním, cizí klíč bez kaskády | ne |
+| templates.test_sends | testovací odeslání: verze, jazyk, uživatel, stav, adresa příjemce jen do odeslání (ADR-263) | adresa uživatele do odeslání |
 | audit.log | audit bez těla požadavků a bez důvodů zadaných uživatelem | id uživatele |
 | audience.subscribers | adresa, otisk HMAC, jméno u odběratele bez vazby na CRM, jazyk, zdroj, odkazy na CRM, potvrzení, stav | ano, výmaz je vynuluje |
 | audience.erasure_locks | zámky výmazu podle žádosti CRM | ne |
