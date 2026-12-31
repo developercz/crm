@@ -989,6 +989,17 @@ export type Database = {
     waiver_reason: string | null
     overdue_notified_at: Timestamp | null
   }
+  // Období pozastavení integračního klienta, kdo ho zahájil a ukončil (ADR-257). suspended_by null jen u pozastavení
+  // bez záznamu, kdo ho provedl, z doby před migrací.
+  'integrations.client_suspensions': {
+    id: Generated<string>
+    client_id: string
+    suspended_at: Timestamp
+    suspended_by: string | null
+    activated_at: Timestamp | null
+    activated_by: string | null
+    origin: string
+  }
   'webhooks.subscriptions': {
     id: string
     client_id: string

@@ -435,6 +435,7 @@ Prominutí potvrzení výmazu, upozornění adminů, oprávnění jen pro klient
 | 30.6 | alena.adminova | Role a oprávnění, upravit roli Admin. | Oprávnění Účast integrace na výmazu se nenabízí, uložení role projde. |
 | 30.7 | alena.adminova | Import, HubSpot, mapování. Sekce Jazyk komunikace, u kontaktů přidat hodnotu English s kódem english, pak en. | Kód english ukáže chybu a Uložit nejde, s en se uloží. Zkušební běh hlásí u kontaktu s nepřevoditelným jazykem varování Jazyk komunikace ze zdroje nejde převést. Ostrý běh uloží jazyk ostatním kontaktům. |
 | 30.8 | alena.adminova | Přenos při konverzi, přidat přenos. | Skóre spravované integrací se nenabízí jako pole leadu ani jako cílové pole. |
+| 30.9 | alena.adminova | Druhá žádost s potvrzením po lhůtě u klienta pozastaveného Alenou ve 30.3. Detail klienta v Integracích, pak detail žádosti. | Detail klienta ukazuje Pozastavil: Alena a čas. U žádosti tlačítko Prominout potvrzení chybí a místo něj je vysvětlení, že klienta pozastavila ona. Přes curl s tokenem Aleny 403, v auditu `permission.denied` u žádosti s důvodem `separation_of_duties`. Petr prominout může (ADR-257). |
 
 ## Záznam výsledků
 

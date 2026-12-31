@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Cell, Column, Form, Input, Label, ListBox, ListBoxItem, Popover, Row, Select, SelectValue, Table, TableBody, TableHeader, TextArea, TextField } from 'react-aria-components'
 import { useApi } from '../../api/ApiContext'
+import { waiverAvailability } from './waiverRules'
 import type { ApprovalDecision, ErasureParticipant, ErasureRequest, ErasureWaiverReason, ErasureWithdraw, Page } from '../../api/types'
 import { useUsers } from '../../api/hooks'
 import { useI18n, useT } from '../../i18n/I18n'
@@ -270,12 +271,13 @@ function RequestDetail({ request }: { request: ErasureRequest }) {
 function Participants({ request }: { request: ErasureRequest }) {
   const t = useT()
   const i18n = useI18n()
-  const { can } = useSession()
+  const { can, user } = useSession()
   const { nameOf } = useUsers()
   const [waiving, setWaiving] = useState<string | null>(null)
   if (request.participants === null) return <p className={ui.hint}>{t('privacy.participants_unavailable')}</p>
   if (!request.participants?.length) return null
-  const waivable = (p: ErasureParticipant) => p.status === 'due' && p.client_status === 'suspended' && can('crm:privacy:approve')
+  // Kdo klienta pozastavil, neprominí, a pozastavení bez záznamu, kdo ho provedl, nedovolí prominout nikomu (ADR-257).
+  const waiver = (p: ErasureParticipant) => waiverAvailability(p, user.id, can('crm:privacy:approve'))
   const selected = request.participants.find((p) => p.client_id === waiving)
   return (
     <>
@@ -317,10 +319,14 @@ function Participants({ request }: { request: ErasureRequest }) {
                   ) || '—'}
                 </td>
                 <td>
-                  {waivable(p) ? (
+                  {waiver(p) === 'allowed' ? (
                     <Button className={ui.button} onPress={() => setWaiving(p.client_id)} aria-label={t('privacy.waive_for', { client: p.client_name })}>
                       {t('privacy.waive')}
                     </Button>
+                  ) : waiver(p) === 'blocked_self' ? (
+                    <span className={ui.hint}>{t('privacy.waive_blocked_self')}</span>
+                  ) : waiver(p) === 'blocked_unknown' ? (
+                    <span className={ui.hint}>{t('privacy.waive_blocked_unknown')}</span>
                   ) : (
                     '—'
                   )}

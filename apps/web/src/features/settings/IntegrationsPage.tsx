@@ -265,6 +265,7 @@ const numberOrNull = (v: FormDataEntryValue | null, parse: (s: string) => string
 function EditClient({ client, assignable }: { client: IntegrationClient; assignable: string[] }) {
   const t = useT()
   const i18n = useI18n()
+  const { nameOf } = useUsers()
   const api = useApi()
   const queryClient = useQueryClient()
   const [permissions, setPermissions] = useState(client.permissions)
@@ -294,6 +295,16 @@ function EditClient({ client, assignable }: { client: IntegrationClient; assigna
         </dd>
         <dt>{t('integrations.col_status')}</dt>
         <dd>{t('integrations.status', { status: client.status })}</dd>
+        {client.status === 'suspended' ? (
+          <>
+            <dt>{t('integrations.suspended_by')}</dt>
+            <dd>
+              {client.suspended_by
+                ? t('integrations.suspended_by_value', { name: nameOf(client.suspended_by), date: client.suspended_at ? i18n.dateTime(client.suspended_at) : '—' })
+                : t('integrations.suspended_by_unknown')}
+            </dd>
+          </>
+        ) : null}
         <dt>{t('integrations.erasure_participant')}</dt>
         <dd>{t(client.erasure_participant ? 'integrations.erasure_participant_yes' : 'integrations.erasure_participant_no')}</dd>
         <dt>{t('integrations.bound')}</dt>

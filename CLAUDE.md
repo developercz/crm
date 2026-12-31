@@ -9,7 +9,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - V generovaných textech nepoužívat středníky.
 - Žádné obezličky. Řešit příčinu.
 - Každé architektonické rozhodnutí je ADR v `docs/adr/adr-register.md`. Změna rozhodnutí znamená nový ADR, který starý nahrazuje. Starý se nemaže.
-- Kontrakt API je `docs/api/crm-openapi-v1.54.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
+- Kontrakt API je `docs/api/crm-openapi-v1.55.yaml` (OpenAPI 3.1). Implementace se řídí kontraktem, ne naopak. Změna kontraktu znamená novou verzi souboru a validaci přes `openapi-spec-validator`. Validátor nehlídá nulovatelnost, proto se píše `type: [string, 'null']`, nikdy `nullable`.
 - Pravidla, která se mohou měnit, se nepíšou natvrdo. Jsou to politiky v `/v1/settings/policies` s výchozí hodnotou, nebo oprávnění přiřazená rolím přes `/v1/settings/roles`. Změna nepůsobí zpětně. Každá politika uvádí v `x-policy-evaluation`, zda se čte aktuální hodnota, nebo `policy_snapshot` podprocesu (ADR-62, ADR-74). Citlivá oprávnění mění jen schválení druhou osobou (ADR-78).
 - Tajemství nikdy v gitu. Správce klíčů s rotací (ADR-30).
 
@@ -80,7 +80,7 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Výmaz odběratele propojeného s CRM se žádá jen v CRM. Marketing zamkne odběratele při `privacy.erasure_lock_acquired`, vymaže po `privacy.erasure_completed`, potvrdí výmaz CRM a zapíše vlastní deník výmazů. Odvolání souhlasů a odhlášení se zapisují do deníku souhlasů a po obnově ze zálohy se přehrají dřív, než se zapne odesílání (ADR-225, ADR-227).
 - Udělení, odvolání a odhlášení se v Marketingu zapíšou do deníku souhlasů před potvrzením transakce, selhání vrátí 503. Obnova ze zálohy jde přes `restore-cli block` a `replay` podle `docs/marketing/provoz/obnova-ze-zalohy.md` (ADR-243). Výmaz se v Marketingu řídí stavem oznámení výmazu z CRM a potvrzuje se přes `/v1/erasure-notices/{id}/confirmation` (ADR-244).
 - Obchodní sdělení odchází jen přes port poskytovatele s potlačovacím seznamem, kontrolou souhlasu u každé zprávy, DKIM vlastní domény a hlavičkami List-Unsubscribe a List-Unsubscribe-Post podle RFC 8058. E-maily řad jdou přes poskytovatele s Reply-To na obchodníka, ne ze schránky M365. Pixel a osobní přesměrování odkazů jen se souhlasem s měřením (ADR-226, ADR-227).
-- Chybějící potvrzení výmazu externím účastníkem po lhůtě erasure_participant_due_hours hlásí alert CrmErasureParticipantOverdue a upozornění aktivních držitelů crm:settings:admin v aplikaci (ADR-251), výmaz v CRM na potvrzení nečeká (ADR-233). Potvrzení pozastaveného klienta smí držitel crm:privacy:approve prominout jen s kódem důvodu a auditem, prominutá účast má stav waived a alert ani upozornění nevyvolá (ADR-250).
+- Chybějící potvrzení výmazu externím účastníkem po lhůtě erasure_participant_due_hours hlásí alert CrmErasureParticipantOverdue a upozornění aktivních držitelů crm:settings:admin v aplikaci (ADR-251), výmaz v CRM na potvrzení nečeká (ADR-233). Potvrzení pozastaveného klienta smí držitel crm:privacy:approve prominout jen s kódem důvodu a auditem, prominutá účast má stav waived a alert ani upozornění nevyvolá (ADR-250). Prominout nesmí uživatel, který klienta pozastavil v rozhodném okně účasti (od zámku žádosti do teď včetně trvajícího pozastavení), a u pozastavení bez záznamu, kdo ho provedl, nikdo. Odmítnutí je 403 s auditem permission.denied u žádosti a registr drží období pozastavení v integrations.client_suspensions (ADR-257).
 - Každé odmítnutí 403 se audituje (ADR-149).
 - Sloučení duplicit řídí ADR-68 a ADR-82, vazby záznamů bez sloučení ADR-79. Zápis ke sloučenému záznamu vrací 409 conflict a nepřesměruje se, data ze zdroje jdou k přeživšímu (ADR-172).
 - Hierarchie a týmy jsou v CRM s platností od a do (ADR-58, ADR-70).
@@ -164,8 +164,8 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-256 a historický ADR-11
-docs/api/crm-openapi-v1.54.yaml platný kontrakt (v0.2 až v1.53 jsou historické)
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-257 a historický ADR-11
+docs/api/crm-openapi-v1.55.yaml platný kontrakt (v0.2 až v1.54 jsou historické)
 docs/marketing/                kontrakt, datový model, registr modulů, threat model a provoz Marketingu (ADR-240 až ADR-249)
 docs/integrace/                průvodce pro integrátory a vygenerovaná veřejná část kontraktu (ADR-215)
 docs/config/                   schéma balíčku konfigurace, kopíruje ho image (ADR-211)

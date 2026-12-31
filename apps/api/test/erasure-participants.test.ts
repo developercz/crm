@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
+import { readFileSync } from 'node:fs'
+import { resolve as resolvePath } from 'node:path'
 import { contract, createTestApp, type TestApp } from './helpers.js'
 import { SecretBox } from '../src/platform/secret-box.js'
 import { pinnedHttpsTransport as webhookTransport } from '@crm/outbound-gateway'
@@ -343,5 +345,125 @@ describe('externí účastníci výmazu (ADR-232, ADR-233)', () => {
     }
     // Upozornění jde jen adminům podle crm:settings:admin, obchodník ho nedostane.
     expect(await inbox(auth.owner!)).toEqual([])
+  })
+
+  // Oddělení povinností u prominutí (ADR-257).
+  const setStatus = async (authorization: string, clientId: string, status: 'active' | 'suspended') => {
+    const current = (await send(auth.requester!, 'GET', `/v1/settings/integration-clients/${clientId}`)).json()
+    const res = await send(authorization, 'PATCH', `/v1/settings/integration-clients/${clientId}`, { ifMatch: current.version, payload: { status } })
+    expect(res.statusCode, res.body).toBe(200)
+    return res.json()
+  }
+  const deniedAudit = (requestId: string, actor: string) =>
+    t.db.selectFrom('platform.audit_events').select(['action', 'outcome', 'entity_type', 'reason', 'changed_fields']).where('entity_id', '=', requestId).where('actor_id', '=', actor).where('outcome', '=', 'denied').execute()
+
+  it('kdo klienta pozastavil, potvrzení neprominí: 403 s auditem u žádosti, jiný schvalovatel ano (ADR-257)', async () => {
+    const { c, r } = await overdueParticipant()
+    const url = `/v1/privacy/erasure-requests/${r.id}/participants/${c.id}/waiver`
+    const reason = { reason_code: 'confirmed_outside_crm' }
+    // Pozastavil A (schvalovatel výmazu s crm:integrations:manage). Registr to ví a další úprava to nepřepíše.
+    const suspended = await setStatus(auth.approver!, c.id, 'suspended')
+    expect(suspended).toMatchObject({ status: 'suspended', suspended_by: APPROVER })
+    expect(contract.validateSchema('IntegrationClient', suspended)).toEqual([])
+    const renamed = await send(auth.requester!, 'PATCH', `/v1/settings/integration-clients/${c.id}`, { ifMatch: suspended.version, payload: { name: `${suspended.name} vyřazený` } })
+    expect(renamed.json()).toMatchObject({ changed_by: REQUESTER, suspended_by: APPROVER, suspended_at: suspended.suspended_at })
+    expect((await send(auth.requester!, 'GET', '/v1/settings/integration-clients')).json().items.find((x: { id: string }) => x.id === c.id)).toMatchObject({ suspended_by: APPROVER })
+    expect(await participantOf(r.id, c.id)).toMatchObject({ suspended_by: [APPROVER], suspended_by_unknown: false })
+
+    const denied = await send(auth.approver!, 'POST', url, { key: randomUUID(), payload: reason })
+    expect(denied.statusCode, denied.body).toBe(403)
+    expect(denied.json().detail).toBe('Potvrzení nemůžete prominout, protože jste tohoto klienta pozastavili. Prominutí musí schválit jiný schvalovatel výmazu.')
+    expect(await deniedAudit(r.id, APPROVER)).toEqual([{ action: 'permission.denied', outcome: 'denied', entity_type: 'erasure_request', reason: 'separation_of_duties', changed_fields: [] }])
+    expect(await overdueOf(r.id, c.id)).toHaveLength(1)
+
+    // B klienta nepozastavil a prominout smí.
+    const ok = await send(auth.requester!, 'POST', url, { key: randomUUID(), payload: reason })
+    expect(ok.statusCode, ok.body).toBe(200)
+    expect(ok.json()).toMatchObject({ status: 'waived', suspended_by: [APPROVER], waiver: { waived_by: REQUESTER } })
+    expect(contract.validateSchema('ErasureParticipant', ok.json())).toEqual([])
+    // Aktivace období ukončí, registr pak pozastavení nehlásí.
+    expect(await setStatus(auth.requester!, c.id, 'active')).toMatchObject({ suspended_at: null, suspended_by: null })
+  })
+
+  it('rozhodné okno: opakované pozastavení po zámku vylučuje oba, pozastavení ukončené před zámkem ne (ADR-257)', async () => {
+    const third = randomUUID()
+    const thirdAuth = await t.signIn(third, ['admin'])
+    const c = await register()
+    // A pozastavil a obnovil klienta ještě před zámkem žádosti, to okno účasti neovlivní.
+    await setStatus(auth.approver!, c.id, 'suspended')
+    await setStatus(auth.approver!, c.id, 'active')
+    const r = await requestErasure(await contact(OWNER))
+    await t.deliver()
+    await approve(r)
+    await t.db.updateTable('integrations.erasure_confirmations').set({ due_at: new Date(Date.now() - 60_000) }).where('request_id', '=', r.id).execute()
+    const url = `/v1/privacy/erasure-requests/${r.id}/participants/${c.id}/waiver`
+    const reason = { reason_code: 'no_copy_held' }
+
+    // Po zámku pozastavil B, A obnovil a C pozastavil znovu. B i C jsou v okně, A ne.
+    await setStatus(auth.requester!, c.id, 'suspended')
+    await setStatus(auth.approver!, c.id, 'active')
+    await setStatus(thirdAuth, c.id, 'suspended')
+    expect(await participantOf(r.id, c.id)).toMatchObject({ suspended_by: [REQUESTER, third], suspended_by_unknown: false })
+    for (const [who, id] of [[auth.requester!, REQUESTER], [thirdAuth, third]] as const) {
+      expect((await send(who, 'POST', url, { key: randomUUID(), payload: reason })).statusCode).toBe(403)
+      expect((await deniedAudit(r.id, id)).map((a) => a.reason)).toEqual(['separation_of_duties'])
+    }
+    const ok = await send(auth.approver!, 'POST', url, { key: randomUUID(), payload: reason })
+    expect(ok.statusCode, ok.body).toBe(200)
+  })
+
+  it('pozastavení bez záznamu, kdo ho provedl, nedovolí prominout nikomu (ADR-257, fail-closed)', async () => {
+    const { c, r } = await overdueParticipant()
+    // Starší pozastavení z doby před registrem období, jak ho založí migrace.
+    await t.db.updateTable('integrations.clients').set({ status: 'suspended' }).where('id', '=', c.id).execute()
+    await t.db.insertInto('integrations.client_suspensions').values({ client_id: c.id, suspended_at: new Date(Date.now() - 86_400_000), suspended_by: null, activated_at: null, activated_by: null, origin: 'unknown' }).execute()
+    const client = (await send(auth.requester!, 'GET', `/v1/settings/integration-clients/${c.id}`)).json()
+    expect(client).toMatchObject({ status: 'suspended', suspended_by: null })
+    expect(client.suspended_at).not.toBeNull()
+    expect(await participantOf(r.id, c.id)).toMatchObject({ suspended_by: [], suspended_by_unknown: true })
+    for (const [who, id] of [[auth.approver!, APPROVER], [auth.requester!, REQUESTER]] as const) {
+      const res = await send(who, 'POST', `/v1/privacy/erasure-requests/${r.id}/participants/${c.id}/waiver`, { key: randomUUID(), payload: { reason_code: 'no_copy_held' } })
+      expect(res.statusCode).toBe(403)
+      expect((await deniedAudit(r.id, id)).map((a) => a.reason)).toEqual(['suspender_unknown'])
+    }
+    // Znovuaktivace pozastavení ukončí a klient může výmaz potvrdit sám.
+    await setStatus(auth.requester!, c.id, 'active')
+    expect((await send(c.token, 'POST', `/v1/erasure-notices/${r.id}/confirmation`, { key: randomUUID(), payload: { counts: { subscribers: 0 } } })).statusCode).toBe(200)
+  })
+
+  it('migrace převezme starší pozastavení z auditu a pozastavení bez záznamu označí jako neznámé (ADR-257)', async () => {
+    const sqlText = readFileSync(resolvePath(import.meta.dirname, '../migrations/integrations/0004_client_suspensions.sql'), 'utf8')
+    const backfill = sqlText.slice(sqlText.indexOf('-- Starší pozastavení z auditu'))
+    const x = await register()
+    const y = await register()
+    const z = await register()
+    // x: pozastavil A, obnovil B, znovu pozastavil B. y: pozastavený mimo API bez auditu. z: aktivní, v auditu jen pozastavení.
+    await setStatus(auth.approver!, x.id, 'suspended')
+    await setStatus(auth.requester!, x.id, 'active')
+    await setStatus(auth.requester!, x.id, 'suspended')
+    await t.db.updateTable('integrations.clients').set({ status: 'suspended' }).where('id', '=', y.id).execute()
+    await t.db.insertInto('platform.audit_events').values({ actor_type: 'user', actor_id: APPROVER, action: 'integration.client_suspended', entity_type: 'integration_client', entity_id: z.id, changed_fields: ['status'], occurred_at: new Date(), outcome: 'success', reason: null, correlation_id: null }).execute()
+    const rows = await t.db
+      .transaction()
+      .execute(async (tx) => {
+        await sql`DELETE FROM integrations.client_suspensions`.execute(tx)
+        await sql.raw(backfill).execute(tx)
+        const out = await tx.selectFrom('integrations.client_suspensions').select(['client_id', 'suspended_by', 'activated_by', 'origin', sql<boolean>`activated_at IS NULL`.as('open')]).where('client_id', 'in', [x.id, y.id, z.id]).orderBy('suspended_at').execute()
+        throw Object.assign(new Error('rollback'), { out })
+      })
+      .catch((e: { out?: unknown }) => {
+        if (!e.out) throw e
+        return e.out as { client_id: string; suspended_by: string | null; activated_by: string | null; origin: string; open: boolean }[]
+      })
+    const of = (id: string) => rows.filter((r) => r.client_id === id).map(({ suspended_by, activated_by, origin, open }) => ({ suspended_by, activated_by, origin, open }))
+    expect(of(x.id)).toEqual([
+      { suspended_by: APPROVER, activated_by: REQUESTER, origin: 'audit', open: false },
+      { suspended_by: REQUESTER, activated_by: null, origin: 'audit', open: true },
+    ])
+    expect(of(y.id)).toEqual([{ suspended_by: null, activated_by: null, origin: 'unknown', open: true }])
+    // Konec neznámý, období se uzavře časem migrace, aby zůstalo v okně dřívějších účastí.
+    expect(of(z.id)).toEqual([{ suspended_by: APPROVER, activated_by: null, origin: 'audit', open: false }])
+    // Klienti se vrátí do aktivního stavu, aby nepřekáželi ostatním testům.
+    await t.db.updateTable('integrations.clients').set({ status: 'active' }).where('id', '=', y.id).execute()
   })
 })

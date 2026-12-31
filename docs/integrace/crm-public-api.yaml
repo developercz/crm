@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: CRM API pro integrace
-  version: 1.54.0
+  version: 1.55.0
   description: Veřejná část kontraktu CRM pro integrační klienty, vygenerovaná z docs/api skriptem tools/ci/public-contract.py.
     Obsahuje jen operace dostupné integracím. Přihlášení, kvóty, idempotence, chyby, webhooky a zastarávání popisuje průvodce
     docs/integrace.

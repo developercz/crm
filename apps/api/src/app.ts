@@ -420,6 +420,7 @@ async function handleAuditingDenied(
         entityType: rule?.entityType ?? 'operation',
         entityId: rule ? (valid ? String(raw) : null) : op.operationId,
         changedFields: err.missing,
+        reason: err.auditReason,
         correlationId: String(req.id),
       })
     } catch (auditErr) {
