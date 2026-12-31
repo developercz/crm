@@ -23,7 +23,7 @@ configMapGenerator:
       - ERASURE_JOURNAL_S3_BUCKET=marketing-prod-erasure-journal
       - S3_ENDPOINT=https://storage.example.cz
       # Odesílatel transakčních zpráv po tenantech na odesílací subdoméně mimo firemní poštu (ADR-226 bod 4).
-      - 'MARKETING_SENDERS={"7e000000-0000-4000-8000-000000000001":{"transactional":"Potvrzení odběru <potvrzeni@info.example.cz>"}}'
+      - 'MARKETING_SENDERS={"7e000000-0000-4000-8000-000000000001":{"transactional":"Potvrzení odběru <potvrzeni@info.example.cz>","bulk":"Novinky <novinky@news.example.cz>"}}'
 images:
   - name: marketing-api
     newName: ghcr.io/developercz/marketing-api

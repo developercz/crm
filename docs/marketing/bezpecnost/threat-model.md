@@ -19,6 +19,13 @@
 | Záměna prostředí databáze | značka prostředí v databázi, neshoda zastaví migrace | `platform/migrate.ts` |
 | Kompromitace procesu inbound | proces inbound nemá klíče deníků, NetworkPolicy jen do databáze | ADR-248 |
 | Rozjetí klienta CRM a kontraktu CRM (chybějící událost nebo pole, výmaz se nepropíše) | kontraktový test klienta proti veřejné části kontraktu CRM v main včetně katalogu odebíratelných událostí, bez podmíněného přeskočení | ADR-256 |
+| XSS nebo podvržený obsah v šabloně a v jejím náhledu | API nepřijímá HTML, jen strom uzlů s kontrolou, escapování každého textu a proměnné, proměnné jen v textu, odkazy jen https s doménou, mailto a tel, výstup bez skriptu a prvku style, náhled v iframe se sandbox bez oprávnění, vykreslovač strom znovu ověří | ADR-259, `packages/email-templates/test/templates.test.ts` |
+| Měřicí pixel nebo přesměrování vložené do šablony ručně | obrázky jen z povolených domén, odkaz na veřejný host Marketingu nejde vložit, měření doplní až odesílání se souhlasem | ADR-259, ADR-227 bod 5 |
+| Obchodní sdělení bez povinných náležitostí | patička povinná při uložení, texty z balíčku jazyka varianty, bez identifikace odesílatele nejde testovací odeslání ani vykreslení pro kampaň | ADR-260, `test/templates.test.ts` |
+| Změna šablony změní naplánovanou kampaň | neměnné verze bez práva UPDATE, připnutí s cizím klíčem bez kaskády | ADR-261 |
+| Zneužití testovacího odeslání k rozesílání | příjemce jen ověřená adresa přihlášeného z tokenu, denní strop, potlačovací seznam, blokace odesílání | ADR-263 |
+| Únik údajů odběratele přes náhled | samostatné oprávnění, audit přístupu s id odběratele, odkazy patičky bez tokenu | ADR-263 |
+| Vložené styly v CSP webu kvůli náhledu | povolené jen atributy style a obrázky https, skripty a prvek style dál zakázané, test v prohlížeči pod CSP z nginx | ADR-264 |
 | Prominuté potvrzení výmazu v CRM | stav `waived` Marketing přijme a výmaz přesto potvrdí, evidence v CRM tak zůstane úplná | ADR-250 |
 
-Otevřené: výmaz odběratele bez vazby na CRM se schválením (M12), brána odchozích volání (M6), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.
+Otevřené: výmaz odběratele bez vazby na CRM se schválením (M12), brána odchozích volání (M6), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči, nahrání obrázků šablon do vlastního úložiště s kontrolou typu (bez SVG).

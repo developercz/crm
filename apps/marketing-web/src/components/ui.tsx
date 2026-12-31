@@ -23,11 +23,11 @@ export function Btn({ variant = 'primary', ...props }: ButtonProps & { variant?:
   return <Button {...props} className={`btn btn-${variant}`} />
 }
 
-export function Field(props: { label: string; name: string; value: string; onChange(v: string): void; type?: string; description?: string; error?: string; isRequired?: boolean; multiline?: boolean; autoComplete?: string }) {
+export function Field(props: { label: string; name: string; value: string; onChange(v: string): void; type?: string; description?: string; error?: string; isRequired?: boolean; multiline?: boolean; autoComplete?: string; isReadOnly?: boolean; inputMode?: 'numeric' | 'url' | 'email' | 'text' }) {
   return (
-    <TextField className="field" validationBehavior="aria" name={props.name} value={props.value} onChange={props.onChange} type={props.type ?? 'text'} isRequired={props.isRequired ?? false} isInvalid={!!props.error} {...(props.autoComplete ? { autoComplete: props.autoComplete } : {})}>
+    <TextField className="field" validationBehavior="aria" name={props.name} value={props.value} onChange={props.onChange} type={props.type ?? 'text'} isRequired={props.isRequired ?? false} isReadOnly={props.isReadOnly ?? false} isInvalid={!!props.error} {...(props.autoComplete ? { autoComplete: props.autoComplete } : {})}>
       <Label>{props.label}</Label>
-      {props.multiline ? <TextArea rows={3} /> : <Input />}
+      {props.multiline ? <TextArea rows={3} /> : <Input {...(props.inputMode ? { inputMode: props.inputMode } : {})} />}
       {props.description ? <p className="hint">{props.description}</p> : null}
       <FieldError>{props.error}</FieldError>
     </TextField>

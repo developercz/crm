@@ -13,6 +13,10 @@ import { escapeHtml } from '../../platform/html.js'
 import { decodeCursor, encodeCursor } from '../cursor.js'
 import type { AudiencePort } from '../audience/index.js'
 import { TransportUnavailable, type EmailTransport } from './transport.js'
+import type { Senders } from '../../platform/config.js'
+
+// Port poskytovatele pro moduly, které posílají přes něj (testovací odeslání šablony, ADR-263).
+export { TransportUnavailable, type EmailTransport } from './transport.js'
 
 // Doručení (ADR-226): potlačovací seznam s předností před souhlasem, transakční zpráva double opt-in přes port
 // poskytovatele, události poskytovatele a blokace odesílání po obnově ze zálohy (ADR-243).
@@ -39,7 +43,7 @@ export type DeliveryDeps = {
   localization: Localization
   policies: PolicyReader
   publicBaseUrl: string
-  senders: Map<string, { transactional: string }>
+  senders: Map<string, Senders>
   providerWebhookSecrets: Map<string, string[]>
   metrics: Metrics | null
   audience: AudiencePort

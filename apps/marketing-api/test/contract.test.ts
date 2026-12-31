@@ -48,6 +48,18 @@ describe('kontrakt Marketingu', () => {
     expect(() => contractFromDoc(e)).toThrow(/neodpovídají schématu/)
   })
 
+  it('discriminator šablon má mapping shodný s const větví, rozpor zastaví start', () => {
+    const d = doc()
+    d.components.schemas.TemplateInline.discriminator.mapping.text = '#/components/schemas/TemplateVarNode'
+    expect(() => contractFromDoc(d)).toThrow(/mapping text neodpovídá const větve/)
+    const e = doc()
+    delete e.components.schemas.TemplateBlock.discriminator.mapping
+    expect(() => contractFromDoc(e)).toThrow(/discriminator bez mapping/)
+    // Ajv vybere větev podle type a chyba je jen u pole té větve.
+    const errors = contract.validateBody('createTemplate', 'application/json', { name: 'x', content: { locales: ['cs-CZ'], default_locale: 'cs-CZ', subject: { 'cs-CZ': [{ type: 'text', text: 'a' }] }, preheader: { 'cs-CZ': '' }, theme: { font: 'sans', text_color: '#000000', background: '#ffffff', content_background: '#ffffff', link_color: '#000000' }, blocks: [{ id: 'd1', type: 'divider', color: 'red' }, { id: 'f1', type: 'footer' }] } })
+    expect(errors.map((x) => x.field)).toEqual(['content.blocks.0.color'])
+  })
+
   it('validace těla podle kontraktu s klíči textů a nulovatelnost jen přes type', () => {
     const errors = contract.validateBody('createPurpose', 'application/json', { key: 'X', type: 'marketing' })
     expect(errors.map((e) => e.field)).toEqual(expect.arrayContaining(['key', 'legal_basis', 'texts']))

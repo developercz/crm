@@ -19,6 +19,10 @@
 
 Poskytovatel zatím není vybraný (O1). `EMAIL_TRANSPORT=disabled` nechá potvrzovací zprávy čekat v outboxu a po vyčerpání pokusů skončí v dead letter. Po nasazení adaptéru je vraťte do fronty. `EMAIL_TRANSPORT=memory` je jen pro dev a test, ve staging a produkci ho konfigurace i kontrola manifestů odmítne.
 
+## Adresy odesílatele a šablony
+
+`MARKETING_SENDERS` nese po tenantech adresu `transactional` (potvrzení odběru) a `bulk` (obchodní sdělení z oddělené subdomény, ADR-226 bod 4). Bez `bulk` vrací testovací odeslání šablony 409. Testovací e-maily čekají v outboxu jako `templates.send_test` stejně jako potvrzovací zprávy. Identifikaci odesílatele pro patičku vyplní správce v Nastavení (ADR-260), domény obrázků šablon jsou politika `template_image_hosts` (ADR-259). Úloha `templates.prune_versions` jednou denně maže staré nepřipnuté verze šablon podle `template_version_retention_days` (ADR-261).
+
 ## Image a release
 
 Release workflow pro image Marketingu je další krok. Overlay nesou nulové digesty a ArgoCD aplikace pro Marketing se do té doby nezakládá (ADR-248).
