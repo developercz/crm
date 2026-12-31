@@ -7,7 +7,8 @@ import { useApi, useSession } from '../../api/ApiContext'
 import { ApiError, type Schemas } from '../../api/client'
 import { Btn, Field, Loading, PageHeader, ProblemAlert } from '../../components/ui'
 import { useI18n } from '../../i18n/I18n'
-import { BlockProperties } from './BlockProperties'
+import { DEFAULT_LIMITS } from '@crm/conditions'
+import { BlockProperties, conditionFieldsOf } from './BlockProperties'
 import { addLocale, ADDABLE, check, createBlock, errorsByBlock, findBlock, insertBlock, moveBlock, newContent, removeBlock, removeLocale, reorderRoot, updateBlock, type BlockType } from './editorModel'
 import { MarkupField, SelectField } from './fields'
 import { parsePlain, serializeInline } from './markup'
@@ -30,6 +31,7 @@ export function TemplateEditorPage() {
   const template = useQuery({ queryKey: ['template', id], queryFn: () => api.get<Template>(`/v1/templates/${id}`), enabled: !!id })
   const locales = useQuery({ queryKey: ['template-locales'], queryFn: () => api.get<{ items: Schemas['TemplateLocaleOption'][] }>('/v1/template-locales') })
   const policies = useQuery({ queryKey: ['policies'], queryFn: () => api.get<Schemas['Policies']>('/v1/settings/policies'), enabled: session.can('mk:settings:read') })
+  const attributes = useQuery({ queryKey: ['template-attributes'], queryFn: () => api.get<{ items: Schemas['TemplateAttribute'][] }>('/v1/template-attributes') })
   const [name, setName] = useState('')
   const [content, setContent] = useState<TemplateContent | null>(null)
   const [editLocale, setEditLocale] = useState('')
@@ -60,12 +62,16 @@ export function TemplateEditorPage() {
 
   const options = useMemo(() => {
     const values = policies.data?.values as Record<string, unknown> | undefined
+    const maxNodes = values?.segment_condition_max_nodes as number | undefined
     return {
       allowedLocales: locales.data ? locales.data.items.filter((l) => l.footer_texts).map((l) => l.locale) : null,
       imageHosts: (values?.template_image_hosts as string[] | undefined) ?? null,
       maxBlocks: (values?.template_max_blocks as number | undefined) ?? null,
+      attributes: attributes.data ? attributes.data.items.map((a) => ({ key: a.key, type: a.type })) : null,
+      conditionFields: attributes.data ? conditionFieldsOf(attributes.data.items) : null,
+      ...(maxNodes ? { conditionLimits: { ...DEFAULT_LIMITS, maxNodes } } : {}),
     }
-  }, [locales.data, policies.data])
+  }, [locales.data, policies.data, attributes.data])
 
   const save = useMutation({
     mutationFn: (c: TemplateContent) => (id ? api.patch<Template>(`/v1/templates/${id}`, { name, content: c }, { ifMatch: template.data!.version }) : api.post<Template>('/v1/templates', { name, content: c })),
@@ -206,6 +212,7 @@ export function TemplateEditorPage() {
               block={block}
               locale={editLocale}
               errors={byBlock.blocks.get(block.id) ?? []}
+              attributes={attributes.data?.items ?? []}
               readOnly={!canWrite}
               onChange={(next: Block) => change(updateBlock(content, block.id, () => next))}
               onContent={change}

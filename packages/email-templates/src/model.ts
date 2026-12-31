@@ -2,6 +2,8 @@
 // uzly (odstavec, seznam, text s tučným a kurzívou, odkaz, proměnná), takže API nikdy nečte HTML od uživatele
 // a vykreslovač skládá HTML jen z vlastních značek (ADR-259). Stejné typy používá API, web i budoucí odesílání kampaní.
 
+import type { Condition } from '@crm/conditions'
+
 export type Locale = string
 // Hodnota po jazycích varianty. Klíče jsou přesně jazyky šablony (TemplateContent.locales).
 export type Localized<T> = Record<Locale, T>
@@ -16,8 +18,17 @@ export const VARIABLES = {
 export type VariableName = keyof typeof VARIABLES
 export const VARIABLE_NAMES = Object.keys(VARIABLES) as VariableName[]
 
+// Proměnná z atributu odběratele attr.<klíč> (ADR-283). Smí jen atribut s účelem personalizace (ADR-266 bod 3), seznam
+// atributů předává volající do kontroly. Logická hodnota do textu nepatří, slouží jen podmínce viditelnosti bloku.
+export type AttributeVariable = `attr.${string}`
+export const ATTRIBUTE_VARIABLE_PATTERN = /^attr\.[a-z][a-z0-9_]{1,39}$/
+export const ATTRIBUTE_TYPES = ['string', 'number', 'boolean', 'date', 'datetime', 'string_list'] as const
+export type AttributeType = (typeof ATTRIBUTE_TYPES)[number]
+export const TEXT_ATTRIBUTE_TYPES: readonly AttributeType[] = ['string', 'number', 'date', 'datetime', 'string_list']
+export type AttributeInfo = { key: string; type: AttributeType }
+
 export type TextNode = { type: 'text'; text: string; bold?: boolean; italic?: boolean }
-export type VarNode = { type: 'var'; name: VariableName; fallback?: string }
+export type VarNode = { type: 'var'; name: VariableName | AttributeVariable; fallback?: string }
 export type LinkNode = { type: 'link'; href: string; children: (TextNode | VarNode)[] }
 export type Inline = TextNode | VarNode | LinkNode
 // Předmět a nadpis: jen text a proměnné, bez odkazů. Předmět navíc bez tučného a kurzívy.
@@ -34,20 +45,22 @@ export const SPACER_SIZES = ['small', 'medium', 'large'] as const
 export const FONTS = ['sans', 'serif'] as const
 
 // Vlastnosti vzhledu bloku nahrazují samostatnou sekci: pozadí a odsazení má každý blok v kořeni i ve sloupci.
-type Box = { id: string; background?: string; padding?: Padding }
+// visible_if je podmínka jazyka @crm/conditions nad atributy odběratele s účelem personalizace (ADR-283). Blok se
+// vykreslí jen příjemci, který ji splní. Patička podmínku nemá, je povinná pro každou zprávu.
+type Box = { id: string; background?: string; padding?: Padding; visible_if?: Condition }
 
 export type HeadingBlock = Box & { type: 'heading'; level: 1 | 2 | 3; align: Align; text: Localized<PlainInline[]> }
 export type TextBlock = Box & { type: 'text'; align: Align; content: Localized<RichText> }
 export type ImageBlock = Box & { type: 'image'; src: string; alt: Localized<string>; width: number; align: Align; href?: string }
 export type ButtonBlock = Box & { type: 'button'; label: Localized<string>; href: Localized<string>; align: Align; color: string; text_color: string }
 export type DividerBlock = Box & { type: 'divider'; color: string }
-export type SpacerBlock = { id: string; type: 'spacer'; size: (typeof SPACER_SIZES)[number] }
+export type SpacerBlock = { id: string; type: 'spacer'; size: (typeof SPACER_SIZES)[number]; visible_if?: Condition }
 export type ContentBlock = HeadingBlock | TextBlock | ImageBlock | ButtonBlock | DividerBlock | SpacerBlock
 export type Column = { id: string; blocks: ContentBlock[] }
 export type ColumnsBlock = Box & { type: 'columns'; columns: Column[] }
 // Patička obchodního sdělení s povinnými prvky (označení, odesílatel, odhlášení, centrum preferencí). Je v každé šabloně
 // právě jednou jako poslední blok kořene. Povinné texty doplní vykreslení z balíčků textů, uživatel přidá jen poznámku.
-export type FooterBlock = Box & { type: 'footer'; note?: Localized<RichText> }
+export type FooterBlock = Omit<Box, 'visible_if'> & { type: 'footer'; note?: Localized<RichText> }
 export type Block = ContentBlock | ColumnsBlock | FooterBlock
 
 export type Theme = { font: (typeof FONTS)[number]; text_color: string; background: string; content_background: string; link_color: string }

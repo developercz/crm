@@ -49,7 +49,7 @@ describe('zápis textu v editoru', () => {
     const text = c.blocks[1]!
     if (text.type !== 'text') throw new Error('čekám text')
     text.content['cs-CZ'] = parseRich('[klikni](javascript:alert(1)) a [web](http://www.example.com)')
-    expect(check(c, { allowedLocales: ['cs-CZ'], imageHosts: [], maxBlocks: 150 }, t)).toEqual([
+    expect(check(c, { allowedLocales: ['cs-CZ'], imageHosts: [], maxBlocks: 150, attributes: null, conditionFields: null }, t)).toEqual([
       { field: 'content.blocks.1.content.cs-CZ.0.children.0.href', message: catalog['api.templates.nepovolene_schema_odkazu'] },
       { field: 'content.blocks.1.content.cs-CZ.0.children.2.href', message: catalog['api.templates.nepovolene_schema_odkazu'] },
     ])
@@ -72,7 +72,7 @@ describe('pravidla editoru', () => {
   it('přidaný jazyk má prázdné texty, které kontrola ohlásí, a jde odebrat', () => {
     const original = base()
     const withEn = addLocale(original, 'en-GB')
-    const errors = check(withEn, { allowedLocales: ['cs-CZ', 'en-GB'], imageHosts: [], maxBlocks: 150 }, t)
+    const errors = check(withEn, { allowedLocales: ['cs-CZ', 'en-GB'], imageHosts: [], maxBlocks: 150, attributes: null, conditionFields: null }, t)
     expect(errors.map((e) => e.field)).toEqual(['content.subject.en-GB', 'content.blocks.0.text.en-GB', 'content.blocks.1.content.en-GB'])
     const grouped = errorsByBlock(withEn, errors)
     expect([...grouped.blocks.keys()]).toEqual([withEn.blocks[0]!.id, withEn.blocks[1]!.id])

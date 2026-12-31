@@ -45,5 +45,14 @@
 | Zpráva odběrateli během čekající žádosti | zámek hned při podání | ADR-269 bod 1 |
 | Ztráta výmazu z Marketingu po obnově ze zálohy | položka deníku před potvrzením, přehrání uzavře obnovenou žádost | ADR-271, `test/erasure-requests.test.ts` |
 | Žádost o výmaz zapadne | lhůta politikou, overdue v API, metrika a alert MarketingErasureRequestOverdue | ADR-270 |
+| SQL injection přes podmínku segmentu | podmínka je strom JSON se schématem a statickou kontrolou, pole jen ze seznamu poskytovatelů, hodnoty jen jako parametry dotazu, převody v CASE, test s hodnotou s SQL | ADR-282, `test/segments.test.ts` |
+| Rozdílný výsledek segmentu v SQL a v paměti (zpráva mimo zamýšlené příjemce) | jeden neutrální strom z balíčku, testy vlastností v balíčku i nad databází, kolace und-x-icu, okamžiky v milisekundách | ADR-282 |
+| Zahlcení databáze náhledem nebo snímkem | strop uzlů, hloubky a seznamu, strop času dotazu politikou, strop náhledů na uživatele, strop příjemců kampaně | ADR-284, ADR-286 |
+| Atribut použitý mimo účel z mapování | segment jen atributy s účelem segmentace, šablona jen s personalizací, vynucení i při vykreslení a před snímkem | ADR-266 bod 3, ADR-282, ADR-283 |
+| Hodnota osobního údaje v uložené podmínce | osobní pole jen is_empty a is_not_empty v segmentu i v podmínce bloku | ADR-282 bod 4 |
+| Zpráva odhlášenému nebo potlačenému mezi snímkem a odesláním | brána odesílání M6 ověří souhlas (`ConsentPort.mayReceive`), potlačení, zámek a výmaz těsně před odesláním každé zprávy | ADR-277, ADR-286 bod 4, `test/campaigns.test.ts` |
+| Dvojí odeslání téže zprávy | zpráva kampaně je ve frontě `delivery.outgoing` s id příjemce a jedinečným `dedupe_key`, nejistou zprávu brána znovu pošle až po lhůtě | ADR-276, ADR-286 |
+| Únik údajů odběratelů přes kampaň | snímek, fronta i přehled jen s id a počty, audit bez adres a obsahu | ADR-287, ADR-289 |
+| Zrušená kampaň dál odesílá | zrušení zruší čekající příjemce, composer pro zrušenou kampaň zprávu nesloží | ADR-286 bod 6 |
 
-Otevřené: vynucení účelu atributů v segmentech (M8) a šablonách (M7), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.
+Otevřené: OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

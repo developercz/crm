@@ -1,11 +1,13 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkHref, checkImageSrc, chooseLocale, InvalidTemplate, renderEmail, validateContent, type TemplateContent, type ValidateOptions } from '../src/index.js'
+import { checkHref, checkImageSrc, chooseLocale, InvalidTemplate, issueMessageKey, renderEmail, validateContent, type TemplateContent, type ValidateOptions } from '../src/index.js'
 import { context, sampleContent } from './sample.js'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
-const OPTIONS: ValidateOptions = { allowedLocales: ['cs-CZ', 'en'], imageHosts: ['img.example.com'], blockedLinkHosts: ['forms.example.cz'], maxBlocks: 100 }
+const ATTRS = [{ key: 'mesto', type: 'string' }, { key: 'obrat', type: 'number' }, { key: 'vip', type: 'boolean' }, { key: 'zajmy', type: 'string_list' }] as const
+const COND_FIELDS = [{ key: 'attr.mesto', type: 'string' }, { key: 'attr.vip', type: 'boolean' }, { key: 'attr.zajmy', type: 'multi_enum' }, { key: 'attr.jmeno', type: 'string', personal: true }] as const
+const OPTIONS: ValidateOptions = { allowedLocales: ['cs-CZ', 'en'], imageHosts: ['img.example.com'], blockedLinkHosts: ['forms.example.cz'], maxBlocks: 100, attributes: [...ATTRS], conditionFields: [...COND_FIELDS] }
 
 // Očekávaný výstup je v souborech. Změnu vykreslení je nutné zkontrolovat a soubory přepsat s UPDATE_FIXTURES=1.
 function expectFixture(name: string, actual: string) {
@@ -173,6 +175,56 @@ describe('vykreslení', () => {
     expect(r.html).toContain('href="https://forms.example.cz/v1/public/t/b1-1"')
     expect(r.html).toContain('href="https://forms.example.cz/v1/public/preferences?token=v1.t.u.s"')
     expect(r.html).not.toContain('www.example.com/zkusit')
+  })
+})
+
+// Atributy odběratele v proměnných a podmíněné bloky (ADR-283).
+describe('atributy a podmíněné bloky', () => {
+  const withAttr = (name: string) => mutate((c) => c.blocks[0].text['cs-CZ'].push({ type: 'var', name }))
+  it('proměnná atributu jen s účelem personalizace a typem, který jde vypsat', () => {
+    expect(codes(withAttr('attr.mesto'))).toEqual([])
+    expect(codes(withAttr('attr.neznamy'))).toEqual(['content.blocks.0.text.cs-CZ.2.name atribut_bez_ucelu_personalizace'])
+    expect(codes(withAttr('attr.vip'))).toEqual(['content.blocks.0.text.cs-CZ.2.name atribut_nejde_vypsat'])
+    expect(codes(withAttr('attr.Spatny'))).toEqual(['content.blocks.0.text.cs-CZ.2.name neznama_promenna'])
+    // Bez katalogu atributů (vykreslovač) se proměnná atributu neověřuje proti účelu.
+    expect(codes(withAttr('attr.neznamy'), { ...OPTIONS, attributes: null })).toEqual([])
+  })
+
+  it('podmínka viditelnosti se kontroluje jazykem podmínek bez stavu před zápisem a patička ji nemá', () => {
+    expect(codes(mutate((c) => (c.blocks[3].visible_if = { field: 'attr.vip', op: 'eq', value: true })))).toEqual([])
+    expect(codes(mutate((c) => (c.blocks[3].visible_if = { field: 'attr.obrat', op: 'eq', value: '1' })))).toEqual(['content.blocks.3.visible_if.field condition:unknown_field'])
+    expect(codes(mutate((c) => (c.blocks[3].visible_if = { field: 'attr.mesto', op: 'changed' })))).toEqual(['content.blocks.3.visible_if.op condition:operator_not_allowed'])
+    expect(codes(mutate((c) => (c.blocks[5].columns[1].blocks[1].visible_if = { all: [] })))).toEqual(['content.blocks.5.columns.1.blocks.1.visible_if.all condition:empty_group'])
+    expect(codes(mutate((c) => (c.blocks[6].visible_if = { field: 'attr.vip', op: 'eq', value: true })))).toEqual(['content.blocks.6.visible_if neznama_vlastnost'])
+    expect(codes(mutate((c) => (c.blocks[3].visible_if = { field: 'attr.jmeno', op: 'eq', value: 'Jana' })))).toEqual(['content.blocks.3.visible_if.op condition:personal_value_filter'])
+    expect(codes(mutate((c) => (c.blocks[3].visible_if = { field: 'attr.jmeno', op: 'is_not_empty' })))).toEqual([])
+    expect(issueMessageKey('condition:unknown_field')).toBe('api.conditions.unknown_field')
+    expect(issueMessageKey('chybi_paticka')).toBe('api.templates.chybi_paticka')
+  })
+
+  it('vykreslení vypíše atribut, vynechá blok s nesplněnou podmínkou a bez hodnot ukáže vše', () => {
+    const c = mutate((x) => {
+      x.blocks[0].text['cs-CZ'].push({ type: 'text', text: ' z ' }, { type: 'var', name: 'attr.mesto', fallback: 'Česka' }, { type: 'text', text: ', zájmy ' }, { type: 'var', name: 'attr.zajmy' })
+      x.blocks[3].visible_if = { field: 'attr.vip', op: 'eq', value: true }
+      x.blocks[5].columns[1].blocks[0].visible_if = { field: 'attr.zajmy', op: 'in', value: ['golf'] }
+    })
+    const fields = [...COND_FIELDS]
+    const vip = renderEmail(c, context('cs-CZ', { data: { first_name: 'Jana', 'attr.mesto': 'Brno', 'attr.zajmy': ['golf', 'tenis'] }, visibility: { fields, values: { 'attr.vip': true, 'attr.zajmy': ['golf'] }, today: '2026-12-31' } }))
+    expect(vip.html).toContain('z Brno, zájmy golf, tenis')
+    expect(vip.html).toContain('Vyzkoušet')
+    expect(vip.hiddenBlocks).toEqual([])
+    expect(vip.conditionalBlocks).toEqual(['content.blocks.3', 'content.blocks.5.columns.1.blocks.0'])
+    const other = renderEmail(c, context('cs-CZ', { data: { first_name: 'Petr' }, visibility: { fields, values: {}, today: '2026-12-31' } }))
+    expect(other.html).toContain('z Česka')
+    expect(other.html).not.toContain('Vyzkoušet')
+    expect(other.html).not.toContain('icon.png')
+    expect(other.text).not.toContain('Vyzkoušet')
+    expect(other.links.map((l) => l.id)).not.toContain('b1-1')
+    expect(other.hiddenBlocks).toEqual(['content.blocks.3', 'content.blocks.5.columns.1.blocks.0'])
+    expect(other.emptyVariables).toContain('content.blocks.0.text.cs-CZ.5')
+    const preview = renderEmail(c, context('cs-CZ'))
+    expect(preview.html).toContain('Vyzkoušet')
+    expect(preview.hiddenBlocks).toEqual([])
   })
 })
 

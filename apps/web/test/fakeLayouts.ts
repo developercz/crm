@@ -73,7 +73,7 @@ export function fakeLayouts(deps: Deps) {
 
   function recordFields(entity: CustomFieldEntity): RecordField[] {
     return [
-      ...Object.entries(STANDARD[entity].fields).map(([key, f]) => ({ key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), ...(f.ref ? { ref: f.ref } : {}), form: f.form, create_required: f.create_required === true })),
+      ...Object.entries(STANDARD[entity].fields).map(([key, f]) => ({ key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), ...(f.ref ? { ref: f.ref } : {}), form: f.form, create_required: f.create_required === true, personal: (f as { personal?: boolean }).personal === true })),
       ...deps
         .customFields()
         .filter((d) => d.entity === entity)
@@ -86,6 +86,7 @@ export function fakeLayouts(deps: Deps) {
           form: 'edit' as const,
           create_required: false,
           archived: d.status === 'archived',
+          personal: d.personal,
           custom_field_id: d.id,
         })),
     ]

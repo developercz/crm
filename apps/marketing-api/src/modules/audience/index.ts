@@ -1,6 +1,7 @@
-import { sql } from 'kysely'
+import { sql, type RawBuilder, type SqlBool } from 'kysely'
 import type { TenantTx } from '../../platform/db.js'
 import type { ModuleDefinition } from '../../platform/modules.js'
+import type { SegmentFieldDef, SegmentFieldProvider, SubscriberKey, SubscriberRow } from '../../platform/segment-sql.js'
 
 // Odběratelé (ADR-224 bod 1). Souhlas se váže na adresu, ne na kontakt CRM, proto odkaz na CRM je jen odkaz (bod 2).
 export type Subscriber = {
@@ -29,6 +30,10 @@ export type SubscriberAttribute = { key: string; type: AttributeType; value: Att
 // Hodnota atributu z jednoho záznamu CRM. null odebere hodnotu (pole bez hodnoty nebo nepřevedená hodnota).
 export type AttributeWrite = { attributeId: string; value: AttributeValue | null }
 export type LockOrigin = 'crm' | 'marketing'
+// Účel atributu z mapování polí CRM (ADR-266 bod 2). Vynucuje ho segment (segmentation) a šablona (personalization).
+export type AttributePurpose = 'segmentation' | 'personalization'
+export type AttributeUse = { purposes: AttributePurpose[]; label: string; personal: boolean }
+export type CatalogAttribute = { id: string; key: string; type: AttributeType; label: string; personal: boolean }
 
 export type AudiencePort = {
   get(tx: TenantTx, id: string): Promise<Subscriber | null>
@@ -69,6 +74,18 @@ export type AudiencePort = {
   personalization(tx: TenantTx, id: string): Promise<{ id: string; email: string | null; firstName: string | null; lastName: string | null; locale: string; status: Subscriber['status']; confirmedAt: Date | null } | null>
   // Smaže nepotvrzené odběratele z formuláře bez vazby na CRM (ADR-231 bod 3). Vrací id smazaných.
   deleteUnconfirmed(tx: TenantTx, ids: string[]): Promise<string[]>
+  // Účely, popisky a příznak osobního údaje atributů podle aktivních mapování dodává konektor CRM (volitelný port,
+  // ADR-282). Bez registrace nemá žádný atribut účel, takže se nepoužije v segmentu ani v šabloně (fail-closed).
+  registerAttributeUse(fn: (tx: TenantTx) => Promise<Map<string, AttributeUse>>): void
+  // Atributy s daným účelem (ADR-266 bod 3).
+  attributeCatalog(tx: TenantTx, purpose: AttributePurpose): Promise<CatalogAttribute[]>
+  // Hodnoty vybraných atributů odběratelů, z kontaktu přednostně před leadem, klíčem je attr.<klíč>.
+  attributeValues(tx: TenantTx, subscriberIds: string[], attributes: CatalogAttribute[]): Promise<Map<string, Record<string, AttributeValue>>>
+  // Poskytovatelé polí segmentu modulu: údaje odběratele a atributy s účelem segmentace (ADR-282).
+  segmentProviders(): SegmentFieldProvider[]
+  // Aktivní odběratelé splňující podmínku po stránkách podle id. unlockedOnly vynechá odběratele se zámkem výmazu.
+  selectSegment(tx: TenantTx, where: (row: SubscriberRow) => RawBuilder<SqlBool>, opts: { afterId: string | null; limit: number; unlockedOnly: boolean }): Promise<SubscriberKey[]>
+  countSegment(tx: TenantTx, where: (row: SubscriberRow) => RawBuilder<SqlBool>, opts: { locks: 'any' | 'unlocked' | 'locked' }): Promise<number>
 }
 
 type Row = {
@@ -105,8 +122,82 @@ const toSubscriber = (r: Row): Subscriber => ({
 
 const refColumn = (type: CrmType) => (type === 'contact' ? 'crm_contact_id' : 'crm_lead_id')
 
+// Údaje odběratele v Marketingu pro podmínky segmentu (ADR-282). Okamžiky se zaokrouhlí na milisekundy stejně jako
+// v paměti, aby SQL a vyhodnocení dávaly stejný výsledek.
+const SUBSCRIBER_FIELDS: SegmentFieldDef[] = [
+  { key: 'locale', type: 'string', group: 'subscriber', label: null, personal: false },
+  { key: 'source', type: 'enum', values: ['form', 'crm', 'api'], group: 'subscriber', label: null, personal: false },
+  { key: 'created_at', type: 'datetime', group: 'subscriber', label: null, personal: false },
+  { key: 'confirmed_at', type: 'datetime', group: 'subscriber', label: null, personal: false },
+  { key: 'crm_contact_linked', type: 'boolean', group: 'subscriber', label: null, personal: false },
+  { key: 'crm_lead_linked', type: 'boolean', group: 'subscriber', label: null, personal: false },
+]
+
+// Typ pole podmínky podle typu atributu. Seznam textů je vícenásobný číselník bez pevných hodnot.
+const ATTRIBUTE_CONDITION_TYPE: Record<AttributeType, SegmentFieldDef['type']> = { string: 'string', number: 'number', boolean: 'boolean', date: 'date', datetime: 'datetime', string_list: 'multi_enum' }
+
+export function attributeConditionField(a: CatalogAttribute, group: SegmentFieldDef['group'] = 'attribute'): SegmentFieldDef {
+  return { key: `attr.${a.key}`, type: ATTRIBUTE_CONDITION_TYPE[a.type], group, label: a.label, personal: a.personal, ref: a.id }
+}
+
 export function audienceModule(): { module: ModuleDefinition; port: AudiencePort } {
   const select = (tx: TenantTx) => tx.selectFrom('audience.subscribers').select([...COLUMNS])
+  let attributeUse: ((tx: TenantTx) => Promise<Map<string, AttributeUse>>) | null = null
+  const ms = (d: Date | null) => (d ? new Date(Math.floor(d.getTime())).toISOString() : null)
+
+  const subscriberProvider: SegmentFieldProvider = {
+    group: 'subscriber',
+    async fields() {
+      return SUBSCRIBER_FIELDS
+    },
+    valueSql(field) {
+      switch (field.key) {
+        case 'locale':
+          return sql`to_jsonb(s.locale)`
+        case 'source':
+          return sql`to_jsonb(s.source)`
+        case 'created_at':
+          return sql`to_jsonb(date_trunc('milliseconds', s.created_at))`
+        case 'confirmed_at':
+          return sql`to_jsonb(date_trunc('milliseconds', s.confirmed_at))`
+        case 'crm_contact_linked':
+          return sql`to_jsonb(s.crm_contact_id IS NOT NULL)`
+        case 'crm_lead_linked':
+          return sql`to_jsonb(s.crm_lead_id IS NOT NULL)`
+        default:
+          return sql`NULL::jsonb`
+      }
+    },
+    async values(tx, subscribers) {
+      const out = new Map<string, Record<string, unknown>>()
+      if (!subscribers.length) return out
+      const rows = await tx.selectFrom('audience.subscribers').select(['id', 'locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_id', 'crm_lead_id']).where('id', 'in', subscribers.map((x) => x.id)).execute()
+      for (const r of rows) out.set(r.id, { locale: r.locale, source: r.source, created_at: ms(r.created_at), confirmed_at: ms(r.confirmed_at), crm_contact_linked: r.crm_contact_id !== null, crm_lead_linked: r.crm_lead_id !== null })
+      return out
+    },
+  }
+
+  const attributeProvider: SegmentFieldProvider = {
+    group: 'attribute',
+    async fields(tx) {
+      return (await port.attributeCatalog(tx, 'segmentation')).map((a) => attributeConditionField(a))
+    },
+    valueSql(field) {
+      if (!field.ref) return sql`NULL::jsonb`
+      // Hodnota z kontaktu má přednost před hodnotou z leadu (ADR-266 bod 1).
+      return sql`(SELECT v.value FROM audience.subscriber_attributes v WHERE v.subscriber_id = s.id AND v.attribute_id = ${field.ref}::uuid ORDER BY (v.crm_type = 'contact') DESC LIMIT 1)`
+    },
+    async values(tx, subscribers, fields) {
+      const attrs = fields.filter((f) => f.ref).map((f) => ({ id: f.ref!, key: f.key.slice(5), type: 'string' as AttributeType, label: '', personal: false }))
+      const vals = await port.attributeValues(tx, subscribers.map((x) => x.id), attrs)
+      return new Map([...vals].map(([id, v]) => [id, v as Record<string, unknown>]))
+    },
+  }
+
+  const locksClause = (locks: 'any' | 'unlocked' | 'locked') =>
+    locks === 'any' ? sql<SqlBool>`TRUE` : sql<SqlBool>`${sql.raw(locks === 'locked' ? '' : 'NOT ')}EXISTS (SELECT 1 FROM audience.erasure_locks l WHERE l.subscriber_id = s.id)`
+  const rowRefs: SubscriberRow = { id: sql<string>`s.id`, emailHash: sql<Buffer | null>`s.email_hash` }
+
   const port: AudiencePort = {
     async get(tx, id) {
       const r = await select(tx).where('id', '=', id).executeTakeFirst()
@@ -279,6 +370,57 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
         .returning('id')
         .execute()
       return rows.map((r) => r.id)
+    },
+    registerAttributeUse(fn) {
+      attributeUse = fn
+    },
+    async attributeCatalog(tx, purpose) {
+      if (!attributeUse) return []
+      const use = await attributeUse(tx)
+      const keys = [...use].filter(([, u]) => u.purposes.includes(purpose)).map(([k]) => k)
+      if (!keys.length) return []
+      const defs = await port.attributesByKey(tx, keys)
+      return keys
+        .filter((k) => defs.has(k))
+        .sort()
+        .map((k) => ({ id: defs.get(k)!.id, key: k, type: defs.get(k)!.type, label: use.get(k)!.label, personal: use.get(k)!.personal }))
+    },
+    async attributeValues(tx, subscriberIds, attributes) {
+      const out = new Map<string, Record<string, AttributeValue>>()
+      if (!subscriberIds.length || !attributes.length) return out
+      const keyOf = new Map(attributes.map((a) => [a.id, a.key]))
+      const rows = await tx
+        .selectFrom('audience.subscriber_attributes')
+        .select(['subscriber_id', 'attribute_id', 'crm_type', 'value'])
+        .where('subscriber_id', 'in', subscriberIds)
+        .where('attribute_id', 'in', [...keyOf.keys()])
+        .orderBy('subscriber_id')
+        // Kontakt přepíše lead, proto se čte lead první.
+        .orderBy(sql`crm_type = 'contact'`)
+        .execute()
+      for (const r of rows) {
+        const rec = out.get(r.subscriber_id) ?? {}
+        rec[`attr.${keyOf.get(r.attribute_id)}`] = r.value as AttributeValue
+        out.set(r.subscriber_id, rec)
+      }
+      return out
+    },
+    segmentProviders() {
+      return [subscriberProvider, attributeProvider]
+    },
+    async selectSegment(tx, where, opts) {
+      const after = opts.afterId ? sql<SqlBool>`s.id > ${opts.afterId}::uuid` : sql<SqlBool>`TRUE`
+      const r = await sql<{ id: string; email_hash: Buffer | null }>`
+        SELECT s.id, s.email_hash FROM audience.subscribers s
+         WHERE s.status = 'active' AND ${after} AND ${locksClause(opts.unlockedOnly ? 'unlocked' : 'any')} AND ${where(rowRefs)}
+         ORDER BY s.id LIMIT ${opts.limit}`.execute(tx)
+      return r.rows.map((x) => ({ id: x.id, emailHash: x.email_hash }))
+    },
+    async countSegment(tx, where, opts) {
+      const r = await sql<{ n: number }>`
+        SELECT count(*)::int AS n FROM audience.subscribers s
+         WHERE s.status = 'active' AND ${locksClause(opts.locks)} AND ${where(rowRefs)}`.execute(tx)
+      return r.rows[0]!.n
     },
   }
   return { port, module: { id: 'audience', category: 'domain', dependsOn: ['tenants'], schema: 'audience' } }

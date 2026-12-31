@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { buildCatalog, convert } from '../src/modules/crm_connector/mapping.js'
+import { recordFieldFromApi } from '../src/modules/crm_connector/client.js'
 import { createTestEnv, TENANT, type TestEnv } from './helpers.js'
 
 const C1 = 'c3000000-0000-4000-8000-000000000001'
@@ -33,21 +34,21 @@ describe('převod a katalog polí CRM', () => {
     for (const empty of [null, undefined, '', []]) expect(convert(empty, 'string', 'string', null)).toEqual({ kind: 'empty' })
   })
 
-  it('katalog posoudí osobní údaje, minimalizaci a pole spravovaná Marketingem a neznámé pole je osobní údaj', () => {
+  it('katalog bere příznak osobního údaje z CRM, posoudí minimalizaci a pole spravovaná Marketingem', () => {
     const catalog = buildCatalog(
       'contact',
       [
-        { key: 'first_name', source: 'standard', type: 'string', archived: false },
-        { key: 'email', source: 'standard', type: 'string', archived: false },
-        { key: 'phone', source: 'standard', type: 'string', archived: false },
-        { key: 'status', source: 'standard', type: 'enum', archived: false },
-        { key: 'nove_pole', source: 'standard', type: 'string', archived: false },
-        { key: 'custom.segment', source: 'custom', type: 'enum', archived: false },
-        { key: 'custom.poznamka', source: 'custom', type: 'string', archived: false },
-        { key: 'custom.skore', source: 'custom', type: 'number', archived: false },
-        { key: 'custom.erp_skore', source: 'custom', type: 'number', archived: false },
-        { key: 'custom.stare', source: 'custom', type: 'string', archived: true },
-        { key: 'custom.bez_metadat', source: 'custom', type: 'string', archived: false },
+        { key: 'first_name', source: 'standard', type: 'string', archived: false, personal: true },
+        { key: 'email', source: 'standard', type: 'string', archived: false, personal: true },
+        { key: 'phone', source: 'standard', type: 'string', archived: false, personal: true },
+        { key: 'status', source: 'standard', type: 'enum', archived: false, personal: false },
+        { key: 'nove_pole', source: 'standard', type: 'string', archived: false, personal: true },
+        { key: 'custom.segment', source: 'custom', type: 'enum', archived: false, personal: false },
+        { key: 'custom.poznamka', source: 'custom', type: 'string', archived: false, personal: true },
+        { key: 'custom.skore', source: 'custom', type: 'number', archived: false, personal: false },
+        { key: 'custom.erp_skore', source: 'custom', type: 'number', archived: false, personal: false },
+        { key: 'custom.stare', source: 'custom', type: 'string', archived: true, personal: false },
+        { key: 'custom.bez_metadat', source: 'custom', type: 'string', archived: false, personal: false },
       ],
       [
         { key: 'segment', type: 'picklist', label: 'Segment', labelTranslations: { en: 'Segment' }, personal: false, archived: false, ownerClientId: null, writable: true },
@@ -68,7 +69,14 @@ describe('převod a katalog polí CRM', () => {
     expect(by['custom.skore']).toMatchObject({ mappable: false, not_mappable_reason: 'managed_by_marketing' })
     expect(by['custom.erp_skore']).toMatchObject({ mappable: true })
     expect(by['custom.stare']).toMatchObject({ mappable: false, not_mappable_reason: 'archived' })
+    // Vlastní pole bez metadat ve schématu je osobní údaj, i když katalog polí příznak nenese (fail-closed).
     expect(by['custom.bez_metadat']).toMatchObject({ personal: true, mappable: true })
+    // Příznak určuje CRM (ADR-281): jméno označené v CRM jako neosobní by se přeneslo bez potvrzení, proto se seznam
+    // v Marketingu nevede a rozhoduje jen CRM.
+    expect(buildCatalog('contact', [{ key: 'first_name', source: 'standard', type: 'string', archived: false, personal: false }], [])[0]).toMatchObject({ personal: false })
+    // Odpověď CRM bez příznaku je osobní údaj (starší verze kontraktu CRM nebo chyba).
+    expect(recordFieldFromApi({ key: 'nove', source: 'standard', type: 'string' })).toMatchObject({ personal: true })
+    expect(recordFieldFromApi({ key: 'stav', source: 'standard', type: 'enum', personal: false })).toMatchObject({ personal: false })
   })
 })
 
@@ -87,12 +95,12 @@ describe('mapování polí CRM', () => {
     inbound = await env.app('inbound')
     auth = { authorization: `Bearer ${await env.token()}` }
     env.crm.recordFields.contact = [
-      { key: 'first_name', source: 'standard', type: 'string', archived: false },
-      { key: 'email', source: 'standard', type: 'string', archived: false },
-      { key: 'status', source: 'standard', type: 'enum', archived: false },
-      { key: 'custom.segment', source: 'custom', type: 'enum', archived: false },
-      { key: 'custom.obrat', source: 'custom', type: 'money', archived: false },
-      { key: 'custom.zamestnanci', source: 'custom', type: 'string', archived: false },
+      { key: 'first_name', source: 'standard', type: 'string', archived: false, personal: true },
+      { key: 'email', source: 'standard', type: 'string', archived: false, personal: true },
+      { key: 'status', source: 'standard', type: 'enum', archived: false, personal: false },
+      { key: 'custom.segment', source: 'custom', type: 'enum', archived: false, personal: false },
+      { key: 'custom.obrat', source: 'custom', type: 'money', archived: false, personal: false },
+      { key: 'custom.zamestnanci', source: 'custom', type: 'string', archived: false, personal: false },
     ]
     env.crm.customFields.contact = [
       { key: 'segment', type: 'picklist', label: 'Segment', labelTranslations: {}, personal: false, archived: false, ownerClientId: null, writable: true },
@@ -100,8 +108,8 @@ describe('mapování polí CRM', () => {
       { key: 'zamestnanci', type: 'text', label: 'Počet zaměstnanců', labelTranslations: {}, personal: false, archived: false, ownerClientId: null, writable: true },
     ]
     env.crm.recordFields.lead = [
-      { key: 'company_name', source: 'standard', type: 'string', archived: false },
-      { key: 'custom.segment', source: 'custom', type: 'enum', archived: false },
+      { key: 'company_name', source: 'standard', type: 'string', archived: false, personal: true },
+      { key: 'custom.segment', source: 'custom', type: 'enum', archived: false, personal: false },
     ]
     env.crm.customFields.lead = [{ key: 'segment', type: 'picklist', label: 'Segment', labelTranslations: {}, personal: false, archived: false, ownerClientId: null, writable: true }]
   })

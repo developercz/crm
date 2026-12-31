@@ -4,7 +4,7 @@ import type { Inline, LinkNode, PlainInline, RichText, TextNode, VarNode, Variab
 // na uzly modelu. API nikdy nedostane HTML ani tento zápis, jen strom uzlů, který ověří. Vložení ze schránky do textového
 // pole dává jen prostý text, takže HTML z cizích stránek do šablony neprojde ani omylem.
 //
-// **tučně**  _kurzíva_  [text odkazu](https://adresa)  {{first_name}}  {{first_name|výchozí}}
+// **tučně**  _kurzíva_  [text odkazu](https://adresa)  {{first_name}}  {{first_name|výchozí}}  {{attr.mesto|výchozí}}
 // Prázdný řádek odděluje odstavce. Řádky začínající „- “ jsou seznam s odrážkami, „1. “ číslovaný seznam.
 // Zpětné lomítko ruší význam znaku: \* \_ \[ \] \{ \} \\
 
@@ -52,7 +52,8 @@ export function parseInline(src: string, opts: { links: boolean; marks: boolean 
     }
     if (c === '{' && src.startsWith('{{', i)) {
       const end = src.indexOf('}}', i + 2)
-      const m = end > 0 ? /^([a-z_]+)(?:\|([^{}]*))?$/.exec(src.slice(i + 2, end).trim()) : null
+      // Pevná proměnná nebo atribut odběratele attr.<klíč> (ADR-283). Zda atribut smí do šablony, ohlásí kontrola.
+      const m = end > 0 ? /^([a-z_]+(?:\.[a-z0-9_]+)?)(?:\|([^{}]*))?$/.exec(src.slice(i + 2, end).trim()) : null
       if (m) {
         flush()
         const node: VarNode = { type: 'var', name: m[1] as VariableName }
