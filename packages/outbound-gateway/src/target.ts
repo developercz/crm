@@ -155,12 +155,14 @@ export type TransportOptions = {
   maxResponseBytes?: number
 }
 
-export type TransportRequest = { url: URL; method: 'POST'; headers: Record<string, string>; body: string; timeoutMs: number; signal?: AbortSignal }
-export type TransportResponse = { status: number; retryAfter: string | null }
+// readBody vrátí tělo a hlavičky odpovědi (adaptér API poskytovatele, certifikát SNS, ADR-273 a ADR-275). Bez něj se tělo
+// zahodí jako dosud u doručení webhooků. GET nemá tělo požadavku.
+export type TransportRequest = { url: URL; method: 'POST' | 'GET'; headers: Record<string, string>; body?: string; timeoutMs: number; signal?: AbortSignal; readBody?: boolean }
+export type TransportResponse = { status: number; retryAfter: string | null; headers?: Record<string, string>; body?: Buffer }
 
 // Odeslání jednoho požadavku (například doručení webhooku). Přeložení a kontrola adresy, spojení na tuto adresu (lookup
-// vrací jen ji), časový limit na celý pokus, bez sledování přesměrování a s přečtením nejvýš maxResponseBytes. Chyby jsou
-// DeliveryError s kódem.
+// vrací jen ji), časový limit na celý pokus, bez sledování přesměrování a s přečtením nejvýš maxResponseBytes. S readBody
+// je delší odpověď chyba response_too_large, protože useknuté tělo by adaptér četl špatně. Chyby jsou DeliveryError s kódem.
 export function pinnedHttpsTransport(opts: TransportOptions = {}) {
   const resolve = opts.resolve ?? systemResolver
   const maxBytes = opts.maxResponseBytes ?? 64 * 1024
@@ -183,7 +185,7 @@ export function pinnedHttpsTransport(opts: TransportOptions = {}) {
         port,
         path: `${req.url.pathname}${req.url.search}`,
         servername: isIP(host) ? undefined : host,
-        headers: { ...req.headers, 'content-length': String(Buffer.byteLength(req.body)) },
+        headers: req.body === undefined ? { ...req.headers } : { ...req.headers, 'content-length': String(Buffer.byteLength(req.body)) },
         // Bez agenta, každé doručení má vlastní spojení. S náhradou připojení musí agent chybět úplně, jinak by ji Node nepoužil.
         ...(opts.dial ? {} : { agent: false }),
         // Spojení jen na ověřenou adresu, druhý překlad DNS se nekoná.
@@ -193,16 +195,26 @@ export function pinnedHttpsTransport(opts: TransportOptions = {}) {
       }
       const request = httpsRequest(options, (res) => {
         const retryAfter = typeof res.headers['retry-after'] === 'string' ? res.headers['retry-after'] : null
+        const chunks: Buffer[] = []
+        const done = () => {
+          if (!req.readBody) return resolveP({ status: res.statusCode ?? 0, retryAfter })
+          const headers: Record<string, string> = {}
+          for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers[k] = Array.isArray(v) ? v.join(', ') : String(v)
+          resolveP({ status: res.statusCode ?? 0, retryAfter, headers, body: Buffer.concat(chunks) })
+        }
         let read = 0
         res.on('data', (chunk: Buffer) => {
           read += chunk.length
           if (read > maxBytes) {
             res.destroy()
-            finish(() => resolveP({ status: res.statusCode ?? 0, retryAfter }))
+            if (req.readBody) finish(() => reject(new DeliveryError('response_too_large')))
+            else finish(() => resolveP({ status: res.statusCode ?? 0, retryAfter }))
+            return
           }
+          if (req.readBody) chunks.push(chunk)
         })
-        res.on('end', () => finish(() => resolveP({ status: res.statusCode ?? 0, retryAfter })))
-        res.on('error', () => finish(() => resolveP({ status: res.statusCode ?? 0, retryAfter })))
+        res.on('end', () => finish(done))
+        res.on('error', () => finish(() => (req.readBody ? reject(new DeliveryError('connection_reset')) : resolveP({ status: res.statusCode ?? 0, retryAfter }))))
       })
       const timer = setTimeout(() => {
         request.destroy()
@@ -213,7 +225,8 @@ export function pinnedHttpsTransport(opts: TransportOptions = {}) {
         request.destroy()
         finish(() => reject(new DeliveryError('aborted')))
       })
-      request.end(req.body)
+      if (req.body === undefined) request.end()
+      else request.end(req.body)
     })
   }
 }

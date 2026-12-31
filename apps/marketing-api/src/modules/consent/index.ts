@@ -32,6 +32,10 @@ export type ConsentPort = {
   eraseFor(tx: TenantTx, subscriberIds: string[]): Promise<{ consentStates: number; doiRequests: number }>
   // Přehrání položky deníku po obnově ze zálohy (ADR-243). Jen odvolání, odhlášení a námitky.
   replay(tx: TenantTx, entry: ConsentJournalEntry): Promise<'applied' | 'already_applied' | 'missing_subscriber' | 'skipped'>
+  // Smí odběratel v tuto chvíli dostat obchodní sdělení s účelem? Jen aktivní účel typu marketing. U souhlasu jen stav
+  // granted, u výjimky pro vlastní zákazníky každý stav kromě objected a withdrawn (§ 7 odst. 3 zákona 480/2004 Sb.).
+  // Zda je odběratel zákazník, určuje segment kampaně (M8). Neznámý účel zprávu zastaví (ADR-277).
+  mayReceive(tx: TenantTx, subscriberId: string, purposeKey: string): Promise<boolean>
 }
 
 export type ConsentJournalEntry = { entry_id: string; tenant_id: string; occurred_at: string; action: string; channel: string; subscriber_id: string; email_hash: string; purpose_key: string; purpose_version: number; evidence_id: string }
@@ -65,6 +69,12 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
   }
 
   const port: ConsentPort = {
+    async mayReceive(tx, subscriberId, purposeKey) {
+      const purpose = (await loadPurposes(tx, { keys: [purposeKey] }))[0]
+      if (!purpose || purpose.status !== 'active' || purpose.type !== 'marketing') return false
+      const state = (await currentStates(tx, subscriberId)).get(purpose.id)?.state ?? 'none'
+      return purpose.legalBasis === 'consent' ? state === 'granted' : state !== 'objected' && state !== 'withdrawn'
+    },
     activePurposes: (tx, ids) => loadPurposes(tx, { activeOnly: true, ...(ids ? { ids } : {}) }),
     async request(tx, input) {
       let changed = false

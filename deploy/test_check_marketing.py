@@ -85,6 +85,32 @@ class CheckMarketingTest(unittest.TestCase):
         self.assertTrue(any('default-deny' in e for e in errors))
         self.assertTrue(any('runbook' in e for e in errors))
 
+    def test_ses_secrets_only_for_worker(self):
+        def fn(d):
+            es = next(x for x in d if x['kind'] == 'ExternalSecret')
+            es['spec']['data'].append({'secretKey': 'SES_SECRET_ACCESS_KEY', 'remoteRef': {'key': 'marketing/ses'}})
+            dep = next(x for x in d if x['metadata']['name'] == 'marketing-inbound')
+            dep['spec']['template']['spec']['containers'][0]['envFrom'] = [{'secretRef': {'name': 'marketing-ses'}}]
+        errors = self.mutate(fn)
+        self.assertTrue(any('patří jen do marketing-ses' in e for e in errors))
+        self.assertTrue(any('marketing-inbound: tajemství marketing-ses' in e for e in errors))
+
+    def test_ses_transport_needs_tenants_secret_and_worker_env(self):
+        def fn(d):
+            d[0]['data']['EMAIL_TRANSPORT'] = 'ses'
+        errors = self.mutate(fn)
+        self.assertTrue(any('SES_TENANTS' in e for e in errors))
+        self.assertTrue(any('ExternalSecret marketing-ses' in e for e in errors))
+        self.assertTrue(any('envFrom marketing-ses' in e for e in errors))
+
+        def ok(d):
+            d[0]['data']['EMAIL_TRANSPORT'] = 'ses'
+            d[0]['data']['SES_TENANTS'] = '{"7e000000-0000-4000-8000-000000000001":{"configuration_sets":{"transactional":"a","bulk":"b"},"topic_arns":["arn:aws:sns:eu-central-1:123456789012:x"]}}'
+            d.append({'kind': 'ExternalSecret', 'metadata': {'name': 'marketing-ses', 'namespace': 'marketing-dev'}, 'spec': {'secretStoreRef': {'name': 'marketing'}, 'data': [{'secretKey': 'SES_ACCESS_KEY_ID', 'remoteRef': {'key': 'marketing/ses'}}]}})
+            dep = next(x for x in d if x['metadata']['name'] == 'marketing-worker')
+            dep['spec']['template']['spec']['containers'][0]['envFrom'] = [{'secretRef': {'name': 'marketing-ses'}}]
+        self.assertEqual(self.mutate(ok), [])
+
 
 if __name__ == '__main__':
     unittest.main()

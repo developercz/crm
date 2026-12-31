@@ -87,6 +87,23 @@ spec:
       ports:
         - { port: 443, protocol: TCP }
 ---
+# Proces inbound drží kvóty brány odchozích volání ve Valkey (stažení certifikátu podpisu SNS, ADR-275). Deníky nepotřebuje.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-inbound-valkey
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: marketing-inbound
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: marketing-valkey }
+      ports:
+        - { port: 6379, protocol: TCP }
+---
 # Proces api ověřuje tokeny klíči realmu marketing z Keycloaku (ADR-223).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -105,7 +122,7 @@ spec:
         - { port: 8443, protocol: TCP }
 ---
 # Worker volá veřejné API CRM přes jeho ingress a bere token klienta marketing z realmu CRM (ADR-223 bod 4, ADR-245).
-# Poskytovatel e-mailu je mimo cluster a jeho cíl přibude s výběrem poskytovatele a allowlistem podle FQDN (O1).
+# Poskytovatele e-mailu (Amazon SES a SNS) povoluje komponenta deploy/marketing/components/ses (ADR-273).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

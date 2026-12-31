@@ -19,11 +19,13 @@ import { policyReader } from '../src/platform/policies.js'
 import { LocalQuota, type QuotaBackend } from '../src/platform/quota.js'
 import { QueueWorker, Scheduler } from '../src/platform/queue.js'
 import { createModules, MODULE_IDS, type Registry } from '../src/modules/index.js'
-import { MemoryTransport } from '../src/modules/delivery/transport.js'
+import { MemoryTransport, type EmailTransport } from '../src/modules/delivery/transport.js'
+import { SendRates } from '../src/modules/delivery/rates.js'
+import { deliveryGauges } from '../src/modules/delivery/gauges.js'
 import { FakeCrm } from './fake-crm.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.3.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.4.yaml')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/marketing')
 export const JOURNAL_SCHEMA_DIR = resolve(ROOT, 'docs/marketing/provoz/schemas')
@@ -91,7 +93,7 @@ const b64 = () => randomBytes(32).toString('base64')
 
 // Vlastní databáze a role aplikace na každý soubor testů. Migrace běží pod správcem, aplikace pod rolí bez práv ke schématu
 // a bez BYPASSRLS jako v produkci (ADR-131, ADR-229).
-export async function createTestEnv(opts: { quota?: QuotaBackend } = {}): Promise<TestEnv> {
+export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: EmailTransport; rates?: SendRates } = {}): Promise<TestEnv> {
   const name = `mk_test_${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const role = `mk_rt_${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const password = randomUUID()
@@ -135,12 +137,14 @@ export async function createTestEnv(opts: { quota?: QuotaBackend } = {}): Promis
     journals: new Journals(journals, journalValidators(JOURNAL_SCHEMA_DIR), (journal, outcome) => metrics.journalWrites.inc({ journal, outcome })),
     quota,
     metrics,
-    transport,
+    transport: opts.transport ?? transport,
     publicBaseUrl: PUBLIC_BASE,
     senders: new Map([[TENANT, { transactional: 'Novinky <potvrzeni@info.example.cz>', bulk: 'Novinky <novinky@news.example.cz>' }]]),
     providerWebhookSecrets: new Map([[TENANT, [providerSecret]]]),
     crm: new Map([[TENANT, { client: crm, webhookSecrets: [crmSecret] }]]),
+    rates: opts.rates ?? new SendRates(),
   })
+  for (const g of deliveryGauges(db, policies)) metrics.gauge(g.name, g.help, g.read)
   const authenticate = createAuthenticator({ issuer: ISSUER, audience: 'marketing-api', roles: contract.roles, jwks })
   const apps: FastifyInstance[] = []
   const worker = () =>
@@ -179,8 +183,9 @@ export async function createTestEnv(opts: { quota?: QuotaBackend } = {}): Promis
     async drain() {
       const w = worker()
       let total = 0
+      // Inbox a outbox a dispečer brány odesílání (ADR-276), dokud je co dělat.
       for (let i = 0; i < 10; i++) {
-        const n = await w.runOnce()
+        const n = (await w.runOnce()) + (await registry.dispatchOnce(5000))
         total += n
         if (!n) break
       }

@@ -10,19 +10,20 @@
 | MarketingCrmSyncFailing | Rekonciliace s CRM selhává. Kód v `crm_connector.sync_state.last_error_code`, například `crm_unavailable`, `crm_401` (klient marketing v realmu CRM, tajemství `marketing/crm`), `crm_403` (oprávnění klienta v registru CRM). |
 | MarketingPublicErrors | Veřejný host vrací 5xx nad 0,1 %. Odhlášení je zákonná povinnost, řešte okamžitě. |
 | MarketingQuotaBackendDown | Valkey je nedostupný, kvóty běží lokálně v podech. Formuláře a odhlášení fungují. |
+| MarketingComplaintRateHigh, MarketingComplaintRateCritical, MarketingBounceRateHigh, MarketingBulkSendingPaused, MarketingTransactionalQueueStuck, MarketingDeliveryUncertain, MarketingDeliveryFailed, MarketingProviderAccountError, MarketingProviderEventsRejected, MarketingSenderDomainUnhealthy | Doručení přes Amazon SES, nahřívání a reputace, postup v `doruceni.md` (ADR-279). |
 | MarketingAccessTokenLifetimeRejected | Realm marketing vydává tokeny delší než 5 minut nebo bez iat. Opravte nastavení realmu v Terraformu. |
 
 ## Blokace odesílání
 
-`delivery.sending_gate` se stavem `blocked_restore` zastaví odesílání tenanta, zprávy čekají v outboxu. Stav nastavuje a ruší jen nástroj obnovy (`obnova-ze-zalohy.md`).
+`delivery.sending_gate` se stavem `blocked_restore` zastaví odesílání tenanta, zprávy čekají ve frontě `delivery.outgoing` a pokus se nepočítá. Stav nastavuje a ruší jen nástroj obnovy (`obnova-ze-zalohy.md`).
 
 ## Poskytovatel e-mailu
 
-Poskytovatel zatím není vybraný (O1). `EMAIL_TRANSPORT=disabled` nechá potvrzovací zprávy čekat v outboxu a po vyčerpání pokusů skončí v dead letter. Po nasazení adaptéru je vraťte do fronty. `EMAIL_TRANSPORT=memory` je jen pro dev a test, ve staging a produkci ho konfigurace i kontrola manifestů odmítne.
+Prvním adaptérem je Amazon SES v eu-central-1 (ADR-272, ADR-273), zapíná ho komponenta `deploy/marketing/components/ses` s hodnotou `SES_TENANTS` v overlay, zřízení účtu, DNS, SNS a runbooky jsou v `doruceni.md`. Bez komponenty běží `EMAIL_TRANSPORT=disabled` a zprávy čekají ve frontě `delivery.outgoing` bez spotřeby pokusů. `EMAIL_TRANSPORT=memory` je jen pro dev a test, ve staging a produkci ho konfigurace i kontrola manifestů odmítne.
 
 ## Adresy odesílatele a šablony
 
-`MARKETING_SENDERS` nese po tenantech adresu `transactional` (potvrzení odběru) a `bulk` (obchodní sdělení z oddělené subdomény, ADR-226 bod 4). Bez `bulk` vrací testovací odeslání šablony 409. Testovací e-maily čekají v outboxu jako `templates.send_test` stejně jako potvrzovací zprávy. Identifikaci odesílatele pro patičku vyplní správce v Nastavení (ADR-260), domény obrázků šablon jsou politika `template_image_hosts` (ADR-259). Úloha `templates.prune_versions` jednou denně maže staré nepřipnuté verze šablon podle `template_version_retention_days` (ADR-261).
+`MARKETING_SENDERS` nese po tenantech adresu `transactional` (potvrzení odběru) a `bulk` (obchodní sdělení z oddělené subdomény, ADR-226 bod 4). Bez `bulk` vrací testovací odeslání šablony 409. Testovací e-maily jdou bránou odesílání jako druh `templates.test_send` proudem bulk, potvrzovací zprávy jako `delivery.doi_confirmation` proudem transactional (ADR-276). Identifikaci odesílatele pro patičku vyplní správce v Nastavení (ADR-260), domény obrázků šablon jsou politika `template_image_hosts` (ADR-259). Úloha `templates.prune_versions` jednou denně maže staré nepřipnuté verze šablon podle `template_version_retention_days` (ADR-261).
 
 ## Image a release
 

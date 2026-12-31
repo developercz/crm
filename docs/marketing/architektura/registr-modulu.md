@@ -10,8 +10,8 @@ Jeden image, role podle `MARKETING_PROCESS` (ADR-222, ADR-240).
 |---|---|---|---|
 | api | operace s `x-process: api` | marketing | přihlášení uživatelé realmu marketing a klient crm |
 | public | `x-process: public` | forms | hostovaný formulář, výzva, odeslání s CORS, potvrzení double opt-in, centrum preferencí, odhlášení podle RFC 8058, skript pro vložení |
-| inbound | `x-process: inbound` | inbound.marketing | webhooky CRM a poskytovatele, ověření podpisu, inbox, 202 |
-| worker | žádné | žádný | inbox, outbox, úlohy po tenantech |
+| inbound | `x-process: inbound` | inbound.marketing | webhooky CRM a poskytovatele (SNS s certifikátem přes bránu odchozích volání), ověření podpisu, inbox, 202 |
+| worker | žádné | žádný | inbox, outbox, úlohy po tenantech, smyčky modulů (dispečer brány odesílání) |
 
 Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`, `/metrics`).
 
@@ -23,14 +23,14 @@ Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`
 | settings | platforma | tenants | `SettingsPort.activeOrigins`, `SettingsPort.senderIdentity` | politiky, povolené původy, identifikace odesílatele |
 | audit | platforma | tenants | | listAudit |
 | audience | doménový | tenants | `AudiencePort` (odběratelé, odkazy na CRM, zámky výmazu s původem, výmaz, úklid, atributy z CRM) | |
-| delivery | doménový | tenants, audience | `DeliveryPort` (potlačení, denní strop potvrzení, zpráva double opt-in, blokace odesílání) | potlačovací seznam, outbox `delivery.send_doi`, inbox poskytovatele |
-| consent | doménový | tenants, audience, delivery | `ConsentPort` (účely, žádost, stav, výmaz, přehrání deníku) | odběratelé a souhlasy, účely, potvrzení, preference, odhlášení, outbox `consent.complaint_received`, úloha `consent.pending_cleanup` |
+| delivery | doménový | tenants, audience | `DeliveryPort` (potlačení, denní strop potvrzení, zařazení zprávy do brány odesílání `submit` s deduplikací, registrace composerů, kontrola souhlasu `useConsentGate`, adresa odhlášení, blokace odesílání) | potlačovací seznam, brána odesílání `delivery.outgoing` s proudy transactional a bulk, nahřívání a reputace, stav doručení a ruční zastavení a obnovení, inbox poskytovatele, adaptér Amazon SES za portem `EmailTransport`, smyčka `delivery.dispatch`, úloha `delivery.domain_status` (ADR-273 až ADR-279) |
+| consent | doménový | tenants, audience, delivery | `ConsentPort` (účely, žádost, stav, výmaz, přehrání deníku, `mayReceive` pro bránu odesílání) | odběratelé a souhlasy, účely, potvrzení, preference, odhlášení, outbox `consent.complaint_received`, úloha `consent.pending_cleanup` |
 | forms | doménový | tenants, settings, audience, consent, delivery | | formuláře, kód pro vložení, veřejné odeslání |
-| templates | doménový | tenants, settings, audience, delivery | `TemplatesPort` (připnutí verze pro kampaň, vykreslení připnuté verze pro příjemce) | šablony a verze, jazyky šablon, náhled s ukázkovými daty a s daty odběratele, testovací odeslání, outbox `templates.send_test`, úloha `templates.prune_versions` |
+| templates | doménový | tenants, settings, audience, delivery | `TemplatesPort` (připnutí verze pro kampaň, vykreslení připnuté verze pro příjemce) | šablony a verze, jazyky šablon, náhled s ukázkovými daty a s daty odběratele, testovací odeslání jako druh `templates.test_send` brány odesílání, úloha `templates.prune_versions` |
 | privacy | doménový | tenants, audience, consent, delivery | `PrivacyPort` (výmaz z CRM s deníkem, přehrání, počet žádostí po lhůtě) | žádosti o výmaz odběratele bez vazby na CRM se schválením druhou osobou (ADR-269) |
 | crm_connector | konektor | tenants, audience, privacy | | katalog polí, mapování na atributy, náhled a přepočet (ADR-265 až ADR-268), inbox CRM, outbox `crm_connector.confirm_erasure`, `crm_connector.refresh_field_catalog`, `crm_connector.preview_mapping` a `crm_connector.recalculate`, úlohy `crm_connector.reconcile` a `crm_connector.field_catalog` |
 
-Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Konektor CRM zpracuje události kontaktů `contact.created`, `contact.updated`, `contact.archived`, `contact.merged` a leadů `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged` (lead nemá událost úpravy, změny zachytí rekonciliace) a události výmazu. Že je CRM všechny nabízí a že klient CRM volá jen operace, parametry a pole veřejné části kontraktu CRM, hlídá `test/crm-contract.test.ts` (ADR-256). Sdílené balíčky: `@crm/standard-webhooks`, `@crm/i18n-runtime` a `@crm/email-templates` (model, kontrola, výběr jazyka a vykreslení šablon, stejné v API i ve webu, ADR-258), `@crm/outbound-gateway` přibude s M6 (ADR-255). Modul templates posílá testovací e-mail přes port `EmailTransport`, který mu předává registr a delivery ho znovu vyváží ze svého indexu. Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
+Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Konektor CRM zpracuje události kontaktů `contact.created`, `contact.updated`, `contact.archived`, `contact.merged` a leadů `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged` (lead nemá událost úpravy, změny zachytí rekonciliace) a události výmazu. Že je CRM všechny nabízí a že klient CRM volá jen operace, parametry a pole veřejné části kontraktu CRM, hlídá `test/crm-contract.test.ts` (ADR-256). Sdílené balíčky: `@crm/standard-webhooks`, `@crm/i18n-runtime` a `@crm/email-templates` (model, kontrola, výběr jazyka a vykreslení šablon, stejné v API i ve webu, ADR-258), `@crm/outbound-gateway` (brána odchozích volání s kvótami ve Valkey a transportem s ochranou proti SSRF, ADR-255, ADR-273). Zprávu zařazuje modul do brány odesílání přes `DeliveryPort.submit` a obsah skládá vlastním composerem těsně před odesláním, souhlas s účelem ověřuje doručení přes `ConsentPort.mayReceive`, který mu registr předá (ADR-276, ADR-277). Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
 
 ## Fronty a úlohy
 
@@ -38,16 +38,16 @@ Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_ba
 
 | Typ | Fronta | Obsluha |
 |---|---|---|
-| `delivery.send_doi` | outbox | potvrzovací zpráva přes port poskytovatele, odloží se při blokaci odesílání |
 | `consent.complaint_received` | outbox | stížnost odvolá souhlas s obchodním sdělením (P4) |
 | `crm_connector.confirm_erasure` | outbox | potvrzení výmazu do CRM |
 | `crm_connector.refresh_field_catalog` | outbox | načtení katalogu polí entity z CRM, chyba jako kód v katalogu |
 | `crm_connector.preview_mapping` | outbox | náhled dopadu mapování nad vzorkem, jen počty |
 | `crm_connector.recalculate` | outbox | jedna stránka přepočtu atributů, další stránku naplánuje novou zprávou |
-| `templates.send_test` | outbox | testovací e-mail šablony na ověřenou adresu uživatele, odloží se při blokaci odesílání, potlačená adresa nic nedostane (ADR-263) |
+| `delivery.dispatch` | smyčka workeru, každou sekundu | brána odesílání: nejdřív transakční, pak hromadné zprávy (`delivery.doi_confirmation`, `templates.test_send`, později kampaně a řady), kontrola blokace, výmazu, zámku, souhlasu a potlačení, kvóty brány, nahřívání, nejisté zprávy (ADR-276) |
 | `crm` | inbox | události kontaktů a leadů, zámek, uvolnění a dokončení výmazu (stav potvrzení `waived` se potvrdí, ADR-250) |
-| `provider` | inbox | doručení, odrazy a stížnosti |
+| `provider` | inbox | události SES ze SNS: Send, doručení, odrazy, stížnosti, odmítnutí, potvrzení odběru SNS (ADR-275) |
 | `consent.pending_cleanup` | úloha, hodinově | smaže nepotvrzená přihlášení po `pending_subscriber_retention_days` |
 | `crm_connector.reconcile` | úloha, `crm_reconciliation_interval_hours` | rekonciliace změn z CRM |
 | `crm_connector.field_catalog` | úloha, `crm_field_catalog_refresh_hours` | načtení katalogu polí kontaktu a leadu, při chybě do 5 minut znovu |
+| `delivery.domain_status` | úloha, hodinově | ověření domény, DKIM a vlastní MAIL FROM odesílacích domén u poskytovatele (ADR-279) |
 | `templates.prune_versions` | úloha, denně | smaže staré nepřipnuté verze šablon a hotová testovací odeslání po `template_version_retention_days` (ADR-261) |

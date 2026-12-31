@@ -49,6 +49,7 @@
   "api.consent.odberatel_vymazan": "Odběratel je vymazaný.",
   "api.consent.ucel_existuje": "Účel s klíčem {key} už existuje.",
   "api.delivery.potlaceni_nejde_odebrat": "Potlačení z důvodu {reason} nejde odebrat.",
+  "api.delivery.odesilani_neni_zastavene": "Hromadné odesílání není zastavené, není co obnovit.",
   "api.forms.chybi_ucel_obchodniho_sdeleni": "Formulář musí mít aspoň jeden účel pro obchodní sdělení.",
   "api.forms.formular_vyprsel": "Formulář vypršel, načtěte stránku znovu.",
   "api.forms.neplatna_adresa": "Zadejte platnou e-mailovou adresu.",
