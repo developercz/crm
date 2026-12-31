@@ -4,7 +4,7 @@ Samostatná aplikace pro souhlasy, formuláře, kampaně a řady (ADR-221, ADR-2
 
 | Dokument | Obsah |
 |---|---|
-| `api/marketing-openapi-v0.4.yaml` | Kontrakt API Marketingu, zdroj tras, validace a oprávnění (ADR-240), verze 0.1 až 0.3 jsou historické |
+| `api/marketing-openapi-v0.5.yaml` | Kontrakt API Marketingu, zdroj tras, validace a oprávnění (ADR-240), verze 0.1 až 0.4 jsou historické |
 | `architektura/registr-modulu.md` | Moduly, procesy, porty a pravidla hranic |
 | `data/datovy-model.md` | Schémata a tabulky podle migrací, izolace tenantů |
 | `bezpecnost/threat-model.md` | Hrozby a opatření |

@@ -1,4 +1,5 @@
-import { VARIABLES, type Block, type ContentBlock, type Inline, type Padding, type PlainInline, type RichText, type TemplateContent, type Theme, type VariableName } from './model.js'
+import { evaluate, type Condition, type ConditionField, type RecordValues } from '@crm/conditions'
+import { VARIABLES, type Block, type ContentBlock, type Inline, type Padding, type PlainInline, type RichText, type TemplateContent, type Theme, type VarNode } from './model.js'
 import { checkHref, validateContent } from './validate.js'
 
 // Vykreslení šablony do HTML e-mailu a textové verze (ADR-259, ADR-261). HTML skládá jen vykreslovač z vlastních značek
@@ -7,7 +8,9 @@ import { checkHref, validateContent } from './validate.js'
 // pod sebe bez media queries (fluidní hybridní rozložení), takže náhled projde i přísnou CSP webu. Vykreslení nic
 // nestahuje: obrázek má šířku z bloku a výška se dopočítá v klientu pošty.
 
-export type RecipientData = Partial<Record<VariableName, string | Date | null>>
+// Hodnoty proměnných příjemce. Pevné proměnné pod svým názvem, atributy pod attr.<klíč> (ADR-283). Číslo a datum atributu
+// formátuje volající podle jazyka varianty a pásma, vykreslovač vypíše text, seznam spojí a Date formátuje přes formatDate.
+export type RecipientData = Partial<Record<string, string | Date | string[] | null>>
 
 export type FooterContext = {
   // Označení obchodního sdělení a identifikace odesílatele už přeložené do jazyka varianty (ADR-227 bod 6).
@@ -26,6 +29,9 @@ export type RenderContext = {
   // Přepis odkazu z obsahu šablony při odesílání, například měřené přesměrování se souhlasem (ADR-227 bod 5, M9).
   // Šablona měřicí odkazy ani pixel nikdy nenese. Odkazy patičky se nepřepisují.
   rewriteLink?(href: string, linkId: string): string
+  // Hodnoty pro podmínky viditelnosti bloků (ADR-283). Bez nich se vykreslí všechny bloky a výsledek je vyjmenuje
+  // v conditionalBlocks, například náhled s ukázkovými daty. S nimi se blok s nesplněnou podmínkou vynechá.
+  visibility?: { fields: readonly ConditionField[]; values: RecordValues; today: string }
 }
 
 export type RenderedEmail = {
@@ -37,6 +43,9 @@ export type RenderedEmail = {
   links: { id: string; href: string }[]
   // Cesty proměnných bez hodnoty a bez výchozí hodnoty, které se vykreslily prázdné.
   emptyVariables: string[]
+  // Cesty bloků s podmínkou viditelnosti a z nich cesty vynechaných bloků.
+  conditionalBlocks: string[]
+  hiddenBlocks: string[]
 }
 
 export class InvalidTemplate extends Error {
@@ -65,7 +74,7 @@ const style = (rules: Record<string, string | number>) =>
 const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 export function renderEmail(content: TemplateContent, ctx: RenderContext): RenderedEmail {
-  const issues = validateContent(content, { allowedLocales: null, imageHosts: null, blockedLinkHosts: [], maxBlocks: null })
+  const issues = validateContent(content, { allowedLocales: null, imageHosts: null, blockedLinkHosts: [], maxBlocks: null, attributes: null, conditionFields: null })
   if (issues.length) throw new InvalidTemplate(issues)
   if (!content.locales.includes(ctx.locale)) throw new InvalidTemplate([{ path: 'locale', code: 'jazyk_neni_v_sablone' }])
   for (const [path, url] of [['footer.unsubscribe', ctx.footer.unsubscribe.url], ['footer.preferences', ctx.footer.preferences.url]] as const) {
@@ -77,12 +86,26 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
   const links: RenderedEmail['links'] = []
   const emptyVariables: string[] = []
 
-  const value = (node: { name: VariableName; fallback?: string }, path: string): string => {
+  const conditionalBlocks: string[] = []
+  const hiddenBlocks: string[] = []
+  // Viditelnost bloku podle podmínky. Bez hodnot příjemce se vykreslí, aby náhled ukázal celý obsah.
+  const visible = (b: { visible_if?: Condition }, path: string): boolean => {
+    if (!b.visible_if) return true
+    conditionalBlocks.push(path)
+    if (!ctx.visibility) return true
+    const shown = evaluate(b.visible_if, ctx.visibility.fields, ctx.visibility.values, null, { today: ctx.visibility.today })
+    if (!shown) hiddenBlocks.push(path)
+    return shown
+  }
+
+  const value = (node: Pick<VarNode, 'name' | 'fallback'>, path: string): string => {
     const raw = ctx.data[node.name]
+    const fixed = Object.hasOwn(VARIABLES, node.name) ? VARIABLES[node.name as keyof typeof VARIABLES] : null
     let v = ''
     if (raw instanceof Date) v = ctx.formatDate(raw)
+    else if (Array.isArray(raw)) v = raw.map((x) => String(x).trim()).filter(Boolean).join(', ')
     else if (typeof raw === 'string' && raw.trim()) {
-      if (VARIABLES[node.name].type !== 'date') v = raw.trim()
+      if (fixed?.type !== 'date') v = raw.trim()
       else if (!Number.isNaN(Date.parse(raw))) v = ctx.formatDate(new Date(raw))
     }
     if (!v) {
@@ -207,7 +230,9 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
     const colWidth = Math.floor(INNER / b.columns.length)
     const cols = b.columns
       .map((col, j) => {
-        const rows = col.blocks.map((inner, k) => cell(inner, contentHtml(inner, `${path}.columns.${j}.blocks.${k}`, colWidth - 24), alignOf(inner), PAD_COLUMN, 'small')).join('')
+        const rows = col.blocks
+          .map((inner, k) => (visible(inner, `${path}.columns.${j}.blocks.${k}`) ? cell(inner, contentHtml(inner, `${path}.columns.${j}.blocks.${k}`, colWidth - 24), alignOf(inner), PAD_COLUMN, 'small') : ''))
+          .join('')
         return `<div style="${style({ display: 'inline-block', width: '100%', 'max-width': `${colWidth}px`, 'vertical-align': 'top', 'font-size': '16px', 'text-align': 'left' })}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table></div>`
       })
       .join('')
@@ -218,9 +243,16 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
   const textParts: string[] = []
   content.blocks.forEach((b, i) => {
     const path = `content.blocks.${i}`
+    if (b.type !== 'footer' && !visible(b, path)) return
     if (b.type === 'columns') {
+      // Viditelnost vnitřních bloků vyhodnotí columnsHtml, textová verze vezme jen viditelné.
+      const before = hiddenBlocks.length
       htmlRows.push(cell(b, columnsHtml(b, path), 'center'))
-      b.columns.forEach((col, j) => col.blocks.forEach((inner, k) => textParts.push(contentText(inner, `${path}.columns.${j}.blocks.${k}`))))
+      const hidden = new Set(hiddenBlocks.slice(before))
+      b.columns.forEach((col, j) => col.blocks.forEach((inner, k) => {
+        const p = `${path}.columns.${j}.blocks.${k}`
+        if (!hidden.has(p)) textParts.push(contentText(inner, p))
+      }))
     } else if (b.type === 'footer') {
       const small = { 'font-family': font, 'font-size': '13px', 'line-height': '1.5', color: theme.text_color }
       const f = ctx.footer
@@ -264,5 +296,5 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
     .filter((l) => l !== '')
     .join('\n')
   const text = `${textParts.filter((t) => t.trim()).join('\n\n')}\n`
-  return { subject, preheader, html: `${html}\n`, text, links, emptyVariables }
+  return { subject, preheader, html: `${html}\n`, text, links, emptyVariables, conditionalBlocks, hiddenBlocks }
 }

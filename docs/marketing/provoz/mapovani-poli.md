@@ -11,7 +11,7 @@ Podle ADR-224 bod 3 a ADR-265 až ADR-268. Údaje tečou jen z CRM do Marketingu
 
 - Pole kontaktu nebo leadu se mapuje nejvýš jednou, atribut má z entity jeden zdroj. Stejný atribut z kontaktu i leadu má stejný typ a přednost má hodnota z kontaktu.
 - Každé mapování má účel: segmenty, obsah zpráv nebo obojí.
-- Osobní údaj vyžaduje výslovné potvrzení. Standardní pole posuzuje seznam v `apps/marketing-api/src/modules/crm_connector/mapping.ts`, neznámé standardní pole je osobní údaj. U vlastního pole platí příznak osobního údaje z CRM.
+- Osobní údaj vyžaduje výslovné potvrzení. Příznak osobního údaje standardních i vlastních polí bere Marketing z CRM (`personal` v `GET /v1/record-fields/{entity}`, kontrakt CRM v1.56, ADR-281). Pole bez příznaku a vlastní pole bez metadat jsou osobní údaj. Seznam v `crm_connector/mapping.ts` drží jen pole, která se podle minimalizace nemapují.
 - Nejde mapovat e-mail, telefon, volný text (poznámka k diskvalifikaci, dlouhý text), jazyk komunikace, pole spravované Marketingem jako integrací a archivované pole.
 - Strop aktivních mapování je politika `crm_field_mappings_max_active`.
 

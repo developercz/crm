@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: CRM API pro integrace
-  version: 1.55.0
+  version: 1.56.0
   description: Veřejná část kontraktu CRM pro integrační klienty, vygenerovaná z docs/api skriptem tools/ci/public-contract.py.
     Obsahuje jen operace dostupné integracím. Přihlášení, kvóty, idempotence, chyby, webhooky a zastarávání popisuje průvodce
     docs/integrace.
@@ -4298,6 +4298,7 @@ components:
       - type
       - form
       - create_required
+      - personal
       description: 'Pole záznamu pro podmínky a rozložení (ADR-200, ADR-202). Standardní pole z x-record-fields, popisek klient
         bere z katalogu
 
@@ -4306,6 +4307,14 @@ components:
 
         '
       properties:
+        personal:
+          type: boolean
+          description: 'Osobní údaj (ADR-281). U standardního pole podle příznaku personal v x-record-fields, u vlastního
+            pole podle
+
+            příznaku osobního údaje v metadatech pole (ADR-197).
+
+            '
         key:
           $ref: '#/components/schemas/RecordFieldKey'
         source:

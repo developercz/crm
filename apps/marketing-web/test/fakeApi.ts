@@ -1,5 +1,7 @@
 import messages from '../../../i18n/marketing/cs-CZ.json'
-import { chooseLocale, DEFAULT_THEME, renderEmail, validateContent, type TemplateContent } from '@crm/email-templates'
+import { chooseLocale, DEFAULT_THEME, issueMessageKey, renderEmail, validateContent, type TemplateContent } from '@crm/email-templates'
+import { checkCondition, DEFAULT_LIMITS, evaluate, personalValueFilters, type Condition } from '@crm/conditions'
+import { zonedInput, zonedInstant } from '@crm/i18n-runtime'
 import { ApiError, type Api, type Query, type Schemas } from '../src/api/client'
 
 // Testovací API v paměti pro ukázku bez backendu a testy webu. Chyby skládá jen z katalogu textů jako API (ADR-110).
@@ -19,10 +21,16 @@ type Data = {
   templates: { summary: Schemas['TemplateSummary']; versions: { version: number; content: TemplateContent; created_at: string; pinned: boolean }[] }[]
   identity: Schemas['SenderIdentity']
   locales: Schemas['TemplateLocaleOption'][]
+  segmentFields: Schemas['SegmentField'][]
+  segments: Schemas['Segment'][]
+  campaigns: Schemas['Campaign'][]
+  templateAttributes: Schemas['TemplateAttribute'][]
+  // Hodnoty polí segmentu odběratelů ukázky pro náhled počtu, jen v paměti.
+  segmentValues: { id: string; locked: boolean; values: Record<string, unknown> }[]
 }
 
-const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read', 'mk:mappings:read', 'mk:mappings:write', 'mk:privacy:read', 'mk:privacy:request', 'mk:privacy:approve']
-const ANALYST = ['mk:templates:read', 'mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read', 'mk:mappings:read']
+const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read', 'mk:mappings:read', 'mk:mappings:write', 'mk:privacy:read', 'mk:privacy:request', 'mk:privacy:approve', 'mk:segments:read', 'mk:segments:write', 'mk:campaigns:read', 'mk:campaigns:write', 'mk:campaigns:send']
+const ANALYST = ['mk:templates:read', 'mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read', 'mk:mappings:read', 'mk:segments:read', 'mk:campaigns:read']
 const OTHER_ADMIN = '0b000000-0000-4000-8000-000000000002'
 const field = (key: string, over: Partial<Schemas['CrmField']> = {}): Schemas['CrmField'] => ({ key, source: key.startsWith('custom.') ? 'custom' : 'standard', crm_type: 'string', custom_type: null, label: null, label_translations: {}, personal: false, archived: false, mappable: true, not_mappable_reason: null, target_types: ['string', 'number', 'boolean', 'date', 'datetime'], ...over })
 const text = (key: string) => (messages as Record<string, string>)[key]!
@@ -90,8 +98,8 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin'): Data {
     ],
     origins: [{ id: '9a100000-0000-4000-8000-000000000001', origin: 'https://www.example.com', created_at: '2026-12-01T08:00:00Z' }],
     policies: {
-      values: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: ['img.example.com'], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5, crm_field_catalog_refresh_hours: 24, crm_field_mappings_max_active: 50, crm_mapping_preview_sample_size: 50, crm_mapping_previews_per_day: 20, crm_attribute_recalculations_per_day: 2, erasure_request_due_days: 30 },
-      defaults: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: [], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5, crm_field_catalog_refresh_hours: 24, crm_field_mappings_max_active: 50, crm_mapping_preview_sample_size: 50, crm_mapping_previews_per_day: 20, crm_attribute_recalculations_per_day: 2, erasure_request_due_days: 30 },
+      values: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: ['img.example.com'], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5, crm_field_catalog_refresh_hours: 24, crm_field_mappings_max_active: 50, crm_mapping_preview_sample_size: 50, crm_mapping_previews_per_day: 20, crm_attribute_recalculations_per_day: 2, erasure_request_due_days: 30, segment_condition_max_nodes: 50, segments_max_active: 200, segment_statement_timeout_ms: 15000, segment_previews_per_user_per_hour: 120, campaign_batch_size: 200, campaign_max_recipients: 200000 },
+      defaults: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: [], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5, crm_field_catalog_refresh_hours: 24, crm_field_mappings_max_active: 50, crm_mapping_preview_sample_size: 50, crm_mapping_previews_per_day: 20, crm_attribute_recalculations_per_day: 2, erasure_request_due_days: 30, segment_condition_max_nodes: 50, segments_max_active: 200, segment_statement_timeout_ms: 15000, segment_previews_per_user_per_hour: 120, campaign_batch_size: 200, campaign_max_recipients: 200000 },
       version: 1,
     },
     catalogs: {
@@ -132,7 +140,63 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin'): Data {
       { locale: 'es-ES', footer_texts: false },
       { locale: 'it-IT', footer_texts: false },
     ],
+    segmentFields: [
+      { key: 'locale', type: 'string', group: 'subscriber', label: null, personal: false },
+      { key: 'source', type: 'enum', values: ['form', 'crm', 'api'], group: 'subscriber', label: null, personal: false },
+      { key: 'created_at', type: 'datetime', group: 'subscriber', label: null, personal: false },
+      { key: 'attr.segment', type: 'string', group: 'attribute', label: 'Segment', personal: false },
+      { key: 'attr.obrat', type: 'number', group: 'attribute', label: 'Roční obrat', personal: false },
+      { key: 'attr.jmeno', type: 'string', group: 'attribute', label: 'Jméno', personal: true },
+      { key: 'consent.newsletter', type: 'enum', values: ['none', 'pending', 'granted', 'withdrawn', 'objected'], group: 'consent', label: 'Newsletter', personal: false },
+      { key: 'suppressed', type: 'boolean', group: 'delivery', label: null, personal: false },
+      { key: 'campaigns_received_30d', type: 'number', group: 'engagement', label: null, personal: false },
+    ],
+    segments: [{ id: '9a500000-0000-4000-8000-000000000001', name: 'Velkoobchod', description: 'Odběratelé ze segmentu Velkoobchod', condition: { all: [{ field: 'attr.segment', op: 'eq', value: 'Velkoobchod' }, { field: 'attr.obrat', op: 'gte', value: '100000' }] }, status: 'active', created_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-29T08:00:00Z', updated_at: '2026-12-29T08:00:00Z', version: 1 }],
+    campaigns: [
+      campaign({ id: '9a600000-0000-4000-8000-000000000001', name: 'Prosincový newsletter', status: 'sent', template_version: 1, scheduled_at: '2026-12-20T08:00:00.000Z', scheduled_local: '2026-12-20T09:00', snapshot_at: '2026-12-20T08:00:05.000Z', completed_at: '2026-12-20T08:03:00.000Z', stats: { outcomes: { delivered: 1221, bounced: 9, complained: 1, rejected: 0 }, recipients: 1250, queued: 0, sent: 1238, failed: 0, cancelled: 0, skipped: { no_consent: 7, suppressed: 4, locked: 1, erased: 0 }, excluded_at_snapshot: { no_consent: 310, suppressed: 22, locked: 2 } } }),
+      campaign({ id: '9a600000-0000-4000-8000-000000000002', name: 'Lednová nabídka', status: 'draft' }),
+    ],
+    templateAttributes: [
+      { key: 'obrat', type: 'number', label: 'Roční obrat', personal: false },
+      { key: 'vip', type: 'boolean', label: 'VIP zákazník', personal: false },
+    ],
+    segmentValues: [
+      { id: '9c000000-0000-4000-8000-000000000001', locked: false, values: { locale: 'cs-CZ', source: 'form', 'consent.newsletter': 'granted', suppressed: true, campaigns_received_30d: 1 } },
+      { id: '9c000000-0000-4000-8000-000000000002', locked: true, values: { locale: 'cs-CZ', source: 'crm', 'attr.segment': 'Velkoobchod', 'attr.obrat': 125000, 'consent.newsletter': 'granted', suppressed: false, campaigns_received_30d: 1 } },
+      { id: '9c000000-0000-4000-8000-000000000004', locked: false, values: { locale: 'en-GB', source: 'form', 'consent.newsletter': 'withdrawn', suppressed: false, campaigns_received_30d: 0 } },
+      { id: '9c000000-0000-4000-8000-000000000005', locked: false, values: { locale: 'cs-CZ', source: 'crm', 'attr.segment': 'Velkoobchod', 'attr.obrat': 340000, 'consent.newsletter': 'granted', suppressed: false, campaigns_received_30d: 2 } },
+    ],
   }
+}
+
+function campaign(over: Partial<Schemas['Campaign']> & { id: string; name: string; status: Schemas['Campaign']['status'] }): Schemas['Campaign'] {
+  return {
+    template_id: '9a200000-0000-4000-8000-000000000001',
+    template_version: 2,
+    segment_id: '9a500000-0000-4000-8000-000000000001',
+    purpose_key: 'newsletter',
+    scheduled_at: null,
+    scheduled_local: null,
+    time_zone: 'Europe/Prague',
+    snapshot_at: null,
+    completed_at: null,
+    cancelled_at: null,
+    failure_code: null,
+    stats: { outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 }, recipients: 0, queued: 0, sent: 0, failed: 0, cancelled: 0, skipped: { no_consent: 0, suppressed: 0, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 0, suppressed: 0, locked: 0 } },
+    created_by: '0b000000-0000-4000-8000-000000000001',
+    created_at: '2026-12-29T08:00:00Z',
+    updated_at: '2026-12-29T08:00:00Z',
+    version: 1,
+    ...over,
+  }
+}
+
+// Chyby podmínky stejnou kontrolou a stejnými texty jako API (api.conditions.<kód>).
+const fill = (template: string, params: Record<string, unknown> = {}) => Object.entries(params).reduce((m, [k, v]) => m.replace(`{${k}}`, Array.isArray(v) ? new Intl.ListFormat('cs', { type: 'conjunction' }).format(v.map(String)) : String(v)), template)
+function conditionErrors(data: Data, condition: unknown) {
+  const fields = data.segmentFields.map((f) => ({ ...f, label: f.label ?? null }))
+  const errors = checkCondition(condition, fields, { ...DEFAULT_LIMITS, maxNodes: (data.policies.values as Record<string, number>).segment_condition_max_nodes ?? 50 }, 'condition', { previous: false })
+  return (errors.length ? errors : personalValueFilters(condition, fields)).map((e) => ({ field: e.path, message: fill(text(`api.conditions.${e.code}`), e.params) }))
 }
 
 // Ukázková šablona newsletteru se dvěma verzemi, starší používá kampaň.
@@ -173,17 +237,25 @@ function previewOf(data: Data, content: TemplateContent, locale: string, recipie
     formatDate: (d) => d.toISOString().slice(0, 10),
     footer: { notice: f.notice.replace('{legal_name}', data.identity.legal_name ?? ''), identity: [data.identity.address ?? '', ...(data.identity.registration ? [data.identity.registration] : [])], unsubscribe: { label: f.unsubscribe, url: 'https://forms.example.cz/v1/public/preferences' }, preferences: { label: f.preferences, url: 'https://forms.example.cz/v1/public/preferences' } },
   })
-  return { locale, subject: r.subject, preheader: r.preheader, html: r.html, text: r.text, warnings: r.emptyVariables.map((path) => ({ path, code: 'variable_empty' as const, message: text('api.templates.varovani_promenna_prazdna') })) }
+  return {
+    locale,
+    subject: r.subject,
+    preheader: r.preheader,
+    html: r.html,
+    text: r.text,
+    warnings: [...r.emptyVariables.map((path) => ({ path, code: 'variable_empty' as const, message: text('api.templates.varovani_promenna_prazdna') })), ...r.conditionalBlocks.map((path) => ({ path, code: 'conditional_block' as const, message: text('api.templates.varovani_podmineny_blok') }))],
+  }
 }
 
 function checkTemplate(data: Data, content: TemplateContent) {
   const values = data.policies.values as Record<string, unknown>
-  const issues = validateContent(content, { allowedLocales: data.locales.filter((l) => l.footer_texts).map((l) => l.locale), imageHosts: values.template_image_hosts as string[], blockedLinkHosts: ['forms.example.cz'], maxBlocks: values.template_max_blocks as number })
+  const attrs = data.templateAttributes
+  const issues = validateContent(content, { allowedLocales: data.locales.filter((l) => l.footer_texts).map((l) => l.locale), imageHosts: values.template_image_hosts as string[], blockedLinkHosts: ['forms.example.cz'], maxBlocks: values.template_max_blocks as number, attributes: attrs.map((a) => ({ key: a.key, type: a.type })), conditionFields: attrs.map((a) => ({ key: `attr.${a.key}`, type: a.type === 'string_list' ? 'multi_enum' : a.type, personal: a.personal })) })
   if (issues.length)
     throw problem(
       422,
       'validation',
-      issues.map((i) => ({ field: i.path, message: Object.entries(i.params ?? {}).reduce((m, [k, v]) => m.replace(`{${k}}`, String(v)), text(`api.templates.${i.code}`)) })),
+      issues.map((i) => ({ field: i.path, message: Object.entries(i.params ?? {}).reduce((m, [k, v]) => m.replace(`{${k}}`, String(v)), text(issueMessageKey(i.code))) })),
     )
 }
 
@@ -229,7 +301,32 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst' } = {}) {
       }
       if (path === '/v1/templates') {
         need('mk:templates:read')
-        return { items: clone(data.templates.map((x) => x.summary)) } as T
+        return { items: clone(data.templates.map((x) => x.summary).filter((x) => !query.status || x.status === query.status)) } as T
+      }
+      if (path === '/v1/template-attributes') return { items: clone(data.templateAttributes) } as T
+      if (path === '/v1/segment-fields') {
+        need('mk:segments:read')
+        return { items: clone(data.segmentFields), limits: { max_nodes: 50, max_depth: 6, max_list: 100 } } as T
+      }
+      if (path === '/v1/segments') {
+        need('mk:segments:read')
+        return { items: clone(data.segments.filter((x) => !query.status || x.status === query.status)) } as T
+      }
+      const seg = /^\/v1\/segments\/([^/]+)$/.exec(path)
+      if (seg) {
+        const x = data.segments.find((y) => y.id === seg[1])
+        if (!x) throw problem(404, 'not-found')
+        return clone(x) as T
+      }
+      if (path === '/v1/campaigns') {
+        need('mk:campaigns:read')
+        return { items: clone(data.campaigns.filter((x) => !query.status || x.status === query.status)) } as T
+      }
+      const camp = /^\/v1\/campaigns\/([^/]+)$/.exec(path)
+      if (camp) {
+        const x = data.campaigns.find((y) => y.id === camp[1])
+        if (!x) throw problem(404, 'not-found')
+        return clone(x) as T
       }
       if (path === '/v1/template-locales') return { items: clone(data.locales) } as T
       if (path === '/v1/settings/sender-identity') return clone(data.identity) as T
@@ -396,6 +493,59 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst' } = {}) {
         if (!x) throw problem(404, 'not-found')
         return { id: id(), template_id: x.summary.id, version: Number(b.version ?? x.summary.current_version), locale: String(b.locale), status: 'queued', recipient: 'marie.marketingova@example.cz' } as T
       }
+      if (path === '/v1/segments') {
+        need('mk:segments:write')
+        const errors = conditionErrors(data, b.condition)
+        if (errors.length) throw problem(422, 'validation', errors)
+        const x: Schemas['Segment'] = { id: id(), name: String(b.name), description: (b.description as string | null) ?? null, condition: b.condition as Schemas['SegmentCondition'], status: 'active', created_by: data.user.id, created_at: now(), updated_at: now(), version: 1 }
+        data.segments.unshift(x)
+        return clone(x) as T
+      }
+      if (path === '/v1/segment-previews') {
+        need('mk:segments:read')
+        const errors = conditionErrors(data, b.condition)
+        if (errors.length) throw problem(422, 'validation', errors)
+        const fields = data.segmentFields
+        const hits = data.segmentValues.filter((v) => evaluate(b.condition as Condition, fields, v.values, null, { today: '2026-12-29' }))
+        const purpose = b.purpose_key as string | undefined
+        if (!purpose) return { matching: hits.length, eligible: null, excluded: null, evaluated_at: now() } as T
+        const consent = hits.filter((v) => v.values[`consent.${purpose}`] === 'granted')
+        const unsuppressed = consent.filter((v) => !v.values.suppressed)
+        const eligible = unsuppressed.filter((v) => !v.locked)
+        return { matching: hits.length, eligible: eligible.length, excluded: { no_consent: hits.length - consent.length, suppressed: consent.length - unsuppressed.length, locked: unsuppressed.length - eligible.length }, evaluated_at: now() } as T
+      }
+      if (path === '/v1/campaigns') {
+        need('mk:campaigns:write')
+        const errors: { field: string; message: string }[] = []
+        const tplx = data.templates.find((y) => y.summary.id === b.template_id && y.summary.status === 'active')
+        if (!tplx || (b.template_version !== undefined && !tplx.versions.some((v) => v.version === b.template_version))) errors.push({ field: b.template_version !== undefined ? 'template_version' : 'template_id', message: text('api.campaigns.sablona_neexistuje') })
+        if (!data.segments.some((y) => y.id === b.segment_id)) errors.push({ field: 'segment_id', message: text('api.campaigns.segment_neexistuje') })
+        const p = data.purposes.find((y) => y.key === b.purpose_key)
+        if (!p || p.type !== 'marketing' || p.legal_basis !== 'consent' || p.status !== 'active') errors.push({ field: 'purpose_key', message: text('api.campaigns.ucel_nevhodny') })
+        if (errors.length) throw problem(422, 'validation', errors)
+        const x = campaign({ id: id(), name: String(b.name), status: 'draft', template_id: String(b.template_id), template_version: Number(b.template_version ?? tplx!.summary.current_version), segment_id: String(b.segment_id), purpose_key: String(b.purpose_key), created_at: now(), updated_at: now() })
+        data.campaigns.unshift(x)
+        return clone(x) as T
+      }
+      const action = /^\/v1\/campaigns\/([^/]+)\/(schedule|unschedule|cancel)$/.exec(path)
+      if (action) {
+        need('mk:campaigns:send')
+        const x = data.campaigns.find((y) => y.id === action[1])
+        if (!x) throw problem(404, 'not-found')
+        if (x.version !== opts?.ifMatch) throw problem(412, 'precondition-failed')
+        const allowed = { schedule: ['draft'], unschedule: ['scheduled'], cancel: ['draft', 'scheduled', 'sending'] }[action[2] as 'schedule']
+        if (!allowed.includes(x.status)) throw problem(409, 'conflict', undefined, fill(text('api.campaigns.nepovoleny_stav'), { status: x.status }))
+        if (action[2] === 'schedule') {
+          const local = b.send_at_local as string | undefined
+          const at = local ? zonedInstant(local, x.time_zone) : now()
+          if (local && new Date(at).getTime() < new Date(now()).getTime()) throw problem(422, 'validation', [{ field: 'send_at_local', message: text('api.campaigns.cas_v_minulosti') }])
+          Object.assign(x, { status: 'scheduled', scheduled_at: at, scheduled_local: local ?? zonedInput(at, x.time_zone) })
+        } else if (action[2] === 'unschedule') Object.assign(x, { status: 'draft', scheduled_at: null, scheduled_local: null })
+        else Object.assign(x, { status: 'cancelled', cancelled_at: now(), stats: { ...x.stats, cancelled: x.stats.cancelled + x.stats.queued, queued: 0 } })
+        x.version += 1
+        x.updated_at = now()
+        return clone(x) as T
+      }
       if (path === '/v1/suppressions') {
         need('mk:suppressions:write')
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.email))) throw problem(422, 'validation', [{ field: 'email', message: text('api.forms.neplatna_adresa') }])
@@ -444,6 +594,18 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst' } = {}) {
         x.summary.version += 1
         x.summary.updated_at = now()
         return clone({ ...x.summary, content: x.versions.at(-1)!.content }) as T
+      }
+      const segPatch = /^\/v1\/segments\/([^/]+)$/.exec(path)
+      if (segPatch) {
+        need('mk:segments:write')
+        const x = data.segments.find((y) => y.id === segPatch[1])!
+        if (x.version !== opts.ifMatch) throw problem(412, 'precondition-failed')
+        if (b.condition !== undefined) {
+          const errors = conditionErrors(data, b.condition)
+          if (errors.length) throw problem(422, 'validation', errors)
+        }
+        Object.assign(x, b, { version: x.version + 1, updated_at: now() })
+        return clone(x) as T
       }
       const form = /^\/v1\/forms\/([^/]+)$/.exec(path)
       if (form) {

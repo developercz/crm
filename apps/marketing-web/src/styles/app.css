@@ -671,3 +671,81 @@ code {
 .fact {
   display: contents;
 }
+
+/* Editor podmínek segmentu a podmínky zobrazení bloku (ADR-288). Řádek je mřížka, která se na úzké obrazovce skládá pod sebe. */
+.condition-editor,
+.condition-group {
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  padding: var(--mk-space);
+  margin: 0 0 var(--mk-space);
+  min-inline-size: 0;
+}
+.condition-editor > legend,
+.condition-group > legend,
+.condition-row > legend {
+  font-weight: 600;
+  padding-inline: 0.25rem;
+}
+.condition-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0 var(--mk-space);
+  align-items: end;
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  padding: 0.75rem;
+  margin: 0 0 0.75rem;
+  min-inline-size: 0;
+}
+.condition-row.invalid {
+  border-color: var(--mk-danger, #a4161a);
+}
+.condition-row > .field-error,
+.condition-row > .hint {
+  grid-column: 1 / -1;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+
+/* Přehled kampaně a průvodce (ADR-288). */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--mk-space);
+  margin: 0 0 var(--mk-space);
+}
+.stats > div {
+  background: var(--mk-card);
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  padding: 0.75rem;
+}
+.stats dt {
+  font-size: 0.875rem;
+  color: var(--mk-muted);
+}
+.stats dd {
+  margin: 0.25rem 0 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--mk-space);
+}
+.steps [aria-current='step'] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+.counts {
+  margin: 0.5rem 0 var(--mk-space);
+}

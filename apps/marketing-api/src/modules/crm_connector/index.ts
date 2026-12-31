@@ -9,7 +9,7 @@ import type { ApiContext, InboundVerifier, ModuleDefinition, QueueItem } from '.
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, PermanentError, problems, RetryableError } from '../../platform/problem.js'
 import { enqueue } from '../../platform/queue.js'
-import type { AttributeType, AttributeWrite, AudiencePort, CrmType } from '../audience/index.js'
+import type { AttributePurpose, AttributeType, AttributeUse, AttributeWrite, AudiencePort, CrmType } from '../audience/index.js'
 import type { PrivacyPort } from '../privacy/index.js'
 import type { TenantsPort } from '../tenants/index.js'
 import type { ConditionFieldType, CrmClient, CrmRecord, ErasureConfirmation, ErasureNotice } from './client.js'
@@ -43,6 +43,18 @@ const RECONCILE_OVERLAP_MS = 15 * 60_000
 
 export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
   const { audience } = deps
+  // Účel, popisek a příznak osobního údaje atributu podle aktivních mapování kontaktu i leadu (ADR-266 bod 3, ADR-282).
+  // Segmenty a šablony čtou účel přes port modulu audience, protože doménový modul na konektoru nezávisí.
+  audience.registerAttributeUse(async (tx) => {
+    const rows = await tx.selectFrom('crm_connector.field_mappings').select(['attribute_key', 'purposes', 'label', 'personal']).where('status', '=', 'active').orderBy('crm_type').execute()
+    const out = new Map<string, AttributeUse>()
+    for (const r of rows) {
+      const prev = out.get(r.attribute_key)
+      const purposes = [...new Set([...(prev?.purposes ?? []), ...(r.purposes as AttributePurpose[])])].sort() as AttributePurpose[]
+      out.set(r.attribute_key, { purposes, label: prev?.label ?? r.label, personal: (prev?.personal ?? false) || r.personal })
+    }
+    return out
+  })
   const clientOf = (tenantId: string) => {
     const c = deps.connections.get(tenantId)
     if (!c) throw new PermanentError('crm_not_connected')

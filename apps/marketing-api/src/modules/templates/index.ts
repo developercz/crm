@@ -1,5 +1,6 @@
 import { sql } from 'kysely'
-import { chooseLocale, renderEmail, validateContent, type RecipientData, type RenderedEmail, type TemplateContent } from '@crm/email-templates'
+import { chooseLocale, issueMessageKey, renderEmail, validateContent, type AttributeInfo, type RecipientData, type RenderedEmail, type TemplateContent } from '@crm/email-templates'
+import { DEFAULT_LIMITS, type ConditionField, type RecordValues } from '@crm/conditions'
 import { writeAudit } from '../../platform/audit.js'
 import type { Senders } from '../../platform/config.js'
 import { normalizeEmail, type TenantKeys } from '../../platform/crypto.js'
@@ -10,7 +11,7 @@ import type { Metrics } from '../../platform/metrics.js'
 import type { ApiContext, ModuleDefinition } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems, type FieldError } from '../../platform/problem.js'
-import type { AudiencePort } from '../audience/index.js'
+import { attributeConditionField, type AttributeValue, type AudiencePort, type CatalogAttribute } from '../audience/index.js'
 import type { DeliveryPort } from '../delivery/index.js'
 import type { SenderIdentity, SettingsPort } from '../settings/index.js'
 import type { TenantsPort } from '../tenants/index.js'
@@ -30,6 +31,14 @@ export type TemplatesPort = {
   unpin(tx: TenantTx, input: { templateId: string; version: number; kind: 'campaign'; refId: string }): Promise<void>
   // Vykreslení připnuté verze pro příjemce v jeho jazykové variantě s odkazy odhlášení a preferencí s tokenem.
   render(tx: TenantTx, input: { templateId: string; version: number; recipient: { locale: string | null; data: RecipientData }; links: { unsubscribe: string; preferences: string } }): Promise<RenderedEmail & { locale: string }>
+  // Vykreslení připnuté verze pro odběratele kampaně (ADR-283, ADR-286). Údaje odběratele a atributy s účelem personalizace
+  // načte modul sám, atribut bez účelu do proměnné ani podmínky bloku nedá. Vymazaný odběratel ve výsledku chybí.
+  renderForSubscribers(tx: TenantTx, input: { templateId: string; version: number; subscribers: { id: string; links: { unsubscribe: string; preferences: string } }[] }): Promise<Map<string, RenderedEmail & { locale: string }>>
+  // Kontrola verze pro kampaň: verze existuje a jde vykreslit (ADR-285).
+  versionUsable(tx: TenantTx, templateId: string, version: number): Promise<boolean>
+  // Platná verze aktivní šablony, null když šablona neexistuje nebo je archivovaná.
+  currentVersion(tx: TenantTx, templateId: string): Promise<number | null>
+  versionExists(tx: TenantTx, templateId: string, version: number): Promise<boolean>
 }
 
 export type TemplatesDeps = {
@@ -73,15 +82,46 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
   // Jazyky, které smí šablona mít: politika template_locales a balíček s povinnými texty patičky.
   const allowedLocales = async (tx: TenantTx) => (await deps.policies.get<string[]>(tx, 'template_locales')).filter((l) => footerTexts(l))
 
+  // Atributy s účelem personalizace: proměnné attr.<klíč> a pole podmínek viditelnosti bloků (ADR-266 bod 3, ADR-283).
+  const personalization = async (tx: TenantTx) => {
+    const attrs = await deps.audience.attributeCatalog(tx, 'personalization')
+    const fields: (ConditionField & { personal: boolean })[] = attrs.map((a) => attributeConditionField(a))
+    return { attrs, fields }
+  }
+
   const check = async (tx: TenantTx, content: unknown, prefix: string) => {
+    const p = await personalization(tx)
     const issues = validateContent(content, {
       allowedLocales: await allowedLocales(tx),
       imageHosts: await deps.policies.get<string[]>(tx, 'template_image_hosts'),
       blockedLinkHosts: [publicHost],
       maxBlocks: await deps.policies.get<number>(tx, 'template_max_blocks'),
+      attributes: p.attrs.map((a): AttributeInfo => ({ key: a.key, type: a.type })),
+      conditionFields: p.fields,
+      conditionLimits: { ...DEFAULT_LIMITS, maxNodes: await deps.policies.get<number>(tx, 'segment_condition_max_nodes') },
     }, prefix)
-    if (issues.length) throw problems.validation(issues.map((i): FieldError => ({ field: i.path, message: msg(`api.templates.${i.code}`, i.params) })))
+    if (issues.length) throw problems.validation(issues.map((i): FieldError => ({ field: i.path, message: msg(issueMessageKey(i.code), i.params) })))
     return content as TemplateContent
+  }
+
+  // Hodnota atributu pro proměnnou podle jazyka varianty: číslo a datum podle jazyka, okamžik v pásmu tenanta, seznam
+  // spojí vykreslovač. Logická hodnota do textu nepatří (ADR-283).
+  const attributeText = (a: CatalogAttribute, v: AttributeValue, locale: string, timeZone: string): string | string[] | null => {
+    switch (a.type) {
+      case 'string':
+        return typeof v === 'string' ? v : null
+      case 'number':
+        return typeof v === 'number' ? new Intl.NumberFormat(locale).format(v) : null
+      case 'date':
+        // Kalendářní den se neposouvá podle pásma (ADR-180).
+        return typeof v === 'string' ? new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${v}T00:00:00Z`)) : null
+      case 'datetime':
+        return typeof v === 'string' ? new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'short', timeZone }).format(new Date(v)) : null
+      case 'string_list':
+        return Array.isArray(v) ? v.map(String) : null
+      default:
+        return null
+    }
   }
 
   const formatDate = (locale: string, timeZone: string) => (d: Date) => new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone }).format(d)
@@ -102,15 +142,42 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
     return { first_name: t(msg('email.sample.first_name')), last_name: t(msg('email.sample.last_name')), email: t(msg('email.sample.email')), confirmed_at: new Date() }
   }
 
-  const render = async (tx: TenantTx, content: TemplateContent, locale: string, data: RecipientData, links: { unsubscribe: string; preferences: string }, preview: boolean) => {
+  const render = async (tx: TenantTx, content: TemplateContent, locale: string, data: RecipientData, links: { unsubscribe: string; preferences: string }, preview: boolean, visibility?: { fields: readonly ConditionField[]; values: RecordValues; today: string }) => {
     const identity = await deps.settings.senderIdentity(tx)
     if (!identity && !preview) throw problems.conflict(msg('api.templates.chybi_identifikace_odesilatele'))
     const tenant = await deps.tenants.info(tx)
-    const rendered = renderEmail(content, { locale, data, formatDate: formatDate(locale, tenant.timeZone), footer: footer(locale, identity, links) })
+    const rendered = renderEmail(content, { locale, data, formatDate: formatDate(locale, tenant.timeZone), footer: footer(locale, identity, links), ...(visibility ? { visibility } : {}) })
     return { rendered, identity }
   }
 
-  const previewBody = (ctx: ApiContext, locale: string, r: RenderedEmail, identityMissing: boolean) => {
+  // Údaje odběratelů pro vykreslení: pevné proměnné, atributy s účelem personalizace jako text a hodnoty pro podmínky.
+  const recipients = async (tx: TenantTx, ids: string[]) => {
+    const p = await personalization(tx)
+    const values = await deps.audience.attributeValues(tx, ids, p.attrs)
+    const tenant = await deps.tenants.info(tx)
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: tenant.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    const out = new Map<string, { locale: string; data: (locale: string) => RecipientData; visibility: { fields: readonly ConditionField[]; values: RecordValues; today: string } }>()
+    for (const id of ids) {
+      const s = await deps.audience.personalization(tx, id)
+      if (!s || s.status !== 'active') continue
+      const attrs = values.get(id) ?? {}
+      out.set(id, {
+        locale: s.locale,
+        data: (locale) => {
+          const d: RecipientData = { first_name: s.firstName, last_name: s.lastName, email: s.email, confirmed_at: s.confirmedAt }
+          for (const a of p.attrs) {
+            const v = attrs[`attr.${a.key}`]
+            if (v !== undefined) d[`attr.${a.key}`] = attributeText(a, v, locale, tenant.timeZone)
+          }
+          return d
+        },
+        visibility: { fields: p.fields, values: attrs, today },
+      })
+    }
+    return out
+  }
+
+  const previewBody = (ctx: ApiContext, locale: string, r: RenderedEmail, identityMissing: boolean, evaluated: boolean) => {
     const t = deps.localization.translator(ctx.locale)
     return {
       locale,
@@ -121,7 +188,10 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
       warnings: [
         ...r.emptyVariables.map((path) => ({ path, code: 'variable_empty', message: t(msg('api.templates.varovani_promenna_prazdna')) })),
         ...(identityMissing ? [{ path: 'sender_identity', code: 'sender_identity_missing', message: t(msg('api.templates.chybi_identifikace_odesilatele')) }] : []),
+        // Náhled s ukázkovými daty ukáže i podmíněné bloky, příjemce je dostane jen při splnění podmínky (ADR-283).
+        ...(evaluated ? [] : r.conditionalBlocks.map((path) => ({ path, code: 'conditional_block', message: t(msg('api.templates.varovani_podmineny_blok')) }))),
       ],
+      ...(evaluated ? { hidden_blocks: r.hiddenBlocks } : {}),
     }
   }
 
@@ -153,6 +223,39 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
       const locale = chooseLocale(content, input.recipient.locale)
       const { rendered } = await render(tx, content, locale, input.recipient.data, input.links, false)
       return { ...rendered, locale }
+    },
+    async renderForSubscribers(tx, input) {
+      const v = await loadVersion(tx, input.templateId, input.version)
+      if (!v) throw problems.notFound()
+      const content = v.content as TemplateContent
+      const data = await recipients(tx, input.subscribers.map((x) => x.id))
+      const out = new Map<string, RenderedEmail & { locale: string }>()
+      for (const sub of input.subscribers) {
+        const r = data.get(sub.id)
+        if (!r) continue
+        const locale = chooseLocale(content, r.locale)
+        const { rendered } = await render(tx, content, locale, r.data(locale), sub.links, false, r.visibility)
+        out.set(sub.id, { ...rendered, locale })
+      }
+      return out
+    },
+    async currentVersion(tx, templateId) {
+      const t = await loadTemplate(tx, templateId)
+      return t && t.status === 'active' ? t.current_version : null
+    },
+    async versionExists(tx, templateId, version) {
+      const t = await loadTemplate(tx, templateId)
+      return !!t && t.status === 'active' && !!(await loadVersion(tx, templateId, version))
+    },
+    async versionUsable(tx, templateId, version) {
+      const v = await loadVersion(tx, templateId, version)
+      if (!v) return false
+      try {
+        renderEmail(v.content as TemplateContent, { locale: (v.content as TemplateContent).default_locale, data: {}, formatDate: (d) => d.toISOString(), footer: footer((v.content as TemplateContent).default_locale, null, inertLinks) })
+        return true
+      } catch {
+        return false
+      }
     },
   }
 
@@ -278,6 +381,10 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
           const pins = await pinned(ctx.tx, t.id)
           return { status: 200, body: { template_id: t.id, version: v.version, locales: v.locales, created_at: v.created_at.toISOString(), created_by: v.created_by, current: v.version === t.current_version, pinned: pins.has(v.version), content: v.content } }
         },
+        async listTemplateAttributes(ctx) {
+          const p = await personalization(ctx.tx)
+          return { status: 200, body: { items: p.attrs.map((a) => ({ key: a.key, type: a.type, label: a.label, personal: a.personal })) } }
+        },
         async listTemplateLocales(ctx) {
           const locales = await deps.policies.get<string[]>(ctx.tx, 'template_locales')
           return { status: 200, body: { items: locales.map((locale) => ({ locale, footer_texts: !!footerTexts(locale) })) } }
@@ -288,18 +395,18 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
           const locale = b.locale ?? content.default_locale
           if (!content.locales.includes(locale)) throw problems.validation([{ field: 'locale', message: msg('api.templates.jazyk_neni_v_sablone') }])
           const { rendered, identity } = await render(ctx.tx, content, locale, sampleData(locale), inertLinks, true)
-          return { status: 200, body: previewBody(ctx, locale, rendered, !identity) }
+          return { status: 200, body: previewBody(ctx, locale, rendered, !identity, false) }
         },
         async previewTemplateForSubscriber(ctx) {
           const b = ctx.body as { content: unknown; subscriber_id: string }
           const content = await check(ctx.tx, b.content, 'content')
-          const s = await deps.audience.personalization(ctx.tx, b.subscriber_id)
-          if (!s || s.status !== 'active') throw problems.notFound()
-          const locale = chooseLocale(content, s.locale)
-          const { rendered, identity } = await render(ctx.tx, content, locale, { first_name: s.firstName, last_name: s.lastName, email: s.email, confirmed_at: s.confirmedAt }, inertLinks, true)
+          const r = (await recipients(ctx.tx, [b.subscriber_id])).get(b.subscriber_id)
+          if (!r) throw problems.notFound()
+          const locale = chooseLocale(content, r.locale)
+          const { rendered, identity } = await render(ctx.tx, content, locale, r.data(locale), inertLinks, true, r.visibility)
           // Přístup k údajům odběratele se audituje s jeho id, bez obsahu (stejný princip jako ADR-27).
-          await audit(ctx, 'templates.previewed_personal', 'subscriber', s.id)
-          return { status: 200, body: previewBody(ctx, locale, rendered, !identity) }
+          await audit(ctx, 'templates.previewed_personal', 'subscriber', b.subscriber_id)
+          return { status: 200, body: previewBody(ctx, locale, rendered, !identity, true) }
         },
         async sendTemplateTest(ctx) {
           const t = await loadTemplate(ctx.tx, String(ctx.params.id))

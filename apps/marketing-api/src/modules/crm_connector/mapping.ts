@@ -23,40 +23,20 @@ export type CatalogField = {
 export const WARNING_CODES = ['text_too_long', 'not_a_number', 'number_out_of_range', 'other_currency', 'not_a_boolean', 'not_a_date', 'not_a_datetime', 'list_too_long', 'unexpected_type'] as const
 export type WarningCode = (typeof WARNING_CODES)[number]
 
-// Standardní pole kontaktu a leadu podle x-record-fields kontraktu CRM, která Marketing zná. CRM u standardních polí
-// příznak osobního údaje nenese, proto ho určuje Marketing. Pole, které tu není (nové pole CRM), je osobní údaj
-// a jde mapovat jen s výslovným potvrzením (fail-closed). Pole bez důvodu k mapování mají důvod not_mappable.
-type StandardRule = { personal: boolean; notMappable?: NotMappableReason }
-const STANDARD: Record<CrmType, Record<string, StandardRule>> = {
+// Standardní pole kontaktu a leadu, která se podle minimalizace nemapují (ADR-266 bod 3). Příznak osobního údaje
+// u standardních i vlastních polí bere Marketing z CRM (kontrakt CRM v1.56, ADR-281). Pole bez příznaku je osobní údaj
+// a jde mapovat jen s výslovným potvrzením (fail-closed).
+const NOT_MAPPABLE: Record<CrmType, Record<string, NotMappableReason>> = {
   contact: {
-    first_name: { personal: true },
-    last_name: { personal: true },
-    email: { personal: true, notMappable: 'subscriber_address' },
-    phone: { personal: true, notMappable: 'not_needed_for_email' },
-    preferred_locale: { personal: false, notMappable: 'synced_separately' },
-    account_id: { personal: false },
-    master_source: { personal: false },
-    owner_id: { personal: false },
-    status: { personal: false },
-    legal_entity_id: { personal: false },
-    updated_at: { personal: false },
+    email: 'subscriber_address',
+    phone: 'not_needed_for_email',
+    preferred_locale: 'synced_separately',
   },
   lead: {
-    first_name: { personal: true },
-    last_name: { personal: true },
-    // Název firmy leadu může být jménem podnikající fyzické osoby, proto osobní údaj.
-    company_name: { personal: true },
-    email: { personal: true, notMappable: 'subscriber_address' },
-    phone: { personal: true, notMappable: 'not_needed_for_email' },
-    disqualification_note: { personal: true, notMappable: 'free_text' },
-    preferred_locale: { personal: false, notMappable: 'synced_separately' },
-    source: { personal: false },
-    first_response_due_at: { personal: false },
-    owner_id: { personal: false },
-    disqualification_reason_code: { personal: false },
-    status: { personal: false },
-    legal_entity_id: { personal: false },
-    updated_at: { personal: false },
+    email: 'subscriber_address',
+    phone: 'not_needed_for_email',
+    disqualification_note: 'free_text',
+    preferred_locale: 'synced_separately',
   },
 }
 
@@ -79,9 +59,8 @@ export function buildCatalog(entity: CrmType, recordFields: RecordFieldInfo[], c
   const out: CatalogField[] = []
   for (const f of recordFields) {
     if (f.source === 'standard') {
-      const rule = STANDARD[entity][f.key] ?? { personal: true }
-      const reason: NotMappableReason | null = !f.type ? 'unsupported_type' : (rule.notMappable ?? (f.archived ? 'archived' : null))
-      out.push({ key: f.key, source: 'standard', crm_type: f.type ?? 'string', custom_type: null, label: null, label_translations: {}, personal: rule.personal, archived: f.archived, mappable: !reason, not_mappable_reason: reason, target_types: reason ? [] : TARGETS[f.type!] })
+      const reason: NotMappableReason | null = !f.type ? 'unsupported_type' : (NOT_MAPPABLE[entity][f.key] ?? (f.archived ? 'archived' : null))
+      out.push({ key: f.key, source: 'standard', crm_type: f.type ?? 'string', custom_type: null, label: null, label_translations: {}, personal: f.personal, archived: f.archived, mappable: !reason, not_mappable_reason: reason, target_types: reason ? [] : TARGETS[f.type!] })
       continue
     }
     const key = f.key.replace(/^custom\./, '')
@@ -101,8 +80,9 @@ export function buildCatalog(entity: CrmType, recordFields: RecordFieldInfo[], c
       custom_type: meta?.type ?? null,
       label: meta?.label ?? null,
       label_translations: meta?.labelTranslations ?? {},
-      // Vlastní pole bez metadat ve schématu je osobní údaj (fail-closed).
-      personal: meta ? meta.personal : true,
+      // Osobní údaj, když ho tak označí katalog polí nebo metadata pole. Vlastní pole bez metadat ve schématu je osobní
+      // údaj (fail-closed).
+      personal: f.personal || (meta ? meta.personal : true),
       archived,
       mappable: !reason,
       not_mappable_reason: reason,

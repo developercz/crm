@@ -22,6 +22,7 @@ import { parseAddress } from './mime.js'
 import type { SendRates } from './rates.js'
 import { evaluateReputation, todaysBulkLimit, type ReputationPolicies } from './reputation.js'
 import type { Senders } from '../../platform/config.js'
+import type { SegmentFieldProvider } from '../../platform/segment-sql.js'
 
 // Port poskytovatele pro moduly, které skládají zprávy (testovací odeslání šablony, ADR-263).
 export { TransportUnavailable, type EmailTransport } from './transport.js'
@@ -67,6 +68,10 @@ export type DeliveryPort = {
   sendingOpen(tx: TenantTx): Promise<boolean>
   blockSending(tx: TenantTx, restorePoint: Date): Promise<void>
   openSending(tx: TenantTx): Promise<void>
+  // Pole suppressed pro podmínky segmentu: adresa je v potlačovacím seznamu (ADR-282).
+  segmentProvider(): SegmentFieldProvider
+  // Výsledky zpráv daného druhu a odkazu z událostí poskytovatele, jen počty (přehled kampaně, ADR-287).
+  outcomes(tx: TenantTx, kind: string, refId: string): Promise<{ delivered: number; bounced: number; complained: number; rejected: number }>
 }
 
 export type DeliveryDeps = {
@@ -198,6 +203,28 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     },
     async openSending(tx) {
       await tx.insertInto('delivery.sending_gate').values({ tenant_id: tx.tenantId, state: 'open', restore_point: null, changed_at: new Date() }).onConflict((oc) => oc.column('tenant_id').doUpdateSet({ state: 'open', changed_at: new Date() })).execute()
+    },
+    segmentProvider: () => suppressionProvider,
+    async outcomes(tx, kind, refId) {
+      const rows = await tx.selectFrom('delivery.outgoing').select(['outcome', (eb) => eb.fn.countAll<string>().as('n')]).where('kind', '=', kind).where('ref_id', '=', refId).where('outcome', 'is not', null).groupBy('outcome').execute()
+      const n = (o: string) => Number(rows.find((r) => r.outcome === o)?.n ?? 0)
+      return { delivered: n('delivered'), bounced: n('bounced'), complained: n('complained'), rejected: n('rejected') }
+    },
+  }
+
+  const suppressionProvider: SegmentFieldProvider = {
+    group: 'delivery',
+    async fields() {
+      return [{ key: 'suppressed', type: 'boolean', group: 'delivery', label: null, personal: false }]
+    },
+    valueSql(field, row) {
+      if (field.key !== 'suppressed') return sql`NULL::jsonb`
+      return sql`to_jsonb(EXISTS (SELECT 1 FROM delivery.suppressions d WHERE d.email_hash = ${row.emailHash} AND d.removed_at IS NULL))`
+    },
+    async values(tx, subscribers) {
+      const hashes = subscribers.flatMap((x) => (x.emailHash ? [x.emailHash] : []))
+      const suppressed = await port.suppressedHashes(tx, hashes)
+      return new Map(subscribers.map((x) => [x.id, { suppressed: !!x.emailHash && suppressed.has(x.emailHash.toString('hex')) }]))
     },
   }
 

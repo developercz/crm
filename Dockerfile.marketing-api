@@ -12,18 +12,21 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY tools/ci/install-pnpm.sh tools/ci/
 RUN sh tools/ci/install-pnpm.sh .
 COPY apps/marketing-api/package.json apps/marketing-api/
+COPY packages/conditions/package.json packages/conditions/
 COPY packages/email-templates/package.json packages/email-templates/
 COPY packages/i18n-runtime/package.json packages/i18n-runtime/
 COPY packages/standard-webhooks/package.json packages/standard-webhooks/
 COPY packages/outbound-gateway/package.json packages/outbound-gateway/
 RUN pnpm install --frozen-lockfile --filter @crm/marketing-api...
+COPY packages/conditions packages/conditions
 COPY packages/email-templates packages/email-templates
 COPY packages/i18n-runtime packages/i18n-runtime
 COPY packages/standard-webhooks packages/standard-webhooks
 COPY packages/outbound-gateway packages/outbound-gateway
 COPY apps/marketing-api apps/marketing-api
 # Sdílené balíčky se sestaví před aplikací, deploy je přibalí do node_modules jako sestavený dist (ADR-222).
-RUN pnpm --filter @crm/email-templates build \
+RUN pnpm --filter @crm/conditions build \
+ && pnpm --filter @crm/email-templates build \
  && pnpm --filter @crm/i18n-runtime build \
  && pnpm --filter @crm/standard-webhooks build \
  && pnpm --filter @crm/outbound-gateway build \
@@ -43,7 +46,7 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/marketing-api/dist ./dist
 COPY apps/marketing-api/migrations ./migrations
-COPY docs/marketing/api/marketing-openapi-v0.4.yaml ./contract/marketing-openapi.yaml
+COPY docs/marketing/api/marketing-openapi-v0.5.yaml ./contract/marketing-openapi.yaml
 COPY docs/marketing/provoz/schemas ./contract/schemas
 COPY i18n/marketing ./i18n/messages
 # Uživatel nonroot (65532) bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.

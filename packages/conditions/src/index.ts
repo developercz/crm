@@ -86,9 +86,18 @@ export const isPredicate = (c: Condition): c is Predicate => 'field' in c
 
 // ---------- statická kontrola ----------
 
+// Volby kontroly. previous false je podmínka bez stavu před zápisem (segment odběratelů, viditelnost bloku šablony,
+// ADR-282): operátor changed a příznak previous tam nemají význam a kontrola je odmítne.
+export type CheckOptions = { previous?: boolean }
+
+// Operátory typu pole podle kontextu podmínky. Bez stavu před zápisem není changed.
+export function operatorsFor(type: FieldType, options: CheckOptions = {}): readonly Operator[] {
+  return options.previous === false ? OPERATORS_BY_TYPE[type].filter((o) => o !== 'changed') : OPERATORS_BY_TYPE[type]
+}
+
 // Ověří podmínku proti polím entity a mezím (ADR-200). Vrací všechny chyby s cestou, prázdný seznam znamená platnou podmínku.
 // Kontroluje tvar uzlu, známé pole, operátor podle typu, hodnotu podle typu a operátoru, počet uzlů, hloubku a délku seznamů.
-export function checkCondition(condition: unknown, fields: readonly ConditionField[], limits: Limits = DEFAULT_LIMITS, path = 'condition'): CheckError[] {
+export function checkCondition(condition: unknown, fields: readonly ConditionField[], limits: Limits = DEFAULT_LIMITS, path = 'condition', options: CheckOptions = {}): CheckError[] {
   const byKey = new Map(fields.map((f) => [f.key, f]))
   const errors: CheckError[] = []
   let nodes = 0
@@ -130,11 +139,11 @@ export function checkCondition(condition: unknown, fields: readonly ConditionFie
       return
     }
     const op = node.op as Operator
-    if (!OPERATORS_BY_TYPE[field.type].includes(op)) {
+    if (!operatorsFor(field.type, options).includes(op)) {
       errors.push({ path: `${at}.op`, code: 'operator_not_allowed', params: { op: node.op, type: field.type } })
       return
     }
-    if (node.previous !== undefined && (typeof node.previous !== 'boolean' || (node.previous && op === 'changed'))) {
+    if (node.previous !== undefined && (typeof node.previous !== 'boolean' || (node.previous && op === 'changed') || (node.previous && options.previous === false))) {
       errors.push({ path: `${at}.previous`, code: 'previous_not_allowed' })
     }
     if (NO_VALUE.includes(op)) {
@@ -433,4 +442,120 @@ export type RuleLike = { id: string; condition: Condition; error_field: string; 
 export function violatedRules<R extends RuleLike>(rules: readonly R[], operation: RuleOperation, fields: readonly ConditionField[], current: RecordValues, previous: RecordValues | null, ctx: EvaluationContext): R[] {
   const byKey = new Map(fields.map((f) => [f.key, f]))
   return rules.filter((r) => r.operations.includes(operation) && evaluate(r.condition, byKey, current, previous, ctx))
+}
+
+// ---------- překlad pro dotaz nad databází ----------
+
+// Neutrální strom pro překlad podmínky do dotazu nad databází (ADR-282). Balíček nezná databázi ani Kysely, aplikace strom
+// převede na SQL s hodnotami jen jako parametry. Strom vyjadřuje přesně sémantiku vyhodnocení v paměti bez stavu před
+// zápisem: compare, any_of a text platí jen pro neprázdnou porovnatelnou hodnotu, prázdná hodnota se nerovná ničemu,
+// ne a not_in jsou negace, relativní den je už převedený na datum podle ctx.today. Shodu s evaluate hlídá test vlastností
+// v balíčku a shodu SQL s evaluate test vlastností v Marketingu.
+export type CompareOp = 'eq' | 'gt' | 'gte' | 'lt' | 'lte'
+export type QueryNode =
+  | { kind: 'and'; items: QueryNode[] }
+  | { kind: 'or'; items: QueryNode[] }
+  | { kind: 'not'; item: QueryNode }
+  | { kind: 'empty'; field: string }
+  | { kind: 'compare'; field: string; type: FieldType; op: CompareOp; value: unknown }
+  | { kind: 'any_of'; field: string; type: FieldType; values: unknown[] }
+  | { kind: 'text'; field: string; op: 'contains' | 'starts_with'; value: string }
+
+export class UnsupportedForQuery extends Error {
+  constructor(readonly path: string) {
+    super(`Podmínku nejde přeložit pro dotaz: ${path}`)
+  }
+}
+
+// Přeloží podmínku, která prošla kontrolou s previous false, do neutrálního stromu. Neznámé pole má typ string jako
+// v evaluate a aplikace ho vyhodnotí jako prázdné. changed a previous strom nemá a vyhodí UnsupportedForQuery.
+export function toQuery(condition: Condition, fields: readonly ConditionField[] | ReadonlyMap<string, ConditionField>, ctx: EvaluationContext): QueryNode {
+  const byKey = fields instanceof Map ? fields : new Map((fields as readonly ConditionField[]).map((f) => [f.key, f]))
+  const resolve = (type: FieldType, v: unknown): unknown => (type === 'date' && isRelativeDay(v) ? addDays(ctx.today, v.today_offset_days) : v)
+  const walk = (c: Condition, at: string): QueryNode => {
+    if ('all' in c) return { kind: 'and', items: c.all.map((x, i) => walk(x, `${at}.all.${i}`)) }
+    if ('any' in c) return { kind: 'or', items: c.any.map((x, i) => walk(x, `${at}.any.${i}`)) }
+    if ('not' in c) return { kind: 'not', item: walk(c.not, `${at}.not`) }
+    if (c.previous || c.op === 'changed') throw new UnsupportedForQuery(at)
+    const type = byKey.get(c.field)?.type ?? 'string'
+    const field = c.field
+    const cmp = (op: CompareOp, value: unknown): QueryNode => ({ kind: 'compare', field, type, op, value: resolve(type, value) })
+    switch (c.op) {
+      case 'is_empty':
+        return { kind: 'empty', field }
+      case 'is_not_empty':
+        return { kind: 'not', item: { kind: 'empty', field } }
+      case 'eq':
+      case 'gt':
+      case 'gte':
+      case 'lt':
+      case 'lte':
+        return cmp(c.op, c.value)
+      case 'ne':
+        return { kind: 'not', item: cmp('eq', c.value) }
+      case 'between': {
+        const [lo, hi] = c.value as [unknown, unknown]
+        return { kind: 'and', items: [cmp('gte', lo), cmp('lte', hi)] }
+      }
+      case 'in':
+        return { kind: 'any_of', field, type, values: (c.value as unknown[]).map((v) => resolve(type, v)) }
+      case 'not_in':
+        return { kind: 'not', item: { kind: 'any_of', field, type, values: (c.value as unknown[]).map((v) => resolve(type, v)) } }
+      case 'contains':
+      case 'starts_with':
+        return { kind: 'text', field, op: c.op, value: String(c.value) }
+      default:
+        throw new UnsupportedForQuery(at)
+    }
+  }
+  return walk(condition, 'condition')
+}
+
+// Vyhodnocení neutrálního stromu v paměti stejnými porovnáními jako evaluate. Slouží testu shody překladu a aplikacím,
+// které chtějí vyhodnotit tentýž strom nad jedním záznamem.
+export function evaluateQuery(node: QueryNode, values: RecordValues): boolean {
+  switch (node.kind) {
+    case 'and':
+      return node.items.every((n) => evaluateQuery(n, values))
+    case 'or':
+      return node.items.some((n) => evaluateQuery(n, values))
+    case 'not':
+      return !evaluateQuery(node.item, values)
+    case 'empty':
+      return isEmpty(values[node.field])
+    default:
+      break
+  }
+  const v = values[node.field]
+  if (isEmpty(v)) return false
+  switch (node.kind) {
+    case 'compare': {
+      const r = compareTyped(node.type, v, node.value, null)
+      if (r === null) return false
+      return node.op === 'eq' ? r === 0 : node.op === 'gt' ? r === 1 : node.op === 'gte' ? r >= 0 : node.op === 'lt' ? r === -1 : r <= 0
+    }
+    case 'any_of':
+      return Array.isArray(v) ? v.some((x) => node.values.some((y) => compareTyped(node.type === 'multi_enum' ? 'enum' : node.type, x, y, null) === 0)) : node.values.some((y) => compareTyped(node.type, v, y, null) === 0)
+    case 'text':
+      return typeof v === 'string' && (node.op === 'contains' ? v.toLocaleLowerCase().includes(node.value.toLocaleLowerCase()) : v.toLocaleLowerCase().startsWith(node.value.toLocaleLowerCase()))
+  }
+}
+
+// ---------- osobní údaje v podmínce ----------
+
+// Uložená podmínka nesmí nést osobní údaj jako hodnotu, jen dotaz na prázdnou nebo vyplněnou hodnotu, stejně jako uložená
+// definice reportu (ADR-184, ADR-282). Jinak by se hodnota osobního údaje uložila do konfigurace, kterou výmaz nečistí.
+// Vrací chyby s kódem personal_value_filter u operátoru predikátu nad polem s příznakem personal.
+export function personalValueFilters(condition: unknown, fields: readonly (ConditionField & { personal?: boolean })[], path = 'condition'): CheckError[] {
+  const personal = new Set(fields.filter((f) => f.personal).map((f) => f.key))
+  const out: CheckError[] = []
+  const walk = (node: unknown, at: string) => {
+    if (!isObject(node)) return
+    if (Array.isArray(node.all)) node.all.forEach((c, i) => walk(c, `${at}.all.${i}`))
+    else if (Array.isArray(node.any)) node.any.forEach((c, i) => walk(c, `${at}.any.${i}`))
+    else if ('not' in node) walk(node.not, `${at}.not`)
+    else if (typeof node.field === 'string' && personal.has(node.field) && node.op !== 'is_empty' && node.op !== 'is_not_empty') out.push({ path: `${at}.op`, code: 'personal_value_filter', params: { field: node.field } })
+  }
+  walk(condition, path)
+  return out
 }

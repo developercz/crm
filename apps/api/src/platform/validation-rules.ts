@@ -110,7 +110,7 @@ export function conditionFields(catalog: RecordFieldCatalog, entity: CustomEntit
 // Pole entity pro editory pravidel a rozložení v odpovědi RecordField.
 export function recordFieldViews(catalog: RecordFieldCatalog, entity: CustomEntity, custom: CustomFieldDef[]) {
   return [
-    ...catalog[entity].map((f) => ({ key: f.key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), ...(f.ref ? { ref: f.ref } : {}), form: f.form, create_required: f.createRequired })),
+    ...catalog[entity].map((f) => ({ key: f.key, source: 'standard' as const, type: f.type, ...(f.values ? { values: f.values } : {}), ...(f.ref ? { ref: f.ref } : {}), form: f.form, create_required: f.createRequired, personal: f.personal })),
     ...custom
       .filter((d) => d.entity === entity)
       .map((d) => ({
@@ -122,6 +122,7 @@ export function recordFieldViews(catalog: RecordFieldCatalog, entity: CustomEnti
         form: 'edit' as const,
         create_required: false,
         archived: d.status === 'archived',
+        personal: d.personal,
         custom_field_id: d.id,
       })),
   ]

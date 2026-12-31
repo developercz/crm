@@ -15,6 +15,11 @@ import { CrmMappingsPage } from '../features/crmMappings/CrmMappingsPage'
 import { ErasureRequestsPage } from '../features/privacy/ErasureRequestsPage'
 import { TemplatesPage } from '../features/templates/TemplatesPage'
 import { TemplateEditorPage } from '../features/templates/TemplateEditorPage'
+import { SegmentsPage } from '../features/segments/SegmentsPage'
+import { SegmentEditorPage } from '../features/segments/SegmentEditorPage'
+import { CampaignsPage } from '../features/campaigns/CampaignsPage'
+import { CampaignWizardPage } from '../features/campaigns/CampaignWizardPage'
+import { CampaignPage } from '../features/campaigns/CampaignPage'
 
 // Navigace Marketingu podle oprávnění z katalogu kontraktu. Položka bez oprávnění se nezobrazí, API ji stejně odmítne.
 export const NAV = [
@@ -22,6 +27,8 @@ export const NAV = [
   { to: '/purposes', key: 'web.nav.purposes', permission: 'mk:purposes:read' },
   { to: '/forms', key: 'web.nav.forms', permission: 'mk:forms:read' },
   { to: '/templates', key: 'web.nav.templates', permission: 'mk:templates:read' },
+  { to: '/segments', key: 'web.nav.segments', permission: 'mk:segments:read' },
+  { to: '/campaigns', key: 'web.nav.campaigns', permission: 'mk:campaigns:read' },
   { to: '/suppressions', key: 'web.nav.suppressions', permission: 'mk:suppressions:read' },
   { to: '/crm-mappings', key: 'web.nav.crm_mappings', permission: 'mk:mappings:read' },
   { to: '/erasure-requests', key: 'web.nav.erasure_requests', permission: 'mk:privacy:read' },
@@ -81,6 +88,12 @@ export function routes(logout: () => void): RouteObject[] {
         { path: 'templates', element: <TemplatesPage /> },
         { path: 'templates/new', element: <TemplateEditorPage /> },
         { path: 'templates/:id', element: <TemplateEditorPage /> },
+        { path: 'segments', element: <SegmentsPage /> },
+        { path: 'segments/new', element: <SegmentEditorPage /> },
+        { path: 'segments/:id', element: <SegmentEditorPage /> },
+        { path: 'campaigns', element: <CampaignsPage /> },
+        { path: 'campaigns/new', element: <CampaignWizardPage /> },
+        { path: 'campaigns/:id', element: <CampaignPage /> },
         { path: 'suppressions', element: <SuppressionsPage /> },
         { path: 'crm-mappings', element: <CrmMappingsPage /> },
         { path: 'erasure-requests', element: <ErasureRequestsPage /> },

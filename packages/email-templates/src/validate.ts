@@ -1,4 +1,5 @@
-import { ALIGNS, COLOR_PATTERN, CONTENT_BLOCK_TYPES, FONTS, ID_PATTERN, LIMITS, LOCALE_PATTERN, PADDINGS, SPACER_SIZES, VARIABLES, type TemplateContent } from './model.js'
+import { checkCondition, DEFAULT_LIMITS, personalValueFilters, type ConditionField, type Limits } from '@crm/conditions'
+import { ALIGNS, ATTRIBUTE_VARIABLE_PATTERN, COLOR_PATTERN, CONTENT_BLOCK_TYPES, FONTS, ID_PATTERN, LIMITS, LOCALE_PATTERN, PADDINGS, SPACER_SIZES, TEXT_ATTRIBUTE_TYPES, VARIABLES, type AttributeInfo, type TemplateContent } from './model.js'
 
 // Kontrola šablony (ADR-258, ADR-259). Stejnou funkci volá API po validaci schématem kontraktu, web před uložením
 // a vykreslovač před každým vykreslením, takže neplatný strom nikdy nedojde do HTML. Cesty chyb jsou stejné jako cesty
@@ -17,7 +18,20 @@ export type ValidateOptions = {
   blockedLinkHosts: readonly string[]
   // Nejvyšší počet bloků včetně bloků ve sloupcích (politika template_max_blocks). null bez omezení.
   maxBlocks: number | null
+  // Atributy odběratele s účelem personalizace, které smí být proměnnou attr.<klíč> (ADR-283). null kontrolu vypne
+  // (vykreslovač, změna účelu uloženou verzi nemění, hodnotu atributu bez účelu ale volající do vykreslení nedá).
+  attributes: readonly AttributeInfo[] | null
+  // Pole podmínek viditelnosti bloků (ADR-283). null kontrolu podmínky vypne ze stejného důvodu.
+  // personal true u pole s osobním údajem: podmínka ho smí jen testovat na prázdnou hodnotu (ADR-282).
+  conditionFields: readonly (ConditionField & { personal?: boolean })[] | null
+  // Meze podmínky viditelnosti, počet uzlů podle politiky. Bez hodnoty výchozí meze jazyka podmínek.
+  conditionLimits?: Limits
 }
+
+// Chyba podmínky viditelnosti nese kód jazyka podmínek s předponou condition:, text je pod api.conditions.<kód>
+// společně se segmenty, aby šablona i segment ukázaly u stejné chyby stejný text.
+export const CONDITION_CODE_PREFIX = 'condition:'
+export const issueMessageKey = (code: string) => (code.startsWith(CONDITION_CODE_PREFIX) ? `api.conditions.${code.slice(CONDITION_CODE_PREFIX.length)}` : `api.templates.${code}`)
 
 // Znaky, které do textu e-mailu nepatří: řídicí znaky kromě konce řádku a znaky přepisu směru textu, kterými jde
 // vizuálně podvrhnout odkaz nebo odesílatele.
@@ -130,7 +144,12 @@ export function validateContent(content: unknown, options: ValidateOptions, pref
         }
       } else if (n.type === 'var') {
         keysOnly(n, ['type', 'name', 'fallback'], p)
-        if (typeof n.name !== 'string' || !Object.hasOwn(VARIABLES, n.name)) add(`${p}.name`, 'neznama_promenna')
+        if (typeof n.name === 'string' && ATTRIBUTE_VARIABLE_PATTERN.test(n.name)) {
+          // Atribut odběratele jen s účelem personalizace a typem, který jde vypsat do textu (ADR-283).
+          const attr = options.attributes?.find((a) => `attr.${a.key}` === n.name)
+          if (options.attributes && !attr) add(`${p}.name`, 'atribut_bez_ucelu_personalizace', { name: n.name })
+          else if (attr && !TEXT_ATTRIBUTE_TYPES.includes(attr.type)) add(`${p}.name`, 'atribut_nejde_vypsat', { name: n.name })
+        } else if (typeof n.name !== 'string' || !Object.hasOwn(VARIABLES, n.name)) add(`${p}.name`, 'neznama_promenna')
         if (n.fallback !== undefined) text(n.fallback, `${p}.fallback`, LIMITS.fallback)
       } else if (n.type === 'link' && mode === 'rich') {
         keysOnly(n, ['type', 'href', 'children'], p)
@@ -182,14 +201,23 @@ export function validateContent(content: unknown, options: ValidateOptions, pref
   // Bloky. Id jsou jedinečná v celé šabloně, aby na ně šly navázat cesty chyb, editor i měření odkazů.
   const ids = new Set<string>()
   let count = 0
-  const box = (b: Record<string, unknown>, path: string) => {
+  const box = (b: Record<string, unknown>, path: string, conditional = true) => {
     if (typeof b.id !== 'string' || !ID_PATTERN.test(b.id)) add(`${path}.id`, 'neplatne_id')
     else if (ids.has(b.id)) add(`${path}.id`, 'id_dvakrat')
     else ids.add(b.id)
     if (b.background !== undefined) color(b.background, `${path}.background`)
     if (b.padding !== undefined) oneOf(b.padding, PADDINGS, `${path}.padding`)
+    if (conditional) visibleIf(b, path)
   }
-  const BOX = ['id', 'type', 'background', 'padding']
+  // Podmínka viditelnosti bez stavu před zápisem (ADR-282, ADR-283).
+  const visibleIf = (b: Record<string, unknown>, path: string) => {
+    if (b.visible_if === undefined || options.conditionFields === null) return
+    const errors = checkCondition(b.visible_if, options.conditionFields, options.conditionLimits ?? DEFAULT_LIMITS, `${path}.visible_if`, { previous: false })
+    for (const e of errors.length ? errors : personalValueFilters(b.visible_if, options.conditionFields, `${path}.visible_if`)) {
+      add(e.path, `${CONDITION_CODE_PREFIX}${e.code}`, e.params ? Object.fromEntries(Object.entries(e.params).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : v])) : undefined)
+    }
+  }
+  const BOX = ['id', 'type', 'background', 'padding', 'visible_if']
 
   const contentBlock = (b: Record<string, unknown>, path: string) => {
     count++
@@ -235,7 +263,7 @@ export function validateContent(content: unknown, options: ValidateOptions, pref
         color(b.color, `${path}.color`)
         break
       case 'spacer':
-        keysOnly(b, ['id', 'type', 'size'], path)
+        keysOnly(b, ['id', 'type', 'size', 'visible_if'], path)
         if (b.background !== undefined || b.padding !== undefined) add(path, 'neplatna_struktura')
         oneOf(b.size, SPACER_SIZES, `${path}.size`)
         break
@@ -254,8 +282,8 @@ export function validateContent(content: unknown, options: ValidateOptions, pref
       if (b.type === 'footer') {
         count++
         footers.push(i)
-        box(b, path)
-        keysOnly(b, [...BOX, 'note'], path)
+        box(b, path, false)
+        keysOnly(b, ['id', 'type', 'background', 'padding', 'note'], path)
         if (b.note !== undefined) localized(b.note, `${path}.note`, rich)
       } else if (b.type === 'columns') {
         count++
