@@ -574,3 +574,9 @@ Větev `feat/marketing-m3-m12`, kontrakt Marketingu `docs/marketing/api/marketin
 | 100 000 zpráv měsíčně (USD) | 10 až 16 | 90 s vyhrazenou IP | od 89,95 | 120 až 177 (výpočet) | Brevo asi 82 až 139 |
 
 Podpis DKIM nad List-Unsubscribe a List-Unsubscribe-Post dokumentace žádného poskytovatele výslovně nepotvrzuje, ověří se zkušebním odesláním. Standard Webhooks nepoužívá žádný. Zdroje: aws.amazon.com/ses/pricing (16. 12. 2026), docs.aws.amazon.com/ses/latest/dg/tenants.html, docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html, mailgun.com/pricing, documentation.mailgun.com (securing-webhooks, dkim_security), sinch.com/data-protection-agreement/sub-processors (18. 12. 2026), twilio.com/docs/sendgrid/data-residency/faq (17. 7. 2026), postmarkapp.com/eu-privacy, postmarkapp.com/support/article/dkim-2048-overview-and-updates (20. 10. 2025), developers.brevo.com/docs/secured-webhooks, dev.mailjet.com/docs/email-api/webhooks/webhooks-overview, scaleway.com/en/docs/transactional-email/faq.
+
+## Rozhodnutí vlastníka 31. 12. 2026 po M6 a M8
+
+- ADR-273 až ADR-280 schválené: vlastní SigV4 bez AWS SDK, statický klíč IAM do přesunu clusteru do AWS, lhůta nejisté zprávy 60 minut, prahy reputace 2 % a 5 % odrazů, 0,1 % a 0,3 % stížností, vzorek 100, obnovení jen ručně.
+- ADR-281 až ADR-290 schválené: kampaň s výjimkou pro vlastní zákazníky se odmítá do dat o nákupech z ERP nebo e-shopu, odeslání kampaně bez schválení druhou osobou (případně později politikou), vlastní atributy Marketingu jako samostatný menší úkol podle potřeby, název a IČO firmy a název obchodu bez příznaku osobního údaje a DIČ s příznakem (OSVČ posoudí právník), uchování snímků kampaní podle P5, neexistující čas při přechodu na letní čas se posune.
+- Navazující úkoly: obrazovka stavu doručení ve webu Marketingu s tlačítky zastavit a obnovit, oprava výběru dávky v CRM queue.ts (materializovaný výběr se SKIP LOCKED).
