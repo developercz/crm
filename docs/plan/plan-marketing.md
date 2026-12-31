@@ -533,3 +533,23 @@ Návrhy z implementace šablon ke schválení: ADR-258 až ADR-264, texty patič
 - Brána odchozích volání nesleduje přesměrování u žádného systému včetně ERP, konektor s potřebou přesměrování dostane výjimku jen samostatným ADR.
 - Zmínka o verzi kontraktu CRM v kontraktu Marketingu se opraví s jeho další věcnou změnou.
 - 30. 12. 2026: ADR-257 schválen, široké okno oddělení povinností přijato (při pozastavení oběma adminy prominuje třetí držitel crm:privacy:approve), pořadí kontrol 409 před 403 ponecháno.
+
+## Rozhodnutí vlastníka 31. 12. 2026 (M7, M3, M12 a poskytovatel)
+
+- ADR-258 až ADR-264 schválené. Vlastní HTML blok nebude, podmíněné bloky přijdou s M8. CSP webu Marketingu rozšířena jen o style-src-attr 'unsafe-inline' a img-src https:.
+- Výchozí politiky šablon: uchování verzí 365 dní, 20 testovacích e-mailů denně na uživatele, nejvýš 150 bloků, povolené domény obrázků zatím prázdné. Identifikace odesílatele platí pro celého tenanta, po právních subjektech až s G1.
+- ADR-265 až ADR-271 schválené. CRM doplní příznak osobního údaje ke standardním polím v x-record-fields (navazující změna kontraktu CRM, seznam v Marketingu pak zanikne). Lhůta výmazu zůstává 30 dní do stanoviska právníka. Role se nerozdělují. Přepočet atributů jen admin.
+- Poskytovatel e-mailu: Amazon SES eu-central-1, záloha Mailgun EU (ADR-272).
+- Mimo tým: překlady patičky de, pl, es, it, kontrola anglických textů patičky právníkem (P9), skutečné odesílací adresy pro hromadné e-maily, bucket pro obrázky šablon.
+
+### 9.6 doplnění: srovnání poskytovatelů k 31. 12. 2026
+
+| | Amazon SES (EU) | Mailgun (EU) | SendGrid | Postmark | Brevo, Mailjet |
+|---|---|---|---|---|---|
+| Data v EU | ano | ano, údaje o místě si odporují | jen EU subuser s vyhrazenou IP | ne, jen USA | ano |
+| DKIM 2048 | ano | ano, rotace 120 dní | ano | ne, 1024 | neověřeno |
+| Podepsané webhooky | SNS s certifikátem | HMAC-SHA256 | ECDSA | ne | ne |
+| Tenanti | Tenants s vlastním potlačovacím seznamem | subaccounts | subusers | streamy | Mailjet subaccounts |
+| 100 000 zpráv měsíčně (USD) | 10 až 16 | 90 s vyhrazenou IP | od 89,95 | 120 až 177 (výpočet) | Brevo asi 82 až 139 |
+
+Podpis DKIM nad List-Unsubscribe a List-Unsubscribe-Post dokumentace žádného poskytovatele výslovně nepotvrzuje, ověří se zkušebním odesláním. Standard Webhooks nepoužívá žádný. Zdroje: aws.amazon.com/ses/pricing (16. 12. 2026), docs.aws.amazon.com/ses/latest/dg/tenants.html, docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html, mailgun.com/pricing, documentation.mailgun.com (securing-webhooks, dkim_security), sinch.com/data-protection-agreement/sub-processors (18. 12. 2026), twilio.com/docs/sendgrid/data-residency/faq (17. 7. 2026), postmarkapp.com/eu-privacy, postmarkapp.com/support/article/dkim-2048-overview-and-updates (20. 10. 2025), developers.brevo.com/docs/secured-webhooks, dev.mailjet.com/docs/email-api/webhooks/webhooks-overview, scaleway.com/en/docs/transactional-email/faq.
