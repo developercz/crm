@@ -38,8 +38,12 @@ export type PublicContext = {
 }
 
 export type InboundEvent = { senderEventId: string; type: string; payload: Record<string, unknown> }
-export type InboundVerdict = { ok: true; events: InboundEvent[] } | { ok: false; reason: 'bad_signature' | 'unknown_tenant' | 'invalid_body' | 'source_disabled' }
-export type InboundVerifier = (input: { tenantId: string; rawBody: Buffer; headers: Record<string, string | undefined>; now: Date }) => InboundVerdict
+// Důvod odmítnutí jde do metriky inbound. stale, unsupported_signature, untrusted_certificate a unknown_topic hlásí
+// ověření zprávy SNS (ADR-275).
+export type InboundRejection = 'bad_signature' | 'unknown_tenant' | 'invalid_body' | 'source_disabled' | 'stale' | 'unsupported_signature' | 'untrusted_certificate' | 'unknown_topic'
+export type InboundVerdict = { ok: true; events: InboundEvent[] } | { ok: false; reason: InboundRejection }
+// Ověřovač smí být asynchronní, například kvůli stažení certifikátu podpisu přes bránu odchozích volání (ADR-275).
+export type InboundVerifier = (input: { tenantId: string; rawBody: Buffer; headers: Record<string, string | undefined>; now: Date }) => InboundVerdict | Promise<InboundVerdict>
 
 export type QueueItem = { tenantId: string; id: string; type: string; payload: Record<string, unknown>; attempts: number }
 // Obsluha položky inboxu nebo outboxu. Vrací ignored pro typ, který modul vědomě nezpracovává. Výjimka RetryableError
@@ -53,6 +57,9 @@ export type Job = {
   run: (tenantId: string) => Promise<void>
 }
 
+// Smyčka workeru s krátkým intervalem, například dispečer brány odesílání (ADR-276). runOnce vrací počet zpracovaných položek.
+export type WorkerLoop = { name: string; intervalMs: number; runOnce: () => Promise<number> }
+
 export type ModuleDefinition = {
   id: string
   category: ModuleCategory
@@ -65,6 +72,7 @@ export type ModuleDefinition = {
   outboxHandlers?: Record<string, QueueHandler>
   inboxHandlers?: Partial<Record<'crm' | 'provider', QueueHandler>>
   jobs?: Job[]
+  workers?: WorkerLoop[]
 }
 
 // Pořadí modulů tak, aby závislosti předcházely závislým. Cyklus je chyba registru.

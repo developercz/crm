@@ -274,7 +274,7 @@ async function registerInbound(app: FastifyInstance, deps: AppDeps, ops: Operati
           const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
           let verdict
           try {
-            verdict = verify({ tenantId, rawBody, headers: lowerHeaders(req), now: new Date() })
+            verdict = await verify({ tenantId, rawBody, headers: lowerHeaders(req), now: new Date() })
           } catch {
             verdict = { ok: false as const, reason: 'bad_signature' as const }
           }

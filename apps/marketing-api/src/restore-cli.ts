@@ -8,6 +8,7 @@ import { Journals, journalValidators, s3Journal } from './platform/journal.js'
 import { policyReader } from './platform/policies.js'
 import { LocalQuota } from './platform/quota.js'
 import { createModules } from './modules/index.js'
+import { SendRates } from './modules/delivery/rates.js'
 import { disabledTransport } from './modules/delivery/transport.js'
 import { blockSending, replayJournals } from './restore.js'
 
@@ -37,6 +38,7 @@ const registry = createModules({
   quota: new LocalQuota(),
   metrics: null,
   transport: disabledTransport,
+  rates: new SendRates(),
   publicBaseUrl: config.publicBaseUrl,
   senders: new Map(),
   providerWebhookSecrets: new Map(),

@@ -27,8 +27,10 @@ export type RateWindow = { limit: number; windowSeconds: number }
 export type ReportedCapacity = { remaining: number; max: number; windowMs: number | 'daily' }
 
 export type SystemLimits = {
-  // Limity výrobce na rozsah (účet, schránka). Prázdný seznam znamená limit podle tarifu, jen z odpovědí zdroje.
-  rates: RateWindow[]
+  // Limity výrobce na rozsah (účet, schránka). Prázdný seznam znamená limit podle tarifu, jen z odpovědí zdroje. Funkce
+  // dává limit podle rozsahu v okamžiku rozhodnutí, například rychlost účtu poskytovatele načtenou z jeho API a sníženou
+  // politikou tenanta (Marketing, ADR-273).
+  rates: RateWindow[] | ((scope: string) => RateWindow[] | Promise<RateWindow[]>)
   // Nejvyšší počet souběžných volání na rozsah, null bez limitu.
   concurrency: number | null
   // Dokumentace výrobce, ze které katalog vychází.
@@ -59,8 +61,9 @@ export type OutboundMetrics = {
 export type OutboundUsageSink = { add(entries: { key: string; subject: string; count: number }[]): Promise<void> }
 
 // Podíly limitu jako politiky aplikace s x-policy-evaluation current, čtené při každém rozhodnutí. partnerReservePercent
-// nechá část limitu výrobce jiným integracím zákazníka, realtimeReservePercent je podíl, který bulk nevyčerpá.
-export type OutboundReserves = { partnerReservePercent(): Promise<number>; realtimeReservePercent(): Promise<number> }
+// nechá část limitu výrobce jiným integracím zákazníka, realtimeReservePercent je podíl, který bulk nevyčerpá. Systém
+// a rozsah dovolí číst politiku podle rozsahu, například podle tenanta (ADR-273), funkce bez parametrů zůstávají platné.
+export type OutboundReserves = { partnerReservePercent(system: string, scope: string): Promise<number>; realtimeReservePercent(system: string, scope: string): Promise<number> }
 
 export type GatewayOptions<S extends string> = {
   store: QuotaStore | null
@@ -137,9 +140,10 @@ export class OutboundGateway<S extends string> {
   // Buckety rozhodnutí. Kapacita systému je limit výrobce bez rezervy pro jiné integrace zákazníka, bucket bulk z ní
   // nechá podíl realtime. Při výpadku úložiště dostane pod jen díl realtime podle maxReplicas.
   private async buckets(system: S, scope: string, pool: Pool, localShare: boolean): Promise<BucketSpec[]> {
-    const rates = this.opts.limits[system].rates
+    const spec = this.opts.limits[system].rates
+    const rates = typeof spec === 'function' ? await spec(scope) : spec
     if (!rates.length) return []
-    const [partner, reserve] = await Promise.all([this.opts.reserves.partnerReservePercent(), this.opts.reserves.realtimeReservePercent()])
+    const [partner, reserve] = await Promise.all([this.opts.reserves.partnerReservePercent(system, scope), this.opts.reserves.realtimeReservePercent(system, scope)])
     const { base } = this.keys(system, scope)
     const out: BucketSpec[] = []
     rates.forEach((r, i) => {
@@ -225,7 +229,7 @@ export class OutboundGateway<S extends string> {
     }
     const reported = limits.reported?.(res.headers, now)
     if (reported && reported.windowMs !== 'daily' && reported.max > 0) {
-      const partner = await this.opts.reserves.partnerReservePercent()
+      const partner = await this.opts.reserves.partnerReservePercent(system, scope)
       if (reported.remaining <= Math.ceil((reported.max * partner) / 100) && reported.windowMs > 0) await this.extend(bulkUntil, reported.windowMs)
     }
   }

@@ -41,7 +41,12 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | consent.journal_replays | položky deníku přehrané po obnově | ne |
 | forms.forms | formuláře: účely, pole, původy, bez skriptu | ne |
 | delivery.suppressions | potlačovací seznam jen s otiskem HMAC | otisk |
-| delivery.messages | zprávy bez obsahu a adresy, stav a id u poskytovatele | pseudonymní id |
+| delivery.messages | zprávy z první části, od M6 se nezapisuje (omezení druhu nejde rozšířit aditivně), data v ní nevznikla (ADR-276) | pseudonymní id |
+| delivery.outgoing | fronta a evidence odchozích zpráv brány odesílání: klíč deduplikace jedinečný na tenanta, proud, druh, odběratel, účel, odkaz na záznam modulu, parametry bez osobních údajů, stav queued, sending, uncertain, sent, skipped, failed, pokusy, lease, den spotřeby, otisk adresy příjemce, id u poskytovatele, výsledek (ADR-276, ADR-277). Obchodní sdělení má vždy odběratele a účel (CHECK) | pseudonymní id a otisk, výmaz otisk vynuluje |
+| delivery.events | normalizované události poskytovatele jen s kódy, id události jedinečné na tenanta (ADR-275) | ne |
+| delivery.daily_usage | denní spotřeba odeslání po proudech podle dne v pásmu tenanta (ADR-163 bod 5) | ne |
+| delivery.warmup | stav hromadného proudu (active, slowed, paused) s důvodem, den nahřívání, okno a míry reputace, verze pro If-Match (ADR-278) | id uživatele změny |
+| delivery.sender_domains | poslední kontrola odesílacích domén u poskytovatele po proudech (ADR-279) | ne |
 | delivery.doi_daily, delivery.soft_bounces | denní strop potvrzení a dočasné odrazy podle otisku | otisk |
 | delivery.sending_gate | blokace odesílání po obnově | ne |
 | privacy.erasures | provedené výmazy z CRM a přehrání deníku s počty a id položky deníku | pseudonymní id |

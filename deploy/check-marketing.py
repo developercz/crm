@@ -10,8 +10,10 @@
 - NetworkPolicy default-deny pro celý namespace.
 - Job migrací je hook PreSync se značkou prostředí shodnou s MARKETING_ENVIRONMENT a s rolí marketing_app.
 - Náhradní transport e-mailu v paměti nesmí běžet ve staging a produkci.
+- Přihlašovací údaje SES a klíče DKIM (SES_*) jsou jen v ExternalSecret marketing-ses pod marketing/ses a dostane je jen
+  proces worker. S EMAIL_TRANSPORT=ses musí ConfigMap nést SES_TENANTS jako JSON s tématy SNS (ADR-273, ADR-275).
 - Každý alert má severity warning nebo critical, summary a runbook s existujícím souborem. S --promtool CESTA navíc
-  promtool check rules.
+  promtool check rules a promtool test rules nad deploy/prometheus/marketing/*-test.yaml.
 Neúspěch vrací nenulový kód a seznam porušení.
 """
 import shutil
@@ -25,6 +27,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 PROCESSES = ['api', 'public', 'inbound', 'worker']
 JOURNAL_KEYS = ('CONSENT_JOURNAL_', 'ERASURE_JOURNAL_')
+SES_KEYS = ('SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY', 'SES_SESSION_TOKEN', 'SES_DKIM_KEYS')
+TESTS = Path(__file__).resolve().parent / 'prometheus' / 'marketing'
 
 
 def by_kind(docs, kind):
@@ -74,6 +78,27 @@ def check(docs, root=ROOT):
                 errors.append(f"ExternalSecret/{name}: klíč {item['remoteRef']['key']} není pod marketing/")
             if name == 'marketing-inbound' and item['secretKey'].startswith(JOURNAL_KEYS):
                 errors.append(f"ExternalSecret/{name}: proces inbound nesmí dostat {item['secretKey']}")
+            if item['secretKey'] in SES_KEYS and (name != 'marketing-ses' or not item['remoteRef']['key'].startswith('marketing/ses')):
+                errors.append(f"ExternalSecret/{name}: {item['secretKey']} patří jen do marketing-ses pod marketing/ses")
+
+    transport = config['data'].get('EMAIL_TRANSPORT')
+    if transport == 'ses':
+        import json
+        try:
+            tenants = json.loads(config['data'].get('SES_TENANTS') or '')
+            if not isinstance(tenants, dict) or not tenants or not all(isinstance(t, dict) and t.get('topic_arns') and t.get('configuration_sets') for t in tenants.values()):
+                raise ValueError
+        except ValueError:
+            errors.append('EMAIL_TRANSPORT=ses potřebuje v ConfigMap SES_TENANTS s konfiguračními sadami a tématy SNS')
+        if not find(docs, 'ExternalSecret', 'marketing-ses'):
+            errors.append('EMAIL_TRANSPORT=ses potřebuje ExternalSecret marketing-ses')
+    for proc in PROCESSES:
+        dep = find(docs, 'Deployment', f'marketing-{proc}')
+        refs = [e.get('secretRef', {}).get('name') for e in (container(dep).get('envFrom') or [])] if dep else []
+        if 'marketing-ses' in refs and proc != 'worker':
+            errors.append(f'Deployment/marketing-{proc}: tajemství marketing-ses dostane jen worker')
+        if proc == 'worker' and transport == 'ses' and dep and 'marketing-ses' not in refs:
+            errors.append('Deployment/marketing-worker: EMAIL_TRANSPORT=ses potřebuje envFrom marketing-ses')
 
     expected = {'marketing': None, 'marketing-public': ('/v1/public', 'marketing-public'), 'marketing-inbound': ('/v1/inbound', 'marketing-inbound')}
     hosts = []
@@ -152,6 +177,14 @@ def promtool(docs, path):
         r = subprocess.run([path, 'check', 'rules', f.name], capture_output=True, text=True)
         if r.returncode:
             errors.append(f"promtool {rule['metadata']['name']}: {r.stdout}{r.stderr}")
+        if rule['metadata']['name'] == 'marketing':
+            with tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, 'marketing.rules.yaml').write_text(yaml.safe_dump({'groups': rule['spec']['groups']}, allow_unicode=True, sort_keys=False), encoding='utf-8')
+                for test in sorted(TESTS.glob('*-test.yaml')):
+                    shutil.copy(test, tmp)
+                    r = subprocess.run([path, 'test', 'rules', test.name], capture_output=True, text=True, cwd=tmp)
+                    if r.returncode:
+                        errors.append(f'promtool test rules {test.name}: {r.stdout}{r.stderr}')
     return errors
 
 
