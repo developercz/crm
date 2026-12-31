@@ -140,7 +140,8 @@ export function checkContractRules(doc: Doc): string[] {
         }
       }
       if (method === 'options' && proc !== 'public') errors.push(`${id}: OPTIONS jen na veřejném hostu`)
-      for (const ct of Object.keys(op.requestBody?.content ?? {})) if (!BODY_TYPES.has(ct)) errors.push(`${id}: nepodporovaný typ těla ${ct}`)
+      // text/plain jen u příjmu webhooků, Amazon SNS posílá JSON s tímto typem (ADR-275). Tělo čte až ověřovač podpisu.
+      for (const ct of Object.keys(op.requestBody?.content ?? {})) if (!BODY_TYPES.has(ct) && !(proc === 'inbound' && ct === 'text/plain')) errors.push(`${id}: nepodporovaný typ těla ${ct}`)
     }
   }
   for (const id of allow) if (!seen.has(id)) errors.push(`x-authenticated-only: neznámá operace ${id}`)

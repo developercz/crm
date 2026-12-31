@@ -26,6 +26,15 @@
 | Zneužití testovacího odeslání k rozesílání | příjemce jen ověřená adresa přihlášeného z tokenu, denní strop, potlačovací seznam, blokace odesílání | ADR-263 |
 | Únik údajů odběratele přes náhled | samostatné oprávnění, audit přístupu s id odběratele, odkazy patičky bez tokenu | ADR-263 |
 | Vložené styly v CSP webu kvůli náhledu | povolené jen atributy style a obrázky https, skripty a prvek style dál zakázané, test v prohlížeči pod CSP z nginx | ADR-264 |
+| Podvržená událost poskytovatele (odraz, stížnost) pro potlačení nebo odvolání souhlasu | jen SignatureVersion 2, certifikát jen z sns.<region>.amazonaws.com přes bránu s allowlistem, téma z konfigurace tenanta, značka tenanta, stáří podle politiky, ověření před uložením do inboxu | ADR-275, `test/ses.test.ts`, `test/delivery-ses.test.ts` |
+| Zneužití potvrzení odběru SNS k volání cizí adresy (SSRF) | SubscribeURL jen na sns.<region>.amazonaws.com s tématem tenanta, volání přes transport s ověřením veřejné adresy a bez přesměrování | ADR-275, ADR-255 |
+| Únik přihlašovacích údajů AWS | klíč jen pod marketing/ses, jen proces worker, politika IAM jen na odeslání a čtení stavu, rotace 90 dní, inbound a api údaje odmítnou | ADR-273, ADR-280, `deploy/check-marketing.py` |
+| Cesta k poskytovateli mimo bránu (SDK s vlastním HTTP a metadaty instance) | vlastní SigV4, volání jen přes klienta brány s allowlistem po systémech | ADR-273, `test/outbound-store.test.ts` |
+| Dvojí zpráva příjemci (SES bez idempotentního klíče) | stav sending potvrzený před voláním, nejistá zpráva čeká na událost Send, klíč deduplikace ve frontě | ADR-276, `test/delivery.test.ts` |
+| Obchodní sdělení bez souhlasu nebo po odhlášení | kontrola souhlasu, zámku, výmazu a potlačení těsně před odesláním v doručení (fail-closed bez kontroly souhlasu), hlavičky RFC 8058 doplní doručení | ADR-277 |
+| Vložení hlavičky do e-mailu (Bcc) přes předmět nebo Reply-To | kontrola řídicích znaků, kódování RFC 2047, jen povolené vlastní hlavičky | ADR-274, `test/ses.test.ts` |
+| Hlavičky odhlášení bez podpisu DKIM (příjemce jedno kliknutí nenabídne) | zkušební odeslání a přepínač na vlastní podpis s hlavičkami v h= | ADR-274 |
+| Poškození reputace domény špatnou kampaní | nahřívání, automatické zpomalení a zastavení podle měr odrazů a stížností, obnovení jen citlivým oprávněním s auditem | ADR-278 |
 | Prominuté potvrzení výmazu v CRM | stav `waived` Marketing přijme a výmaz přesto potvrdí, evidence v CRM tak zůstane úplná | ADR-250 |
 | Marketing drží osobní údaje z CRM bez účelu | mapování jen výslovně zvolených polí s povinným účelem, osobní údaj jen s potvrzením, e-mail, telefon, volný text a jazyk nejde mapovat, neznámé pole je osobní údaj, citlivé oprávnění mk:mappings:write jen pro admina, audit bez hodnot | ADR-265, ADR-266, `test/mapping.test.ts` |
 | Hodnota z CRM v logu nebo varování | nepřevedená hodnota se jen vynechá, varování nese mapování, id záznamu a kód, metrika jen výsledek a kód, náhled jen počty | ADR-267, `test/mapping.test.ts` |
@@ -41,9 +50,9 @@
 | Zahlcení databáze náhledem nebo snímkem | strop uzlů, hloubky a seznamu, strop času dotazu politikou, strop náhledů na uživatele, strop příjemců kampaně | ADR-284, ADR-286 |
 | Atribut použitý mimo účel z mapování | segment jen atributy s účelem segmentace, šablona jen s personalizací, vynucení i při vykreslení a před snímkem | ADR-266 bod 3, ADR-282, ADR-283 |
 | Hodnota osobního údaje v uložené podmínce | osobní pole jen is_empty a is_not_empty v segmentu i v podmínce bloku | ADR-282 bod 4 |
-| Zpráva odhlášenému nebo potlačenému mezi snímkem a odesláním | kontrola souhlasu, potlačení, zámku a výmazu při zařazení do odeslání každé dávky | ADR-286 bod 4, `test/campaigns.test.ts` |
-| Dvojí odeslání téže zprávy | dávky s výčtem id příjemců bez sdílení, id zprávy je id příjemce, opakování jen pro neodeslané | ADR-286 |
+| Zpráva odhlášenému nebo potlačenému mezi snímkem a odesláním | brána odesílání M6 ověří souhlas (`ConsentPort.mayReceive`), potlačení, zámek a výmaz těsně před odesláním každé zprávy | ADR-277, ADR-286 bod 4, `test/campaigns.test.ts` |
+| Dvojí odeslání téže zprávy | zpráva kampaně je ve frontě `delivery.outgoing` s id příjemce a jedinečným `dedupe_key`, nejistou zprávu brána znovu pošle až po lhůtě | ADR-276, ADR-286 |
 | Únik údajů odběratelů přes kampaň | snímek, fronta i přehled jen s id a počty, audit bez adres a obsahu | ADR-287, ADR-289 |
-| Zrušená kampaň dál odesílá | zrušení zruší čekající příjemce, dávka zkontroluje stav kampaně | ADR-286 bod 6 |
+| Zrušená kampaň dál odesílá | zrušení zruší čekající příjemce, composer pro zrušenou kampaň zprávu nesloží | ADR-286 bod 6 |
 
-Otevřené: brána odchozích volání (M6), schválení kampaně druhou osobou (bod pro vlastníka), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.
+Otevřené: OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

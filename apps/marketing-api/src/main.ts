@@ -13,7 +13,11 @@ import { deadLetterCounts, QueueWorker, Scheduler } from './platform/queue.js'
 import { buildApp } from './app.js'
 import { createModules } from './modules/index.js'
 import { httpCrmClient } from './modules/crm_connector/client.js'
-import { disabledTransport, MemoryTransport } from './modules/delivery/transport.js'
+import { disabledTransport, MemoryTransport, type EmailTransport } from './modules/delivery/transport.js'
+import { parseSesConfig, SesTransport } from './modules/delivery/ses.js'
+import { outboundLimits, SendRates } from './modules/delivery/rates.js'
+import { deliveryGauges } from './modules/delivery/gauges.js'
+import { createGateway, outboundHttp, ValkeyQuotaStore } from './platform/outbound.js'
 import { sql } from 'kysely'
 
 // Jeden image, čtyři role procesu podle MARKETING_PROCESS: api, public, inbound a worker (ADR-222, ADR-240).
@@ -37,9 +41,28 @@ let log = (message: string, fields: Record<string, unknown> = {}) => console.log
 const quota = config.quota.backend === 'valkey' ? new ValkeyQuota({ url: config.quota.url!, ca: config.quota.ca, onFallback: () => metrics.quotaFallback.inc() }) : new LocalQuota()
 if (config.quota.backend === 'local') log('kvóty běží jen lokálně v podu (QUOTA_BACKEND=local)')
 const crm = new Map(config.crm.map((c) => [c.tenantId, { client: httpCrmClient(c), webhookSecrets: c.webhookSecrets }]))
-const transport = config.email.transport === 'memory' ? new MemoryTransport() : disabledTransport
-if (transport === disabledTransport && config.process === 'worker') log('poskytovatel e-mailu není vybraný, potvrzovací zprávy čekají v outboxu (ADR-226)')
-const registry = createModules({ db, contract, policies, localization, keys, journals, quota, metrics, transport, publicBaseUrl: config.publicBaseUrl, senders: config.email.senders, providerWebhookSecrets: config.email.providerWebhookSecrets, crm })
+// Brána odchozích volání se sdíleným stavem ve Valkey (ADR-255, ADR-273). Jediná cesta k poskytovateli e-mailu.
+const rates = new SendRates()
+const outboundStore = config.quota.backend === 'valkey' ? new ValkeyQuotaStore({ url: config.quota.url!, ca: config.quota.ca, onUnavailable: () => metrics.quotaFallback.inc() }) : null
+const gateway = createGateway({
+  store: outboundStore,
+  limits: outboundLimits(rates),
+  // Účet SES slouží jen Marketingu, rezerva pro jiné integrace je nulová. Transakčním zprávám zůstává podíl z politiky tenanta.
+  reserves: { partnerReservePercent: async () => 0, realtimeReservePercent: async (_system, scope) => rates.reserveOf(scope) },
+  metrics: metrics.outbound(),
+  maxReplicas: config.maxReplicas,
+  log: (message) => log(message),
+})
+let transport: EmailTransport = disabledTransport
+if (config.email.transport === 'memory') transport = new MemoryTransport()
+if (config.email.transport === 'ses') {
+  const ses = parseSesConfig(process.env, { credentials: config.process === 'worker' })
+  const http = outboundHttp({ gateway, allowlist: { ses: [`email.${ses.region}.amazonaws.com`], ses_admin: [`email.${ses.region}.amazonaws.com`], sns: [`sns.${ses.region}.amazonaws.com`] } })
+  transport = new SesTransport(ses, http)
+}
+if (transport === disabledTransport && config.process === 'worker') log('poskytovatel e-mailu není nastavený, zprávy čekají ve frontě delivery.outgoing (ADR-226)')
+const registry = createModules({ db, contract, policies, localization, keys, journals, quota, metrics, transport, publicBaseUrl: config.publicBaseUrl, senders: config.email.senders, providerWebhookSecrets: config.email.providerWebhookSecrets, crm, rates, dispatch: config.dispatch, log: (message, fields) => log(message, fields) })
+for (const g of deliveryGauges(db, policies)) metrics.gauge(g.name, g.help, g.read)
 
 metrics.gauge('marketing_dead_letter_items', 'Položky inboxu a outboxu ve stavu dead (ADR-135)', () => deadLetterCounts(db))
 metrics.gauge('marketing_erasure_requests_overdue', 'Čekající žádosti o výmaz v Marketingu po lhůtě erasure_request_due_days (ADR-270)', async () => {
@@ -66,6 +89,22 @@ if (config.process === 'worker') {
   worker.start()
   scheduler.start()
   stops.push(() => worker.stop(), () => scheduler.stop())
+  // Smyčky modulů s krátkým intervalem, například dispečer brány odesílání (ADR-276).
+  for (const loop of registry.modules.flatMap((m) => m.workers ?? [])) {
+    let timer: NodeJS.Timeout | null = null
+    let running: Promise<unknown> = Promise.resolve()
+    const tick = async () => {
+      running = loop.runOnce().catch((e: unknown) => log('chyba smyčky workeru', { loop: loop.name, err_type: (e as Error)?.name }))
+      await running
+      if (timer) timer = setTimeout(tick, loop.intervalMs)
+    }
+    timer = setTimeout(tick, loop.intervalMs)
+    stops.push(async () => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      await running
+    })
+  }
   log('worker Marketingu běží')
 } else {
   const app = await buildApp({
@@ -94,6 +133,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     stopping = true
     for (const stop of stops) await stop()
     await quota.close()
+    await gateway.close()
+    await outboundStore?.close()
     await management.close()
     await db.destroy()
     process.exit(0)

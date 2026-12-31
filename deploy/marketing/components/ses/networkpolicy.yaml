@@ -1,0 +1,23 @@
+# Odchozí HTTPS k Amazon SES (email.eu-central-1.amazonaws.com, worker) a k SNS (sns.eu-central-1.amazonaws.com, worker
+# a inbound pro certifikát podpisu a potvrzení odběru). NetworkPolicy cíl podle jména povolit neumí, proto port 443 na
+# veřejné adresy. Povolená jména hlídá allowlist brány odchozích volání s ověřením adresy před připojením (ADR-255).
+# Až bude v clusteru allowlist podle FQDN (otevřený bod provozu), nahradí toto pravidlo seznam jmen.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-provider
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [marketing-worker, marketing-inbound] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4]
+        - ipBlock:
+            cidr: ::/0
+            except: ['::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8', '64:ff9b::/96']
+      ports:
+        - { port: 443, protocol: TCP }

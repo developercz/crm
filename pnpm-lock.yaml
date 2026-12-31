@@ -281,6 +281,9 @@ importers:
       '@crm/i18n-runtime':
         specifier: workspace:*
         version: link:../../packages/i18n-runtime
+      '@crm/outbound-gateway':
+        specifier: workspace:*
+        version: link:../../packages/outbound-gateway
       '@crm/standard-webhooks':
         specifier: workspace:*
         version: link:../../packages/standard-webhooks
@@ -309,6 +312,9 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
     devDependencies:
+      '@smithy/signature-v4':
+        specifier: 5.7.5
+        version: 5.7.5
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11

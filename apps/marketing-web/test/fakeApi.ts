@@ -153,7 +153,7 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin'): Data {
     ],
     segments: [{ id: '9a500000-0000-4000-8000-000000000001', name: 'Velkoobchod', description: 'Odběratelé ze segmentu Velkoobchod', condition: { all: [{ field: 'attr.segment', op: 'eq', value: 'Velkoobchod' }, { field: 'attr.obrat', op: 'gte', value: '100000' }] }, status: 'active', created_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-29T08:00:00Z', updated_at: '2026-12-29T08:00:00Z', version: 1 }],
     campaigns: [
-      campaign({ id: '9a600000-0000-4000-8000-000000000001', name: 'Prosincový newsletter', status: 'sent', template_version: 1, scheduled_at: '2026-12-20T08:00:00.000Z', scheduled_local: '2026-12-20T09:00', snapshot_at: '2026-12-20T08:00:05.000Z', completed_at: '2026-12-20T08:03:00.000Z', stats: { recipients: 1250, queued: 0, sent: 1238, failed: 0, cancelled: 0, skipped: { no_consent: 7, suppressed: 4, locked: 1, erased: 0 }, excluded_at_snapshot: { no_consent: 310, suppressed: 22, locked: 2 } } }),
+      campaign({ id: '9a600000-0000-4000-8000-000000000001', name: 'Prosincový newsletter', status: 'sent', template_version: 1, scheduled_at: '2026-12-20T08:00:00.000Z', scheduled_local: '2026-12-20T09:00', snapshot_at: '2026-12-20T08:00:05.000Z', completed_at: '2026-12-20T08:03:00.000Z', stats: { outcomes: { delivered: 1221, bounced: 9, complained: 1, rejected: 0 }, recipients: 1250, queued: 0, sent: 1238, failed: 0, cancelled: 0, skipped: { no_consent: 7, suppressed: 4, locked: 1, erased: 0 }, excluded_at_snapshot: { no_consent: 310, suppressed: 22, locked: 2 } } }),
       campaign({ id: '9a600000-0000-4000-8000-000000000002', name: 'Lednová nabídka', status: 'draft' }),
     ],
     templateAttributes: [
@@ -182,7 +182,7 @@ function campaign(over: Partial<Schemas['Campaign']> & { id: string; name: strin
     completed_at: null,
     cancelled_at: null,
     failure_code: null,
-    stats: { recipients: 0, queued: 0, sent: 0, failed: 0, cancelled: 0, skipped: { no_consent: 0, suppressed: 0, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 0, suppressed: 0, locked: 0 } },
+    stats: { outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 }, recipients: 0, queued: 0, sent: 0, failed: 0, cancelled: 0, skipped: { no_consent: 0, suppressed: 0, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 0, suppressed: 0, locked: 0 } },
     created_by: '0b000000-0000-4000-8000-000000000001',
     created_at: '2026-12-29T08:00:00Z',
     updated_at: '2026-12-29T08:00:00Z',

@@ -34,7 +34,11 @@ export type Config = {
   tenantSecrets: Map<string, TenantSecrets>
   quota: { backend: 'valkey' | 'local'; url: string | null; ca: string | null }
   crm: CrmConnection[]
-  email: { transport: 'disabled' | 'memory'; providerWebhookSecrets: Map<string, string[]>; senders: Map<string, Senders> }
+  email: { transport: 'disabled' | 'memory' | 'ses'; providerWebhookSecrets: Map<string, string[]>; senders: Map<string, Senders> }
+  // Dispečer brány odesílání v procesu worker: souběh v podu, rozpočet průchodu a velikost dávky (ADR-276).
+  dispatch: { concurrency: number; budgetMs: number; batch: number }
+  // Nejvyšší počet podů procesu. Při výpadku Valkey dostane pod jen díl limitu transakčních zpráv (ADR-163 bod 4).
+  maxReplicas: number
   journals: { consent: S3JournalConfig; erasure: S3JournalConfig } | null
 }
 
@@ -113,7 +117,7 @@ export function loadConfig(env: Env = process.env): Config {
   const environment = required(env, 'MARKETING_ENVIRONMENT') as Environment
   if (!ENVIRONMENTS.includes(environment)) throw new Error(`MARKETING_ENVIRONMENT musí být ${ENVIRONMENTS.join(', ')}`)
   const transport = (env.EMAIL_TRANSPORT ?? 'disabled') as Config['email']['transport']
-  if (!['disabled', 'memory'].includes(transport)) throw new Error('EMAIL_TRANSPORT musí být disabled nebo memory, adaptér poskytovatele zatím není vybraný (ADR-226)')
+  if (!['disabled', 'memory', 'ses'].includes(transport)) throw new Error('EMAIL_TRANSPORT musí být disabled, memory nebo ses (ADR-272)')
   // Náhradní transport v paměti nic neodešle. Ve staging a produkci by tiše ztrácel potvrzovací zprávy, proto tam nesmí běžet.
   if (transport === 'memory' && (environment === 'staging' || environment === 'prod')) throw new Error('EMAIL_TRANSPORT=memory je jen pro dev a test')
   const quotaBackend = (env.QUOTA_BACKEND ?? 'valkey') as 'valkey' | 'local'
@@ -158,5 +162,7 @@ export function loadConfig(env: Env = process.env): Config {
       senders: parseSenders(json<unknown>(env, 'MARKETING_SENDERS', {})),
     },
     journals: writesJournals ? { consent: s3(env, 'CONSENT_JOURNAL'), erasure: s3(env, 'ERASURE_JOURNAL') } : null,
+    dispatch: { concurrency: integer(env, 'DELIVERY_CONCURRENCY', 4, 1, 64), budgetMs: integer(env, 'DELIVERY_BUDGET_MS', 10000, 1000, 60000), batch: integer(env, 'DELIVERY_BATCH', 50, 1, 500) },
+    maxReplicas: integer(env, 'MAX_REPLICAS', 4, 1, 100),
   }
 }

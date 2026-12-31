@@ -5,14 +5,13 @@ import type { Senders } from '../../platform/config.js'
 import { withTenant, type Db, type TenantTx } from '../../platform/db.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import type { Metrics } from '../../platform/metrics.js'
-import type { ApiContext, ModuleDefinition, QueueItem } from '../../platform/modules.js'
+import type { ApiContext, ModuleDefinition } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
-import { msg, problems, RetryableError } from '../../platform/problem.js'
-import { enqueue } from '../../platform/queue.js'
+import { msg, problems } from '../../platform/problem.js'
 import type { SegmentFieldProvider } from '../../platform/segment-sql.js'
 import type { AudiencePort } from '../audience/index.js'
 import type { ConsentPort } from '../consent/index.js'
-import { listUnsubscribeHeaders, TransportUnavailable, type DeliveryPort, type EmailTransport } from '../delivery/index.js'
+import type { DeliveryPort, OutgoingEntry, SettleOutcome } from '../delivery/index.js'
 import type { SegmentsPort } from '../segments/index.js'
 import type { SettingsPort } from '../settings/index.js'
 import type { TemplatesPort } from '../templates/index.js'
@@ -21,9 +20,10 @@ import { zonedInput, zonedInstant } from '@crm/i18n-runtime'
 
 // Kampaně (ADR-285 až ADR-287). Koncept s připnutou verzí šablony, segmentem a účelem souhlasu se naplánuje na místní
 // čas v pásmu tenanta. V okamžiku odeslání vznikne snímek příjemců jedním dotazem v konzistentní transakci: odběratelé
-// segmentu s uděleným souhlasem, nepotlačenou adresou a bez zámku výmazu. Těsně před předáním každé zprávy poskytovateli
-// se souhlas, potlačení, zámek a výmaz ověří znovu (zařazení do odeslání). Zprávy odchází po dávkách z outboxu přes port
-// EmailTransport s hlavičkami odhlášení jedním kliknutím. Přehled nese jen počty. Adresa ani obsah se neukládají.
+// segmentu s uděleným souhlasem, nepotlačenou adresou a bez zámku výmazu. Každý příjemce jde jako zpráva do brány
+// odesílání modulu delivery (delivery.outgoing s klíčem deduplikace, ADR-276), která těsně před předáním poskytovateli
+// znovu ověří výmaz, zámek, souhlas (ConsentPort.mayReceive) a potlačení a doplní hlavičky odhlášení jedním kliknutím.
+// Obsah skládá composer kampaní z připnuté verze. Přehled nese jen počty. Adresa ani obsah se neukládají.
 
 export type CampaignStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'cancelled' | 'failed'
 export type FailureCode = 'segment_invalid' | 'segment_archived' | 'template_invalid' | 'purpose_invalid' | 'sender_identity_missing' | 'sender_not_configured' | 'too_many_recipients'
@@ -57,7 +57,6 @@ export type CampaignsDeps = {
   db: Db
   policies: PolicyReader
   metrics: Metrics | null
-  transport: EmailTransport
   senders: Map<string, Senders>
   audience: AudiencePort
   consent: ConsentPort
@@ -77,6 +76,8 @@ const validLocal = (s: string) => {
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]) && Number(m[4]) < 24 && Number(m[5]) < 60
 }
 const SKIP_REASONS = ['no_consent', 'suppressed', 'locked', 'erased'] as const
+// Druh zprávy kampaně v bráně odesílání.
+const KIND = 'campaigns.message'
 type SkipReason = (typeof SKIP_REASONS)[number]
 
 export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition } {
@@ -163,7 +164,9 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
   const respond = async (tx: TenantTx, c: CampaignRow, status = 200) => {
     const s = (await stats(tx, [c.id])).get(c.id)
     const tz = c.time_zone ?? (await deps.tenants.info(tx)).timeZone
-    return { status, body: body({ ...c, time_zone: tz }, s), headers: { ETag: etag(c.version) } }
+    const b = body({ ...c, time_zone: tz }, s)
+    // Doručení, odrazy a stížnosti z událostí poskytovatele v bráně odesílání (ADR-287).
+    return { status, body: { ...b, stats: { ...b.stats, outcomes: await deps.delivery.outcomes(tx, KIND, c.id) } }, headers: { ETag: etag(c.version) } }
   }
 
   // Účel kampaně: aktivní, typu marketing (obchodní sdělení) a se základem souhlas. Výjimku pro vlastní zákazníky
@@ -247,8 +250,10 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
           for (;;) {
             const page = await deps.segments.eligibleRecipients(tx, condition, c.purpose_key, { afterId: after, limit: batch })
             if (!page.length) break
-            const rows = await tx.insertInto('campaigns.recipients').values(page.map((p) => ({ tenant_id: tenantId, campaign_id: c.id, subscriber_id: p.id, skip_reason: null, failure_code: null, provider_message_id: null, sent_at: null }))).returning('id').execute()
-            await enqueue(tx, 'campaigns.send_batch', { campaign_id: c.id, recipient_ids: rows.map((r) => r.id) })
+            const rows = await tx.insertInto('campaigns.recipients').values(page.map((p) => ({ tenant_id: tenantId, campaign_id: c.id, subscriber_id: p.id, skip_reason: null, failure_code: null, provider_message_id: null, sent_at: null }))).returning(['id', 'subscriber_id']).execute()
+            // Zpráva každého příjemce do brány odesílání. Klíč deduplikace z id příjemce, takže opakovaný snímek ani
+            // opakované zařazení tutéž zprávu nepošle dvakrát (ADR-276, ADR-286).
+            for (const r of rows) await deps.delivery.submit(tx, { id: r.id, dedupeKey: `${KIND}:${r.id}`, stream: 'bulk', kind: KIND, subscriberId: r.subscriber_id, purposeKey: c.purpose_key, refId: c.id, params: { recipient_id: r.id } })
             total += rows.length
             after = page.at(-1)!.id
             if (page.length < batch) break
@@ -272,93 +277,47 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
     for (const id of due) await snapshot(tenantId, id)
   }
 
-  // ---------- odeslání dávky ----------
+  // ---------- složení a výsledek zprávy v bráně odesílání ----------
 
-  async function sendBatch(item: QueueItem): Promise<'done' | 'ignored'> {
-    const campaignId = String(item.payload.campaign_id)
-    const ids = (item.payload.recipient_ids as string[]) ?? []
-    const prepared = await withTenant(deps.db, item.tenantId, async (tx) => {
-      const c = await load(tx, campaignId)
-      if (!c) return null
-      const queued = await tx.selectFrom('campaigns.recipients').select(['id', 'subscriber_id']).where('campaign_id', '=', campaignId).where('id', 'in', ids.length ? ids : ['00000000-0000-4000-8000-000000000000']).where('status', '=', 'queued').execute()
-      if (!queued.length) return null
-      if (c.status === 'cancelled' || c.status === 'failed') {
-        await tx.updateTable('campaigns.recipients').set({ status: 'cancelled' }).where('id', 'in', queued.map((q) => q.id)).where('status', '=', 'queued').execute()
-        return null
-      }
-      if (c.status !== 'sending') return null
-      if (!(await deps.delivery.sendingOpen(tx))) return { blocked: true as const }
-      const from = deps.senders.get(item.tenantId)?.bulk
-      if (!from) return { blocked: true as const }
-      const purpose = await deps.consent.purposeByKey(tx, c.purpose_key)
-      const subs = new Map((await deps.audience.getMany(tx, queued.map((q) => q.subscriber_id))).map((s) => [s.id, s]))
-      const locked = await deps.audience.lockedIds(tx, queued.map((q) => q.subscriber_id))
-      const states = purpose && purpose.status === 'active' ? await deps.consent.statesOf(tx, queued.map((q) => q.subscriber_id), purpose.id) : new Map()
-      const suppressed = await deps.delivery.suppressedHashes(tx, [...subs.values()].flatMap((s) => (s.emailHash ? [s.emailHash] : [])))
-      const skips = new Map<SkipReason, string[]>()
-      const ok: { recipientId: string; subscriberId: string; email: string }[] = []
-      // Zařazení do odeslání: souhlas, potlačení, zámek a výmaz se ověří znovu, potlačení má přednost před souhlasem.
-      for (const q of queued) {
-        const s = subs.get(q.subscriber_id)
-        let reason: SkipReason | null = null
-        if (!s || s.status === 'erased' || !s.email) reason = 'erased'
-        else if (locked.has(s.id)) reason = 'locked'
-        else if (s.emailHash && suppressed.has(s.emailHash.toString('hex'))) reason = 'suppressed'
-        else if (states.get(s.id) !== 'granted') reason = 'no_consent'
-        if (reason) skips.set(reason, [...(skips.get(reason) ?? []), q.id])
-        else ok.push({ recipientId: q.id, subscriberId: s!.id, email: s!.email! })
-      }
-      for (const [reason, rids] of skips) {
-        await tx.updateTable('campaigns.recipients').set({ status: 'skipped', skip_reason: reason }).where('id', 'in', rids).execute()
-        deps.metrics?.messagesSent.inc({ kind: 'campaign', outcome: `skipped_${reason}` }, rids.length)
-      }
-      if (!ok.length) return { messages: [], from, campaign: c }
-      const links = new Map(ok.map((o) => [o.subscriberId, deps.consent.messageLinks(item.tenantId, o.subscriberId, c.purpose_key)]))
+  const MAPPED_SKIPS = new Set<string>(SKIP_REASONS)
+
+  const finishIfDone = async (tx: TenantTx, campaignId: string) => {
+    const left = await tx.selectFrom('campaigns.recipients').select('id').where('campaign_id', '=', campaignId).where('status', '=', 'queued').limit(1).executeTakeFirst()
+    if (!left) await tx.updateTable('campaigns.campaigns').set((eb) => ({ status: 'sent', completed_at: new Date(), updated_at: new Date(), version: eb('version', '+', 1) })).where('id', '=', campaignId).where('status', '=', 'sending').execute()
+  }
+
+  // Obsah zprávy z připnuté verze pro odběratele v okamžiku odeslání. Souhlas, potlačení, zámek a výmaz ověřuje brána.
+  deps.delivery.registerComposer(KIND, {
+    async compose(tx: TenantTx, entry: OutgoingEntry) {
+      const c = entry.refId ? await load(tx, entry.refId) : null
+      if (!c || !entry.subscriberId) return { skip: 'cancelled' }
+      if (c.status === 'cancelled' || c.status === 'failed') return { skip: 'cancelled' }
+      const links = deps.consent.messageLinks(tx.tenantId, entry.subscriberId, c.purpose_key)
       let rendered
       try {
-        rendered = await deps.templates.renderForSubscribers(tx, { templateId: c.template_id, version: c.template_version, subscribers: ok.map((o) => ({ id: o.subscriberId, links: { unsubscribe: links.get(o.subscriberId)!.unsubscribe, preferences: links.get(o.subscriberId)!.preferences } })) })
+        rendered = (await deps.templates.renderForSubscribers(tx, { templateId: c.template_id, version: c.template_version, subscribers: [{ id: entry.subscriberId, links }] })).get(entry.subscriberId)
       } catch {
         // Identifikace odesílatele zmizela nebo verze nejde vykreslit: kampaň skončí stavem failed a zbylí příjemci se zruší.
         const code: FailureCode = (await deps.settings.senderIdentity(tx)) ? 'template_invalid' : 'sender_identity_missing'
         await update(tx, c.id, { status: 'failed', failure_code: code, completed_at: new Date() })
         await tx.updateTable('campaigns.recipients').set({ status: 'cancelled' }).where('campaign_id', '=', c.id).where('status', '=', 'queued').execute()
         await writeAudit(tx, { actorType: 'system', actorId: null, action: 'campaigns.failed', entityType: 'campaign', entityId: c.id, changedFields: [code], correlationId: null })
-        return null
+        return { skip: 'cancelled' }
       }
-      const messages = ok.flatMap((o) => {
-        const r = rendered.get(o.subscriberId)
-        return r ? [{ ...o, rendered: r, oneClick: links.get(o.subscriberId)!.oneClick }] : []
-      })
-      return { messages, from, campaign: c }
-    })
-    if (!prepared) return 'done'
-    if ('blocked' in prepared) throw new RetryableError('sending_blocked', 300)
-    const sent: { id: string; providerMessageId: string }[] = []
-    let failure: unknown = null
-    for (const m of prepared.messages) {
-      try {
-        const r = await deps.transport.send({ messageId: m.recipientId, tenantId: item.tenantId, stream: 'bulk', from: prepared.from, to: m.email, subject: m.rendered.subject, text: m.rendered.text, html: m.rendered.html, headers: listUnsubscribeHeaders(m.oneClick) })
-        sent.push({ id: m.recipientId, providerMessageId: r.providerMessageId })
-      } catch (e) {
-        failure = e
-        break
-      }
-    }
-    await withTenant(deps.db, item.tenantId, async (tx) => {
-      const now = new Date()
+      if (!rendered) return { skip: 'erased' }
+      return { subject: rendered.subject, text: rendered.text, html: rendered.html }
+    },
+    async settle(tx: TenantTx, entry: OutgoingEntry, outcome: SettleOutcome) {
+      const id = String(entry.params.recipient_id ?? '')
+      if (!id || !entry.refId) return
       // Zpráva předaná poskytovateli je odeslaná, i kdyby mezitím kampaň někdo zrušil.
-      for (const s of sent) await tx.updateTable('campaigns.recipients').set({ status: 'sent', skip_reason: null, provider_message_id: s.providerMessageId, sent_at: now }).where('id', '=', s.id).execute()
-      const left = await tx.selectFrom('campaigns.recipients').select('id').where('campaign_id', '=', campaignId).where('status', '=', 'queued').limit(1).executeTakeFirst()
-      if (!left) await tx.updateTable('campaigns.campaigns').set((eb) => ({ status: 'sent', completed_at: now, updated_at: now, version: eb('version', '+', 1) })).where('id', '=', campaignId).where('status', '=', 'sending').execute()
-    })
-    if (sent.length) deps.metrics?.messagesSent.inc({ kind: 'campaign', outcome: 'sent' }, sent.length)
-    if (failure) {
-      deps.metrics?.messagesSent.inc({ kind: 'campaign', outcome: 'failed' })
-      if (failure instanceof TransportUnavailable) throw new RetryableError(failure.code)
-      throw failure
-    }
-    return 'done'
-  }
+      if (outcome.status === 'sent') await tx.updateTable('campaigns.recipients').set({ status: 'sent', skip_reason: null, failure_code: null, provider_message_id: outcome.providerMessageId, sent_at: new Date() }).where('id', '=', id).execute()
+      else if (MAPPED_SKIPS.has(outcome.reason)) await tx.updateTable('campaigns.recipients').set({ status: 'skipped', skip_reason: outcome.reason }).where('id', '=', id).where('status', 'in', ['queued', 'cancelled']).execute()
+      else if (outcome.reason === 'cancelled') await tx.updateTable('campaigns.recipients').set({ status: 'cancelled' }).where('id', '=', id).where('status', '=', 'queued').execute()
+      else await tx.updateTable('campaigns.recipients').set({ status: 'failed', failure_code: outcome.reason }).where('id', '=', id).where('status', '=', 'queued').execute()
+      await finishIfDone(tx, entry.refId)
+    },
+  })
 
   // ---------- operace ----------
 
@@ -381,7 +340,12 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
           const rows = (await q.orderBy('updated_at', 'desc').orderBy('id').limit(500).execute()) as CampaignRow[]
           const s = await stats(ctx.tx, rows.map((r) => r.id))
           const tz = (await deps.tenants.info(ctx.tx)).timeZone
-          return { status: 200, body: { items: rows.map((r) => body({ ...r, time_zone: r.time_zone ?? tz }, s.get(r.id))) } }
+          const items = []
+          for (const r of rows) {
+            const b = body({ ...r, time_zone: r.time_zone ?? tz }, s.get(r.id))
+            items.push({ ...b, stats: { ...b.stats, outcomes: await deps.delivery.outcomes(ctx.tx, KIND, r.id) } })
+          }
+          return { status: 200, body: { items } }
         },
         async createCampaign(ctx) {
           const b = ctx.body as { name: string; template_id: string; template_version?: number; segment_id: string; purpose_key: string }
@@ -464,7 +428,6 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
           return respond(ctx.tx, row)
         },
       },
-      outboxHandlers: { 'campaigns.send_batch': sendBatch },
       jobs: [{ name: 'campaigns.dispatch', intervalSeconds: async () => 30, run: dispatch }],
     },
   }

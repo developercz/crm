@@ -1,5 +1,12 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:https'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect } from 'node:tls'
 import { describe, expect, it } from 'vitest'
-import { checkTargetUrl, domainAllowed, isPublicAddress, LocalBuckets, OutboundDeferred, OutboundGateway, resolvePublic, retryAfterMs, type BucketSpec, type QuotaStore, type SystemLimits } from '../src/index.js'
+import { pinnedHttpsTransport, checkTargetUrl, domainAllowed, isPublicAddress, LocalBuckets, OutboundDeferred, OutboundGateway, resolvePublic, retryAfterMs, type BucketSpec, type QuotaStore, type SystemLimits } from '../src/index.js'
 
 // Úložiště kvót v paměti za portem QuotaStore, jako by bylo sdílené všemi pody. down simuluje výpadek (null z každé metody).
 class MemoryStore implements QuotaStore {
@@ -149,3 +156,80 @@ describe('ochrana proti SSRF', () => {
     expect(await resolvePublic('none.example.com', resolve)).toEqual({ error: 'dns' })
   })
 })
+
+describe('limity podle rozsahu a čtení odpovědi (ADR-273)', () => {
+  it('rychlost a rezervy se čtou podle systému a rozsahu v okamžiku rozhodnutí', async () => {
+    let clock = 0
+    const seen: string[] = []
+    const store = new MemoryStore(() => clock)
+    const gateway = new OutboundGateway<'mail'>({
+      store,
+      limits: { mail: { rates: async (scope) => [{ limit: scope === 'pomaly' ? 1 : 100, windowSeconds: 1 }], concurrency: null, source: 'test' } },
+      reserves: {
+        partnerReservePercent: async (system, scope) => {
+          seen.push(`${system}:${scope}`)
+          return 0
+        },
+        realtimeReservePercent: async () => 0,
+      },
+      keyPrefix: 't:',
+      throttled: (s) => new Throttled(s),
+      maxReplicas: 1,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+      },
+    })
+    const call = (scope: string) => gateway.send({ system: 'mail', scope, pool: 'bulk', signal, timeoutMs: 1000, deadline: clock + 100 }, async () => ({ status: 200 }))
+    await call('rychly')
+    await call('rychly')
+    await call('pomaly')
+    await expect(call('pomaly')).rejects.toBeInstanceOf(OutboundDeferred)
+    expect(seen).toContain('mail:pomaly')
+  })
+
+  it('transport přečte tělo a hlavičky jen s readBody, GET nemá tělo a dlouhá odpověď je chyba', async () => {
+    const tls = certificates(['api.example.com'])
+    const server = createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        if (req.url === '/big') {
+          res.writeHead(200)
+          res.end(Buffer.alloc(2048, 97))
+          return
+        }
+        res.writeHead(200, { 'content-type': 'application/json', 'x-test': 'ano' })
+        res.end(JSON.stringify({ method: req.method, length: req.headers['content-length'] ?? null, body: Buffer.concat(chunks).toString('utf8') }))
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const port = (server.address() as AddressInfo).port
+    const transport = pinnedHttpsTransport({ resolve: async () => [{ address: '93.184.215.14', family: 4 }], dial: (t) => connect({ host: '127.0.0.1', port, servername: t.servername, ca: tls.ca }), maxResponseBytes: 1024 })
+    try {
+      const get = await transport({ url: new URL('https://api.example.com/x'), method: 'GET', headers: {}, timeoutMs: 2000, readBody: true })
+      expect(get.headers?.['x-test']).toBe('ano')
+      expect(JSON.parse(get.body!.toString('utf8'))).toEqual({ method: 'GET', length: null, body: '' })
+      const post = await transport({ url: new URL('https://api.example.com/x'), method: 'POST', headers: {}, body: 'abc', timeoutMs: 2000 })
+      expect(post).toEqual({ status: 200, retryAfter: null })
+      await expect(transport({ url: new URL('https://api.example.com/big'), method: 'GET', headers: {}, timeoutMs: 2000, readBody: true })).rejects.toMatchObject({ code: 'response_too_large' })
+      expect((await transport({ url: new URL('https://api.example.com/big'), method: 'GET', headers: {}, timeoutMs: 2000 })).status).toBe(200)
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+})
+
+// Certifikát testovací CA a serveru přes openssl, soubory se po vytvoření smažou.
+function certificates(names: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), 'gateway-ca-'))
+  const run = (...args: string[]) => execFileSync('openssl', args, { cwd: dir, stdio: 'pipe' })
+  run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.crt', '-days', '2', '-subj', '/CN=Gateway test CA')
+  run('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key', '-out', 'server.csr', '-subj', `/CN=${names[0]}`)
+  writeFileSync(join(dir, 'ext.cnf'), `subjectAltName=${names.map((n) => `DNS:${n}`).join(',')}\n`)
+  run('x509', '-req', '-in', 'server.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'server.crt', '-days', '2', '-extfile', 'ext.cnf')
+  const read = (f: string) => readFileSync(join(dir, f), 'utf8')
+  const out = { ca: read('ca.crt'), key: read('server.key'), cert: read('server.crt') }
+  rmSync(dir, { recursive: true, force: true })
+  return out
+}

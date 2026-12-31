@@ -40,7 +40,7 @@ describe('katalog textů webu', () => {
       'web.operator': ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not_in', 'contains', 'starts_with', 'is_empty', 'is_not_empty'],
       'web.segment_group': ['subscriber', 'attribute', 'consent', 'delivery', 'engagement'],
       'web.segment_field': ['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'suppressed', 'campaigns_received_30d', 'last_campaign_sent_at'],
-      'web.campaigns.stat_': ['recipients', 'sent', 'queued', 'failed', 'cancelled', 'skipped_no_consent', 'skipped_suppressed', 'skipped_locked', 'skipped_erased', 'excluded_no_consent', 'excluded_suppressed', 'excluded_locked'],
+      'web.campaigns.stat_': ['recipients', 'sent', 'queued', 'failed', 'cancelled', 'skipped_no_consent', 'skipped_suppressed', 'skipped_locked', 'skipped_erased', 'excluded_no_consent', 'excluded_suppressed', 'excluded_locked', 'outcome_delivered', 'outcome_bounced', 'outcome_complained', 'outcome_rejected'],
     }
     for (const [prefix, values] of Object.entries(families))
       for (const v of values) {

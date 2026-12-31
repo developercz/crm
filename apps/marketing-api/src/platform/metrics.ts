@@ -56,6 +56,22 @@ class Histogram {
   }
 }
 
+// Hodnota nastavená kódem, například limity účtu poskytovatele z posledního čtení.
+class SetGauge {
+  private readonly values = new Map<string, number>()
+  constructor(
+    readonly name: string,
+    readonly help: string,
+  ) {}
+  set(labels: Labels, value: number) {
+    this.values.set(key(labels), value)
+  }
+  render(): string[] {
+    if (!this.values.size) return []
+    return [`# HELP ${this.name} ${this.help}`, `# TYPE ${this.name} gauge`, ...[...this.values].map(([k, v]) => `${this.name}${k ? `{${k}}` : ''} ${v}`)]
+  }
+}
+
 export class Metrics {
   readonly httpRequests = new Counter('marketing_http_requests_total', 'Odpovědi API podle procesu, operace a stavového kódu')
   readonly httpDuration = new Histogram('marketing_http_request_duration_seconds', 'Doba odpovědi podle procesu a operace')
@@ -71,7 +87,25 @@ export class Metrics {
   readonly jobRuns = new Counter('marketing_job_runs_total', 'Běhy úloh workeru podle úlohy a výsledku')
   readonly crmAttributeValues = new Counter('marketing_crm_attribute_values_total', 'Převod hodnot polí CRM na atributy podle výsledku a kódu varování, bez hodnot')
   readonly erasureRequests = new Counter('marketing_erasure_requests_total', 'Žádosti o výmaz v Marketingu podle výsledku')
+  readonly providerEvents = new Counter('marketing_provider_events_total', 'Zpracované události poskytovatele e-mailu podle typu, bez adres (ADR-275)')
+  readonly deliveryDeduplicated = new Counter('marketing_delivery_deduplicated_total', 'Zprávy, které brána odesílání nezařadila podruhé podle dedupe_key (ADR-276)')
+  readonly deliveryUncertainResent = new Counter('marketing_delivery_uncertain_resent_total', 'Nejisté zprávy vrácené do fronty po lhůtě bez události send (ADR-276)')
+  readonly warmupTransitions = new Counter('marketing_delivery_warmup_transitions_total', 'Změny stavu hromadného odesílání podle cílového stavu a důvodu (ADR-278)')
+  readonly providerAccountErrors = new Counter('marketing_provider_account_errors_total', 'Chyby účtu poskytovatele (pozastavení, přístup, konfigurační sada) podle kódu')
+  readonly outboundRequests = new Counter('marketing_outbound_requests_total', 'Odchozí volání brány podle systému, poolu a třídy stavu')
+  readonly outboundThrottled = new Counter('marketing_outbound_throttled_total', 'Zdržení odchozích volání bránou podle systému a zdroje limitu')
+  readonly outboundWait = new Histogram('marketing_outbound_wait_seconds', 'Čekání odchozích volání na token a semafor podle systému a poolu')
+  readonly providerLimit = new SetGauge('marketing_provider_limit', 'Limity účtu poskytovatele z posledního čtení (per_second, daily, sent_24h)')
   private readonly gauges = new Map<string, { help: string; read: () => Promise<{ labels: Labels; value: number }[]> }>()
+
+  // Metriky brány odchozích volání sdíleného balíčku (ADR-255).
+  outbound() {
+    return {
+      outboundRequest: (system: string, pool: string, statusClass: string) => this.outboundRequests.inc({ system, pool, status: statusClass }),
+      outboundThrottled: (system: string, source: 'local' | 'remote') => this.outboundThrottled.inc({ system, source }),
+      outboundWait: (system: string, pool: string, seconds: number) => this.outboundWait.observe({ system, pool }, seconds),
+    }
+  }
 
   gauge(name: string, help: string, read: () => Promise<{ labels: Labels; value: number }[]>) {
     this.gauges.set(name, { help, read })
@@ -79,7 +113,7 @@ export class Metrics {
 
   async render(): Promise<string> {
     const lines: string[] = []
-    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests]) lines.push(...m.render())
+    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.providerLimit]) lines.push(...m.render())
     for (const [name, g] of this.gauges) {
       lines.push(`# HELP ${name} ${g.help}`, `# TYPE ${name} gauge`)
       for (const v of await g.read()) lines.push(`${name}${Object.keys(v.labels).length ? `{${key(v.labels)}}` : ''} ${v.value}`)

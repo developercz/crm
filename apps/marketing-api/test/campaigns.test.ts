@@ -5,8 +5,9 @@ import { TransportUnavailable } from '../src/modules/delivery/transport.js'
 import { createTestEnv, OTHER_TENANT, PUBLIC_BASE, TENANT, type TestEnv } from './helpers.js'
 
 // Kampaně (ADR-283, ADR-285 až ADR-287): koncept s připnutou verzí šablony, účel souhlasu, plánování v pásmu tenanta,
-// snímek příjemců v okamžiku odeslání, kontrola souhlasu a potlačení při zařazení do odeslání, proměnné a podmíněné
-// bloky z atributů s účelem personalizace, zrušení, přehled jen s počty a izolace tenantů.
+// snímek příjemců v okamžiku odeslání, odeslání jen bránou odesílání M6 (kontrola souhlasu a potlačení těsně před
+// odesláním, deduplikace), proměnné a podmíněné bloky z atributů s účelem personalizace, zrušení, přehled jen s počty
+// včetně výsledků doručení a izolace tenantů.
 
 const content = (): TemplateContent => ({
   locales: ['cs-CZ', 'en-GB'],
@@ -169,7 +170,7 @@ describe('kampaně', () => {
     await env.drain()
     const done = await get(ids.c1!)
     expect(done.status).toBe('sent')
-    expect(done.stats).toEqual({ recipients: 3, queued: 0, sent: 1, failed: 0, cancelled: 0, skipped: { no_consent: 1, suppressed: 1, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 1, suppressed: 1, locked: 1 } })
+    expect(done.stats).toEqual({ recipients: 3, queued: 0, sent: 1, failed: 0, cancelled: 0, skipped: { no_consent: 1, suppressed: 1, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 1, suppressed: 1, locked: 1 }, outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 } })
     const sent = env.transport.sent.filter((m) => m.stream === 'bulk')
     expect(sent.map((m) => m.to)).toEqual(['jana@example.com'])
     const m = sent[0]!
@@ -187,13 +188,16 @@ describe('kampaně', () => {
     expect(unsub.statusCode).toBe(200)
     const state = await env.tx((tx) => tx.selectFrom('consent.states').select('state').where('subscriber_id', '=', ids.jana!).where('purpose_id', '=', ids['purpose:newsletter']!).executeTakeFirstOrThrow())
     expect(state.state).toBe('withdrawn')
-    // Snímek ani fronta nenesou adresu ani obsah.
-    const outbox = await env.tx((tx) => tx.selectFrom('platform.outbox').select('payload').where('type', '=', 'campaigns.send_batch').execute())
-    expect(JSON.stringify(outbox)).not.toMatch(/@example\.com|Sleva/)
+    // Každý příjemce snímku je jedna zpráva brány odesílání s id příjemce, fronta nenese adresu ani obsah.
+    const queue = await env.tx((tx) => tx.selectFrom('delivery.outgoing').selectAll().where('kind', '=', 'campaigns.message').where('ref_id', '=', ids.c1!).execute())
+    const recipients = await env.tx((tx) => tx.selectFrom('campaigns.recipients').select('id').where('campaign_id', '=', ids.c1!).execute())
+    expect(queue.map((q) => q.id).sort()).toEqual(recipients.map((r) => r.id).sort())
+    expect(queue.every((q) => q.stream === 'bulk' && q.dedupe_key === `campaigns.message:${q.id}`)).toBe(true)
+    expect(JSON.stringify(queue)).not.toMatch(/@example\.com|Sleva/)
     const audit = await env.tx((tx) => tx.selectFrom('audit.log').select(['action', 'changed_fields']).where('entity_id', '=', ids.c1!).orderBy('created_at').execute())
     expect(audit.map((a) => a.action)).toEqual(['campaigns.created', 'campaigns.scheduled', 'campaigns.unscheduled', 'campaigns.scheduled', 'campaigns.unscheduled', 'campaigns.scheduled', 'campaigns.unscheduled', 'campaigns.scheduled', 'campaigns.snapshot_taken'])
     expect(JSON.stringify(audit)).not.toMatch(/@example\.com/)
-    expect(await env.metrics.render()).toMatch(/marketing_messages_total\{kind="campaign",outcome="sent"\} 1/)
+    expect(await env.metrics.render()).toMatch(/marketing_messages_total\{kind="campaigns.message",outcome="sent",stream="bulk"\} 1/)
   })
 
   it('počítané pole zapojení v segmentu vychází z odeslaných kampaní', async () => {
@@ -201,7 +205,7 @@ describe('kampaně', () => {
     expect(r.json().matching).toBe(1)
   })
 
-  it('zrušení odesílané kampaně: neodeslaní příjemci cancelled, další dávka nic neodešle, odeslanou zrušit nejde', async () => {
+  it('zrušení odesílané kampaně: neodeslaní příjemci cancelled, brána jim nic neodešle, odeslanou zrušit nejde', async () => {
     await env.tx((tx) => tx.updateTable('consent.states').set({ state: 'granted' }).where('purpose_id', '=', ids['purpose:newsletter']!).where('subscriber_id', 'in', [ids.jana!, ids.petr!]).execute())
     expect((await post(`/v1/campaigns/${ids.c1!}/cancel`, undefined, (await get(ids.c1!)).version)).statusCode).toBe(409)
     const c = await create({ name: 'Druhá' })
@@ -221,7 +225,8 @@ describe('kampaně', () => {
     expect(pins).toEqual([])
   })
 
-  it('výpadek poskytovatele a blokace odesílání: dávka se zopakuje a nikomu nepošle zprávu dvakrát', async () => {
+  it('výpadek poskytovatele a blokace odesílání: brána zprávy zopakuje a nikomu nepošle zprávu dvakrát', async () => {
+    const past = () => env.tx((tx) => tx.updateTable('delivery.outgoing').set({ available_at: new Date(Date.now() - 1000) }).where('status', '=', 'queued').execute())
     const c = (await create({ name: 'Třetí' })).json()
     await post(`/v1/campaigns/${c.id}/schedule`, {}, 1)
     await dispatch()
@@ -229,16 +234,28 @@ describe('kampaně', () => {
     await env.drain()
     expect((await get(c.id)).stats.queued).toBe(2)
     await env.tx((tx) => env.registry.ports.delivery.openSending(tx))
-    await env.tx((tx) => tx.updateTable('platform.outbox').set({ available_at: new Date(Date.now() - 1000) }).where('status', '=', 'pending').execute())
     env.transport.failNext = new TransportUnavailable('provider_down')
     const before = env.transport.sent.length
     await env.drain()
-    expect((await get(c.id)).stats).toMatchObject({ sent: 0, queued: 2 })
-    await env.tx((tx) => tx.updateTable('platform.outbox').set({ available_at: new Date(Date.now() - 1000) }).where('status', '=', 'pending').execute())
+    expect((await get(c.id)).stats).toMatchObject({ sent: 1, queued: 1 })
+    await past()
     await env.drain()
     const after = await get(c.id)
     expect(after).toMatchObject({ status: 'sent', stats: { sent: 2, queued: 0 } })
     expect(env.transport.sent.length - before).toBe(2)
+    // Opakované zařazení téhož příjemce brána odmítne klíčem deduplikace.
+    const r = await env.tx((tx) => tx.selectFrom('campaigns.recipients').select(['id', 'subscriber_id']).where('campaign_id', '=', c.id).executeTakeFirstOrThrow())
+    await env.tx((tx) => env.registry.ports.delivery.submit(tx, { dedupeKey: `campaigns.message:${r.id}`, stream: 'bulk', kind: 'campaigns.message', subscriberId: r.subscriber_id, purposeKey: 'newsletter', refId: c.id, params: { recipient_id: r.id } }))
+    await env.drain()
+    expect(env.transport.sent.length - before).toBe(2)
+  })
+
+  it('přehled kampaně počítá doručení, odrazy a stížnosti z událostí poskytovatele', async () => {
+    const c = (await env.tx((tx) => tx.selectFrom('campaigns.campaigns').select('id').where('name', '=', 'Třetí').executeTakeFirstOrThrow()))
+    const rows = await env.tx((tx) => tx.selectFrom('delivery.outgoing').select('id').where('kind', '=', 'campaigns.message').where('ref_id', '=', c.id).orderBy('id').execute())
+    await env.tx((tx) => tx.updateTable('delivery.outgoing').set({ outcome: 'delivered' }).where('id', '=', rows[0]!.id).execute())
+    await env.tx((tx) => tx.updateTable('delivery.outgoing').set({ outcome: 'bounced' }).where('id', '=', rows[1]!.id).execute())
+    expect((await get(c.id)).stats.outcomes).toEqual({ delivered: 1, bounced: 1, complained: 0, rejected: 0 })
   })
 
   it('snímek ověří segment, účel a strop příjemců a kampaň skončí stavem failed s kódem', async () => {

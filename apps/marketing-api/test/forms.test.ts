@@ -34,7 +34,8 @@ describe('formuláře', () => {
     const c = await challenge()
     return submitJson({ email, purposes: ['newsletter'], website: '', token: c.token, pow: solvePow(c.token, c.pow_difficulty), ...extra })
   }
-  const outbox = () => env.tx((tx) => tx.selectFrom('platform.outbox').select(['type', 'payload']).execute())
+  // Potvrzovací zprávy čekají ve frontě brány odesílání (ADR-276).
+  const outgoing = () => env.tx((tx) => tx.selectFrom('delivery.outgoing').select(['kind', 'stream', 'params']).execute())
 
   it('předběžný dotaz CORS projde jen pro povolený původ, bez credentials a bez hvězdičky', async () => {
     const ok = await pub.inject({ method: 'OPTIONS', url: `/v1/public/forms/${form.formKey}/submissions`, headers: { origin: ALLOWED_ORIGIN, 'access-control-request-method': 'POST' } })
@@ -50,7 +51,7 @@ describe('formuláře', () => {
     expect(forged.statusCode).toBe(404)
   })
 
-  it('platné odeslání ze skriptu založí odběratele, žádost o souhlas a potvrzovací zprávu v outboxu', async () => {
+  it('platné odeslání ze skriptu založí odběratele, žádost o souhlas a potvrzovací zprávu ve frontě odesílání', async () => {
     const res = await validSubmission('Jana.Novakova@Example.com ', { first_name: 'Jana' })
     expect(res.statusCode).toBe(202)
     expect(res.json()).toEqual({ status: 'check_email' })
@@ -59,7 +60,7 @@ describe('formuláře', () => {
     expect(subs).toEqual([{ email: 'jana.novakova@example.com', first_name: 'Jana', source: 'form', confirmed_at: null }])
     const states = await env.tx((tx) => tx.selectFrom('consent.states').select(['state']).execute())
     expect(states).toEqual([{ state: 'pending' }])
-    expect((await outbox()).map((o) => o.type)).toEqual(['delivery.send_doi'])
+    expect((await outgoing()).map((o) => [o.kind, o.stream])).toEqual([['delivery.doi_confirmation', 'transactional']])
     // Žádost o souhlas se do deníku nezapisuje, jen udělení, odvolání a odhlášení.
     expect(env.journals.consent.entries()).toEqual([])
   })
@@ -72,7 +73,7 @@ describe('formuláře', () => {
       bodies.push([r.statusCode, r.body])
     }
     expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1)
-    expect((await outbox()).filter((o) => o.type === 'delivery.send_doi')).toHaveLength(2)
+    expect((await outgoing()).filter((o) => o.kind === 'delivery.doi_confirmation')).toHaveLength(2)
   })
 
   it('skryté pole a příliš rychlé odeslání se tiše zahodí se stejnou odpovědí', async () => {

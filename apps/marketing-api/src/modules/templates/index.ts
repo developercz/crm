@@ -8,12 +8,11 @@ import { json, withTenant, type Db, type TenantTx } from '../../platform/db.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import type { Localization } from '../../platform/i18n.js'
 import type { Metrics } from '../../platform/metrics.js'
-import type { ApiContext, ModuleDefinition, QueueItem } from '../../platform/modules.js'
+import type { ApiContext, ModuleDefinition } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
-import { msg, problems, RetryableError, type FieldError } from '../../platform/problem.js'
-import { enqueue } from '../../platform/queue.js'
+import { msg, problems, type FieldError } from '../../platform/problem.js'
 import { attributeConditionField, type AttributeValue, type AudiencePort, type CatalogAttribute } from '../audience/index.js'
-import { TransportUnavailable, type DeliveryPort, type EmailTransport } from '../delivery/index.js'
+import type { DeliveryPort } from '../delivery/index.js'
 import type { SenderIdentity, SettingsPort } from '../settings/index.js'
 import type { TenantsPort } from '../tenants/index.js'
 
@@ -48,7 +47,6 @@ export type TemplatesDeps = {
   policies: PolicyReader
   localization: Localization
   metrics: Metrics | null
-  transport: EmailTransport
   publicBaseUrl: string
   senders: Map<string, Senders>
   audience: AudiencePort
@@ -266,49 +264,35 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
 
   // Testovací odeslání ve workeru. Vykreslí verzi s ukázkovými daty a pošle ji přes port poskytovatele na ověřenou
   // adresu uživatele. Po odeslání nebo přeskočení se adresa vymaže a verze odepne.
-  async function sendTest(item: QueueItem): Promise<'done' | 'ignored'> {
-    const id = String(item.payload.test_send_id)
-    const finish = (tx: TenantTx, row: { template_id: string; version: number }, values: { status: 'sent' | 'skipped'; skip_reason?: string; provider_message_id?: string }) =>
-      Promise.all([
-        tx.updateTable('templates.test_sends').set({ ...values, recipient: null, sent_at: values.status === 'sent' ? new Date() : null }).where('id', '=', id).execute(),
-        tx.deleteFrom('templates.version_pins').where('template_id', '=', row.template_id).where('version', '=', row.version).where('kind', '=', 'test_send').where('ref_id', '=', id).execute(),
-      ])
-    const prepared = await withTenant(deps.db, item.tenantId, async (tx) => {
-      const row = await tx.selectFrom('templates.test_sends').select(['template_id', 'version', 'locale', 'recipient', 'status']).where('id', '=', id).executeTakeFirst()
-      if (!row || row.status !== 'queued' || !row.recipient) return null
-      if (!(await deps.delivery.sendingOpen(tx))) return { blocked: true as const }
-      const email = normalizeEmail(row.recipient)
-      if (!email || (await deps.delivery.isSuppressed(tx, deps.keys.emailHash(item.tenantId, email)))) {
-        await finish(tx, row, { status: 'skipped', skip_reason: 'suppressed' })
-        return null
-      }
+  // Testovací odeslání jde bránou odesílání proudem bulk (ADR-263, ADR-276). Obsah se skládá až těsně před odesláním,
+  // potlačení a blokaci odesílání hlídá doručení. Adresa příjemce zůstane v templates.test_sends jen do vyřízení.
+  const unpinAndClear = (tx: TenantTx, id: string, values: { status: 'sent' | 'skipped'; skip_reason?: string; provider_message_id?: string }) =>
+    tx
+      .updateTable('templates.test_sends')
+      .set({ ...values, recipient: null, sent_at: values.status === 'sent' ? new Date() : null })
+      .where('id', '=', id)
+      .returning(['template_id', 'version'])
+      .executeTakeFirst()
+      .then(async (row) => {
+        if (row) await tx.deleteFrom('templates.version_pins').where('template_id', '=', row.template_id).where('version', '=', row.version).where('kind', '=', 'test_send').where('ref_id', '=', id).execute()
+      })
+
+  deps.delivery.registerComposer('templates.test_send', {
+    async compose(tx, entry) {
+      const row = await tx.selectFrom('templates.test_sends').select(['template_id', 'version', 'locale', 'recipient', 'status']).where('id', '=', entry.refId!).executeTakeFirst()
+      if (!row || row.status !== 'queued' || !row.recipient) return { skip: 'test_send_missing' }
       const v = await loadVersion(tx, row.template_id, row.version)
-      if (!(await deps.settings.senderIdentity(tx)) || !v) {
-        await finish(tx, row, { status: 'skipped', skip_reason: v ? 'sender_identity_missing' : 'version_missing' })
-        return null
-      }
+      if (!v) return { skip: 'version_missing' }
+      if (!(await deps.settings.senderIdentity(tx))) return { skip: 'sender_identity_missing' }
       const { rendered } = await render(tx, v.content as TemplateContent, row.locale, sampleData(row.locale), inertLinks, false)
-      return { row, rendered, to: row.recipient }
-    })
-    if (!prepared) {
-      deps.metrics?.messagesSent.inc({ kind: 'template_test', outcome: 'skipped' })
-      return 'done'
-    }
-    if ('blocked' in prepared) throw new RetryableError('sending_blocked', 300)
-    const from = deps.senders.get(item.tenantId)?.bulk
-    if (!from) throw new RetryableError('sender_not_configured')
-    const t = deps.localization.translator(footerTexts(prepared.row.locale) ?? deps.localization.source)
-    try {
-      const sent = await deps.transport.send({ messageId: id, tenantId: item.tenantId, stream: 'bulk', from, to: prepared.to, subject: t(msg('email.test.subject', { subject: prepared.rendered.subject })), text: prepared.rendered.text, html: prepared.rendered.html, headers: {} })
-      await withTenant(deps.db, item.tenantId, (tx) => finish(tx, prepared.row, { status: 'sent', provider_message_id: sent.providerMessageId }))
-      deps.metrics?.messagesSent.inc({ kind: 'template_test', outcome: 'sent' })
-      return 'done'
-    } catch (e) {
-      deps.metrics?.messagesSent.inc({ kind: 'template_test', outcome: 'failed' })
-      if (e instanceof TransportUnavailable) throw new RetryableError(e.code)
-      throw e
-    }
-  }
+      const t = deps.localization.translator(footerTexts(row.locale) ?? deps.localization.source)
+      return { to: row.recipient, subject: t(msg('email.test.subject', { subject: rendered.subject })), text: rendered.text, html: rendered.html }
+    },
+    async settle(tx, entry, outcome) {
+      await unpinAndClear(tx, entry.refId!, outcome.status === 'sent' ? { status: 'sent', provider_message_id: outcome.providerMessageId } : { status: 'skipped', skip_reason: outcome.reason })
+      deps.metrics?.messagesSent.inc({ kind: 'template_test', stream: 'bulk', outcome: outcome.status })
+    },
+  })
 
   // Uchování verzí (ADR-261): starší verze než template_version_retention_days, která není platná ani připnutá, se smaže.
   // Připnutou verzi chrání i cizí klíč bez kaskády. Hotová testovací odeslání po stejné lhůtě také.
@@ -445,12 +429,11 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
           if (sent.rows[0]!.n >= limit) throw problems.rateLimited(secondsToNextDay(tenant.timeZone))
           const row = await ctx.tx.insertInto('templates.test_sends').values({ tenant_id: ctx.tenantId, template_id: t.id, version, locale: b.locale, requested_by: ctx.principal.id, recipient, skip_reason: null, provider_message_id: null, sent_at: null }).returning('id').executeTakeFirstOrThrow()
           await ctx.tx.insertInto('templates.version_pins').values({ tenant_id: ctx.tenantId, template_id: t.id, version, kind: 'test_send', ref_id: row.id }).execute()
-          await enqueue(ctx.tx, 'templates.send_test', { test_send_id: row.id }, { correlationId: ctx.correlationId })
+          await deps.delivery.submit(ctx.tx, { dedupeKey: `templates.test_send:${row.id}`, stream: 'bulk', kind: 'templates.test_send', refId: row.id })
           await audit(ctx, 'templates.test_send_requested', 'template', t.id, [`version:${version}`])
           return { status: 202, body: { id: row.id, template_id: t.id, version, locale: b.locale, status: 'queued', recipient } }
         },
       },
-      outboxHandlers: { 'templates.send_test': sendTest },
       jobs: [{ name: 'templates.prune_versions', intervalSeconds: async () => 86_400, run: pruneVersions }],
     },
   }

@@ -148,13 +148,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @crm/marketing-api --filter @crm/marketing-web --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/conditions typecheck
-      - run: pnpm --filter @crm/marketing-api --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/conditions test
+      - run: pnpm --filter @crm/marketing-api --filter @crm/marketing-web --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/conditions typecheck
+      - run: pnpm --filter @crm/marketing-api --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/conditions test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
           TEST_S3_ENDPOINT: http://localhost:9090
           TEST_REDIS_URL: redis://localhost:6379
-      - run: pnpm --filter @crm/conditions --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/marketing-api --filter @crm/marketing-web build
+      - run: pnpm --filter @crm/conditions --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/marketing-api --filter @crm/marketing-web build
 
   marketing-web:
     needs: changes
@@ -286,6 +286,23 @@ jobs:
               - < "render/marketing-$env.yaml"
             python deploy/check-pod-security.py < "render/marketing-$env.yaml"
             python deploy/check-marketing.py --promtool "$RUNNER_TEMP/promtool" < "render/marketing-$env.yaml"
+          done
+      - name: Vyrenderovat a ověřit každou komponentu Marketingu nad overlay dev
+        # Komponenta, kterou zatím žádné overlay nepoužívá, například doručení přes Amazon SES (ADR-273), se ověří nad
+        # dočasným overlay. SES_TENANTS doplní až overlay prostředí s účtem SES, proto tu běží jen schémata a Pod Security.
+        run: |
+          for dir in deploy/marketing/components/*/; do
+            name=$(basename "$dir")
+            tmp="deploy/marketing/overlays/_component-$name"
+            cp -r deploy/marketing/overlays/dev "$tmp"
+            sed -i "s#^resources:#components:\n  - ../../components/$name\nresources:#" "$tmp/kustomization.yaml"
+            docker run --rm -v "$PWD/deploy":/deploy "$KUSTOMIZE_IMAGE" build "/deploy/marketing/overlays/_component-$name" > "render/marketing-component-$name.yaml"
+            rm -rf "$tmp"
+            docker run --rm -i --network none -v "$PWD/deploy/schemas":/schemas:ro "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.34.0 \
+              -schema-location '/schemas/kubernetes/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
+              -schema-location '/schemas/crd/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              - < "render/marketing-component-$name.yaml"
+            python deploy/check-pod-security.py < "render/marketing-component-$name.yaml"
           done
       - name: Vyrenderovat a ověřit každou komponentu nad overlay dev
         # Komponenta, kterou zatím žádné overlay nepoužívá, například zdroj importu (ADR-143), se ověří nad dočasným overlay.

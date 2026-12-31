@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import { writeAudit } from '../../platform/audit.js'
 import { normalizeEmail, type TenantKeys } from '../../platform/crypto.js'
 import { withTenant, type Db, type TenantTx } from '../../platform/db.js'
@@ -8,7 +9,6 @@ import type { Metrics } from '../../platform/metrics.js'
 import type { ApiContext, ModuleDefinition, PublicContext } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems, ProblemError } from '../../platform/problem.js'
-import { sql } from 'kysely'
 import type { SegmentFieldDef, SegmentFieldProvider } from '../../platform/segment-sql.js'
 import type { QuotaBackend } from '../../platform/quota.js'
 import { decodeCursor, encodeCursor } from '../cursor.js'
@@ -41,9 +41,13 @@ export type ConsentPort = {
   statesOf(tx: TenantTx, subscriberIds: string[], purposeId: string): Promise<Map<string, State>>
   // Pole consent.<účel> pro podmínky segmentu s aktivními účely (ADR-282).
   segmentProvider(): SegmentFieldProvider
-  // Odkazy obchodní zprávy s tokeny podepsanými klíčem tenanta: centrum preferencí v patičce a odhlášení jedním
-  // kliknutím z účelu kampaně pro hlavičku List-Unsubscribe (RFC 8058, ADR-226 bod 3).
-  messageLinks(tenantId: string, subscriberId: string, purposeKey: string): { preferences: string; unsubscribe: string; oneClick: string }
+  // Odkazy patičky obchodní zprávy s tokenem podepsaným klíčem tenanta: centrum preferencí s odhlášením všeho (ADR-260).
+  // Hlavičky odhlášení jedním kliknutím doplňuje brána odesílání (RFC 8058, ADR-276).
+  messageLinks(tenantId: string, subscriberId: string, purposeKey: string): { preferences: string; unsubscribe: string }
+  // Smí odběratel v tuto chvíli dostat obchodní sdělení s účelem? Jen aktivní účel typu marketing. U souhlasu jen stav
+  // granted, u výjimky pro vlastní zákazníky každý stav kromě objected a withdrawn (§ 7 odst. 3 zákona 480/2004 Sb.).
+  // Zda je odběratel zákazník, určuje segment kampaně (M8). Neznámý účel zprávu zastaví (ADR-277).
+  mayReceive(tx: TenantTx, subscriberId: string, purposeKey: string): Promise<boolean>
 }
 
 export type ConsentJournalEntry = { entry_id: string; tenant_id: string; occurred_at: string; action: string; channel: string; subscriber_id: string; email_hash: string; purpose_key: string; purpose_version: number; evidence_id: string }
@@ -78,6 +82,12 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
   }
 
   const port: ConsentPort = {
+    async mayReceive(tx, subscriberId, purposeKey) {
+      const purpose = (await loadPurposes(tx, { keys: [purposeKey] }))[0]
+      if (!purpose || purpose.status !== 'active' || purpose.type !== 'marketing') return false
+      const state = (await currentStates(tx, subscriberId)).get(purpose.id)?.state ?? 'none'
+      return purpose.legalBasis === 'consent' ? state === 'granted' : state !== 'objected' && state !== 'withdrawn'
+    },
     activePurposes: (tx, ids) => loadPurposes(tx, { activeOnly: true, ...(ids ? { ids } : {}) }),
     async request(tx, input) {
       let changed = false
@@ -129,11 +139,10 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
       return out
     },
     segmentProvider: () => consentProvider,
-    messageLinks(tenantId, subscriberId, purposeKey) {
+    messageLinks(tenantId, subscriberId) {
       const pref = deps.keys.sign(tenantId, { k: 'pref', s: subscriberId })
-      const unsub = deps.keys.sign(tenantId, { k: 'unsub', s: subscriberId, p: purposeKey })
       const preferences = `${deps.publicBaseUrl}/v1/public/preferences?token=${encodeURIComponent(pref)}`
-      return { preferences, unsubscribe: preferences, oneClick: `${deps.publicBaseUrl}/v1/public/unsubscribe?token=${encodeURIComponent(unsub)}` }
+      return { preferences, unsubscribe: preferences }
     },
   }
 

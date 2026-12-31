@@ -41,7 +41,12 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | consent.journal_replays | položky deníku přehrané po obnově | ne |
 | forms.forms | formuláře: účely, pole, původy, bez skriptu | ne |
 | delivery.suppressions | potlačovací seznam jen s otiskem HMAC | otisk |
-| delivery.messages | zprávy bez obsahu a adresy, stav a id u poskytovatele | pseudonymní id |
+| delivery.messages | zprávy z první části, od M6 se nezapisuje (omezení druhu nejde rozšířit aditivně), data v ní nevznikla (ADR-276) | pseudonymní id |
+| delivery.outgoing | fronta a evidence odchozích zpráv brány odesílání: klíč deduplikace jedinečný na tenanta, proud, druh, odběratel, účel, odkaz na záznam modulu, parametry bez osobních údajů, stav queued, sending, uncertain, sent, skipped, failed, pokusy, lease, den spotřeby, otisk adresy příjemce, id u poskytovatele, výsledek (ADR-276, ADR-277). Index `outgoing_ref` (tenant_id, kind, ref_id) slouží počtům výsledků podle záznamu modulu, například kampaně (ADR-287). Obchodní sdělení má vždy odběratele a účel (CHECK) | pseudonymní id a otisk, výmaz otisk vynuluje |
+| delivery.events | normalizované události poskytovatele jen s kódy, id události jedinečné na tenanta (ADR-275) | ne |
+| delivery.daily_usage | denní spotřeba odeslání po proudech podle dne v pásmu tenanta (ADR-163 bod 5) | ne |
+| delivery.warmup | stav hromadného proudu (active, slowed, paused) s důvodem, den nahřívání, okno a míry reputace, verze pro If-Match (ADR-278) | id uživatele změny |
+| delivery.sender_domains | poslední kontrola odesílacích domén u poskytovatele po proudech (ADR-279) | ne |
 | delivery.doi_daily, delivery.soft_bounces | denní strop potvrzení a dočasné odrazy podle otisku | otisk |
 | delivery.sending_gate | blokace odesílání po obnově | ne |
 | privacy.erasures | provedené výmazy z CRM a přehrání deníku s počty a id položky deníku | pseudonymní id |
@@ -55,7 +60,7 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | crm_connector.mapping_previews | náhledy dopadu mapování jen s počty (ADR-267) | ne |
 | segments.segments | segmenty: název, popis, podmínka jazyka podmínek jako strom JSON bez hodnot osobních údajů, stav, verze (ADR-282, ADR-284) | ne, podmínka osobní údaj jen testuje na prázdnou hodnotu |
 | campaigns.campaigns | kampaně: stav, šablona a připnutá verze, segment, účel souhlasu, okamžik odeslání v UTC, zadaný místní čas a pásmo, čas snímku a dokončení, kód selhání, počty vynechaných při snímku, pokusy o snímek (ADR-285, ADR-286) | ne |
-| campaigns.recipients | snímek příjemců: id odběratele, stav queued, sent, skipped, failed, cancelled, důvod vynechání, id zprávy u poskytovatele a čas odeslání. Id příjemce je id zprávy. Bez adresy a obsahu (ADR-286, ADR-289) | pseudonymní id |
+| campaigns.recipients | snímek příjemců: id odběratele, stav queued, sent, skipped, failed, cancelled, důvod vynechání, id zprávy u poskytovatele a čas odeslání. Id příjemce je id zprávy ve frontě `delivery.outgoing` (druh `campaigns.message`, `ref_id` je id kampaně). Bez adresy a obsahu (ADR-286, ADR-289) | pseudonymní id |
 | crm_connector.attribute_recalculations | přepočty atributů se stavem, počty a kódem chyby, nejvýš jeden rozpracovaný na tenanta (ADR-268) | ne |
 
 ## Segmenty a kampaně (ADR-282 až ADR-289)

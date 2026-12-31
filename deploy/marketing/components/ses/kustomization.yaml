@@ -1,0 +1,25 @@
+# Doručení přes Amazon SES v eu-central-1 (ADR-272 až ADR-275). Overlay komponentu přidá do components, až bude účet SES
+# s ověřenými doménami, konfiguračními sadami, tématy SNS a uživatelem IAM s klíčem pod marketing/ses ve správci klíčů,
+# a doplní do ConfigMap marketing hodnotu SES_TENANTS s konfiguračními sadami a tématy SNS tenanta. Postup
+# v docs/marketing/provoz/doruceni.md. Přihlašovací údaje a klíče DKIM dostane jen proces worker, inbound ověřuje podpis
+# SNS bez nich.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - externalsecret.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: marketing
+    behavior: merge
+    literals:
+      - EMAIL_TRANSPORT=ses
+      - SES_REGION=eu-central-1
+      - SES_TIMEOUT_MS=10000
+patches:
+  - target: { kind: Deployment, name: marketing-worker }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value:
+          secretRef:
+            name: marketing-ses

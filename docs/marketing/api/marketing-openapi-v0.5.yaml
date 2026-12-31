@@ -28,10 +28,15 @@ info:
     Verze 0.3 (M3 a M12, ADR-265 až ADR-271): mapování polí CRM na atributy odběratele s katalogem polí, náhledem dopadu
     a přepočtem a výmaz odběratele bez vazby na CRM se schválením druhou osobou. Verze 0.1 a 0.2 zůstávají historické.
 
+    Verze 0.4 (M6, ADR-273 až ADR-280): doručení přes Amazon SES, události SES přes SNS na hostu inbound (tělo text/plain
+    nebo application/json, podpis SNS verze 2), stav brány odesílání s nahříváním a reputací, ruční zastavení a obnovení
+    hromadného odesílání, oprávnění mk:delivery:read a mk:delivery:manage a politiky doručení. Verze 0.3 je historická.
+
     Verze 0.5 (M8, ADR-281 až ADR-290): segmenty jako podmínka jazyka @crm/conditions nad poli odběratele s náhledem
     počtu, kampaně s připnutou verzí šablony, segmentem, účelem souhlasu, plánováním v pásmu tenanta, snímkem příjemců
-    a přehledem jen s počty, proměnné šablon z atributů s účelem personalizace a podmíněné bloky šablon, politiky
-    segment_* a campaign_*. Katalog polí CRM bere příznak osobního údaje z kontraktu CRM v1.56.
+    odesílaných bránou odesílání a přehledem jen s počty, proměnné šablon z atributů s účelem personalizace a podmíněné
+    bloky šablon, politiky segment_* a campaign_*. Katalog polí CRM bere příznak osobního údaje z kontraktu CRM v1.56.
+    Verze 0.4 je historická.
   x-crm-alignment: |
     Napojení na operace a události CRM je za portem CrmClient podle veřejného kontraktu CRM v1.56 (ADR-232 až ADR-238,
     ADR-250 až ADR-257, ADR-281) a docs/integrace/crm-public-api.yaml, které hlídá kontraktový test (ADR-256). Katalog polí
@@ -83,6 +88,8 @@ x-permission-catalog:
     mk:campaigns:read: { description: 'Čtení kampaní a jejich přehledu s počty bez osobních údajů (ADR-287)', roles: [admin, marketer, analyst], sensitive: false }
     mk:campaigns:write: { description: 'Založení a úprava konceptu kampaně (ADR-285)', roles: [admin, marketer], sensitive: false }
     mk:campaigns:send: { description: 'Naplánování, vrácení do konceptu a zrušení kampaně, tedy rozhodnutí o hromadném odeslání (ADR-285)', roles: [admin, marketer], sensitive: false }
+    mk:delivery:read: { description: 'Čtení stavu brány odesílání, nahřívání, reputace a odesílacích domén bez adres (ADR-279)', roles: [admin, marketer, analyst], sensitive: false }
+    mk:delivery:manage: { description: 'Ruční zastavení a obnovení hromadného odesílání tenanta, obnovení po zastavení pro reputaci (ADR-278)', roles: [admin], sensitive: true }
 
 x-permission-rules:
   description: |
@@ -941,7 +948,7 @@ components:
           maximum: 2000
           x-default: 200
           x-policy-evaluation: { mode: current }
-          description: 'Počet příjemců v jedné zprávě fronty odesílání kampaně. Čte se při snímku příjemců (ADR-286).'
+          description: 'Velikost stránky snímku příjemců kampaně, po které se příjemci vkládají do snímku a do brány odesílání (ADR-286).'
         campaign_max_recipients:
           type: integer
           minimum: 100
@@ -949,7 +956,160 @@ components:
           x-default: 200000
           x-policy-evaluation: { mode: current }
           description: 'Nejvyšší počet příjemců snímku jedné kampaně. Větší snímek kampaň neodešle a skončí stavem failed s kódem too_many_recipients (ADR-286).'
+        delivery_max_send_rate_per_second:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 1000
+          x-default: null
+          x-policy-evaluation: { mode: current }
+          description: 'Strop rychlosti odesílání tenanta ve zprávách za sekundu. Prázdná hodnota znamená rychlost účtu poskytovatele (SendQuota.MaxSendRate), vyšší hodnota než účet se nepoužije (ADR-276).'
+        delivery_transactional_reserve_percent:
+          type: integer
+          minimum: 0
+          maximum: 90
+          x-default: 20
+          x-policy-evaluation: { mode: current }
+          description: 'Podíl rychlosti, který hromadné zprávy nevyčerpají, aby potvrzení odběru odešlo i během kampaně (ADR-276, plán oddíl 14).'
+        delivery_max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 50
+          x-default: 10
+          x-policy-evaluation: { mode: current }
+          description: 'Počet pokusů o odeslání při nedostupném poskytovateli, pak zpráva skončí ve stavu failed. Zdržení kvótou, nahříváním nebo blokací se nepočítá.'
+        delivery_uncertain_resend_minutes:
+          type: integer
+          minimum: 15
+          maximum: 1440
+          x-default: 60
+          x-policy-evaluation: { mode: current }
+          description: 'Po kolika minutách bez události send poskytovatele se nejistá zpráva (výpadek spojení po odeslání požadavku) pošle znovu. Kratší lhůta zvyšuje riziko dvojí zprávy (ADR-276).'
+        warmup_daily_limits:
+          type: array
+          maxItems: 60
+          items: { type: integer, minimum: 1, maximum: 10000000 }
+          x-default: [500, 1000, 2000, 5000, 10000]
+          x-policy-evaluation: { mode: current }
+          description: 'Denní stropy hromadných zpráv při nahřívání po dnech s odesláním. Po posledním dni strop nahřívání není. Den se ve stavu slowed neposouvá (ADR-278, plán 9.4).'
+        warmup_slowdown_percent:
+          type: integer
+          minimum: 10
+          maximum: 90
+          x-default: 50
+          x-policy-evaluation: { mode: current }
+          description: 'Na kolik procent se sníží denní strop hromadných zpráv ve stavu slowed (ADR-278).'
+        reputation_window_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          x-default: 24
+          x-policy-evaluation: { mode: current }
+          description: 'Okno, za které se počítá míra trvalých odrazů a stížností z odeslaných zpráv (ADR-278).'
+        reputation_min_sample:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          x-default: 100
+          x-policy-evaluation: { mode: current }
+          description: 'Nejmenší počet odeslaných zpráv v okně, od kterého míry odrazů a stížností mění stav hromadného odesílání.'
+        bulk_bounce_rate_slow_percent:
+          type: number
+          minimum: 0.1
+          maximum: 50
+          x-default: 2
+          x-policy-evaluation: { mode: current }
+          description: 'Míra trvalých odrazů v procentech, od které se hromadné odesílání zpomalí (plán oddíl 15).'
+        bulk_bounce_rate_pause_percent:
+          type: number
+          minimum: 0.1
+          maximum: 50
+          x-default: 5
+          x-policy-evaluation: { mode: current }
+          description: 'Míra trvalých odrazů v procentech, od které se hromadné odesílání zastaví do ručního obnovení. Amazon SES posuzuje účet od 5 %.'
+        bulk_complaint_rate_slow_percent:
+          type: number
+          minimum: 0.01
+          maximum: 10
+          x-default: 0.1
+          x-policy-evaluation: { mode: current }
+          description: 'Míra stížností v procentech, od které se hromadné odesílání zpomalí. Gmail vyžaduje pod 0,1 % (plán 9.1).'
+        bulk_complaint_rate_pause_percent:
+          type: number
+          minimum: 0.01
+          maximum: 10
+          x-default: 0.3
+          x-policy-evaluation: { mode: current }
+          description: 'Míra stížností v procentech, od které se hromadné odesílání zastaví do ručního obnovení. Gmail a Yahoo nesmí dosáhnout 0,3 % (plán 9.1).'
+        soft_bounce_window_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          x-default: 30
+          x-policy-evaluation: { mode: current }
+          description: 'Okno pro počítání dočasných odrazů adresy k politice soft_bounce_suppress_after (ADR-226 bod 5).'
+        provider_event_max_age_seconds:
+          type: integer
+          minimum: 300
+          maximum: 86400
+          x-default: 3600
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší stáří zprávy SNS podle Timestamp. Starší zpráva se odmítne jako opakování. Musí pokrýt dobu opakování doručení odběru SNS (ADR-275).'
 
+    DeliveryStreamStatus:
+      type: object
+      additionalProperties: false
+      required: [queued, uncertain, sent_today]
+      properties:
+        queued: { type: integer, description: 'Zprávy čekající ve frontě' }
+        uncertain: { type: integer, description: 'Zprávy, u kterých se čeká na událost send poskytovatele (ADR-276)' }
+        sent_today: { type: integer, description: 'Odeslané nebo rozpracované zprávy dnes v pásmu tenanta' }
+    DeliveryStatus:
+      type: object
+      additionalProperties: false
+      description: Stav brány odesílání tenanta bez adres a bez obsahu zpráv (ADR-276 až ADR-279).
+      required: [sending_gate, provider, transactional, bulk, sender_domains, version]
+      properties:
+        sending_gate: { type: string, enum: [open, blocked_restore], description: 'Blokace odesílání po obnově ze zálohy (ADR-243)' }
+        provider: { type: string, enum: [disabled, memory, ses] }
+        transactional: { $ref: '#/components/schemas/DeliveryStreamStatus' }
+        bulk:
+          type: object
+          additionalProperties: false
+          required: [state, reason, warmup_day, started_on, daily_limit, queued, uncertain, sent_today, reputation]
+          properties:
+            state: { type: string, enum: [active, slowed, paused] }
+            reason: { type: [string, 'null'], enum: [bounce_rate, complaint_rate, manual, provider_account, null] }
+            warmup_day: { type: integer, minimum: 0, description: 'Pořadí dne nahřívání od nuly' }
+            started_on: { type: [string, 'null'], format: date }
+            daily_limit: { type: [integer, 'null'], description: 'Dnešní strop hromadných zpráv, null bez stropu nahřívání' }
+            queued: { type: integer }
+            uncertain: { type: integer }
+            sent_today: { type: integer }
+            reputation:
+              type: object
+              additionalProperties: false
+              required: [window_hours, sample, bounce_rate, complaint_rate, evaluated_at]
+              properties:
+                window_hours: { type: integer }
+                sample: { type: integer, description: 'Odeslané zprávy v okně' }
+                bounce_rate: { type: [number, 'null'], description: 'Trvalé odrazy v procentech' }
+                complaint_rate: { type: [number, 'null'], description: 'Stížnosti v procentech' }
+                evaluated_at: { type: [string, 'null'], format: date-time }
+        sender_domains:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [stream, domain, verified, dkim, mail_from, error_code, checked_at]
+            properties:
+              stream: { type: string, enum: [transactional, bulk] }
+              domain: { type: string }
+              verified: { type: boolean }
+              dkim: { type: string, enum: [verified, pending, failed] }
+              mail_from: { type: string, enum: [verified, pending, failed, not_configured] }
+              error_code: { type: [string, 'null'] }
+              checked_at: { type: string, format: date-time }
+        version: { type: integer, description: 'Verze stavu hromadného odesílání pro If-Match' }
     Policies:
       type: object
       required: [values, defaults, version]
@@ -1705,13 +1865,23 @@ components:
 
     CampaignStats:
       type: object
-      required: [recipients, queued, sent, failed, cancelled, skipped, excluded_at_snapshot]
       description: |
         Přehled kampaně jen s počty bez osobních údajů (ADR-287). recipients je počet příjemců snímku, excluded_at_snapshot
         odběratelé segmentu, kteří při snímku neměli souhlas, měli potlačenou adresu nebo zámek výmazu. skipped jsou
-        příjemci snímku vynechaní při odeslání, protože se mezitím odhlásili, byli potlačeni, zamčeni nebo vymazáni.
-        Doručení, odrazy a stížnosti přibudou s napojením událostí poskytovatele (M6).
+        příjemci snímku, které brána odesílání vynechala těsně před odesláním, protože se mezitím odhlásili, byli potlačeni,
+        zamčeni nebo vymazáni (ADR-277, ADR-286).
+        outcomes jsou výsledky zpráv kampaně z událostí poskytovatele v bráně odesílání (doručeno, trvalý odraz, stížnost,
+        odmítnutí poskytovatelem, ADR-276, ADR-287).
+      required: [recipients, queued, sent, failed, cancelled, skipped, excluded_at_snapshot, outcomes]
       properties:
+        outcomes:
+          type: object
+          required: [delivered, bounced, complained, rejected]
+          properties:
+            delivered: { type: integer }
+            bounced: { type: integer }
+            complained: { type: integer }
+            rejected: { type: integer }
         recipients: { type: integer }
         queued: { type: integer }
         sent: { type: integer }
@@ -2412,7 +2582,7 @@ paths:
       description: |
         Naplánuje koncept na místní čas v pásmu tenanta nebo na hned (ADR-285). Ověří identifikaci odesílatele, odesílací
         adresu, platnost připnuté verze šablony, aktivní segment s platnou podmínkou a účel, jinak 409 nebo 422.
-        Snímek příjemců vznikne až v okamžiku odeslání (ADR-286).
+        Snímek příjemců vznikne až v okamžiku odeslání a každého příjemce zařadí do brány odesílání (ADR-286).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       requestBody:
@@ -2454,7 +2624,7 @@ paths:
       x-required-permissions: [mk:campaigns:send]
       description: |
         Zruší koncept, naplánovanou nebo odesílanou kampaň (ADR-285). U odesílané kampaně se neodeslaní příjemci označí
-        cancelled a další dávky nic neodešlou, zpráva už předaná poskytovateli se nevrací. Odeslanou kampaň zrušit nejde (409).
+        cancelled a brána odesílání jim nic neodešle, zpráva už předaná poskytovateli se nevrací. Odeslanou kampaň zrušit nejde (409).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       responses:
@@ -2510,6 +2680,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/delivery/status:
+    get:
+      operationId: getDeliveryStatus
+      x-process: api
+      x-required-permissions: [mk:delivery:read]
+      description: Stav brány odesílání tenanta, nahřívání, reputace hromadného proudu a odesílacích domén (ADR-279).
+      responses:
+        '200': { description: Stav doručení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/delivery/bulk-sending/pause:
+    post:
+      operationId: pauseBulkSending
+      x-process: api
+      x-required-permissions: [mk:delivery:manage]
+      description: Ruční zastavení hromadného odesílání tenanta s auditem. Transakční zprávy odchází dál. Opakované zastavení nic nemění (ADR-278).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Stav po zastavení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/delivery/bulk-sending/resume:
+    post:
+      operationId: resumeBulkSending
+      x-process: api
+      x-required-permissions: [mk:delivery:manage]
+      description: |
+        Obnovení zastaveného hromadného odesílání s auditem. Odesílání pokračuje ve stavu slowed a okno reputace začne znovu,
+        stav active se vrátí sám, až míry na dostatečném vzorku klesnou pod prahy zpomalení (ADR-278). Nezastavené odesílání je 409.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Stav po obnovení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
 
   /v1/audit:
     get:
@@ -2976,10 +3188,16 @@ paths:
       x-process: inbound
       x-inbound-source: provider
       security: []
-      description: Události poskytovatele e-mailu. Podpis a tvar ověří adaptér poskytovatele (ADR-226 bod 5), události se normalizují a uloží do inboxu.
+      description: |
+        Události poskytovatele e-mailu. Podpis a tvar ověří adaptér poskytovatele (ADR-226 bod 5), události se normalizují
+        a uloží do inboxu. Amazon SES posílá události přes SNS jako text/plain s JSON zprávou SNS podepsanou verzí 2,
+        certifikát jen z https://sns.<region>.amazonaws.com a téma z konfigurace tenanta, potvrzení odběru se vyřídí
+        z inboxu (ADR-275). Idempotence podle id zprávy SES a typu události.
       requestBody:
         required: true
-        content: { application/json: { schema: { type: [object, array] } } }
+        content:
+          application/json: { schema: { type: [object, array] } }
+          text/plain: { schema: { type: string } }
       responses:
         '202': { description: Uloženo, content: { application/json: { schema: { $ref: '#/components/schemas/InboundAccepted' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }

@@ -1,0 +1,122 @@
+# Jednotkové testy alertů doručení Marketingu pro promtool test rules (ADR-279). Soubor pravidel vytvoří
+# deploy/check-marketing.py z PrometheusRule marketing.
+rule_files:
+  - marketing.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Míra stížností 0,15 % vyvolá warning po 15 minutách, 0,3 % critical po 5 minutách.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_delivery_reputation_rate{kind="complaint",pod="w1"}'
+        values: '0.05x5 0.15x20 0.3x10'
+      - series: 'marketing_delivery_reputation_rate{kind="hard_bounce",pod="w1"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MarketingComplaintRateHigh
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: MarketingComplaintRateHigh
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Míra stížností hromadných e-mailů je 0,1 % nebo víc, Gmail vyžaduje méně
+              runbook: docs/marketing/provoz/doruceni.md
+      - eval_time: 27m
+        alertname: MarketingComplaintRateCritical
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: MarketingComplaintRateCritical
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Míra stížností hromadných e-mailů dosáhla 0,3 %, Gmail a Yahoo přestávají zprávy doručovat
+              runbook: docs/marketing/provoz/doruceni.md
+      - eval_time: 32m
+        alertname: MarketingBounceRateHigh
+        exp_alerts: []
+
+  # Zastavené hromadné odesílání a potvrzovací zprávy ve frontě déle než 15 minut.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_delivery_bulk_state{state="paused",pod="w1"}'
+        values: '0x3 1x10'
+      - series: 'marketing_delivery_queue_oldest_seconds{stream="transactional",pod="w1"}'
+        values: '60x5 1200x15'
+      - series: 'marketing_delivery_queue_oldest_seconds{stream="bulk",pod="w1"}'
+        values: '90000x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MarketingBulkSendingPaused
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Hromadné odesílání tenanta je zastavené pro reputaci nebo ručně a čeká na obnovení
+              runbook: docs/marketing/provoz/doruceni.md
+      - eval_time: 10m
+        alertname: MarketingTransactionalQueueStuck
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: MarketingTransactionalQueueStuck
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Potvrzovací e-maily čekají ve frontě déle než 15 minut
+              runbook: docs/marketing/provoz/doruceni.md
+
+  # Odmítnuté události poskytovatele a chyba účtu.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_inbound_requests_total{source="provider",outcome="rejected",reason="bad_signature",pod="i1"}'
+        values: '0+1x20'
+      - series: 'marketing_inbound_requests_total{source="crm",outcome="rejected",reason="bad_signature",pod="i1"}'
+        values: '0+100x20'
+      - series: 'marketing_provider_account_errors_total{code="ses_SendingPausedException",pod="w1"}'
+        values: '0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MarketingProviderEventsRejected
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: MarketingProviderEventsRejected
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Host inbound odmítá události poskytovatele (podpis, téma nebo stáří zprávy SNS)
+              runbook: docs/marketing/provoz/doruceni.md
+      - eval_time: 4m
+        alertname: MarketingProviderAccountError
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Poskytovatel e-mailu odmítá odesílání pro stav účtu, přístup nebo konfiguraci
+              runbook: docs/marketing/provoz/doruceni.md
+
+  # Ztracené DKIM odesílací domény po hodině a nejistá zpráva po dvou hodinách.
+  - interval: 5m
+    input_series:
+      - series: 'marketing_sender_domain_ok{stream="bulk",check="dkim",pod="w1"}'
+        values: '1 1 0x20'
+      - series: 'marketing_delivery_queue_messages{stream="bulk",status="uncertain",pod="w1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: MarketingSenderDomainUnhealthy
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: MarketingSenderDomainUnhealthy
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Odesílací doména ztratila ověření, DKIM nebo vlastní MAIL FROM u poskytovatele
+              runbook: docs/marketing/provoz/doruceni.md
+      - eval_time: 115m
+        alertname: MarketingDeliveryUncertain
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: MarketingDeliveryUncertain
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Zprávy s nejistým výsledkem odeslání čekají déle než dvě hodiny na událost poskytovatele
+              runbook: docs/marketing/provoz/doruceni.md

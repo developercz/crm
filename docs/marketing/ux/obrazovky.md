@@ -14,7 +14,7 @@ Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se 
 | Editor segmentu | `/segments/new`, `/segments/:id` | mk:segments:read, úpravy mk:segments:write | název, popis, editor podmínky (skupina řádků a podskupiny, chyby u řádku podle cesty jako v API), náhled počtu tlačítkem s volbou účelu kampaně, archivace (ADR-288) |
 | Kampaně | `/campaigns` | mk:campaigns:read | seznam se stavem, časem odeslání a počty |
 | Nová kampaň | `/campaigns/new` | mk:campaigns:write, naplánování mk:campaigns:send | průvodce: obsah a verze šablony, příjemci s náhledem pro zvolený účel, kontrola a uložení konceptu nebo naplánování hned či na místní čas v pásmu tenanta |
-| Přehled kampaně | `/campaigns/:id` | mk:campaigns:read, akce mk:campaigns:send | údaje kampaně, počty bez osobních údajů, naplánování, vrácení do konceptu, zrušení s potvrzením |
+| Přehled kampaně | `/campaigns/:id` | mk:campaigns:read, akce mk:campaigns:send | údaje kampaně, počty bez osobních údajů včetně výsledku doručení (doručeno, trvalý odraz, stížnost, odmítnutí) z brány odesílání, naplánování, vrácení do konceptu, zrušení s potvrzením |
 | Potlačené adresy | `/suppressions` | mk:suppressions:read | seznam, ruční přidání a odebrání ruční položky |
 | Nastavení | `/settings` | mk:settings:read, změny mk:settings:admin | povolené weby formulářů, identifikace odesílatele, domény obrázků šablon, pravidla |
 

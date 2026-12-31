@@ -104,6 +104,8 @@ export function CampaignPage() {
         <h2 id="campaign-stats">{t('web.campaigns.overview')}</h2>
         <p className="hint">{t('web.campaigns.overview_hint')}</p>
         <dl className="stats">{[stat('recipients', c.stats.recipients), stat('sent', c.stats.sent), stat('queued', c.stats.queued), stat('failed', c.stats.failed), stat('cancelled', c.stats.cancelled)]}</dl>
+        <h3>{t('web.campaigns.outcomes_title')}</h3>
+        <dl className="stats">{(['delivered', 'bounced', 'complained', 'rejected'] as const).map((k) => stat(`outcome_${k}`, c.stats.outcomes[k]))}</dl>
         <h3>{t('web.campaigns.skipped_title')}</h3>
         <dl className="stats">{(['no_consent', 'suppressed', 'locked', 'erased'] as const).map((k) => stat(`skipped_${k}`, c.stats.skipped[k]))}</dl>
         <h3>{t('web.campaigns.excluded_title')}</h3>
