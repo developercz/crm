@@ -4,11 +4,13 @@ Samostatná aplikace pro souhlasy, formuláře, kampaně a řady (ADR-221, ADR-2
 
 | Dokument | Obsah |
 |---|---|
-| `api/marketing-openapi-v0.1.yaml` | Kontrakt API Marketingu, zdroj tras, validace a oprávnění (ADR-240) |
+| `api/marketing-openapi-v0.3.yaml` | Kontrakt API Marketingu, zdroj tras, validace a oprávnění (ADR-240) |
 | `architektura/registr-modulu.md` | Moduly, procesy, porty a pravidla hranic |
 | `data/datovy-model.md` | Schémata a tabulky podle migrací, izolace tenantů |
 | `bezpecnost/threat-model.md` | Hrozby a opatření |
 | `provoz/provoz.md` | Provoz, alerty, dead letter, blokace odesílání |
+| `provoz/vymaz.md` | Výmaz odběratele bez vazby na CRM se schválením, lhůta a alert |
+| `provoz/mapovani-poli.md` | Mapování polí CRM na atributy, náhled a přepočet |
 | `provoz/obnova-ze-zalohy.md` | Obnova ze zálohy s deníky souhlasů a výmazů |
 | `provoz/identita.md` | Realm marketing, zprostředkování identity z CRM, klienti |
 | `provoz/lokalni-prostredi.md` | Lokální spuštění vedle lokálního CRM |

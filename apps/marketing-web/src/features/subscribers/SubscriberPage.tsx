@@ -1,13 +1,17 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
+import { Label, Radio, RadioGroup } from 'react-aria-components'
 import { useApi, useSession } from '../../api/ApiContext'
 import { ApiError, type Schemas } from '../../api/client'
 import { Btn, Field, FormDialog, Loading, PageHeader, ProblemAlert, StateBadge } from '../../components/ui'
 import { useI18n } from '../../i18n/I18n'
 
+const REASONS: Schemas['ErasureReasonCode'][] = ['subject_request', 'objection', 'unlawful_processing', 'retention_expired']
+
 // Detail odběratele se stavem souhlasů a neměnnými důkazy (ADR-227). Odvolání za odběratele s důvodem jde do auditu
-// bez důvodu. Kmenové údaje kontaktu vlastní CRM, tady se nemění (ADR-224).
+// bez důvodu. Kmenové údaje kontaktu vlastní CRM, tady se nemění (ADR-224). Atributy z CRM podle mapování jsou jen
+// ke čtení (ADR-266). Výmaz odběratele bez vazby na CRM se žádá tady, propojeného jen v CRM (ADR-225 bod 1, ADR-269).
 export function SubscriberPage() {
   const { id } = useParams()
   const api = useApi()
@@ -18,6 +22,16 @@ export function SubscriberPage() {
   const q = useQuery({ queryKey: ['subscriber', id], queryFn: () => api.get<Schemas['SubscriberDetail']>(`/v1/subscribers/${id}`) })
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [reason, setReason] = useState('')
+  const [erasing, setErasing] = useState(false)
+  const [erasureReason, setErasureReason] = useState<string>('subject_request')
+  const requestErasure = useMutation({
+    mutationFn: () => api.post<Schemas['ErasureRequest']>('/v1/privacy/erasure-requests', { subscriber_id: id, reason_code: erasureReason }),
+    onSuccess: () => {
+      setErasing(false)
+      void client.invalidateQueries({ queryKey: ['subscriber', id] })
+      void client.invalidateQueries({ queryKey: ['erasure-requests'] })
+    },
+  })
   const withdraw = useMutation({
     mutationFn: (key: string) => api.post<Schemas['SubscriberDetail']>(`/v1/subscribers/${id}/consents/${key}/withdraw`, { reason }),
     onSuccess: (data) => {
@@ -46,6 +60,24 @@ export function SubscriberPage() {
         <dd>{[s.suppressed ? t('web.subscribers.suppressed') : null, s.locked ? t('web.subscribers.locked') : null].filter(Boolean).join(', ') || t('web.common.none')}</dd>
       </dl>
       {s.crm_contact_id || s.crm_lead_id ? <p className="hint">{t('web.subscriber.crm_owned')}</p> : null}
+      <h2>{t('web.subscriber.attributes')}</h2>
+      {s.attributes.length ? (
+        <dl className="facts">
+          {s.attributes.map((a) => (
+            <div key={a.key} className="fact">
+              <dt>
+                <code>{a.key}</code>
+              </dt>
+              <dd>
+                {attributeText(i18n, a)} <span className="muted">{t('web.subscriber.attribute_meta', { source: t(`web.crm_entity.${a.source_entity}`), at: i18n.dateTime(a.updated_at) })}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="empty">{t('web.subscriber.attributes_empty')}</p>
+      )}
+      {s.status === 'active' ? <ErasureSection subscriber={s} onRequest={() => setErasing(true)} /> : null}
       <h2>{t('web.subscriber.consents')}</h2>
       <div className="table-wrap">
         <table>
@@ -90,6 +122,33 @@ export function SubscriberPage() {
           </li>
         ))}
       </ol>
+      <FormDialog title={t('web.erasure.request_title')} isOpen={erasing} onOpenChange={(o) => !o && setErasing(false)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            requestErasure.mutate()
+          }}
+        >
+          <p>{t('web.erasure.request_text')}</p>
+          <RadioGroup className="radio-group" value={erasureReason} onChange={setErasureReason} isRequired>
+            <Label>{t('web.erasure.reason')}</Label>
+            {REASONS.map((r) => (
+              <Radio key={r} value={r}>
+                {t(`web.erasure_reason.${r}`)}
+              </Radio>
+            ))}
+          </RadioGroup>
+          <ProblemAlert error={requestErasure.error} />
+          <div className="actions">
+            <Btn type="submit" variant="danger" isDisabled={requestErasure.isPending}>
+              {t('web.erasure.request_confirm')}
+            </Btn>
+            <Btn variant="secondary" onPress={() => setErasing(false)}>
+              {t('web.common.cancel')}
+            </Btn>
+          </div>
+        </form>
+      </FormDialog>
       <FormDialog title={t('web.subscriber.withdraw_title')} isOpen={withdrawing !== null} onOpenChange={(o) => !o && setWithdrawing(null)}>
         <form
           onSubmit={(e) => {
@@ -110,5 +169,49 @@ export function SubscriberPage() {
         </form>
       </FormDialog>
     </>
+  )
+}
+
+function attributeText(i18n: ReturnType<typeof useI18n>, a: Schemas['SubscriberAttribute']): string {
+  const v = a.value
+  if (Array.isArray(v)) return i18n.list(v)
+  if (typeof v === 'boolean') return i18n.t(v ? 'web.common.yes' : 'web.common.no')
+  if (typeof v === 'number') return i18n.number(v)
+  if (a.type === 'date') return i18n.date(v)
+  if (a.type === 'datetime') return i18n.dateTime(v)
+  return v
+}
+
+// Výmaz: propojený odběratel jen odkazem do CRM, rozpracovaná žádost odkazem na žádosti, jinak tlačítko žádosti.
+function ErasureSection({ subscriber: s, onRequest }: { subscriber: Schemas['SubscriberDetail']; onRequest(): void }) {
+  const session = useSession()
+  const { t } = useI18n()
+  const crmPath = s.crm_contact_id ? `contacts/${s.crm_contact_id}` : s.crm_lead_id ? `leads/${s.crm_lead_id}` : null
+  return (
+    <section aria-labelledby="erasure-title" className="panel">
+      <h2 id="erasure-title">{t('web.erasure.section_title')}</h2>
+      {crmPath ? (
+        <p>
+          {t('web.erasure.in_crm')}{' '}
+          {session.crmWebUrl ? (
+            <a href={`${session.crmWebUrl.replace(/\/$/, '')}/${crmPath}`} target="_blank" rel="noreferrer">
+              {t('web.erasure.open_in_crm')}
+            </a>
+          ) : null}
+        </p>
+      ) : s.erasure_request_id ? (
+        <p>
+          {t('web.erasure.pending_request')} <Link to="/erasure-requests">{t('web.erasure.show_requests')}</Link>
+        </p>
+      ) : s.locked ? (
+        <p>{t('web.erasure.locked_by_crm')}</p>
+      ) : session.can('mk:privacy:request') ? (
+        <Btn variant="danger" onPress={onRequest}>
+          {t('web.erasure.request')}
+        </Btn>
+      ) : (
+        <p className="hint">{t('web.erasure.no_permission')}</p>
+      )}
+    </section>
   )
 }

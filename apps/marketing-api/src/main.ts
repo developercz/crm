@@ -1,7 +1,7 @@
 import { loadShippedMessages } from '@crm/i18n-runtime/node'
 import { loadConfig } from './platform/config.js'
 import { loadContract } from './platform/contract.js'
-import { createDb } from './platform/db.js'
+import { activeTenants, createDb, withTenant } from './platform/db.js'
 import { createAuthenticator } from './platform/auth.js'
 import { TenantKeys } from './platform/crypto.js'
 import { createLocalization } from './platform/i18n.js'
@@ -42,6 +42,11 @@ if (transport === disabledTransport && config.process === 'worker') log('poskyto
 const registry = createModules({ db, contract, policies, localization, keys, journals, quota, metrics, transport, publicBaseUrl: config.publicBaseUrl, senders: config.email.senders, providerWebhookSecrets: config.email.providerWebhookSecrets, crm })
 
 metrics.gauge('marketing_dead_letter_items', 'Položky inboxu a outboxu ve stavu dead (ADR-135)', () => deadLetterCounts(db))
+metrics.gauge('marketing_erasure_requests_overdue', 'Čekající žádosti o výmaz v Marketingu po lhůtě erasure_request_due_days (ADR-270)', async () => {
+  let value = 0
+  for (const t of await activeTenants(db)) value += await withTenant(db, t, (tx) => registry.ports.privacy.overdueRequests(tx))
+  return [{ labels: {}, value }]
+})
 const management = await buildManagement(metrics, async () => {
   await sql`SELECT 1`.execute(db)
   return true

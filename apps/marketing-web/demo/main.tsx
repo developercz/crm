@@ -10,6 +10,6 @@ const params = new URLSearchParams(window.location.search)
 const { api } = fakeApi({ role: params.get('as') === 'analyst' ? 'analyst' : 'admin' })
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App api={api} logout={() => undefined} initialPath={params.get('path') ?? '/'} />
+    <App api={api} logout={() => undefined} initialPath={params.get('path') ?? '/'} crmWebUrl="https://crm.example.cz" />
   </StrictMode>,
 )

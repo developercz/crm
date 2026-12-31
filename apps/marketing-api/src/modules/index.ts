@@ -47,7 +47,7 @@ export function createModules(deps: ModuleDeps): Registry {
   const delivery = deliveryModule({ db: deps.db, keys: deps.keys, transport: deps.transport, localization: deps.localization, policies: deps.policies, publicBaseUrl: deps.publicBaseUrl, senders: deps.senders, providerWebhookSecrets: deps.providerWebhookSecrets, metrics: deps.metrics, audience: audience.port })
   const consent = consentModule({ db: deps.db, keys: deps.keys, journals: deps.journals, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, audience: audience.port, delivery: delivery.port, tenants: tenants.port })
   const forms = formsModule({ db: deps.db, keys: deps.keys, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, publicBaseUrl: deps.publicBaseUrl, audience: audience.port, consent: consent.port, delivery: delivery.port, settings: settings.port, tenants: tenants.port })
-  const privacy = privacyModule({ journals: deps.journals, audience: audience.port, consent: consent.port, delivery: delivery.port })
+  const privacy = privacyModule({ journals: deps.journals, policies: deps.policies, metrics: deps.metrics, audience: audience.port, consent: consent.port, delivery: delivery.port })
   const crm = crmConnectorModule({ db: deps.db, keys: deps.keys, policies: deps.policies, metrics: deps.metrics, connections: deps.crm, audience: audience.port, privacy: privacy.port, tenants: tenants.port })
   const modules = [tenants.module, settings.module, auditModule(), audience.module, delivery.module, consent.module, forms, privacy.module, crm]
   const order = moduleOrder(modules)

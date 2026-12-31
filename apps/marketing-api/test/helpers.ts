@@ -23,7 +23,7 @@ import { MemoryTransport } from '../src/modules/delivery/transport.js'
 import { FakeCrm } from './fake-crm.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.1.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.3.yaml')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/marketing')
 export const JOURNAL_SCHEMA_DIR = resolve(ROOT, 'docs/marketing/provoz/schemas')

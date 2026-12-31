@@ -26,6 +26,15 @@ spec:
           annotations:
             summary: Položka inboxu nebo outboxu Marketingu je v dead letter
             runbook: docs/marketing/provoz/provoz.md
+        # Žádost o výmaz odběratele bez vazby na CRM čeká na schválení druhou osobou déle než lhůta (ADR-270).
+        - alert: MarketingErasureRequestOverdue
+          expr: max(marketing_erasure_requests_overdue) > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Žádost o výmaz v Marketingu čeká po lhůtě na schválení nebo zamítnutí
+            runbook: docs/marketing/provoz/vymaz.md
         - alert: MarketingCrmSyncFailing
           expr: sum(increase(marketing_crm_sync_total{outcome="error"}[1h])) > 0
           for: 1h

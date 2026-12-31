@@ -2,5 +2,6 @@
   "oidc": {
     "authority": "https://auth.dev.example.cz/realms/marketing",
     "clientId": "marketing-web"
-  }
+  },
+  "crmWebUrl": "https://crm.dev.example.cz"
 }

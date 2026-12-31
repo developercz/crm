@@ -75,7 +75,7 @@ function Origins() {
   )
 }
 
-const POLICY_KEYS = ['double_opt_in_ttl_hours', 'double_opt_in_max_per_address_per_day', 'pending_subscriber_retention_days', 'form_min_fill_seconds', 'form_pow_difficulty', 'form_quota_per_ip_per_minute', 'crm_reconciliation_interval_hours', 'soft_bounce_suppress_after'] as const
+const POLICY_KEYS = ['double_opt_in_ttl_hours', 'double_opt_in_max_per_address_per_day', 'pending_subscriber_retention_days', 'form_min_fill_seconds', 'form_pow_difficulty', 'form_quota_per_ip_per_minute', 'crm_reconciliation_interval_hours', 'soft_bounce_suppress_after', 'crm_attribute_recalculations_per_day', 'erasure_request_due_days'] as const
 
 function Policies() {
   const api = useApi()

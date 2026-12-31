@@ -11,6 +11,8 @@ import { FormsPage } from '../features/forms/FormsPage'
 import { FormEditorPage } from '../features/forms/FormEditorPage'
 import { SuppressionsPage } from '../features/suppressions/SuppressionsPage'
 import { SettingsPage } from '../features/settings/SettingsPage'
+import { CrmMappingsPage } from '../features/crmMappings/CrmMappingsPage'
+import { ErasureRequestsPage } from '../features/privacy/ErasureRequestsPage'
 
 // Navigace Marketingu podle oprávnění z katalogu kontraktu. Položka bez oprávnění se nezobrazí, API ji stejně odmítne.
 export const NAV = [
@@ -18,6 +20,8 @@ export const NAV = [
   { to: '/purposes', key: 'web.nav.purposes', permission: 'mk:purposes:read' },
   { to: '/forms', key: 'web.nav.forms', permission: 'mk:forms:read' },
   { to: '/suppressions', key: 'web.nav.suppressions', permission: 'mk:suppressions:read' },
+  { to: '/crm-mappings', key: 'web.nav.crm_mappings', permission: 'mk:mappings:read' },
+  { to: '/erasure-requests', key: 'web.nav.erasure_requests', permission: 'mk:privacy:read' },
   { to: '/settings', key: 'web.nav.settings', permission: 'mk:settings:read' },
 ] as const
 
@@ -72,13 +76,15 @@ export function routes(logout: () => void): RouteObject[] {
         { path: 'forms/new', element: <FormEditorPage /> },
         { path: 'forms/:id', element: <FormEditorPage /> },
         { path: 'suppressions', element: <SuppressionsPage /> },
+        { path: 'crm-mappings', element: <CrmMappingsPage /> },
+        { path: 'erasure-requests', element: <ErasureRequestsPage /> },
         { path: 'settings', element: <SettingsPage /> },
       ],
     },
   ]
 }
 
-export function App({ api, logout, initialPath }: { api: Api; logout(): void; initialPath?: string }) {
+export function App({ api, logout, initialPath, crmWebUrl = null }: { api: Api; logout(): void; initialPath?: string; crmWebUrl?: string | null }) {
   const [state, setState] = useState<{ session: Session; i18n: I18n } | { error: true } | null>(null)
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }))
   useEffect(() => {
@@ -86,12 +92,12 @@ export function App({ api, logout, initialPath }: { api: Api; logout(): void; in
       try {
         const user = await api.get<Schemas['CurrentUser']>('/v1/me')
         const bundle = await api.get<Schemas['MessageBundle']>(`/v1/i18n/messages/${user.tenant.default_locale}`)
-        setState({ session: { user, can: (p) => user.permissions.includes(p) }, i18n: createI18n(bundle.locale, user.tenant.time_zone, bundle.messages) })
+        setState({ session: { user, can: (p) => user.permissions.includes(p), crmWebUrl }, i18n: createI18n(bundle.locale, user.tenant.time_zone, bundle.messages) })
       } catch {
         setState({ error: true })
       }
     })()
-  }, [api])
+  }, [api, crmWebUrl])
   const [router] = useState(() => (initialPath ? createMemoryRouter(routes(logout), { initialEntries: [initialPath] }) : createBrowserRouter(routes(logout))))
   if (!state) return <p role="status">…</p>
   // Bez textů z API se chyba ukáže jen jako stav bez textu v kódu, texty UI nesmí být natvrdo (ADR-96).

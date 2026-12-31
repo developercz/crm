@@ -26,7 +26,9 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | settings.allowed_origins | povolené původy formulářů | ne |
 | audit.log | audit bez těla požadavků a bez důvodů zadaných uživatelem | id uživatele |
 | audience.subscribers | adresa, otisk HMAC, jméno u odběratele bez vazby na CRM, jazyk, zdroj, odkazy na CRM, potvrzení, stav | ano, výmaz je vynuluje |
-| audience.erasure_locks | zámky výmazu podle žádosti CRM | ne |
+| audience.erasure_locks | zámky výmazu podle žádosti, `origin` crm (žádost v CRM) nebo marketing (žádost v Marketingu, ADR-269) | ne |
+| audience.attributes | definice atributů odběratele: klíč, typ, zdroj crm (ADR-266) | ne |
+| audience.subscriber_attributes | hodnota atributu z jednoho záznamu CRM (`crm_type`, `crm_id`), převedená podle typu. Smazání odběratele ji smaže kaskádou, výmaz, zrušení odkazu a nová adresa kontaktu ji odeberou | ano podle mapovaného pole, výmaz je smaže |
 | consent.purposes, consent.purpose_versions | účely a verzované texty po jazycích | ne |
 | consent.states | stav odběratele vůči účelu | pseudonymní id |
 | consent.evidence | neměnný důkaz: akce, stav po akci, verze textu, jazyk, kanál, formulář, potvrzení, id položky deníku | pseudonymní id, bez IP a user agenta (P5) |
@@ -37,11 +39,21 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | delivery.messages | zprávy bez obsahu a adresy, stav a id u poskytovatele | pseudonymní id |
 | delivery.doi_daily, delivery.soft_bounces | denní strop potvrzení a dočasné odrazy podle otisku | otisk |
 | delivery.sending_gate | blokace odesílání po obnově | ne |
-| privacy.erasures | provedené výmazy s počty a id položky deníku | pseudonymní id |
+| privacy.erasures | provedené výmazy z CRM a přehrání deníku s počty a id položky deníku | pseudonymní id |
+| privacy.erasure_requests | žádosti o výmaz odběratele bez vazby na CRM: stav pending, completed, rejected, withdrawn, kód důvodu, žadatel, lhůta `due_at`, rozhodnutí, kód zamítnutí, počty a id položky deníku. Schvaluje jiný uživatel než žadatel (omezení CHECK), nejvýš jedna čekající žádost na odběratele (unikátní index) | pseudonymní id a id uživatelů |
 | crm_connector.records | kopie kmenových údajů kontaktů a leadů jen pro čtení s `record_version` | ano, výmaz kopii smaže |
 | crm_connector.sync_state | `updated_since` a výsledek rekonciliace kontaktů, leadů a oznámení výmazu | ne |
 | crm_connector.erasure_requests | oznámení výmazu z CRM (id žádosti, zahrnuté záznamy jen jako id), stav a počty | pseudonymní id |
+| crm_connector.field_catalog | katalog polí kontaktu a leadu z CRM s posouzením osobních údajů a převodů, čas načtení a kód chyby (ADR-265) | ne, jen metadata polí |
+| crm_connector.field_mappings | mapování pole CRM na atribut: entita, pole, typ pole v CRM, klíč a typ atributu, měna, popisek, účely, příznak osobního údaje, stav a verze (ADR-266). Aktivní pole entity a atribut entity jsou jedinečné | ne |
+| crm_connector.mapping_warnings | poslední nepřevedená hodnota podle mapování a záznamu CRM jen s kódem (ADR-267) | pseudonymní id záznamu, bez hodnoty |
+| crm_connector.mapping_previews | náhledy dopadu mapování jen s počty (ADR-267) | ne |
+| crm_connector.attribute_recalculations | přepočty atributů se stavem, počty a kódem chyby, nejvýš jeden rozpracovaný na tenanta (ADR-268) | ne |
 
 ## Stav souhlasu
 
 `none` bez řádku, `pending` po žádosti z formuláře, `granted` po potvrzení nebo v centru preferencí, `withdrawn` po odvolání nebo odhlášení u účelu se souhlasem, `objected` po odhlášení u účelu s výjimkou pro vlastní zákazníky. Přechody jsou v `consent/states.ts` (`nextState`).
+
+## Atributy z CRM (ADR-265 až ADR-268)
+
+Konektor CRM při uplatnění záznamu z webhooku nebo rekonciliace převede pole podle aktivních mapování entity (`crm_connector/mapping.ts`) a zapíše hodnoty přes `AudiencePort.setCrmAttributes`. Stejná verze záznamu se zahazuje, proto nové mapování platí až od další změny záznamu. Přepočet (`replaceAll`) zapíše hodnoty aktivních mapování a odebere ostatní hodnoty záznamu. Nepřevedená hodnota atribut odebere a zapíše varování s kódem. Odběratel propojený s kontaktem i leadem má hodnotu z kontaktu.

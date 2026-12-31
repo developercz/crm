@@ -4,12 +4,14 @@ import { createFormats, createTranslator, msg, type Formats } from '@crm/i18n-ru
 
 // Texty UI z /v1/i18n/messages/{locale} a formátování podle jazyka a pásma tenanta (ADR-96, ADR-108, ADR-180). Stejný vzor
 // jako apps/web, formátovače a překlad jsou ze sdíleného balíčku @crm/i18n-runtime (ADR-222).
-export type I18n = Formats & { t(key: string, params?: Record<string, string | number>): string }
+// has ověří klíč dynamického textu s náhradou, například popisek neznámého standardního pole CRM.
+export type I18n = Formats & { t(key: string, params?: Record<string, string | number>): string; has(key: string): boolean }
 
 export function createI18n(locale: string, timeZone: string, messages: Record<string, string>): I18n {
   const translate = createTranslator(locale, messages)
   return {
     ...createFormats(locale, timeZone),
+    has: (key) => messages[key] !== undefined,
     t(key, params) {
       if (messages[key] === undefined) {
         // Chybějící klíč je chyba vývoje, hlídá ji test katalogu. Uživateli se ukáže prázdný text místo klíče.

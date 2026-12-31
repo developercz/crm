@@ -20,6 +20,16 @@ export type Subscriber = {
 
 export type CrmType = 'contact' | 'lead'
 
+// Atributy odběratele (ADR-266). Hodnota je převedená podle typu, string do 1000 znaků, string_list nejvýš 100 položek.
+export const ATTRIBUTE_TYPES = ['string', 'number', 'boolean', 'date', 'datetime', 'string_list'] as const
+export type AttributeType = (typeof ATTRIBUTE_TYPES)[number]
+export type AttributeValue = string | number | boolean | string[]
+export type AttributeDefinition = { id: string; key: string; type: AttributeType; source: 'crm' }
+export type SubscriberAttribute = { key: string; type: AttributeType; value: AttributeValue; sourceEntity: CrmType; updatedAt: Date }
+// Hodnota atributu z jednoho záznamu CRM. null odebere hodnotu (pole bez hodnoty nebo nepřevedená hodnota).
+export type AttributeWrite = { attributeId: string; value: AttributeValue | null }
+export type LockOrigin = 'crm' | 'marketing'
+
 export type AudiencePort = {
   get(tx: TenantTx, id: string): Promise<Subscriber | null>
   getMany(tx: TenantTx, ids: string[]): Promise<Subscriber[]>
@@ -37,10 +47,23 @@ export type AudiencePort = {
   // Sloučení v CRM: odběratelé přejdou na přeživší záznam (ADR-224 bod 3).
   moveCrmRef(tx: TenantTx, type: CrmType, fromId: string, toId: string): Promise<number>
   lockedIds(tx: TenantTx, ids: string[]): Promise<Set<string>>
-  lock(tx: TenantTx, ids: string[], requestId: string): Promise<void>
+  // Zámek výmazu. origin marketing je žádost v Marketingu o odběratele bez vazby na CRM (ADR-269).
+  lock(tx: TenantTx, ids: string[], requestId: string, origin?: LockOrigin): Promise<void>
   unlock(tx: TenantTx, requestId: string): Promise<number>
-  // Výmaz: adresa a otisk pryč, stav erased, zámky pryč (ADR-225 bod 3). Vrací počet vymazaných.
-  erase(tx: TenantTx, ids: string[]): Promise<number>
+  // Zámky odběratele podle původu, například rozpracovaná žádost v Marketingu na detailu odběratele.
+  locksOf(tx: TenantTx, id: string): Promise<{ requestId: string; origin: LockOrigin }[]>
+  // Výmaz: adresa a otisk pryč, stav erased, zámky a atributy pryč (ADR-225 bod 3). Vrací počty vymazaných.
+  erase(tx: TenantTx, ids: string[]): Promise<{ subscribers: number; attributes: number }>
+  // Definice atributu se zdrojem crm, založí ji, pokud neexistuje. Atribut se stejným klíčem jiného typu vrací konflikt.
+  defineCrmAttribute(tx: TenantTx, key: string, type: AttributeType): Promise<AttributeDefinition | { conflict: AttributeDefinition }>
+  attributesByKey(tx: TenantTx, keys: string[]): Promise<Map<string, AttributeDefinition>>
+  // Zapíše hodnoty atributů z jednoho záznamu CRM. replaceAll odebere i hodnoty atributů, které v seznamu nejsou
+  // (přepočet podle aktivních mapování, ADR-268). Vrací počty zapsaných a odebraných hodnot.
+  setCrmAttributes(tx: TenantTx, subscriberId: string, type: CrmType, crmId: string, values: AttributeWrite[], opts: { replaceAll: boolean }): Promise<{ written: number; removed: number }>
+  // Atributy odběratele, z kontaktu přednostně před leadem (ADR-266).
+  attributesOf(tx: TenantTx, id: string): Promise<SubscriberAttribute[]>
+  // Počet aktivních odběratelů propojených se záznamem entity, pro náhled dopadu mapování (ADR-267).
+  countLinked(tx: TenantTx, type: CrmType): Promise<number>
   // Smaže nepotvrzené odběratele z formuláře bez vazby na CRM (ADR-231 bod 3). Vrací id smazaných.
   deleteUnconfirmed(tx: TenantTx, ids: string[]): Promise<string[]>
 }
@@ -127,6 +150,8 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
       await tx.updateTable('audience.subscribers').set((eb) => ({ locale, updated_at: new Date(), version: eb('version', '+', 1) })).where('id', '=', id).where('status', '=', 'active').execute()
     },
     async linkCrm(tx, id, type, crmId) {
+      // Hodnoty atributů z dřívějšího záznamu téže entity k odběrateli nepatří.
+      await tx.deleteFrom('audience.subscriber_attributes').where('subscriber_id', '=', id).where('crm_type', '=', type).where('crm_id', '!=', crmId).execute()
       await tx
         .updateTable('audience.subscribers')
         .set((eb) => ({ [refColumn(type)]: crmId, updated_at: new Date(), version: eb('version', '+', 1) }))
@@ -135,11 +160,16 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
         .execute()
     },
     async unlinkCrm(tx, type, crmId, exceptId) {
+      let attrs = tx.deleteFrom('audience.subscriber_attributes').where('crm_type', '=', type).where('crm_id', '=', crmId)
+      if (exceptId) attrs = attrs.where('subscriber_id', '!=', exceptId)
+      await attrs.execute()
       let q = tx.updateTable('audience.subscribers').set((eb) => ({ [refColumn(type)]: null, updated_at: new Date(), version: eb('version', '+', 1) })).where(refColumn(type), '=', crmId)
       if (exceptId) q = q.where('id', '!=', exceptId)
       return Number((await q.executeTakeFirst()).numUpdatedRows)
     },
     async moveCrmRef(tx, type, fromId, toId) {
+      // Hodnoty sloučeného záznamu zůstanou do dočtení přeživšího, které je přepíše podle jeho dat.
+      await tx.updateTable('audience.subscriber_attributes').set({ crm_id: toId }).where('crm_type', '=', type).where('crm_id', '=', fromId).execute()
       const r = await tx.updateTable('audience.subscribers').set((eb) => ({ [refColumn(type)]: toId, updated_at: new Date(), version: eb('version', '+', 1) })).where(refColumn(type), '=', fromId).executeTakeFirst()
       return Number(r.numUpdatedRows)
     },
@@ -147,27 +177,87 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
       if (!ids.length) return new Set()
       return new Set((await tx.selectFrom('audience.erasure_locks').select('subscriber_id').where('subscriber_id', 'in', ids).execute()).map((r) => r.subscriber_id))
     },
-    async lock(tx, ids, requestId) {
+    async lock(tx, ids, requestId, origin = 'crm') {
       if (!ids.length) return
       await tx
         .insertInto('audience.erasure_locks')
-        .values(ids.map((id) => ({ tenant_id: tx.tenantId, subscriber_id: id, request_id: requestId, acquired_at: new Date() })))
+        .values(ids.map((id) => ({ tenant_id: tx.tenantId, subscriber_id: id, request_id: requestId, acquired_at: new Date(), origin })))
         .onConflict((oc) => oc.columns(['tenant_id', 'subscriber_id', 'request_id']).doNothing())
         .execute()
     },
     async unlock(tx, requestId) {
       return Number((await tx.deleteFrom('audience.erasure_locks').where('request_id', '=', requestId).executeTakeFirst()).numDeletedRows)
     },
+    async locksOf(tx, id) {
+      return (await tx.selectFrom('audience.erasure_locks').select(['request_id', 'origin']).where('subscriber_id', '=', id).orderBy('acquired_at').execute()).map((r) => ({ requestId: r.request_id, origin: r.origin as LockOrigin }))
+    },
     async erase(tx, ids) {
-      if (!ids.length) return 0
+      if (!ids.length) return { subscribers: 0, attributes: 0 }
       await tx.deleteFrom('audience.erasure_locks').where('subscriber_id', 'in', ids).execute()
+      const attrs = await tx.deleteFrom('audience.subscriber_attributes').where('subscriber_id', 'in', ids).executeTakeFirst()
       const r = await tx
         .updateTable('audience.subscribers')
         .set((eb) => ({ email: null, email_hash: null, first_name: null, last_name: null, status: 'erased', crm_contact_id: null, crm_lead_id: null, erased_at: new Date(), updated_at: new Date(), version: eb('version', '+', 1) }))
         .where('id', 'in', ids)
         .where('status', '!=', 'erased')
         .executeTakeFirst()
-      return Number(r.numUpdatedRows)
+      return { subscribers: Number(r.numUpdatedRows), attributes: Number(attrs.numDeletedRows) }
+    },
+    async defineCrmAttribute(tx, key, type) {
+      const inserted = await tx.insertInto('audience.attributes').values({ tenant_id: tx.tenantId, key, type, source: 'crm' }).onConflict((oc) => oc.columns(['tenant_id', 'key']).doNothing()).returning(['id', 'key', 'type', 'source']).executeTakeFirst()
+      const row = inserted ?? (await tx.selectFrom('audience.attributes').select(['id', 'key', 'type', 'source']).where('key', '=', key).executeTakeFirstOrThrow())
+      const def: AttributeDefinition = { id: row.id, key: row.key, type: row.type as AttributeType, source: row.source as 'crm' }
+      return def.type === type && def.source === 'crm' ? def : { conflict: def }
+    },
+    async attributesByKey(tx, keys) {
+      if (!keys.length) return new Map()
+      const rows = await tx.selectFrom('audience.attributes').select(['id', 'key', 'type', 'source']).where('key', 'in', keys).execute()
+      return new Map(rows.map((r) => [r.key, { id: r.id, key: r.key, type: r.type as AttributeType, source: r.source as 'crm' }]))
+    },
+    async setCrmAttributes(tx, subscriberId, type, crmId, values, opts) {
+      let written = 0
+      let removed = 0
+      const now = new Date()
+      for (const v of values) {
+        if (v.value === null) {
+          removed += Number((await tx.deleteFrom('audience.subscriber_attributes').where('subscriber_id', '=', subscriberId).where('attribute_id', '=', v.attributeId).where('crm_type', '=', type).executeTakeFirst()).numDeletedRows)
+          continue
+        }
+        const value = JSON.stringify(v.value)
+        await tx
+          .insertInto('audience.subscriber_attributes')
+          .values({ tenant_id: tx.tenantId, subscriber_id: subscriberId, attribute_id: v.attributeId, crm_type: type, crm_id: crmId, value, updated_at: now })
+          .onConflict((oc) => oc.columns(['tenant_id', 'subscriber_id', 'attribute_id', 'crm_type']).doUpdateSet({ crm_id: crmId, value, updated_at: now }))
+          .execute()
+        written++
+      }
+      if (opts.replaceAll) {
+        let q = tx.deleteFrom('audience.subscriber_attributes').where('subscriber_id', '=', subscriberId).where('crm_type', '=', type)
+        const keep = values.filter((v) => v.value !== null).map((v) => v.attributeId)
+        if (keep.length) q = q.where('attribute_id', 'not in', keep)
+        removed += Number((await q.executeTakeFirst()).numDeletedRows)
+      }
+      return { written, removed }
+    },
+    async attributesOf(tx, id) {
+      const rows = await tx
+        .selectFrom('audience.subscriber_attributes as v')
+        .innerJoin('audience.attributes as a', (j) => j.onRef('a.tenant_id', '=', 'v.tenant_id').onRef('a.id', '=', 'v.attribute_id'))
+        .select(['a.key', 'a.type', 'v.value', 'v.crm_type', 'v.updated_at'])
+        .where('v.subscriber_id', '=', id)
+        .orderBy('a.key')
+        .execute()
+      const out = new Map<string, SubscriberAttribute>()
+      for (const r of rows) {
+        const prev = out.get(r.key)
+        if (prev && prev.sourceEntity === 'contact') continue
+        out.set(r.key, { key: r.key, type: r.type as AttributeType, value: r.value as AttributeValue, sourceEntity: r.crm_type as CrmType, updatedAt: r.updated_at })
+      }
+      return [...out.values()]
+    },
+    async countLinked(tx, type) {
+      const r = await tx.selectFrom('audience.subscribers').select((eb) => eb.fn.countAll<string>().as('n')).where(refColumn(type), 'is not', null).where('status', '=', 'active').executeTakeFirstOrThrow()
+      return Number(r.n)
     },
     async deleteUnconfirmed(tx, ids) {
       if (!ids.length) return []
