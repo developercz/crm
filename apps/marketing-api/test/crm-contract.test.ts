@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
-import { CONFIRMATION_STATUSES, httpCrmClient, LOCALE_PATTERN, NOTICE_STATUSES, RECORD_TYPES, RELEASE_CAUSES } from '../src/modules/crm_connector/client.js'
+import { CONDITION_FIELD_TYPES, CONFIRMATION_STATUSES, httpCrmClient, LOCALE_PATTERN, NOTICE_STATUSES, RECORD_TYPES, RELEASE_CAUSES } from '../src/modules/crm_connector/client.js'
+import { buildCatalog, fieldValue } from '../src/modules/crm_connector/mapping.js'
 import { ERASURE_EVENTS, RECORD_EVENTS } from '../src/modules/crm_connector/index.js'
 
 // Kontraktový test klienta CRM (ADR-256). Klient Marketingu volá CRM jen přes veřejné API, proto každá operace, parametr,
@@ -177,9 +178,18 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     const notice = await client.getErasureNotice(ID)
     const notices = await client.listErasureNotices({ updatedSince: new Date('2026-12-01T00:00:00Z'), cursor: 'c1', limit: 50 })
     await client.confirmErasure(ID, { subscribers: 1, consent_states: 2, doi_requests: 0, crm_records: 1 })
+    // Katalog polí pro mapování na atributy (ADR-265).
+    const recordFields = await client.getRecordFields('contact')
+    const customFields = await client.getCustomFieldSchema('lead')
     expect(crm.violations).toEqual([])
     expect(crm.unknownReads()).toEqual([])
-    expect(crm.calls.map((c) => c.operationId)).toEqual(['getContact', 'getLead', 'listContacts', 'listLeads', 'getErasureNotice', 'listErasureNotices', 'confirmErasureNotice'])
+    expect(crm.calls.map((c) => c.operationId)).toEqual(['getContact', 'getLead', 'listContacts', 'listLeads', 'getErasureNotice', 'listErasureNotices', 'confirmErasureNotice', 'getRecordFields', 'getCustomFieldSchema'])
+    expect(recordFields[0]).toMatchObject({ source: 'standard', type: 'string', archived: true })
+    expect(customFields[0]).toMatchObject({ key: expect.any(String), label: expect.any(String), personal: true, ownerClientId: ID, writable: true })
+    expect(buildCatalog('contact', recordFields, customFields)).toHaveLength(1)
+    // Hodnoty mapovaných polí čte převod ze stejné odpovědi, standardní pole i vlastní pole pod custom.
+    expect(fieldValue(contact!.raw, 'first_name')).toBe(contact!.firstName)
+    expect(fieldValue(contact!.raw, 'custom.cs')).toBeUndefined()
     // Klient z odpovědi převzal hodnoty, které kontrakt nese, ne prázdné hodnoty z chybně pojmenovaných polí.
     for (const r of [contact!, lead!, contacts.items[0]!, leads.items[0]!]) {
       expect(r).toMatchObject({ id: ID, version: 1 })
@@ -191,7 +201,7 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     expect(notice).toMatchObject({ id: ID, records: [{ record_type: expect.any(String), record_id: ID }] })
     expect(notices.items).toHaveLength(1)
     // Čtená pole skutečně prošla záznamem, test tedy nehlídá prázdnou množinu.
-    expect([...new Set(crm.reads.map((r) => r.key))]).toEqual(expect.arrayContaining(['id', 'version', 'email', 'first_name', 'last_name', 'owner_id', 'legal_entity_id', 'preferred_locale', 'items', 'next_cursor', 'records', 'confirmation', 'status']))
+    expect([...new Set(crm.reads.map((r) => r.key))]).toEqual(expect.arrayContaining(['id', 'version', 'email', 'first_name', 'last_name', 'owner_id', 'legal_entity_id', 'preferred_locale', 'items', 'next_cursor', 'records', 'confirmation', 'status', 'custom', 'fields', 'key', 'source', 'type', 'archived', 'label', 'label_translations', 'personal', 'owner_client_id', 'writable']))
   })
 
   it('409 potvrzení dořeší čtením oznámení, obě operace jsou v kontraktu i se stavem 409', async () => {
@@ -216,6 +226,11 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     expect([...RECORD_TYPES].sort()).toEqual([...enumOf(deref(notice.properties.records).items.properties.record_type)].sort())
     expect(LOCALE_PATTERN.source).toBe(deref(s.Contact).properties.preferred_locale.pattern)
     expect(LOCALE_PATTERN.source).toBe(deref(s.Lead).properties.preferred_locale.pattern)
+    // Typy polí a entity katalogu mapování (ADR-265).
+    expect([...CONDITION_FIELD_TYPES].sort()).toEqual([...enumOf(s.ConditionFieldType)].sort())
+    expect(enumOf(s.CustomFieldEntity)).toEqual(expect.arrayContaining(['contact', 'lead']))
+    expect(deref(s.RecordField).properties.source.enum).toEqual(['standard', 'custom'])
+    expect(deref(s.CustomField).properties.status.enum).toEqual(expect.arrayContaining(['archived']))
   })
 
   it('každá událost, kterou konektor zpracuje, jde v CRM odebírat a události výmazu nesou oznámení výmazu', () => {

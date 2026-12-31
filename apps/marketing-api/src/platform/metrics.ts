@@ -69,6 +69,8 @@ export class Metrics {
   readonly quotaFallback = new Counter('marketing_quota_backend_fallback_total', 'Rozhodnutí kvóty lokálně při nedostupném Valkey')
   readonly tokenRejected = new Counter('marketing_access_token_rejected_total', 'Odmítnuté přístupové tokeny s platností nad limit')
   readonly jobRuns = new Counter('marketing_job_runs_total', 'Běhy úloh workeru podle úlohy a výsledku')
+  readonly crmAttributeValues = new Counter('marketing_crm_attribute_values_total', 'Převod hodnot polí CRM na atributy podle výsledku a kódu varování, bez hodnot')
+  readonly erasureRequests = new Counter('marketing_erasure_requests_total', 'Žádosti o výmaz v Marketingu podle výsledku')
   private readonly gauges = new Map<string, { help: string; read: () => Promise<{ labels: Labels; value: number }[]> }>()
 
   gauge(name: string, help: string, read: () => Promise<{ labels: Labels; value: number }[]>) {
@@ -77,7 +79,7 @@ export class Metrics {
 
   async render(): Promise<string> {
     const lines: string[] = []
-    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns]) lines.push(...m.render())
+    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests]) lines.push(...m.render())
     for (const [name, g] of this.gauges) {
       lines.push(`# HELP ${name} ${g.help}`, `# TYPE ${name} gauge`)
       for (const v of await g.read()) lines.push(`${name}${Object.keys(v.labels).length ? `{${key(v.labels)}}` : ''} ${v.value}`)

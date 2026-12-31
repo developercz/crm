@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Web aplikace Marketing (ADR-222). React, Vite a React Aria jako apps/web, vlastní vizuální styl. S CRM nesdílí kód, jen balíčky v packages/.",
   "scripts": {
-    "gen:api": "crm-api-types ../../docs/marketing/api/marketing-openapi-v0.2.yaml src/api/schema.d.ts",
+    "gen:api": "crm-api-types ../../docs/marketing/api/marketing-openapi-v0.3.yaml src/api/schema.d.ts",
     "dev": "pnpm gen:api && vite",
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "test": "pnpm gen:api && vitest run",

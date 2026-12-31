@@ -139,9 +139,13 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
       .orderBy('id', 'desc')
       .limit(100)
       .execute()
+    const attributes = await audience.attributesOf(tx, s.id)
+    const localRequest = (await audience.locksOf(tx, s.id)).find((l) => l.origin === 'marketing')
     return {
       ...base,
       consents: (await statesFor(tx, s.id)).map(consentBody),
+      attributes: attributes.map((a) => ({ key: a.key, type: a.type, value: a.value, source_entity: a.sourceEntity, updated_at: a.updatedAt.toISOString() })),
+      erasure_request_id: localRequest?.requestId ?? null,
       evidence: evidence.map((e) => ({ ...e, doi_confirmed_at: e.doi_confirmed_at?.toISOString() ?? null, occurred_at: e.occurred_at.toISOString() })),
     }
   }

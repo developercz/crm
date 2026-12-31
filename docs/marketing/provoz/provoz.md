@@ -6,6 +6,7 @@
 |---|---|
 | MarketingJournalWriteFailing | Úložiště deníku souhlasů nebo výmazů nepřijímá zápis. Souhlasy a odhlášení se nepotvrzují (503). Ověřte dostupnost úložiště a klíče zapisovače pod `marketing/consent-journal-writer` a `marketing/erasure-journal-writer`, kontrolní součty SHA-256 a pravidla bucketu (ADR-243). |
 | MarketingDeadLetter | Položka inboxu nebo outboxu vyčerpala pokusy. Kód chyby je v `last_error_code`. Po opravě příčiny ji vraťte do fronty: `UPDATE platform.outbox SET status = 'pending', attempts = 0, available_at = now() WHERE id = <id>` v transakci s nastaveným tenantem (`SELECT set_config('marketing.tenant_id', '<tenant>', true)`), stejně pro `platform.inbox`. Nástroj replay-cli pro Marketing je další krok. |
+| MarketingErasureRequestOverdue | Žádost o výmaz odběratele bez vazby na CRM čeká po lhůtě `erasure_request_due_days`. Postup v `vymaz.md`. |
 | MarketingCrmSyncFailing | Rekonciliace s CRM selhává. Kód v `crm_connector.sync_state.last_error_code`, například `crm_unavailable`, `crm_401` (klient marketing v realmu CRM, tajemství `marketing/crm`), `crm_403` (oprávnění klienta v registru CRM). |
 | MarketingPublicErrors | Veřejný host vrací 5xx nad 0,1 %. Odhlášení je zákonná povinnost, řešte okamžitě. |
 | MarketingQuotaBackendDown | Valkey je nedostupný, kvóty běží lokálně v podech. Formuláře a odhlášení fungují. |

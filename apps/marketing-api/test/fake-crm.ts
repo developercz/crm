@@ -1,5 +1,5 @@
 import { RetryableError } from '../src/platform/problem.js'
-import type { CrmClient, CrmRecord, ErasureConfirmation, ErasureNotice } from '../src/modules/crm_connector/client.js'
+import type { CrmClient, CrmRecord, CustomFieldInfo, ErasureConfirmation, ErasureNotice, RecordFieldInfo } from '../src/modules/crm_connector/client.js'
 import type { CrmType } from '../src/modules/audience/index.js'
 
 // Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.55. Drží záznamy a oznámení výmazu, umí výpadek
@@ -14,8 +14,13 @@ export class FakeCrm implements CrmClient {
   failConfirm = false
   pageSize = 2
 
-  put(r: Omit<CrmRecord, 'firstName' | 'lastName' | 'ownerId' | 'legalEntityId' | 'status' | 'mergedIntoId' | 'anonymized' | 'preferredLocale'> & Partial<CrmRecord>, updatedAt = new Date()) {
-    const full: CrmRecord & { updatedAt: Date } = { firstName: null, lastName: null, ownerId: null, legalEntityId: 'e0000000-0000-4000-8000-000000000001', status: 'active', mergedIntoId: null, anonymized: false, preferredLocale: null, ...r, updatedAt }
+  // Pole entit a metadata vlastních polí pro katalog mapování (ADR-265). failCatalog simuluje výpadek čtení katalogu.
+  readonly recordFields: Record<CrmType, RecordFieldInfo[]> = { contact: [], lead: [] }
+  readonly customFields: Record<CrmType, CustomFieldInfo[]> = { contact: [], lead: [] }
+  failCatalog = false
+
+  put(r: Omit<CrmRecord, 'firstName' | 'lastName' | 'ownerId' | 'legalEntityId' | 'status' | 'mergedIntoId' | 'anonymized' | 'preferredLocale' | 'raw'> & Partial<CrmRecord>, updatedAt = new Date()) {
+    const full: CrmRecord & { updatedAt: Date } = { firstName: null, lastName: null, ownerId: null, legalEntityId: 'e0000000-0000-4000-8000-000000000001', status: 'active', mergedIntoId: null, anonymized: false, preferredLocale: null, raw: {}, ...r, updatedAt }
     this.records.set(`${r.type}:${r.id}`, full)
     return full
   }
@@ -56,6 +61,18 @@ export class FakeCrm implements CrmClient {
     this.check()
     const all = [...this.notices.values()].filter((n) => !opts.updatedSince || new Date(n.updatedAt) >= opts.updatedSince)
     return { items: all, nextCursor: null }
+  }
+
+  async getRecordFields(type: CrmType) {
+    this.check()
+    if (this.failCatalog) throw new RetryableError('crm_503')
+    return structuredClone(this.recordFields[type])
+  }
+
+  async getCustomFieldSchema(type: CrmType) {
+    this.check()
+    if (this.failCatalog) throw new RetryableError('crm_503')
+    return structuredClone(this.customFields[type])
   }
 
   // Potvrzení jen u completed a jen jednou jako v CRM (ADR-233).

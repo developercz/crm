@@ -2,7 +2,8 @@ import { createContext, useContext, type ReactNode } from 'react'
 import type { Api } from './client'
 import type { Schemas } from './client'
 
-export type Session = { user: Schemas['CurrentUser']; can(permission: string): boolean }
+// crmWebUrl je adresa webu CRM z /config.json pro odkazy na záznamy, které Marketing nespravuje (ADR-225 bod 1).
+export type Session = { user: Schemas['CurrentUser']; can(permission: string): boolean; crmWebUrl: string | null }
 
 const ApiContext = createContext<{ api: Api; session: Session } | null>(null)
 

@@ -17,7 +17,9 @@ export type Database = {
   'settings.allowed_origins': { tenant_id: string; id: Generated<string>; origin: string; created_by: string | null; created_at: Ts; removed_at: TsNull }
   'audit.log': { tenant_id: string; id: Generated<string>; actor_type: string; actor_id: string | null; action: string; entity_type: string; entity_id: string | null; outcome: Generated<string>; changed_fields: Generated<string[]>; correlation_id: string | null; created_at: Ts }
   'audience.subscribers': { tenant_id: string; id: Generated<string>; email: string | null; email_hash: Buffer | null; first_name: string | null; last_name: string | null; locale: string; status: Generated<string>; source: string; crm_contact_id: string | null; crm_lead_id: string | null; confirmed_at: TsNull; created_at: Ts; updated_at: Ts; erased_at: TsNull; version: Generated<number> }
-  'audience.erasure_locks': { tenant_id: string; subscriber_id: string; request_id: string; acquired_at: Ts }
+  'audience.erasure_locks': { tenant_id: string; subscriber_id: string; request_id: string; acquired_at: Ts; origin: Generated<string> }
+  'audience.attributes': { tenant_id: string; id: Generated<string>; key: string; type: string; source: string; created_at: Ts }
+  'audience.subscriber_attributes': { tenant_id: string; subscriber_id: string; attribute_id: string; crm_type: string; crm_id: string; value: Json; updated_at: Ts }
   'consent.purposes': { tenant_id: string; id: Generated<string>; key: string; type: string; legal_basis: string; status: Generated<string>; current_version: Generated<number>; created_at: Ts; version: Generated<number> }
   'consent.purpose_versions': { tenant_id: string; purpose_id: string; version: number; texts: Json<Record<string, { label: string; description: string }>>; created_by: string | null; created_at: Ts }
   'consent.states': { tenant_id: string; subscriber_id: string; purpose_id: string; state: string; purpose_version: number | null; changed_at: Ts }
@@ -30,6 +32,7 @@ export type Database = {
   'delivery.doi_daily': { tenant_id: string; email_hash: Buffer; day: ColumnType<string, string, string>; count: number }
   'delivery.soft_bounces': { tenant_id: string; email_hash: Buffer; occurred_at: Ts; provider_event_id: string }
   'delivery.sending_gate': { tenant_id: string; state: string; restore_point: TsNull; changed_at: Ts }
+  'privacy.erasure_requests': { tenant_id: string; id: Generated<string>; subscriber_id: string; state: Generated<string>; reason_code: string; requested_by: string; requested_at: Ts; due_at: Ts; decided_by: string | null; decided_at: TsNull; rejection_code: string | null; counts: Json | null; journal_entry_id: string | null; version: Generated<number> }
   'settings.sender_identity': { tenant_id: string; legal_name: string; address: string; registration: string | null; version: Generated<number>; changed_by: string | null; changed_at: Ts }
   'templates.templates': { tenant_id: string; id: Generated<string>; name: string; status: Generated<string>; default_locale: string; locales: string[]; current_version: Generated<number>; created_by: string | null; created_at: Ts; updated_at: Ts; version: Generated<number> }
   'templates.template_versions': { tenant_id: string; template_id: string; version: number; content: Json; locales: string[]; created_by: string | null; created_at: Ts }
@@ -38,6 +41,11 @@ export type Database = {
   'privacy.erasures': { tenant_id: string; id: Generated<string>; request_id: string | null; origin: string; subscriber_ids: string[]; counts: Json; journal_entry_id: string; erased_at: Ts }
   'crm_connector.records': { tenant_id: string; crm_type: string; crm_id: string; record_version: number; email: string | null; first_name: string | null; last_name: string | null; owner_id: string | null; legal_entity_id: string | null; crm_status: string | null; merged_into_id: string | null; anonymized: boolean; synced_at: Ts }
   'crm_connector.sync_state': { tenant_id: string; crm_type: string; updated_since: TsNull; last_success_at: TsNull; last_error_code: string | null }
+  'crm_connector.field_catalog': { tenant_id: string; crm_type: string; fields: Json; fetched_at: TsNull; error_code: string | null; refresh_requested_at: TsNull }
+  'crm_connector.field_mappings': { tenant_id: string; id: Generated<string>; crm_type: string; crm_field: string; crm_field_type: string; attribute_key: string; attribute_type: string; currency: string | null; label: string; purposes: string[]; personal: boolean; status: Generated<string>; created_by: string | null; created_at: Ts; updated_by: string | null; updated_at: Ts; version: Generated<number> }
+  'crm_connector.mapping_warnings': { tenant_id: string; mapping_id: string; crm_type: string; crm_id: string; code: string; occurred_at: Ts }
+  'crm_connector.mapping_previews': { tenant_id: string; id: Generated<string>; crm_type: string; crm_field: string; attribute_type: string; currency: string | null; state: Generated<string>; sampled: Generated<number>; accepted: Generated<number>; empty: Generated<number>; rejected: Json; linked_subscribers: Generated<number>; error_code: string | null; requested_by: string | null; created_at: Ts; finished_at: TsNull }
+  'crm_connector.attribute_recalculations': { tenant_id: string; id: Generated<string>; state: Generated<string>; records: Generated<number>; subscribers: Generated<number>; accepted: Generated<number>; rejected: Generated<number>; removed: Generated<number>; error_code: string | null; requested_by: string | null; created_at: Ts; started_at: TsNull; finished_at: TsNull }
   'crm_connector.erasure_requests': { tenant_id: string; request_id: string; state: string; records: Json; subscriber_ids: string[]; counts: Json | null; acquired_at: Ts; completed_at: TsNull; confirmed_at: TsNull }
 }
 

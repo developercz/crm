@@ -18,7 +18,7 @@ async function start() {
   const api = createApi({ fetch: window.fetch.bind(window), token: () => auth.token(), unauthorized: () => void auth.login(here()) })
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App api={api} logout={() => void auth.logout()} />
+      <App api={api} logout={() => void auth.logout()} crmWebUrl={config.crmWebUrl ?? null} />
     </StrictMode>,
   )
 }

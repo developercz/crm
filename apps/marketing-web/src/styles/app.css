@@ -629,3 +629,45 @@ code {
   padding: var(--mk-space);
   border-radius: var(--mk-radius);
 }
+
+/* Výběr pole z katalogu CRM nativním prvkem select (mapování polí, ADR-266). */
+.select-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-block-end: var(--mk-space);
+}
+.select-field label {
+  font-weight: 600;
+}
+.select-field select {
+  font: inherit;
+  color: var(--mk-ink);
+  background: var(--mk-card);
+  padding: 0.5rem;
+  border: 1px solid var(--mk-muted);
+  border-radius: var(--mk-radius);
+  max-inline-size: 100%;
+}
+.ack,
+.mapping-preview {
+  margin-block: var(--mk-space);
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.badge-personal,
+.badge-overdue {
+  margin-inline-start: 0.5rem;
+}
+.badge-personal {
+  color: var(--mk-warn);
+}
+.badge-overdue {
+  color: var(--mk-danger);
+}
+.fact {
+  display: contents;
+}

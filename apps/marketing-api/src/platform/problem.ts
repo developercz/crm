@@ -17,6 +17,8 @@ export class ProblemError extends Error {
     // Chybějící oprávnění u 403 pro audit odmítnutí, jen názvy bez hodnot.
     readonly missing: string[] = [],
     readonly headers: Record<string, string> = {},
+    // Záznam, ke kterému se zapíše audit odmítnutí 403 z obsluhy operace, jinak operace (ADR-149).
+    readonly auditEntity: { type: string; id: string } | null = null,
   ) {
     super(slug)
   }
@@ -41,6 +43,9 @@ export const problems = {
   badRequest: (detail?: Msg) => new ProblemError(400, 'bad-request', detail),
   unauthorized: () => new ProblemError(401, 'unauthorized'),
   forbidden: (missing: string[]) => new ProblemError(403, 'forbidden', msg('api.platform.missing_permissions', { permissions: missing }), undefined, missing),
+  // Odmítnutí pravidlem nad daty, například schválení stejnou osobou (ADR-269). Aplikace ho zapíše do auditu mimo
+  // transakci operace u uvedeného záznamu.
+  forbiddenRule: (detail: Msg, entity: { type: string; id: string }) => new ProblemError(403, 'forbidden', detail, undefined, [], {}, entity),
   originNotAllowed: () => new ProblemError(403, 'origin-not-allowed', msg('api.forms.puvod_neni_povolen')),
   notFound: () => new ProblemError(404, 'not-found'),
   conflict: (detail: Msg) => new ProblemError(409, 'conflict', detail),

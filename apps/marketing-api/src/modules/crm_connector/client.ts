@@ -29,7 +29,19 @@ export type CrmRecord = {
   anonymized: boolean
   // Jazyk komunikace z CRM jako kód BCP 47, null neuvedeno (ADR-238).
   preferredLocale: string | null
+  // Pole odpovědi pro mapování na atributy včetně custom (ADR-266). Drží se jen v paměti zpracování, neukládá se,
+  // uloží se jen převedené hodnoty aktivních mapování.
+  raw: Record<string, unknown>
 }
+
+// Typy pole v jazyce podmínek CRM (ConditionFieldType ve veřejném kontraktu). Kontraktový test je porovná.
+export const CONDITION_FIELD_TYPES = ['string', 'enum', 'boolean', 'ref', 'user', 'number', 'money', 'date', 'datetime', 'multi_enum'] as const
+export type ConditionFieldType = (typeof CONDITION_FIELD_TYPES)[number]
+
+// Pole entity z GET /v1/record-fields/{entity} (ADR-200). Neznámý typ se přenese jako null a pole nejde mapovat.
+export type RecordFieldInfo = { key: string; source: 'standard' | 'custom'; type: ConditionFieldType | null; archived: boolean }
+// Metadata vlastního pole z GET /v1/custom-fields/schemas/{entity} (ADR-196, ADR-235).
+export type CustomFieldInfo = { key: string; type: string; label: string; labelTranslations: Record<string, string>; personal: boolean; archived: boolean; ownerClientId: string | null; writable: boolean }
 
 export type ErasureConfirmation = { subscribers: number; consent_states: number; doi_requests: number; crm_records: number }
 
@@ -55,6 +67,31 @@ export interface CrmClient {
   listErasureNotices(opts: { updatedSince: Date | null; cursor: string | null; limit: number }): Promise<{ items: ErasureNotice[]; nextCursor: string | null }>
   // Potvrzení výmazu účastníkem s počty bez osobních údajů, jen u completed a jen jednou (ADR-233).
   confirmErasure(requestId: string, counts: ErasureConfirmation): Promise<void>
+  // Standardní a vlastní pole entity s typem jazyka podmínek pro katalog mapování (ADR-265).
+  getRecordFields(type: CrmType): Promise<RecordFieldInfo[]>
+  // Metadata vlastních polí entity: popisek, příznak osobního údaje, vlastník a zapisovatelnost (ADR-265).
+  getCustomFieldSchema(type: CrmType): Promise<CustomFieldInfo[]>
+}
+
+export function recordFieldFromApi(r: Record<string, unknown>): RecordFieldInfo {
+  if (typeof r.key !== 'string' || (r.source !== 'standard' && r.source !== 'custom')) throw new PermanentError('crm_invalid_record_field')
+  return { key: r.key, source: r.source, type: (CONDITION_FIELD_TYPES as readonly unknown[]).includes(r.type) ? (r.type as ConditionFieldType) : null, archived: r.archived === true }
+}
+
+export function customFieldFromApi(r: Record<string, unknown>): CustomFieldInfo {
+  if (typeof r.key !== 'string' || typeof r.type !== 'string' || typeof r.label !== 'string') throw new PermanentError('crm_invalid_custom_field')
+  const translations = r.label_translations && typeof r.label_translations === 'object' ? Object.fromEntries(Object.entries(r.label_translations as Record<string, unknown>).filter(([, v]) => typeof v === 'string')) : {}
+  return {
+    key: r.key,
+    type: r.type,
+    label: r.label,
+    labelTranslations: translations as Record<string, string>,
+    // Chybějící příznak je osobní údaj, aby se pole bez klasifikace nepřeneslo bez potvrzení.
+    personal: r.personal !== false,
+    archived: r.status === 'archived',
+    ownerClientId: typeof r.owner_client_id === 'string' ? r.owner_client_id : null,
+    writable: r.writable === true,
+  }
 }
 
 export function noticeFromApi(r: Record<string, unknown>): ErasureNotice {
@@ -88,7 +125,15 @@ export function recordFromApi(type: CrmType, r: Record<string, unknown>): CrmRec
     mergedIntoId: s('merged_into_id'),
     anonymized: r.anonymized_at !== null && r.anonymized_at !== undefined,
     preferredLocale: typeof r.preferred_locale === 'string' && LOCALE_PATTERN.test(r.preferred_locale) ? r.preferred_locale : null,
+    raw: rawFields(r),
   }
+}
+
+// Mělká kopie polí odpovědi a vlastních polí pro převod hodnot podle mapování.
+function rawFields(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r }
+  if (r.custom && typeof r.custom === 'object' && !Array.isArray(r.custom)) out.custom = { ...(r.custom as Record<string, unknown>) }
+  return out
 }
 
 const PATHS: Record<CrmType, string> = { contact: '/v1/contacts', lead: '/v1/leads' }
@@ -166,6 +211,18 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
       if (!res) throw new PermanentError('crm_list_not_found')
       const body = (await res.json()) as { items: Record<string, unknown>[]; next_cursor: string | null }
       return { items: body.items.map(noticeFromApi), nextCursor: body.next_cursor ?? null }
+    },
+    async getRecordFields(type) {
+      const res = await call('GET', `/v1/record-fields/${type}`)
+      if (!res) throw new PermanentError('crm_record_fields_not_found')
+      const body = (await res.json()) as { fields: Record<string, unknown>[] }
+      return body.fields.map(recordFieldFromApi)
+    },
+    async getCustomFieldSchema(type) {
+      const res = await call('GET', `/v1/custom-fields/schemas/${type}`)
+      if (!res) throw new PermanentError('crm_custom_field_schema_not_found')
+      const body = (await res.json()) as { fields: Record<string, unknown>[] }
+      return body.fields.map(customFieldFromApi)
     },
     async confirmErasure(requestId, counts) {
       // Klíč idempotence je id žádosti, opakování nezaloží druhé potvrzení (docs/integrace/idempotence.md). 409 znamená,

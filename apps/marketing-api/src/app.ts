@@ -196,10 +196,21 @@ function registerApi(app: FastifyInstance, deps: AppDeps, ops: Operation[], send
         }
         if (errors.length) throw problems.validation(errors)
         const locale = deps.localization.negotiate(header(req, 'accept-language'))
-        const result = await withTenant(deps.db, tenantId, (tx) => {
-          const ctx: ApiContext = { op, tx, tenantId, principal, params, query, body: req.body, ifMatch: parseIfMatch(header(req, 'if-match')), correlationId: String(req.id), locale }
-          return fn(ctx)
-        })
+        let result: HandlerResult
+        try {
+          result = await withTenant(deps.db, tenantId, (tx) => {
+            const ctx: ApiContext = { op, tx, tenantId, principal, params, query, body: req.body, ifMatch: parseIfMatch(header(req, 'if-match')), correlationId: String(req.id), locale }
+            return fn(ctx)
+          })
+        } catch (e) {
+          // Odmítnutí 403 z obsluhy (pravidlo nad daty) do auditu mimo zrušenou transakci operace (ADR-149).
+          if (e instanceof ProblemError && e.status === 403) {
+            await withTenant(deps.db, tenantId, (tx) =>
+              writeAudit(tx, { actorType: principal.kind, actorId: principal.id, action: 'permission.denied', entityType: e.auditEntity?.type ?? 'operation', entityId: e.auditEntity?.id ?? op.operationId, outcome: 'denied', changedFields: e.auditEntity ? [op.operationId] : e.missing, correlationId: String(req.id) }),
+            ).catch((auditErr) => req.log.error({ err: auditErr }, 'zápis auditu odmítnutí selhal'))
+          }
+          throw e
+        }
         return send(reply, result)
       },
     })

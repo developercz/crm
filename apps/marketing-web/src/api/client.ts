@@ -27,7 +27,8 @@ export type Query = Record<string, string | number | undefined | null>
 
 export type Api = {
   get<T>(path: string, query?: Query): Promise<T>
-  post<T>(path: string, body: unknown): Promise<T>
+  // If-Match u akcí nad verzovaným záznamem, například schválení žádosti o výmaz.
+  post<T>(path: string, body: unknown, opts?: { ifMatch?: number }): Promise<T>
   patch<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
   put<T>(path: string, body: unknown, opts: { ifMatch: number }): Promise<T>
   delete(path: string): Promise<void>
@@ -59,7 +60,7 @@ export function createApi(deps: ApiDeps): Api {
   }
   return {
     get: (path, query) => request('GET', path, { query: query ?? {} }),
-    post: (path, body) => request('POST', path, { body }),
+    post: (path, body, opts) => request('POST', path, { body, ...(opts?.ifMatch !== undefined ? { ifMatch: opts.ifMatch } : {}) }),
     patch: (path, body, opts) => request('PATCH', path, { body, ifMatch: opts.ifMatch }),
     put: (path, body, opts) => request('PUT', path, { body, ifMatch: opts.ifMatch }),
     delete: (path) => request('DELETE', path),

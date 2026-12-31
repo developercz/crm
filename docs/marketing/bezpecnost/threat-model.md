@@ -27,5 +27,14 @@
 | Únik údajů odběratele přes náhled | samostatné oprávnění, audit přístupu s id odběratele, odkazy patičky bez tokenu | ADR-263 |
 | Vložené styly v CSP webu kvůli náhledu | povolené jen atributy style a obrázky https, skripty a prvek style dál zakázané, test v prohlížeči pod CSP z nginx | ADR-264 |
 | Prominuté potvrzení výmazu v CRM | stav `waived` Marketing přijme a výmaz přesto potvrdí, evidence v CRM tak zůstane úplná | ADR-250 |
+| Marketing drží osobní údaje z CRM bez účelu | mapování jen výslovně zvolených polí s povinným účelem, osobní údaj jen s potvrzením, e-mail, telefon, volný text a jazyk nejde mapovat, neznámé pole je osobní údaj, citlivé oprávnění mk:mappings:write jen pro admina, audit bez hodnot | ADR-265, ADR-266, `test/mapping.test.ts` |
+| Hodnota z CRM v logu nebo varování | nepřevedená hodnota se jen vynechá, varování nese mapování, id záznamu a kód, metrika jen výsledek a kód, náhled jen počty | ADR-267, `test/mapping.test.ts` |
+| Smyčka a druhý vlastník pole spravovaného Marketingem v CRM | pole s `owner_client_id`, které smí Marketing zapsat, nejde mapovat zpět | ADR-266 bod 3 |
+| Neřízené čtení celého CRM přepočtem | přepočet jen na pokyn s citlivým oprávněním, jeden naráz, denní strop politikou, kvóta klienta v CRM, audit spuštění i výsledku | ADR-268 |
+| Výmaz odběratele jedinou osobou nebo zneužití výmazu | žádost a schválení jiným držitelem citlivého oprávnění, pravidlo v kódu i v omezení databáze, If-Match, odmítnutí 403 auditované u žádosti, kódy důvodů bez volného textu | ADR-269, `test/erasure-requests.test.ts` |
+| Dvě žádosti o tutéž osobu v CRM a v Marketingu | odběratel propojený s CRM se v Marketingu nemaže, žádost vrací 409 s odkazem do CRM, zámek z CRM má přednost | ADR-225 bod 1, ADR-269 |
+| Zpráva odběrateli během čekající žádosti | zámek hned při podání | ADR-269 bod 1 |
+| Ztráta výmazu z Marketingu po obnově ze zálohy | položka deníku před potvrzením, přehrání uzavře obnovenou žádost | ADR-271, `test/erasure-requests.test.ts` |
+| Žádost o výmaz zapadne | lhůta politikou, overdue v API, metrika a alert MarketingErasureRequestOverdue | ADR-270 |
 
-Otevřené: výmaz odběratele bez vazby na CRM se schválením (M12), brána odchozích volání (M6), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči, nahrání obrázků šablon do vlastního úložiště s kontrolou typu (bez SVG).
+Otevřené: brána odchozích volání (M6), vynucení účelu atributů v segmentech (M8) a šablonách (M7), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

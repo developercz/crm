@@ -5,9 +5,9 @@ import { App } from '../src/app/App'
 import { axeViolations } from './axe'
 import { fakeApi } from './fakeApi'
 
-const open = async (path: string, heading: RegExp | string, opts: { role?: 'admin' | 'analyst' } = {}) => {
+const open = async (path: string, heading: RegExp | string, opts: { role?: 'admin' | 'analyst'; crmWebUrl?: string } = {}) => {
   const fake = fakeApi(opts)
-  const view = render(<App api={fake.api} logout={() => undefined} initialPath={path} />)
+  const view = render(<App api={fake.api} logout={() => undefined} initialPath={path} {...(opts.crmWebUrl ? { crmWebUrl: opts.crmWebUrl } : {})} />)
   await screen.findByRole('heading', { level: 1, name: heading })
   return { ...fake, view }
 }
@@ -17,7 +17,7 @@ describe('web Marketingu', () => {
   it('úvodní stránka přejde na první obrazovku podle oprávnění a navigace odpovídá oprávněním', async () => {
     const { view } = await open('/', 'Odběratelé', { role: 'analyst' })
     const nav = screen.getByRole('navigation', { name: 'Hlavní navigace' })
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Odběratelé', 'Účely souhlasu', 'Formuláře', 'Šablony e-mailů', 'Potlačené adresy', 'Nastavení'])
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Odběratelé', 'Účely souhlasu', 'Formuláře', 'Šablony e-mailů', 'Potlačené adresy', 'Pole z CRM', 'Nastavení'])
     expect(await axeViolations(view.container)).toEqual([])
   })
 
@@ -26,7 +26,7 @@ describe('web Marketingu', () => {
     const { view } = await open('/subscribers', 'Odběratelé')
     expect(await screen.findByText('jana.novakova@example.com')).toBeTruthy()
     expect(screen.getByText('Vymazaná adresa')).toBeTruthy()
-    expect(screen.getByText(/zamčeno žádostí o výmaz/)).toBeTruthy()
+    expect(screen.getAllByText(/zamčeno žádostí o výmaz/).length).toBe(2)
     await user.type(screen.getByRole('searchbox', { name: 'Hledat podle celé e-mailové adresy' }), 'PETR.svoboda@example.com')
     await user.click(screen.getByRole('button', { name: 'Hledat' }))
     await waitFor(() => expect(screen.queryByText('jana.novakova@example.com')).toBeNull())
@@ -132,5 +132,110 @@ describe('web Marketingu', () => {
     expect(await screen.findByText('Pravidla jsou uložená.')).toBeTruthy()
     expect(data.policies.values.double_opt_in_ttl_hours).toBe(48)
     expect(await axeViolations(view.container)).toEqual([])
+  })
+
+  it('pole z CRM: katalog s důvody, nové mapování s potvrzením osobního údaje, náhled dopadu a uložení', async () => {
+    const user = userEvent.setup()
+    const { view, calls, data } = await open('/crm-mappings', 'Pole z CRM')
+    expect((await screen.findAllByText(/Roční obrat/)).length).toBeGreaterThan(0)
+    expect(screen.getByText('Částka v jiné měně: 2')).toBeTruthy()
+    expect(screen.getByText(/Poslední pokus selhal s kódem crm_503/)).toBeTruthy()
+    expect(await axeViolations(view.container)).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Nové mapování' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Nové mapování pole z CRM' })
+    const select = within(dialog).getByRole('combobox', { name: 'Pole v CRM' }) as HTMLSelectElement
+    // Pole, která nejde mapovat, jsou v seznamu s důvodem a nedají se vybrat.
+    const blocked = within(select).getByRole('option', { name: 'E-mail, nejde mapovat: adresa je adresou odběratele' }) as HTMLOptionElement
+    expect(blocked.disabled).toBe(true)
+    expect(within(select).getByRole('option', { name: 'Poznámka, nejde mapovat: volný text' })).toBeTruthy()
+    await user.selectOptions(select, 'first_name')
+    expect(within(dialog).getByText(/Pole je osobní údaj/)).toBeTruthy()
+    expect((within(dialog).getByRole('textbox', { name: /Klíč atributu/ }) as HTMLInputElement).value).toBe('first_name')
+    expect((within(dialog).getByRole('textbox', { name: /Název atributu/ }) as HTMLInputElement).value).toBe('Jméno')
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Obsah zpráv' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Náhled dopadu' }))
+    expect(await within(dialog).findByText('Ze vzorku 50 záznamů se převede 46, bez hodnoty je 3 a nepřevede se 1.')).toBeTruthy()
+    expect(within(dialog).getByText('Přepočet by se týkal 180 odběratelů.')).toBeTruthy()
+    expect(await axeViolations(dialog)).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    expect(await within(dialog).findByText('Pole je osobní údaj. Potvrďte, že ho segmentace nebo personalizace potřebuje.')).toBeTruthy()
+    await user.click(within(dialog).getByRole('checkbox', { name: /Potvrzuji, že tento osobní údaj/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Uložit' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText(/Mapování je uložené/)).toBeTruthy()
+    expect(calls.filter((c) => c.path === '/v1/crm-field-mappings' && c.method === 'POST').at(-1)!.body).toEqual({ crm_entity: 'contact', crm_field: 'first_name', attribute_type: 'string', attribute_key: 'first_name', label: 'Jméno', purposes: ['personalization'], personal_data_acknowledged: true })
+    expect(data.mappings.at(-1)).toMatchObject({ personal: true, attribute_key: 'first_name' })
+  })
+
+  it('pole z CRM: načtení katalogu, archivace mapování a přepočet s potvrzením', async () => {
+    const user = userEvent.setup()
+    const { data } = await open('/crm-mappings', 'Pole z CRM')
+    await user.click(await screen.findByRole('button', { name: 'Načíst z CRM: Lead' }))
+    await waitFor(() => expect(data.catalogs.lead.fetched_at).not.toBeNull())
+    await user.click(screen.getByRole('button', { name: 'Archivovat mapování obrat' }))
+    expect(await screen.findByText('Mapování je archivované. Uložené hodnoty odebere až přepočet.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Přepočítat odběratele' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Přepočítat atributy odběratelů' })
+    expect(await axeViolations(dialog)).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Spustit přepočet' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(data.recalculations[0]!.state).not.toBe('failed')
+    expect(await screen.findAllByText(/hotovo, záznamů 240/)).toHaveLength(2)
+  })
+
+  it('analytik vidí mapování jen ke čtení', async () => {
+    await open('/crm-mappings', 'Pole z CRM', { role: 'analyst' })
+    expect((await screen.findAllByText(/Roční obrat/)).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Nové mapování' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Archivovat/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Přepočítat odběratele' })).toBeNull()
+  })
+
+  it('detail odběratele: atributy z CRM a výmaz propojeného odběratele jen odkazem do CRM', async () => {
+    const { view } = await open('/subscribers/9c000000-0000-4000-8000-000000000002', 'petr.svoboda@example.com', { crmWebUrl: 'https://crm.example.cz/' })
+    expect(screen.getByText('Velkoobchod')).toBeTruthy()
+    expect(screen.getByText('125 000')).toBeTruthy()
+    expect(screen.getByText('Odběratel je propojený se záznamem v CRM, o výmaz se žádá v CRM.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Otevřít záznam v CRM' }).getAttribute('href')).toBe('https://crm.example.cz/contacts/9d000000-0000-4000-8000-000000000001')
+    expect(screen.queryByRole('button', { name: 'Požádat o výmaz' })).toBeNull()
+    expect(await axeViolations(view.container)).toEqual([])
+  })
+
+  it('žádost o výmaz z detailu odběratele, schválení vlastní žádosti nejde nabídnout a cizí žádost jde schválit', async () => {
+    const user = userEvent.setup()
+    const { calls, data } = await open('/subscribers/9c000000-0000-4000-8000-000000000001', 'jana.novakova@example.com')
+    await user.click(screen.getByRole('button', { name: 'Požádat o výmaz' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Žádost o výmaz odběratele' })
+    expect(await axeViolations(dialog)).toEqual([])
+    await user.click(within(dialog).getByRole('radio', { name: 'Námitka proti zpracování' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Podat žádost' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('O výmaz odběratele je podaná žádost, čeká na schválení.')).toBeTruthy()
+    expect(calls.find((c) => c.path === '/v1/privacy/erasure-requests' && c.method === 'POST')!.body).toEqual({ subscriber_id: '9c000000-0000-4000-8000-000000000001', reason_code: 'objection' })
+    await user.click(screen.getByRole('link', { name: 'Zobrazit žádosti' }))
+    await screen.findByRole('heading', { level: 1, name: 'Žádosti o výmaz' })
+    // Vlastní žádost: místo schválení jen upozornění a stažení.
+    expect(screen.queryByRole('button', { name: 'Schválit výmaz jana.novakova@example.com' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Stáhnout žádost o výmaz jana.novakova@example.com' })).toBeTruthy()
+    expect(screen.getAllByText('Schvaluje jiný uživatel.')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Schválit výmaz eva.kralova@example.com' }))
+    const approve = await screen.findByRole('dialog', { name: 'Schválit výmaz' })
+    await user.click(within(approve).getByRole('button', { name: 'Vymazat odběratele' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('Odběratel je vymazaný.')).toBeTruthy()
+    expect(data.erasureRequests.find((r) => r.id === '9a250000-0000-4000-8000-000000000001')).toMatchObject({ state: 'completed', email: null })
+  })
+
+  it('žádosti o výmaz: zamítnutí s kódem důvodu a přístupnost seznamu', async () => {
+    const user = userEvent.setup()
+    const { view, calls } = await open('/erasure-requests', 'Žádosti o výmaz')
+    expect(await axeViolations(view.container)).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Zamítnout výmaz eva.kralova@example.com' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Zamítnout žádost o výmaz' })
+    await user.click(within(dialog).getByRole('radio', { name: 'Údaje je nutné uchovat ze zákona' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Zamítnout žádost' }))
+    expect(await screen.findByText('Žádost je zamítnutá.')).toBeTruthy()
+    expect(calls.find((c) => c.path.endsWith('/rejection'))!.body).toEqual({ rejection_code: 'legal_retention' })
+    expect(screen.getByText(/Zamítnuto/)).toBeTruthy()
   })
 })

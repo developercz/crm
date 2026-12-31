@@ -11,16 +11,23 @@ type Data = {
   suppressions: Schemas['Suppression'][]
   origins: Schemas['AllowedOrigin'][]
   policies: Schemas['Policies']
+  catalogs: Record<'contact' | 'lead', Schemas['CrmFieldCatalog']>
+  mappings: Schemas['CrmFieldMapping'][]
+  previews: Schemas['MappingPreview'][]
+  recalculations: Schemas['AttributeRecalculation'][]
+  erasureRequests: Schemas['ErasureRequest'][]
   templates: { summary: Schemas['TemplateSummary']; versions: { version: number; content: TemplateContent; created_at: string; pinned: boolean }[] }[]
   identity: Schemas['SenderIdentity']
   locales: Schemas['TemplateLocaleOption'][]
 }
 
-const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read']
-const ANALYST = ['mk:templates:read', 'mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read']
+const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read', 'mk:mappings:read', 'mk:mappings:write', 'mk:privacy:read', 'mk:privacy:request', 'mk:privacy:approve']
+const ANALYST = ['mk:templates:read', 'mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read', 'mk:mappings:read']
+const OTHER_ADMIN = '0b000000-0000-4000-8000-000000000002'
+const field = (key: string, over: Partial<Schemas['CrmField']> = {}): Schemas['CrmField'] => ({ key, source: key.startsWith('custom.') ? 'custom' : 'standard', crm_type: 'string', custom_type: null, label: null, label_translations: {}, personal: false, archived: false, mappable: true, not_mappable_reason: null, target_types: ['string', 'number', 'boolean', 'date', 'datetime'], ...over })
 const text = (key: string) => (messages as Record<string, string>)[key]!
 
-const problem = (status: number, slug: string, errors?: { field: string; message: string }[]) => new ApiError(status, { type: `https://marketing.example.cz/problems/${slug}`, title: text(`api.problem.${slug.replaceAll('-', '_')}`), status, ...(errors ? { errors } : {}) })
+const problem = (status: number, slug: string, errors?: { field: string; message: string }[], detail?: string) => new ApiError(status, { type: `https://marketing.example.cz/problems/${slug}`, title: text(`api.problem.${slug.replaceAll('-', '_')}`), status, ...(errors ? { errors } : {}), ...(detail ? { detail } : {}) })
 
 let seq = 100
 const id = () => `9a000000-0000-4000-8000-${String(seq++).padStart(12, '0')}`
@@ -55,11 +62,26 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin'): Data {
           { id: id(), purpose_key: 'newsletter', action: 'request', state_after: 'pending', purpose_version: 2, locale: 'cs-CZ', channel: 'form', form_id: null, doi_confirmed_at: null, occurred_at: '2026-12-20T09:55:00Z' },
         ]
       : [],
+    attributes: [],
+    erasure_request_id: null,
     ...over,
   })
   return {
     user: { id: '0b000000-0000-4000-8000-000000000001', display_name: role === 'admin' ? 'Marie Marketingová' : 'Adam Analytik', roles: [role], permissions: role === 'admin' ? ALL : ANALYST, tenant: { id: '7e000000-0000-4000-8000-000000000001', name: 'Výchozí tenant', default_locale: 'cs-CZ', time_zone: 'Europe/Prague' } },
-    subscribers: [sub(1, 'jana.novakova@example.com'), sub(2, 'petr.svoboda@example.com', { crm_contact_id: '9d000000-0000-4000-8000-000000000001', source: 'crm', locked: true }), sub(3, null)],
+    subscribers: [
+      sub(1, 'jana.novakova@example.com'),
+      sub(2, 'petr.svoboda@example.com', {
+        crm_contact_id: '9d000000-0000-4000-8000-000000000001',
+        source: 'crm',
+        locked: true,
+        attributes: [
+          { key: 'segment', type: 'string', value: 'Velkoobchod', source_entity: 'contact', updated_at: '2026-12-28T10:00:00Z' },
+          { key: 'obrat', type: 'number', value: 125000, source_entity: 'contact', updated_at: '2026-12-28T10:00:00Z' },
+        ],
+      }),
+      sub(3, null),
+      sub(4, 'eva.kralova@example.com', { locked: true, erasure_request_id: '9a250000-0000-4000-8000-000000000001' }),
+    ],
     purposes: [newsletter, tracking],
     forms: [{ id: '9e000000-0000-4000-8000-000000000001', name: 'Patička webu', status: 'active', locale: 'cs-CZ', purpose_ids: [newsletter.id, tracking.id], fields: ['first_name'], allowed_origins: ['https://www.example.com'], allow_without_script: true, form_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB', created_at: '2026-12-02T08:00:00Z', updated_at: '2026-12-10T08:00:00Z', version: 2 }],
     suppressions: [
@@ -68,10 +90,37 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin'): Data {
     ],
     origins: [{ id: '9a100000-0000-4000-8000-000000000001', origin: 'https://www.example.com', created_at: '2026-12-01T08:00:00Z' }],
     policies: {
-      values: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: ['img.example.com'], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5 },
-      defaults: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: [], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5 },
+      values: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: ['img.example.com'], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5, crm_field_catalog_refresh_hours: 24, crm_field_mappings_max_active: 50, crm_mapping_preview_sample_size: 50, crm_mapping_previews_per_day: 20, crm_attribute_recalculations_per_day: 2, erasure_request_due_days: 30 },
+      defaults: { template_locales: ['cs-CZ', 'en-GB', 'en-US', 'de-DE', 'pl-PL', 'es-ES', 'it-IT'], template_image_hosts: [], template_max_blocks: 150, template_version_retention_days: 365, template_test_sends_per_user_per_day: 20, double_opt_in_ttl_hours: 72, double_opt_in_max_per_address_per_day: 3, pending_subscriber_retention_days: 7, form_min_fill_seconds: 3, form_token_ttl_seconds: 7200, form_pow_difficulty: 16, form_quota_per_minute: 120, form_quota_per_ip_per_minute: 10, unsubscribe_quota_per_ip_per_minute: 120, crm_reconciliation_interval_hours: 24, crm_sync_page_size: 100, outbox_retry_base_seconds: 30, outbox_retry_max_seconds: 21600, outbox_max_attempts: 15, soft_bounce_suppress_after: 5, crm_field_catalog_refresh_hours: 24, crm_field_mappings_max_active: 50, crm_mapping_preview_sample_size: 50, crm_mapping_previews_per_day: 20, crm_attribute_recalculations_per_day: 2, erasure_request_due_days: 30 },
       version: 1,
     },
+    catalogs: {
+      contact: {
+        entity: 'contact',
+        fetched_at: '2026-12-30T08:00:00Z',
+        error_code: null,
+        refresh_pending: false,
+        fields: [
+          field('first_name', { personal: true }),
+          field('email', { personal: true, mappable: false, not_mappable_reason: 'subscriber_address', target_types: [] }),
+          field('status', { crm_type: 'enum', target_types: ['string'] }),
+          field('custom.segment', { crm_type: 'enum', custom_type: 'picklist', label: 'Segment', target_types: ['string'] }),
+          field('custom.obrat', { crm_type: 'money', custom_type: 'money', label: 'Roční obrat', target_types: ['number'] }),
+          field('custom.poznamka', { custom_type: 'long_text', label: 'Poznámka', personal: true, mappable: false, not_mappable_reason: 'free_text', target_types: [] }),
+        ],
+      },
+      lead: { entity: 'lead', fetched_at: null, error_code: 'crm_503', refresh_pending: false, fields: [] },
+    },
+    mappings: [
+      { id: '9a300000-0000-4000-8000-000000000001', crm_entity: 'contact', crm_field: 'custom.segment', attribute_key: 'segment', attribute_type: 'string', currency: null, label: 'Segment', purposes: ['segmentation'], personal: false, status: 'active', warnings: { records: 0, by_code: {} }, created_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-28T08:00:00Z', updated_at: '2026-12-28T08:00:00Z', version: 1 },
+      { id: '9a300000-0000-4000-8000-000000000002', crm_entity: 'contact', crm_field: 'custom.obrat', attribute_key: 'obrat', attribute_type: 'number', currency: 'CZK', label: 'Roční obrat', purposes: ['segmentation', 'personalization'], personal: false, status: 'active', warnings: { records: 2, by_code: { other_currency: 2 } }, created_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-28T08:05:00Z', updated_at: '2026-12-28T08:05:00Z', version: 1 },
+    ],
+    previews: [],
+    recalculations: [{ id: '9a400000-0000-4000-8000-000000000001', state: 'done', records: 240, subscribers: 180, accepted: 350, rejected: 2, removed: 0, error_code: null, requested_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-28T09:00:00Z', started_at: '2026-12-28T09:00:05Z', finished_at: '2026-12-28T09:02:00Z' }],
+    erasureRequests: [
+      { id: '9a250000-0000-4000-8000-000000000001', subscriber_id: '9c000000-0000-4000-8000-000000000004', email: 'eva.kralova@example.com', state: 'pending', reason_code: 'subject_request', requested_by: OTHER_ADMIN, requested_at: '2026-12-29T08:00:00Z', due_at: '2027-01-28T08:00:00Z', overdue: false, decided_by: null, decided_at: null, rejection_code: null, counts: null, version: 1 },
+      { id: '9a250000-0000-4000-8000-000000000002', subscriber_id: '9c000000-0000-4000-8000-000000000003', email: null, state: 'completed', reason_code: 'objection', requested_by: '0b000000-0000-4000-8000-000000000001', requested_at: '2026-12-10T08:00:00Z', due_at: '2027-01-09T08:00:00Z', overdue: false, decided_by: OTHER_ADMIN, decided_at: '2026-12-11T08:00:00Z', rejection_code: null, counts: { subscribers: 1, consent_states: 2, doi_requests: 0, attributes: 0 }, version: 2 },
+    ],
     templates: [sampleTemplate()],
     identity: { legal_name: 'Example s.r.o.', address: 'Ukázková 1, 110 00 Praha 1', registration: 'IČO 12345678', version: 1, updated_at: '2026-12-20T08:00:00Z' },
     locales: [
@@ -201,11 +250,94 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst' } = {}) {
       if (path === '/v1/suppressions') return { items: clone(data.suppressions), next_cursor: null } as T
       if (path === '/v1/settings/allowed-origins') return { items: clone(data.origins) } as T
       if (path === '/v1/settings/policies') return clone(data.policies) as T
+      const catalog = /^\/v1\/crm-fields\/(contact|lead)$/.exec(path)
+      if (catalog) {
+        need('mk:mappings:read')
+        return clone(data.catalogs[catalog[1] as 'contact']) as T
+      }
+      if (path === '/v1/crm-field-mappings') {
+        need('mk:mappings:read')
+        return { items: clone(data.mappings) } as T
+      }
+      const preview = /^\/v1\/crm-mapping-previews\/([^/]+)$/.exec(path)
+      if (preview) {
+        const p = data.previews.find((x) => x.id === preview[1])
+        if (!p) throw problem(404, 'not-found')
+        // Náhled počítá worker, testovací API ho dokončí při prvním čtení.
+        Object.assign(p, { state: 'done', sampled: 50, accepted: 46, empty: 3, rejected: { records: 1, by_code: { other_currency: 1 } }, linked_subscribers: 180, finished_at: now() })
+        return clone(p) as T
+      }
+      if (path === '/v1/crm-attribute-recalculations') {
+        need('mk:mappings:read')
+        for (const r of data.recalculations) if (r.state === 'queued') Object.assign(r, { state: 'done', records: 240, subscribers: 180, accepted: 352, rejected: 0, removed: 2, started_at: now(), finished_at: now() })
+        return { items: clone(data.recalculations) } as T
+      }
+      if (path === '/v1/privacy/erasure-requests') {
+        need('mk:privacy:read')
+        return { items: clone(data.erasureRequests), next_cursor: null } as T
+      }
       throw problem(404, 'not-found')
     },
-    async post<T>(path: string, body: unknown): Promise<T> {
+    async post<T>(path: string, body: unknown, opts: { ifMatch?: number } = {}): Promise<T> {
       calls.push({ method: 'POST', path, body })
-      const b = body as Record<string, unknown>
+      const b = (body ?? {}) as Record<string, unknown>
+      const refresh = /^\/v1\/crm-fields\/(contact|lead)\/refresh$/.exec(path)
+      if (refresh) {
+        need('mk:mappings:write')
+        const c = data.catalogs[refresh[1] as 'contact']
+        if (!c.fields.length) c.fields = [field('company_name', { personal: true }), field('custom.segment', { crm_type: 'enum', custom_type: 'picklist', label: 'Segment', target_types: ['string'] })]
+        Object.assign(c, { fetched_at: now(), error_code: null, refresh_pending: false })
+        return clone(c) as T
+      }
+      if (path === '/v1/crm-field-mappings') {
+        need('mk:mappings:write')
+        const entity = b.crm_entity as 'contact' | 'lead'
+        const f = data.catalogs[entity].fields.find((x) => x.key === b.crm_field)
+        if (!f) throw problem(422, 'validation', [{ field: 'crm_field', message: text('api.crm.pole_neexistuje').replace('{field}', String(b.crm_field)) }])
+        if (f.personal && b.personal_data_acknowledged !== true) throw problem(422, 'validation', [{ field: 'personal_data_acknowledged', message: text('api.crm.osobni_udaj_potvrzeni') }])
+        if (data.mappings.some((m) => m.status === 'active' && m.crm_entity === entity && m.crm_field === b.crm_field)) throw problem(409, 'conflict')
+        const m: Schemas['CrmFieldMapping'] = { id: id(), crm_entity: entity, crm_field: String(b.crm_field), attribute_key: String(b.attribute_key), attribute_type: b.attribute_type as 'string', currency: (b.currency as string | undefined) ?? null, label: String(b.label), purposes: b.purposes as Schemas['MappingPurpose'][], personal: f.personal, status: 'active', warnings: { records: 0, by_code: {} }, created_by: data.user.id, created_at: now(), updated_at: now(), version: 1 }
+        data.mappings.push(m)
+        return clone(m) as T
+      }
+      if (path === '/v1/crm-mapping-previews') {
+        need('mk:mappings:write')
+        const p: Schemas['MappingPreview'] = { id: id(), crm_entity: b.crm_entity as 'contact', crm_field: String(b.crm_field), attribute_type: b.attribute_type as 'string', currency: (b.currency as string | undefined) ?? null, state: 'pending', sampled: 0, accepted: 0, empty: 0, rejected: { records: 0, by_code: {} }, linked_subscribers: 0, error_code: null, requested_by: data.user.id, created_at: now(), finished_at: null }
+        data.previews.push(p)
+        return clone(p) as T
+      }
+      if (path === '/v1/crm-attribute-recalculations') {
+        need('mk:mappings:write')
+        const r: Schemas['AttributeRecalculation'] = { id: id(), state: 'queued', records: 0, subscribers: 0, accepted: 0, rejected: 0, removed: 0, error_code: null, requested_by: data.user.id, created_at: now(), started_at: null, finished_at: null }
+        data.recalculations.unshift(r)
+        return clone(r) as T
+      }
+      if (path === '/v1/privacy/erasure-requests') {
+        need('mk:privacy:request')
+        const s = data.subscribers.find((x) => x.id === b.subscriber_id)
+        if (!s) throw problem(404, 'not-found')
+        if (s.crm_contact_id || s.crm_lead_id) throw problem(409, 'conflict', undefined, text('api.privacy.spravuje_crm'))
+        const r: Schemas['ErasureRequest'] = { id: id(), subscriber_id: s.id, email: s.email, state: 'pending', reason_code: b.reason_code as 'subject_request', requested_by: data.user.id, requested_at: now(), due_at: '2027-01-28T09:30:00.000Z', overdue: false, decided_by: null, decided_at: null, rejection_code: null, counts: null, version: 1 }
+        data.erasureRequests.unshift(r)
+        Object.assign(s, { locked: true, erasure_request_id: r.id })
+        return clone(r) as T
+      }
+      const decision = /^\/v1\/privacy\/erasure-requests\/([^/]+)\/(approval|rejection|withdrawal)$/.exec(path)
+      if (decision) {
+        const r = data.erasureRequests.find((x) => x.id === decision[1])
+        if (!r) throw problem(404, 'not-found')
+        if (r.version !== opts.ifMatch) throw problem(412, 'precondition-failed')
+        if (decision[2] !== 'withdrawal' && r.requested_by === data.user.id) throw problem(403, 'forbidden', undefined, text('api.privacy.schvaluje_jina_osoba'))
+        const s = data.subscribers.find((x) => x.id === r.subscriber_id)!
+        const state = decision[2] === 'approval' ? 'completed' : decision[2] === 'rejection' ? 'rejected' : 'withdrawn'
+        Object.assign(r, { state, decided_by: data.user.id, decided_at: now(), version: r.version + 1, rejection_code: state === 'rejected' ? b.rejection_code : null })
+        if (state === 'completed') {
+          Object.assign(r, { email: null, counts: { subscribers: 1, consent_states: 2, doi_requests: 0, attributes: 0 } })
+          Object.assign(s, { email: null, status: 'erased', consents: [], evidence: [] })
+        }
+        Object.assign(s, { locked: false, erasure_request_id: null })
+        return clone(r) as T
+      }
       const withdraw = /^\/v1\/subscribers\/([^/]+)\/consents\/([^/]+)\/withdraw$/.exec(path)
       if (withdraw) {
         need('mk:consents:withdraw')
@@ -319,6 +451,14 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst' } = {}) {
         if (f.version !== opts.ifMatch) throw problem(412, 'precondition-failed')
         Object.assign(f, b, { version: f.version + 1, updated_at: now() })
         return clone(f) as T
+      }
+      const mapping = /^\/v1\/crm-field-mappings\/([^/]+)$/.exec(path)
+      if (mapping) {
+        need('mk:mappings:write')
+        const m = data.mappings.find((x) => x.id === mapping[1])!
+        if (m.version !== opts.ifMatch) throw problem(412, 'precondition-failed')
+        Object.assign(m, b, { version: m.version + 1, updated_at: now() })
+        return clone(m) as T
       }
       if (path === '/v1/settings/policies') {
         need('mk:settings:admin')
