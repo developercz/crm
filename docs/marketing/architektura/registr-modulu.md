@@ -20,16 +20,17 @@ Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`
 | Modul | Kategorie | Závisí na | Port | Operace a práce |
 |---|---|---|---|---|
 | tenants | platforma | | `TenantsPort.info` | getCurrentUser, getMessageBundle |
-| settings | platforma | tenants | `SettingsPort.activeOrigins` | politiky, povolené původy |
+| settings | platforma | tenants | `SettingsPort.activeOrigins`, `SettingsPort.senderIdentity` | politiky, povolené původy, identifikace odesílatele |
 | audit | platforma | tenants | | listAudit |
 | audience | doménový | tenants | `AudiencePort` (odběratelé, odkazy na CRM, zámky výmazu s původem, výmaz, úklid, atributy z CRM) | |
 | delivery | doménový | tenants, audience | `DeliveryPort` (potlačení, denní strop potvrzení, zpráva double opt-in, blokace odesílání) | potlačovací seznam, outbox `delivery.send_doi`, inbox poskytovatele |
 | consent | doménový | tenants, audience, delivery | `ConsentPort` (účely, žádost, stav, výmaz, přehrání deníku) | odběratelé a souhlasy, účely, potvrzení, preference, odhlášení, outbox `consent.complaint_received`, úloha `consent.pending_cleanup` |
 | forms | doménový | tenants, settings, audience, consent, delivery | | formuláře, kód pro vložení, veřejné odeslání |
+| templates | doménový | tenants, settings, audience, delivery | `TemplatesPort` (připnutí verze pro kampaň, vykreslení připnuté verze pro příjemce) | šablony a verze, jazyky šablon, náhled s ukázkovými daty a s daty odběratele, testovací odeslání, outbox `templates.send_test`, úloha `templates.prune_versions` |
 | privacy | doménový | tenants, audience, consent, delivery | `PrivacyPort` (výmaz z CRM s deníkem, přehrání, počet žádostí po lhůtě) | žádosti o výmaz odběratele bez vazby na CRM se schválením druhou osobou (ADR-269) |
 | crm_connector | konektor | tenants, audience, privacy | | katalog polí, mapování na atributy, náhled a přepočet (ADR-265 až ADR-268), inbox CRM, outbox `crm_connector.confirm_erasure`, `crm_connector.refresh_field_catalog`, `crm_connector.preview_mapping` a `crm_connector.recalculate`, úlohy `crm_connector.reconcile` a `crm_connector.field_catalog` |
 
-Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Konektor CRM zpracuje události kontaktů `contact.created`, `contact.updated`, `contact.archived`, `contact.merged` a leadů `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged` (lead nemá událost úpravy, změny zachytí rekonciliace) a události výmazu. Že je CRM všechny nabízí a že klient CRM volá jen operace, parametry a pole veřejné části kontraktu CRM, hlídá `test/crm-contract.test.ts` (ADR-256). Sdílené balíčky: `@crm/standard-webhooks` a `@crm/i18n-runtime`, `@crm/outbound-gateway` přibude s M6 (ADR-255). Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
+Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, ADR-240). Konektor CRM zpracuje události kontaktů `contact.created`, `contact.updated`, `contact.archived`, `contact.merged` a leadů `lead.created`, `lead.status_changed`, `lead.converted`, `lead.merged` (lead nemá událost úpravy, změny zachytí rekonciliace) a události výmazu. Že je CRM všechny nabízí a že klient CRM volá jen operace, parametry a pole veřejné části kontraktu CRM, hlídá `test/crm-contract.test.ts` (ADR-256). Sdílené balíčky: `@crm/standard-webhooks`, `@crm/i18n-runtime` a `@crm/email-templates` (model, kontrola, výběr jazyka a vykreslení šablon, stejné v API i ve webu, ADR-258), `@crm/outbound-gateway` přibude s M6 (ADR-255). Modul templates posílá testovací e-mail přes port `EmailTransport`, který mu předává registr a delivery ho znovu vyváží ze svého indexu. Seznam odběratelů je v modulu consent, protože detail nese souhlasy a potlačení a consent závisí na audience i delivery.
 
 ## Fronty a úlohy
 
@@ -43,8 +44,10 @@ Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_ba
 | `crm_connector.refresh_field_catalog` | outbox | načtení katalogu polí entity z CRM, chyba jako kód v katalogu |
 | `crm_connector.preview_mapping` | outbox | náhled dopadu mapování nad vzorkem, jen počty |
 | `crm_connector.recalculate` | outbox | jedna stránka přepočtu atributů, další stránku naplánuje novou zprávou |
+| `templates.send_test` | outbox | testovací e-mail šablony na ověřenou adresu uživatele, odloží se při blokaci odesílání, potlačená adresa nic nedostane (ADR-263) |
 | `crm` | inbox | události kontaktů a leadů, zámek, uvolnění a dokončení výmazu (stav potvrzení `waived` se potvrdí, ADR-250) |
 | `provider` | inbox | doručení, odrazy a stížnosti |
 | `consent.pending_cleanup` | úloha, hodinově | smaže nepotvrzená přihlášení po `pending_subscriber_retention_days` |
 | `crm_connector.reconcile` | úloha, `crm_reconciliation_interval_hours` | rekonciliace změn z CRM |
 | `crm_connector.field_catalog` | úloha, `crm_field_catalog_refresh_hours` | načtení katalogu polí kontaktu a leadu, při chybě do 5 minut znovu |
+| `templates.prune_versions` | úloha, denně | smaže staré nepřipnuté verze šablon a hotová testovací odeslání po `template_version_retention_days` (ADR-261) |

@@ -1,0 +1,28 @@
+Hello, friend
+
+We have new features and a news overview (https://www.example.com/en/news).
+
+1. faster search
+2. export
+
+Subscribed on .
+
+[New app version] (https://www.example.com/app)
+
+Try it: https://www.example.com/en/try
+
+----------
+
+Events
+
+----------
+
+You receive this e-mail because you subscribed.
+
+This is a commercial communication from Example s.r.o.
+Ukázková 1, 110 00 Praha 1
+IČO 12345678
+
+Manage subscription: https://forms.example.cz/v1/public/preferences?token=v1.t.p.s
+
+Unsubscribe: https://forms.example.cz/v1/public/preferences?token=v1.t.u.s

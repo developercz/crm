@@ -10,9 +10,10 @@
     "test": "pnpm gen:api && vitest run",
     "build": "pnpm gen:api && tsc -p tsconfig.build.json --noEmit && vite build",
     "demo": "pnpm gen:api && vite --host 127.0.0.1 --open /demo.html",
-    "e2e": "pnpm gen:api && playwright test"
+    "e2e": "pnpm gen:api && pnpm --filter @crm/email-templates build && playwright test"
   },
   "dependencies": {
+    "@crm/email-templates": "workspace:*",
     "@crm/i18n-runtime": "workspace:*",
     "@tanstack/react-query": "5.108.4",
     "oidc-client-ts": "3.5.0",

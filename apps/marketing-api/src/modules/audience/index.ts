@@ -64,6 +64,9 @@ export type AudiencePort = {
   attributesOf(tx: TenantTx, id: string): Promise<SubscriberAttribute[]>
   // Počet aktivních odběratelů propojených se záznamem entity, pro náhled dopadu mapování (ADR-267).
   countLinked(tx: TenantTx, type: CrmType): Promise<number>
+  // Údaje pro proměnné šablony (ADR-258). Jméno má jen odběratel bez vazby na CRM (ADR-249 bod 5), atributy z mapování
+  // polí CRM přibudou s M3.
+  personalization(tx: TenantTx, id: string): Promise<{ id: string; email: string | null; firstName: string | null; lastName: string | null; locale: string; status: Subscriber['status']; confirmedAt: Date | null } | null>
   // Smaže nepotvrzené odběratele z formuláře bez vazby na CRM (ADR-231 bod 3). Vrací id smazaných.
   deleteUnconfirmed(tx: TenantTx, ids: string[]): Promise<string[]>
 }
@@ -258,6 +261,10 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
     async countLinked(tx, type) {
       const r = await tx.selectFrom('audience.subscribers').select((eb) => eb.fn.countAll<string>().as('n')).where(refColumn(type), 'is not', null).where('status', '=', 'active').executeTakeFirstOrThrow()
       return Number(r.n)
+    },
+    async personalization(tx, id) {
+      const r = await tx.selectFrom('audience.subscribers').select(['id', 'email', 'first_name', 'last_name', 'locale', 'status', 'confirmed_at']).where('id', '=', id).executeTakeFirst()
+      return r ? { id: r.id, email: r.email, firstName: r.first_name, lastName: r.last_name, locale: r.locale, status: r.status as Subscriber['status'], confirmedAt: r.confirmed_at } : null
     },
     async deleteUnconfirmed(tx, ids) {
       if (!ids.length) return []

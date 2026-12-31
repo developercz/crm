@@ -267,7 +267,7 @@ function MappingDialog({ isOpen, onClose, catalogs, onSaved }: { isOpen: boolean
                 ) : null}
               </div>
             ) : null}
-            <div className="preview" aria-live="polite">
+            <div className="mapping-preview" aria-live="polite">
               {preview.data ? <PreviewResult preview={preview.data} i18n={i18n} /> : null}
             </div>
           </>

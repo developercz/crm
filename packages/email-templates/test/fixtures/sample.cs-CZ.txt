@@ -1,0 +1,29 @@
+Dobrý den, Jana
+
+Máme pro vás nové funkce a přehled novinek (https://www.example.com/novinky?utm_source=newsletter&utm_medium=email).
+
+- rychlejší vyhledávání
+- export
+
+Odběr potvrzen 20. prosince 2026.
+Dotazy na podpora@example.com
+
+[Nová verze aplikace] (https://www.example.com/app)
+
+Vyzkoušet: https://www.example.com/zkusit
+
+----------
+
+Akce
+
+----------
+
+Tento e-mail dostáváte, protože jste se přihlásili k odběru.
+
+Toto je obchodní sdělení společnosti Example s.r.o.
+Ukázková 1, 110 00 Praha 1
+IČO 12345678
+
+Nastavit odběr: https://forms.example.cz/v1/public/preferences?token=v1.t.p.s
+
+Odhlásit odběr: https://forms.example.cz/v1/public/preferences?token=v1.t.u.s

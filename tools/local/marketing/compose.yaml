@@ -13,7 +13,7 @@ x-marketing-env: &marketing-env
   VALKEY_URL: redis://mk-valkey:6379
   # Lokálně náhradní transport v paměti, nic se neodesílá. Ve staging a produkci ho konfigurace odmítne (ADR-226).
   EMAIL_TRANSPORT: memory
-  MARKETING_SENDERS: '{"7e000000-0000-4000-8000-000000000001":{"transactional":"Potvrzení odběru <potvrzeni@info.localhost>"}}'
+  MARKETING_SENDERS: '{"7e000000-0000-4000-8000-000000000001":{"transactional":"Potvrzení odběru <potvrzeni@info.localhost>","bulk":"Novinky <novinky@news.localhost>"}}'
   S3_ENDPOINT: http://mk-s3:9090
   S3_FORCE_PATH_STYLE: "true"
   CONSENT_JOURNAL_S3_BUCKET: mk-consent-journal

@@ -1,0 +1,24 @@
+{
+  "name": "@crm/email-templates",
+  "private": true,
+  "type": "module",
+  "description": "Model šablon e-mailů Marketingu ze stromu bloků, kontrola, výběr jazykové varianty a vykreslení do HTML e-mailu a textové verze (ADR-258 až ADR-261). Stejná kontrola v API i ve webu. Bez závislostí, bez Node a bez DOM.",
+  "exports": {
+    ".": {
+      "crm-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

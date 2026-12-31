@@ -1,0 +1,26 @@
+# Obrazovky webu Marketingu
+
+Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se ukáže jen s oprávněním z katalogu kontraktu, API operaci bez oprávnění stejně odmítne. Každá obrazovka je v testech v prohlížeči ověřená na WCAG 2.2 AA včetně kontrastu a reflow 320 CSS px (`e2e/screens.spec.ts`).
+
+| Obrazovka | Cesta | Oprávnění | Obsah |
+|---|---|---|---|
+| Odběratelé | `/subscribers` | mk:subscribers:read | seznam, hledání přesnou adresou |
+| Detail odběratele | `/subscribers/:id` | mk:subscribers:read | souhlasy, důkazy, odvolání souhlasu za odběratele (mk:consents:withdraw) |
+| Účely souhlasu | `/purposes` | mk:purposes:read | účely s verzemi textů, úprava s mk:purposes:write |
+| Formuláře | `/forms`, `/forms/new`, `/forms/:id` | mk:forms:read | editor formuláře a kód pro vložení |
+| Šablony e-mailů | `/templates` | mk:templates:read | seznam šablon s jazyky, platnou verzí a stavem |
+| Editor šablony | `/templates/new`, `/templates/:id` | mk:templates:read, úpravy mk:templates:write | viz níže |
+| Potlačené adresy | `/suppressions` | mk:suppressions:read | seznam, ruční přidání a odebrání ruční položky |
+| Nastavení | `/settings` | mk:settings:read, změny mk:settings:admin | povolené weby formulářů, identifikace odesílatele, domény obrázků šablon, pravidla |
+
+## Editor šablony (ADR-264)
+
+- **Základní údaje:** název, jazyk úprav, výchozí jazyk, přidání jazyka jen ze seznamu jazyků s povinnými texty patičky (`GET /v1/template-locales`), odebrání jazyka, předmět a úvodní text v jazyce úprav.
+- **Bloky:** seznam (GridList) s výběrem, přetažením za úchyt myší i klávesnicí (Enter, šipky, Enter) a tlačítky posunout nahoru, dolů a odebrat. Patička je vždy poslední a nejde smazat. Tlačítka Přidat nadpis, text, obrázek, tlačítko, oddělovač, mezeru a sloupce vkládají blok před patičku. Blok s chybou má odznak s počtem chyb.
+- **Vlastnosti bloku:** texty v jazyce úprav se zápisem `**tučně**`, `_kurzíva_`, `[text](https://adresa)`, `{{first_name|výchozí}}`, odstavce prázdným řádkem a odrážky `- `, dále zarovnání, barvy `#rrggbb`, odsazení, u obrázku adresa, popis, šířka a odkaz, u sloupců počet sloupců a bloky každého sloupce.
+- **Uložení:** kontrola stejnou funkcí jako API, souhrn chyb dostane fokus a odkazuje na blok. Každé uložení obsahu je nová verze.
+- **Náhled:** tlačítko Zobrazit náhled, přepínač Počítač (640 px) a Mobil (360 px), iframe se sandbox bez oprávnění v posuvné oblasti, textová verze. S oprávněním mk:templates:preview_personal náhled pro odběratele podle celé adresy v jeho jazykové variantě.
+- **Testovací e-mail:** s mk:templates:test_send pošle uloženou verzi v jazyce úprav s ukázkovými daty na ověřenou adresu přihlášeného. Při neuložených změnách je tlačítko neaktivní.
+- **Verze:** seznam verzí s příznakem platná a připnutá, starší verzi jde načíst do editoru a uložit jako novou.
+
+Analytik vidí šablonu jen pro čtení, bez přidávání bloků, uložení, náhledu pro odběratele a testovacího e-mailu (`test/templates.test.tsx`).

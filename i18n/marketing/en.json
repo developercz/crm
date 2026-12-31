@@ -1,0 +1,9 @@
+{
+  "email.footer.notice": "This is a commercial communication. Sender: {legal_name}",
+  "email.footer.unsubscribe": "Unsubscribe",
+  "email.footer.preferences": "Manage subscription",
+  "email.sample.first_name": "Jane",
+  "email.sample.last_name": "Doe",
+  "email.sample.email": "jane.doe@example.com",
+  "email.test.subject": "[Test] {subject}"
+}

@@ -17,7 +17,7 @@ describe('web Marketingu', () => {
   it('úvodní stránka přejde na první obrazovku podle oprávnění a navigace odpovídá oprávněním', async () => {
     const { view } = await open('/', 'Odběratelé', { role: 'analyst' })
     const nav = screen.getByRole('navigation', { name: 'Hlavní navigace' })
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Odběratelé', 'Účely souhlasu', 'Formuláře', 'Potlačené adresy', 'Pole z CRM', 'Nastavení'])
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Odběratelé', 'Účely souhlasu', 'Formuláře', 'Šablony e-mailů', 'Potlačené adresy', 'Pole z CRM', 'Nastavení'])
     expect(await axeViolations(view.container)).toEqual([])
   })
 
@@ -223,7 +223,7 @@ describe('web Marketingu', () => {
     await user.click(within(approve).getByRole('button', { name: 'Vymazat odběratele' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(await screen.findByText('Odběratel je vymazaný.')).toBeTruthy()
-    expect(data.erasureRequests.find((r) => r.id === '9a200000-0000-4000-8000-000000000001')).toMatchObject({ state: 'completed', email: null })
+    expect(data.erasureRequests.find((r) => r.id === '9a250000-0000-4000-8000-000000000001')).toMatchObject({ state: 'completed', email: null })
   })
 
   it('žádosti o výmaz: zamítnutí s kódem důvodu a přístupnost seznamu', async () => {

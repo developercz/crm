@@ -175,6 +175,7 @@ function registerApi(app: FastifyInstance, deps: AppDeps, ops: Operation[], send
           permissions: permissionsFor(deps.contract, identity.roles),
           displayName: identity.displayName,
           clientId: identity.clientId,
+          verifiedEmail: identity.verifiedEmail,
         }
         try {
           authorize(deps.contract, op, principal.permissions)

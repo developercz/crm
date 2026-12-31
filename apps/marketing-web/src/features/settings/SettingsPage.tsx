@@ -12,6 +12,8 @@ export function SettingsPage() {
     <>
       <PageHeader title={t('web.settings.title')} />
       <Origins />
+      <SenderIdentity />
+      <ImageHosts />
       <Policies />
     </>
   )
@@ -75,7 +77,7 @@ function Origins() {
   )
 }
 
-const POLICY_KEYS = ['double_opt_in_ttl_hours', 'double_opt_in_max_per_address_per_day', 'pending_subscriber_retention_days', 'form_min_fill_seconds', 'form_pow_difficulty', 'form_quota_per_ip_per_minute', 'crm_reconciliation_interval_hours', 'soft_bounce_suppress_after', 'crm_attribute_recalculations_per_day', 'erasure_request_due_days'] as const
+const POLICY_KEYS = ['double_opt_in_ttl_hours', 'double_opt_in_max_per_address_per_day', 'pending_subscriber_retention_days', 'form_min_fill_seconds', 'form_pow_difficulty', 'form_quota_per_ip_per_minute', 'crm_reconciliation_interval_hours', 'soft_bounce_suppress_after', 'template_max_blocks', 'template_version_retention_days', 'template_test_sends_per_user_per_day', 'crm_attribute_recalculations_per_day', 'erasure_request_due_days'] as const
 
 function Policies() {
   const api = useApi()
@@ -147,6 +149,120 @@ function Policies() {
         </p>
         <ProblemAlert error={save.error} />
       </form>
+    </section>
+  )
+}
+
+// Identifikace odesílatele v patičce každé obchodní zprávy (ADR-260). Bez ní nejde šablonu testovacím e-mailem poslat.
+function SenderIdentity() {
+  const api = useApi()
+  const session = useSession()
+  const { t } = useI18n()
+  const client = useQueryClient()
+  const q = useQuery({ queryKey: ['sender-identity'], queryFn: () => api.get<Schemas['SenderIdentity']>('/v1/settings/sender-identity') })
+  const [form, setForm] = useState({ legal_name: '', address: '', registration: '' })
+  const [saved, setSaved] = useState(false)
+  useEffect(() => {
+    if (q.data) setForm({ legal_name: q.data.legal_name ?? '', address: q.data.address ?? '', registration: q.data.registration ?? '' })
+  }, [q.data])
+  const save = useMutation({
+    mutationFn: () => api.put<Schemas['SenderIdentity']>('/v1/settings/sender-identity', { legal_name: form.legal_name, address: form.address, registration: form.registration.trim() || null }, { ifMatch: q.data!.version }),
+    onSuccess: (data) => {
+      client.setQueryData(['sender-identity'], data)
+      setSaved(true)
+    },
+  })
+  const admin = session.can('mk:settings:admin')
+  const errors = save.error instanceof ApiError ? save.error.fieldErrors() : {}
+  if (q.isPending) return <Loading />
+  const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }))
+  return (
+    <section aria-labelledby="identity-title" className="panel">
+      <h2 id="identity-title">{t('web.settings.identity_title')}</h2>
+      <p className="hint">{t('web.settings.identity_hint')}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          setSaved(false)
+          save.mutate()
+        }}
+      >
+        <Field label={t('web.settings.identity_legal_name')} name="legal_name" value={form.legal_name} onChange={set('legal_name')} isRequired isReadOnly={!admin} {...(errors.legal_name ? { error: errors.legal_name } : {})} />
+        <Field label={t('web.settings.identity_address')} name="address" value={form.address} onChange={set('address')} isRequired isReadOnly={!admin} {...(errors.address ? { error: errors.address } : {})} />
+        <Field label={t('web.settings.identity_registration')} name="registration" value={form.registration} onChange={set('registration')} isReadOnly={!admin} description={t('web.settings.identity_registration_hint')} />
+        {admin ? (
+          <div className="actions">
+            <Btn type="submit" isDisabled={save.isPending}>
+              {t('web.settings.identity_save')}
+            </Btn>
+          </div>
+        ) : null}
+        <p role="status" className="status">
+          {saved ? t('web.settings.identity_saved') : ''}
+        </p>
+        <ProblemAlert error={save.error && !Object.keys(errors).length ? save.error : null} />
+      </form>
+    </section>
+  )
+}
+
+// Domény obrázků šablon (politika template_image_hosts, ADR-259). Jedna doména na řádek.
+function ImageHosts() {
+  const api = useApi()
+  const session = useSession()
+  const { t } = useI18n()
+  const client = useQueryClient()
+  const q = useQuery({ queryKey: ['policies'], queryFn: () => api.get<Schemas['Policies']>('/v1/settings/policies') })
+  const current = ((q.data?.values as Record<string, unknown> | undefined)?.template_image_hosts as string[] | undefined) ?? []
+  const [text, setText] = useState('')
+  const [reason, setReason] = useState('')
+  const [saved, setSaved] = useState(false)
+  useEffect(() => setText(current.join('\n')), [q.data])
+  const save = useMutation({
+    mutationFn: () => api.patch<Schemas['Policies']>('/v1/settings/policies', { values: { template_image_hosts: [...new Set(text.split('\n').map((h) => h.trim().toLowerCase()).filter(Boolean))] }, reason }, { ifMatch: q.data!.version }),
+    onSuccess: (data) => {
+      client.setQueryData(['policies'], data)
+      setReason('')
+      setSaved(true)
+    },
+  })
+  const admin = session.can('mk:settings:admin')
+  const errors = save.error instanceof ApiError ? Object.entries(save.error.fieldErrors()).filter(([k]) => k.startsWith('values.template_image_hosts')).map(([, v]) => v) : []
+  if (q.isPending) return <Loading />
+  return (
+    <section aria-labelledby="image-hosts-title" className="panel">
+      <h2 id="image-hosts-title">{t('web.settings.image_hosts_title')}</h2>
+      <p className="hint">{t('web.settings.image_hosts_hint')}</p>
+      {admin ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            setSaved(false)
+            save.mutate()
+          }}
+        >
+          <Field label={t('web.settings.image_hosts')} name="image_hosts" value={text} onChange={setText} multiline description={t('web.settings.image_hosts_field_hint')} {...(errors.length ? { error: errors.join(' ') } : {})} />
+          <Field label={t('web.settings.image_hosts_reason')} name="image_hosts_reason" value={reason} onChange={setReason} isRequired />
+          <div className="actions">
+            <Btn type="submit" isDisabled={save.isPending}>
+              {t('web.settings.image_hosts_save')}
+            </Btn>
+          </div>
+          <p role="status" className="status">
+            {saved ? t('web.settings.saved') : ''}
+          </p>
+        </form>
+      ) : current.length ? (
+        <ul className="plain-list">
+          {current.map((h) => (
+            <li key={h}>
+              <code>{h}</code>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty text={t('web.settings.image_hosts_empty')} />
+      )}
     </section>
   )
 }

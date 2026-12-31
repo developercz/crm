@@ -1,0 +1,13 @@
+Hello, Jane
+
+More on the website (https://www.example.com/en)
+
+----------
+
+This is a commercial communication. Sender: Example s.r.o.
+Ukázková 1, 110 00 Praha 1
+IČO 12345678
+
+Manage subscription: https://forms.test/v1/public/preferences
+
+Unsubscribe: https://forms.test/v1/public/preferences

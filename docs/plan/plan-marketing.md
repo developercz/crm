@@ -1,6 +1,6 @@
 # Plán: vlastní marketingový nástroj
 
-Stav k 29. 12. 2026. ADR-221 až ADR-231 schválené vlastníkem 29. 12. 2026, vlastník dal pokyn k implementaci. První část okruhu MK (kostra a souhlasy) je ve větvi `feat/mk1-marketing`, stav je v oddílu 22. Rozhodnutí z implementace jsou navržená jako ADR-240 až ADR-249.
+Stav k 31. 12. 2026. ADR-221 až ADR-231 schválené vlastníkem 29. 12. 2026, vlastník dal pokyn k implementaci. První část okruhu MK (kostra a souhlasy) je ve větvi `feat/mk1-marketing`, stav je v oddílu 22. Rozhodnutí z implementace jsou ADR-240 až ADR-249, šablony M7 ve větvi `feat/marketing-m7-sablony` jako ADR-258 až ADR-264.
 
 Pracovní název aplikace v dokumentu je **Marketing**. Obchodní název určí vlastník.
 
@@ -315,7 +315,9 @@ Z toho v návrhu: každá obchodní zpráva nese označení obchodního sdělen�
 
 **Dalších šest zemí (Německo, Polsko, Španělsko, Itálie, Spojené království, USA)** mají vlastní provedení ePrivacy, UK PECR a v USA CAN-SPAM. Neověřoval jsem je. Návrh je drží jako pravidla v konfiguraci účelu po zemi subjektu (právní základ, povinné texty patičky), obsah dodá právník (P9).
 
-## 11. Šablony (bez samostatného ADR, pravidla bezpečnosti v ADR-226)
+## 11. Šablony (pravidla bezpečnosti v ADR-226, implementace M7 v ADR-258 až ADR-264)
+
+Implementace upřesnila tento oddíl: sekce je vlastnost bloku (pozadí, odsazení), proměnné jsou uzly textu, sdílený balíček `packages/email-templates` nese model, kontrolu i vykreslení, snímek pro kampaň je neměnná připnutá verze a podmíněné bloky přijdou s M8 (ADR-258, ADR-261). Text níže je původní návrh.
 
 - **Editor bloků:** šablona je strom JSON bloků (sekce, sloupce, text, obrázek, tlačítko, oddělovač, patička, blok s proměnnou). Editor ve webu s přetažením i klávesnicí, náhled na šířce mobilu a počítače. Text v blocích je omezený rich text (tučné, kurzíva, odkaz, seznam), ne libovolné HTML.
 - **Vykreslení** na serveru ze stromu do HTML pro e-mail (tabulky a vložené styly kvůli klientům pošty) a vždy i textová verze. Knihovna pro e-mailové HTML (například MJML) se posoudí v M5 podle licence a závislostí, jinak vlastní vykreslovač. CSP webu (ADR-157) se náhledu netýká, náhled běží v sandboxovaném iframe bez skriptů.
@@ -483,12 +485,13 @@ První část okruhu MK, větev `feat/mk1-marketing` (29. 12. 2026), ADR-240 až
 | M1 kostra | Hotovo: `apps/marketing-api` (procesy api, public, inbound a worker z jednoho image), registr modulů s porty a architektonickými testy, kontrakt `docs/marketing/api/marketing-openapi-v0.1.yaml` (fail-closed, trasa mimo kontrakt zastaví start), vlastní Postgres s `tenant_id` a vynucenou RLS a testem izolace, sondy a metriky na portu 9000, `apps/marketing-web` s ukázkou bez backendu, image, Kustomize base a overlay, CI. Sdílené balíčky `packages/standard-webhooks` a `packages/i18n-runtime` používá Marketing i CRM, `packages/outbound-gateway` je vyčleněný z CRM a CRM ho používá (ADR-246, ADR-255). Zbývá: zapojení `packages/outbound-gateway` do Marketingu s M6, release workflow image Marketingu, OpenTelemetry, replay-cli, překlady textů za běhu, ArgoCD aplikace. |
 | M1 identita | Hotovo: role a oprávnění v kontraktu, token 300 s s iat, tenant z vydavatele, realm marketing a zprostředkování identity z realmu CRM pro lokální prostředí (`tools/local/marketing`). Zbývá: Terraform realmu v prostředích (mimo tým), ruční průchod lokálního prostředí s Dockerem. |
 | M2 změny CRM | Hotovo v main (kontrakt v1.53, ADR-232 až ADR-238). Navazující úpravy ve větvi `feat/mk1-navazujici` (kontrakt v1.54, ADR-250 až ADR-256): prominutí potvrzení výmazu pozastaveného klienta, upozornění adminů v aplikaci na chybějící potvrzení, `crm:privacy:participate` jen pro klienty, jazyk komunikace v importu, mapování konverze bez polí spravovaných integrací. Přehled v `docs/marketing/provoz/sladeni-s-crm.md`. Oddělení povinností u prominutí ve větvi `feat/prominuti-oddeleni-povinnosti` (kontrakt v1.55, ADR-257): prominout nesmí ten, kdo klienta pozastavil. |
-| M3 konektor CRM | Hotovo s kontraktovým testem klienta proti `docs/integrace/crm-public-api.yaml` (ADR-256): webhooky se Standard Webhooks, dočtení, pořadí podle verze, sloučení, změna adresy, rekonciliace podle `updated_since` včetně oznámení výmazu, `preferred_locale`, odpověď stavu souhlasu pro konektor CRM. Ve větvi `feat/marketing-m3-m12` (kontrakt Marketingu v0.3, ADR-265 až ADR-268, čeká na schválení): katalog polí kontaktu a leadu z veřejného API CRM načítaný workerem, mapování standardních i vlastních polí na atributy odběratele s povinným účelem a potvrzením osobního údaje, nemapovatelná pole podle minimalizace, převod typů s varováním jen s kódem, zpětná nepůsobnost, náhled dopadu jen s počty, přepočet stávajících odběratelů s auditem, jedním během a denním stropem, web Pole z CRM a atributy na detailu odběratele. Zbývá: vynucení účelu atributů v segmentech (M8) a šablonách (M7). |
+| M3 konektor CRM | Hotovo s kontraktovým testem klienta proti `docs/integrace/crm-public-api.yaml` (ADR-256): webhooky se Standard Webhooks, dočtení, pořadí podle verze, sloučení, změna adresy, rekonciliace podle `updated_since` včetně oznámení výmazu, `preferred_locale`, odpověď stavu souhlasu pro konektor CRM. Ve větvi `feat/marketing-m3-m12` (kontrakt Marketingu v0.3, ADR-265 až ADR-268 schválené 31. 12. 2026): katalog polí kontaktu a leadu z veřejného API CRM načítaný workerem, mapování standardních i vlastních polí na atributy odběratele s povinným účelem a potvrzením osobního údaje, nemapovatelná pole podle minimalizace, převod typů s varováním jen s kódem, zpětná nepůsobnost, náhled dopadu jen s počty, přepočet stávajících odběratelů s auditem, jedním během a denním stropem, web Pole z CRM a atributy na detailu odběratele. Zbývá: vynucení účelu atributů v segmentech (M8) a šablonách (M7). |
 | M4 souhlasy | Hotovo: účely s verzemi textů, stav, neměnné důkazy, deník souhlasů před potvrzením, přehrání po obnově s blokací odesílání, double opt-in s tlačítkem, centrum preferencí, odhlášení podle RFC 8058, odvolání za odběratele. Zbývá: import se zdrojem souhlasu, texty veřejných stránek v dalších jazycích. |
 | M5 formuláře | Hotovo: editor, kód pro vložení, hostovaná stránka, skript bez cookies, CORS podle povolených původů, Origin a Referer, skryté pole, časový token, výpočetní výzva, kvóty ve Valkey, denní strop potvrzení, stejná odpověď. |
 | M6 doručení | Částečně: port `EmailTransport` s vypnutým a testovacím transportem, potvrzovací zpráva přes port, webhooky poskytovatele, potlačovací seznam, hlavičky RFC 8058. Připraveno: `packages/outbound-gateway` s portem úložiště kvót `QuotaStore`, katalogem limitů od aplikace a transportem s ochranou proti SSRF (ADR-255). Zbývá: výběr poskytovatele (O1) a adaptér, implementace `QuotaStore` nad Valkey Marketingu, brána odesílání s pooly transactional a bulk a nahřívání. |
-| M12 výmaz | Hotovo: zámek, výmaz s deníkem výmazů, potvrzení do CRM, přehrání po obnově. Ve větvi `feat/marketing-m3-m12` (ADR-269 až ADR-271, čeká na schválení): výmaz odběratele bez vazby na CRM žádostí se schválením jiným držitelem `mk:privacy:approve`, okamžitý zámek, odmítnutí propojeného odběratele s odkazem do CRM, stažení, zamítnutí s kódem, lhůta jako politika s metrikou a alertem, deník výmazů s `origin: marketing` a přehrání po obnově, web Žádosti o výmaz a žádost z detailu odběratele. Zbývá: stanovisko právníka P6 a P7. |
-| M7 až M11, M13, M14 | Nezačato. |
+| M12 výmaz | Hotovo: zámek, výmaz s deníkem výmazů, potvrzení do CRM, přehrání po obnově. Ve větvi `feat/marketing-m3-m12` (ADR-269 až ADR-271 schválené 31. 12. 2026): výmaz odběratele bez vazby na CRM žádostí se schválením jiným držitelem `mk:privacy:approve`, okamžitý zámek, odmítnutí propojeného odběratele s odkazem do CRM, stažení, zamítnutí s kódem, lhůta jako politika s metrikou a alertem, deník výmazů s `origin: marketing` a přehrání po obnově, web Žádosti o výmaz a žádost z detailu odběratele. Zbývá: stanovisko právníka P6 a P7. |
+| M7 šablony | Hotovo ve větvi `feat/marketing-m7-sablony` (kontrakt Marketingu v0.2, ADR-258 až ADR-264 čekají na schválení vlastníkem): sdílený balíček `packages/email-templates` (strom bloků, kontrola se stejnými cestami chyb v API i webu, vykreslení do HTML e-mailu a textové verze s očekávaným výstupem v testech, výběr jazykové varianty), šablony s neměnnými verzemi, připnutím pro kampaně (port `TemplatesPort`) a uchováním podle politiky, povinná patička s identifikací odesílatele, jazyky podle politiky a balíčku povinných textů (dodaný `en`), bezpečnost bez HTML od uživatele, náhled s ukázkovými daty a s daty odběratele s auditem, testovací odeslání na ověřenou adresu přes port `EmailTransport`, editor ve webu s přetažením, náhledem desktop a mobil a verzemi, CSP webu pro náhled. Zbývá: podmíněné bloky a atributy z CRM v proměnných (M8 a M3), nahrání obrázků do vlastního úložiště (volba bucketu), další jazyky balíčků patičky (překlady za běhu nebo balíčky, revize P9), správa politiky `template_locales` ve webu. |
+| M8 až M11, M13, M14 | Nezačato. |
 
 ## Zdroje
 
@@ -518,6 +521,10 @@ Neověřeno a předáno právníkovi: přesné znění § 89 odst. 3 zákona 127
 - Klient marketing má v CRM rozsah dat celé firmy.
 - Implementace bodů CRM a dalšího kroku: větev `feat/mk1-navazujici`, kontrakt CRM v1.54, ADR-250 až ADR-256 (stav v oddílu 22).
 
+## Rozhodnutí vlastníka k M7 (otevřené)
+
+Návrhy z implementace šablon ke schválení: ADR-258 až ADR-264, texty patičky v angličtině (`i18n/marketing/en.json`) ke kontrole s právníkem (P9), adresa `bulk` v `MARKETING_SENDERS` po prostředích a výchozí hodnoty politik `template_*`.
+
 ## Rozhodnutí vlastníka 29. 12. 2026 po navazujících úpravách
 
 - ADR-250 až ADR-256 schválené.
@@ -529,8 +536,28 @@ Neověřeno a předáno právníkovi: přesné znění § 89 odst. 3 zákona 127
 
 ## Implementace M3 mapování polí a M12 výmazu bez vazby na CRM (31. 12. 2026)
 
-Větev `feat/marketing-m3-m12`, kontrakt Marketingu `docs/marketing/api/marketing-openapi-v0.3.yaml`, ADR-265 až ADR-271 čekají na schválení vlastníkem. Souběžně vzniká kontrakt v0.2 se šablonami M7. Po jeho sloučení se v0.3 složí z v0.2 a změn této větve (seznam změn je v popisu commitu a ve zprávě vlastníkovi).
+Větev `feat/marketing-m3-m12`, kontrakt Marketingu `docs/marketing/api/marketing-openapi-v0.3.yaml`, ADR-265 až ADR-271 schválené vlastníkem 31. 12. 2026. Kontrakt v0.3 je v0.2 (šablony M7) se změnami M3 a M12, verze v0.1 a v0.2 jsou historické.
 
 - Kontrakt CRM ani `apps/api` a `apps/web` se nemění. Marketing používá operace veřejné části `GET /v1/record-fields/{entity}` a `GET /v1/custom-fields/schemas/{entity}`, které CRM už nabízí.
 - Provozní postupy: `docs/marketing/provoz/mapovani-poli.md` a `docs/marketing/provoz/vymaz.md`, alert MarketingErasureRequestOverdue.
-- Body pro vlastníka: příznak osobního údaje u standardních polí v `x-record-fields` CRM (dnes ho určuje seznam v Marketingu), výchozí lhůta `erasure_request_due_days` podle stanoviska právníka, výmaz jen rolí admin (provoz potřebuje dva adminy).
+- Rozhodnuto vlastníkem 31. 12. 2026: lhůta `erasure_request_due_days` výchozí 30 dní, role se nerozdělují (výmaz i přepočet jen admin, provoz potřebuje dva adminy), příznak osobního údaje u standardních polí doplní později CRM v `x-record-fields`.
+
+## Rozhodnutí vlastníka 31. 12. 2026 (M7, M3, M12 a poskytovatel)
+
+- ADR-258 až ADR-264 schválené. Vlastní HTML blok nebude, podmíněné bloky přijdou s M8. CSP webu Marketingu rozšířena jen o style-src-attr 'unsafe-inline' a img-src https:.
+- Výchozí politiky šablon: uchování verzí 365 dní, 20 testovacích e-mailů denně na uživatele, nejvýš 150 bloků, povolené domény obrázků zatím prázdné. Identifikace odesílatele platí pro celého tenanta, po právních subjektech až s G1.
+- ADR-265 až ADR-271 schválené. CRM doplní příznak osobního údaje ke standardním polím v x-record-fields (navazující změna kontraktu CRM, seznam v Marketingu pak zanikne). Lhůta výmazu zůstává 30 dní do stanoviska právníka. Role se nerozdělují. Přepočet atributů jen admin.
+- Poskytovatel e-mailu: Amazon SES eu-central-1, záloha Mailgun EU (ADR-272).
+- Mimo tým: překlady patičky de, pl, es, it, kontrola anglických textů patičky právníkem (P9), skutečné odesílací adresy pro hromadné e-maily, bucket pro obrázky šablon.
+
+### 9.6 doplnění: srovnání poskytovatelů k 31. 12. 2026
+
+| | Amazon SES (EU) | Mailgun (EU) | SendGrid | Postmark | Brevo, Mailjet |
+|---|---|---|---|---|---|
+| Data v EU | ano | ano, údaje o místě si odporují | jen EU subuser s vyhrazenou IP | ne, jen USA | ano |
+| DKIM 2048 | ano | ano, rotace 120 dní | ano | ne, 1024 | neověřeno |
+| Podepsané webhooky | SNS s certifikátem | HMAC-SHA256 | ECDSA | ne | ne |
+| Tenanti | Tenants s vlastním potlačovacím seznamem | subaccounts | subusers | streamy | Mailjet subaccounts |
+| 100 000 zpráv měsíčně (USD) | 10 až 16 | 90 s vyhrazenou IP | od 89,95 | 120 až 177 (výpočet) | Brevo asi 82 až 139 |
+
+Podpis DKIM nad List-Unsubscribe a List-Unsubscribe-Post dokumentace žádného poskytovatele výslovně nepotvrzuje, ověří se zkušebním odesláním. Standard Webhooks nepoužívá žádný. Zdroje: aws.amazon.com/ses/pricing (16. 12. 2026), docs.aws.amazon.com/ses/latest/dg/tenants.html, docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html, mailgun.com/pricing, documentation.mailgun.com (securing-webhooks, dkim_security), sinch.com/data-protection-agreement/sub-processors (18. 12. 2026), twilio.com/docs/sendgrid/data-residency/faq (17. 7. 2026), postmarkapp.com/eu-privacy, postmarkapp.com/support/article/dkim-2048-overview-and-updates (20. 10. 2025), developers.brevo.com/docs/secured-webhooks, dev.mailjet.com/docs/email-api/webhooks/webhooks-overview, scaleway.com/en/docs/transactional-email/faq.

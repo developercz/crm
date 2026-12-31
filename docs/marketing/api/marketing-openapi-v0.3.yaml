@@ -4,9 +4,7 @@ info:
   version: 0.3.0
   description: |
     Kontrakt samostatné aplikace Marketing (ADR-221, ADR-222), první část okruhu MK: kostra, identita, odběratelé, souhlasy,
-    formuláře, potlačovací seznam, synchronizace s CRM a výmaz. Verze 0.3 přidává mapování polí CRM na atributy odběratele
-    s náhledem dopadu a přepočtem (M3, ADR-265 až ADR-268) a výmaz odběratele bez vazby na CRM se schválením druhou osobou
-    (M12, ADR-269 až ADR-271). Stejná pravidla jako kontrakt CRM: kontrakt je zdroj tras,
+    formuláře, potlačovací seznam, synchronizace s CRM a výmaz. Stejná pravidla jako kontrakt CRM: kontrakt je zdroj tras,
     validace a oprávnění, trasa mimo kontrakt zastaví start, vyhodnocení oprávnění je fail-closed (ADR-94, ADR-240).
     Nulovatelnost se píše type s 'null', nikdy nullable.
 
@@ -22,10 +20,18 @@ info:
     v Problem jsou přeložené, type, kódy a výčty ne (ADR-96, ADR-110).
 
     Hlavičky: PATCH vyžaduje If-Match s verzí záznamu, zápisy vrací ETag.
+
+    Verze 0.2 (M7, ADR-258 až ADR-264): šablony e-mailů ze stromu bloků s verzemi, jazykovými variantami, náhledem
+    s ukázkovými daty nebo s daty odběratele a testovacím odesláním na ověřenou adresu přihlášeného, jazyky šablon,
+    identifikace odesílatele pro patičku obchodního sdělení a politiky template_*.
+
+    Verze 0.3 (M3 a M12, ADR-265 až ADR-271): mapování polí CRM na atributy odběratele s katalogem polí, náhledem dopadu
+    a přepočtem a výmaz odběratele bez vazby na CRM se schválením druhou osobou. Verze 0.1 a 0.2 zůstávají historické.
   x-crm-alignment: |
-    Napojení na operace a události CRM je za portem CrmClient podle veřejného kontraktu CRM v1.55 (docs/integrace/crm-public-api.yaml,
-    ADR-232 až ADR-238, ADR-250, ADR-256). Katalog polí pro mapování čte GET /v1/record-fields/{entity} a
-    GET /v1/custom-fields/schemas/{entity} (ADR-265). Stav sladění je v docs/marketing/provoz/sladeni-s-crm.md.
+    Napojení na operace a události CRM je za portem CrmClient podle veřejného kontraktu CRM v1.55 (ADR-232 až ADR-238,
+    ADR-250 až ADR-257) a docs/integrace/crm-public-api.yaml, které hlídá kontraktový test (ADR-256). Katalog polí pro
+    mapování čte GET /v1/record-fields/{entity} a GET /v1/custom-fields/schemas/{entity} (ADR-265).
+    Stav sladění je v docs/marketing/provoz/sladeni-s-crm.md.
 servers:
   - url: https://marketing.example.cz
     description: Aplikační host marketing (proces api)
@@ -57,6 +63,10 @@ x-permission-catalog:
     mk:settings:read: { description: 'Čtení politik a povolených původů', roles: [admin, marketer, analyst], sensitive: false }
     mk:settings:admin: { description: 'Změna politik a povolených původů formulářů', roles: [admin], sensitive: true }
     mk:audit:read: { description: 'Čtení auditu', roles: [admin], sensitive: false }
+    mk:templates:read: { description: 'Čtení šablon e-mailů, jejich verzí a náhled s ukázkovými daty', roles: [admin, marketer, analyst], sensitive: false }
+    mk:templates:write: { description: 'Založení a úprava šablon e-mailů, každá úprava obsahu je nová verze', roles: [admin, marketer], sensitive: false }
+    mk:templates:preview_personal: { description: 'Náhled šablony s daty vybraného odběratele, přístup se audituje', roles: [admin, marketer], sensitive: false }
+    mk:templates:test_send: { description: 'Testovací odeslání šablony na ověřenou adresu přihlášeného uživatele', roles: [admin, marketer], sensitive: false }
     mk:mappings:read: { description: 'Čtení katalogu polí CRM, mapování na atributy, náhledů a přepočtů', roles: [admin, marketer, analyst], sensitive: false }
     mk:mappings:write: { description: 'Založení a změna mapování polí CRM, náhled dopadu, načtení katalogu a přepočet atributů. Určuje, které osobní údaje z CRM Marketing drží (ADR-266)', roles: [admin], sensitive: true }
     mk:privacy:read: { description: 'Čtení žádostí o výmaz odběratelů bez vazby na CRM', roles: [admin], sensitive: false }
@@ -117,6 +127,11 @@ components:
       required: true
       description: Podepsaný token odkazu z e-mailu (ADR-241)
       schema: { type: string, minLength: 20, maxLength: 600, pattern: '^v1\.[A-Za-z0-9._-]+$' }
+    TemplateVersionPath:
+      name: version
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
     TenantPath:
       name: tenant_id
       in: path
@@ -834,6 +849,45 @@ components:
           x-policy-evaluation: { mode: current }
           description: 'Lhůta vyřízení žádosti o výmaz odběratele bez vazby na CRM ve dnech od podání. Čte se při podání a uloží do žádosti, změna nepůsobí na podané žádosti (ADR-270).'
 
+        template_locales:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Locale' }
+          x-default: [cs-CZ, en-GB, en-US, de-DE, pl-PL, es-ES, it-IT]
+          x-policy-evaluation: { mode: current }
+          description: 'Jazyky, které šablona smí mít (okruh G). Přidat jde jen jazyk, pro který má Marketing povinné texty patičky. Kontroluje se při uložení šablony, uložené verze se nemění (ADR-262).'
+        template_image_hosts:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, maxLength: 253, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' }
+          x-default: []
+          x-policy-evaluation: { mode: current }
+          description: 'Domény, ze kterých smí šablona vkládat obrázky (https). Kontroluje se při uložení, odebraná doména uložené verze nemění (ADR-259).'
+        template_max_blocks:
+          type: integer
+          minimum: 10
+          maximum: 300
+          x-default: 150
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet bloků šablony včetně bloků ve sloupcích.'
+        template_version_retention_days:
+          type: integer
+          minimum: 30
+          maximum: 3650
+          x-default: 365
+          x-policy-evaluation: { mode: current }
+          description: 'Po kolika dnech se smaže starší verze šablony, kterou nepoužívá kampaň ani čekající testovací odeslání. Platná verze se nemaže nikdy (ADR-261).'
+        template_test_sends_per_user_per_day:
+          type: integer
+          minimum: 1
+          maximum: 200
+          x-default: 20
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet testovacích odeslání jednoho uživatele za den v pásmu tenanta (ADR-263).'
+
     Policies:
       type: object
       required: [values, defaults, version]
@@ -952,6 +1006,482 @@ components:
                 properties:
                   record_type: { type: string, maxLength: 40 }
                   record_id: { type: string, format: uuid }
+
+    TemplateVariableName:
+      type: string
+      enum: [first_name, last_name, email, confirmed_at]
+      description: |
+        Proměnná šablony (ADR-258). Hodnota se vždy escapuje a smí jen do textu, nikdy do adresy odkazu nebo obrázku.
+        Datum se formátuje podle jazyka varianty a pásma tenanta. Jméno a příjmení má zatím jen odběratel bez vazby
+        na CRM, atributy z mapování polí CRM přibudou s M3.
+
+    TemplateTextNode:
+      type: object
+      required: [type, text]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: text }
+        text: { type: string, minLength: 1, maxLength: 5000, description: 'Text, konec řádku je zalomení. Bez řídicích znaků a znaků přepisu směru textu.' }
+        bold: { type: boolean }
+        italic: { type: boolean }
+
+    TemplateVarNode:
+      type: object
+      required: [type, name]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: var }
+        name: { $ref: '#/components/schemas/TemplateVariableName' }
+        fallback: { type: string, minLength: 1, maxLength: 200, description: 'Výchozí hodnota, když odběratel hodnotu nemá' }
+
+    TemplateLinkNode:
+      type: object
+      required: [type, href, children]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: link }
+        href: { type: string, minLength: 1, maxLength: 2000, description: 'Jen https s doménovým jménem, mailto nebo tel. Odkaz na veřejný host Marketingu nejde (ADR-259).' }
+        children:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/TemplateTextNode'
+              - $ref: '#/components/schemas/TemplateVarNode'
+            discriminator:
+              propertyName: type
+              mapping:
+                text: '#/components/schemas/TemplateTextNode'
+                var: '#/components/schemas/TemplateVarNode'
+
+    TemplateInline:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateTextNode'
+        - $ref: '#/components/schemas/TemplateVarNode'
+        - $ref: '#/components/schemas/TemplateLinkNode'
+      discriminator:
+        propertyName: type
+        mapping:
+          text: '#/components/schemas/TemplateTextNode'
+          var: '#/components/schemas/TemplateVarNode'
+          link: '#/components/schemas/TemplateLinkNode'
+
+    TemplatePlainInline:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateTextNode'
+        - $ref: '#/components/schemas/TemplateVarNode'
+      discriminator:
+        propertyName: type
+        mapping:
+          text: '#/components/schemas/TemplateTextNode'
+          var: '#/components/schemas/TemplateVarNode'
+
+    TemplateInlineList:
+      type: array
+      minItems: 1
+      maxItems: 200
+      items: { $ref: '#/components/schemas/TemplateInline' }
+
+    TemplatePlainInlineList:
+      type: array
+      minItems: 1
+      maxItems: 200
+      items: { $ref: '#/components/schemas/TemplatePlainInline' }
+
+    TemplateParagraph:
+      type: object
+      required: [type, children]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: paragraph }
+        children: { $ref: '#/components/schemas/TemplateInlineList' }
+
+    TemplateList:
+      type: object
+      required: [type, ordered, items]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: list }
+        ordered: { type: boolean }
+        items: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/TemplateInlineList' } }
+
+    TemplateRichText:
+      type: array
+      minItems: 1
+      maxItems: 50
+      description: Omezený rich text jako uzly, ne HTML (ADR-259)
+      items:
+        oneOf:
+          - $ref: '#/components/schemas/TemplateParagraph'
+          - $ref: '#/components/schemas/TemplateList'
+        discriminator:
+          propertyName: type
+          mapping:
+            paragraph: '#/components/schemas/TemplateParagraph'
+            list: '#/components/schemas/TemplateList'
+
+    TemplateColor:
+      type: string
+      pattern: '^#[0-9a-f]{6}$'
+
+    TemplateAlign:
+      type: string
+      enum: [left, center, right]
+
+    TemplatePadding:
+      type: string
+      enum: [none, small, medium, large]
+
+    TemplateBlockId:
+      type: string
+      pattern: '^[a-z0-9]{1,24}$'
+      description: Id bloku jedinečné v celé šabloně
+
+    LocalizedTemplateRichText:
+      type: object
+      minProperties: 1
+      maxProperties: 10
+      description: Hodnota po jazycích, klíče jsou přesně jazyky šablony
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties: { $ref: '#/components/schemas/TemplateRichText' }
+
+    LocalizedTemplatePlainInline:
+      type: object
+      minProperties: 1
+      maxProperties: 10
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties: { $ref: '#/components/schemas/TemplatePlainInlineList' }
+
+    LocalizedTemplateString:
+      type: object
+      minProperties: 1
+      maxProperties: 10
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties: { type: string, maxLength: 2000 }
+
+    TemplateHeadingBlock:
+      type: object
+      required: [id, type, level, align, text]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: heading }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        level: { type: integer, enum: [1, 2, 3] }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        text: { $ref: '#/components/schemas/LocalizedTemplatePlainInline' }
+
+    TemplateTextBlock:
+      type: object
+      required: [id, type, align, content]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: text }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        content: { $ref: '#/components/schemas/LocalizedTemplateRichText' }
+
+    TemplateImageBlock:
+      type: object
+      required: [id, type, src, alt, width, align]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: image }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        src: { type: string, maxLength: 2000, description: 'https z domény v politice template_image_hosts, vykreslení obrázek nestahuje' }
+        alt: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        width: { type: integer, minimum: 16, maximum: 600 }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        href: { type: string, maxLength: 2000 }
+
+    TemplateButtonBlock:
+      type: object
+      required: [id, type, label, href, align, color, text_color]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: button }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        label: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        href: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        color: { $ref: '#/components/schemas/TemplateColor' }
+        text_color: { $ref: '#/components/schemas/TemplateColor' }
+
+    TemplateDividerBlock:
+      type: object
+      required: [id, type, color]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: divider }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        color: { $ref: '#/components/schemas/TemplateColor' }
+
+    TemplateSpacerBlock:
+      type: object
+      required: [id, type, size]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: spacer }
+        size: { type: string, enum: [small, medium, large] }
+
+    TemplateContentBlock:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateHeadingBlock'
+        - $ref: '#/components/schemas/TemplateTextBlock'
+        - $ref: '#/components/schemas/TemplateImageBlock'
+        - $ref: '#/components/schemas/TemplateButtonBlock'
+        - $ref: '#/components/schemas/TemplateDividerBlock'
+        - $ref: '#/components/schemas/TemplateSpacerBlock'
+      discriminator:
+        propertyName: type
+        mapping:
+          heading: '#/components/schemas/TemplateHeadingBlock'
+          text: '#/components/schemas/TemplateTextBlock'
+          image: '#/components/schemas/TemplateImageBlock'
+          button: '#/components/schemas/TemplateButtonBlock'
+          divider: '#/components/schemas/TemplateDividerBlock'
+          spacer: '#/components/schemas/TemplateSpacerBlock'
+
+    TemplateColumnsBlock:
+      type: object
+      required: [id, type, columns]
+      additionalProperties: false
+      description: Dva nebo tři sloupce, na mobilu pod sebou. Ve sloupci jen obsahové bloky.
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: columns }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        columns:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items:
+            type: object
+            required: [id, blocks]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/TemplateBlockId' }
+              blocks: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/TemplateContentBlock' } }
+
+    TemplateFooterBlock:
+      type: object
+      required: [id, type]
+      additionalProperties: false
+      description: |
+        Patička obchodního sdělení, v šabloně právě jednou jako poslední blok (ADR-260). Označení obchodního sdělení,
+        identifikaci odesílatele, odkaz na centrum preferencí a na odhlášení doplní vykreslení, uživatel přidá jen poznámku.
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: footer }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        note: { $ref: '#/components/schemas/LocalizedTemplateRichText' }
+
+    TemplateBlock:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateHeadingBlock'
+        - $ref: '#/components/schemas/TemplateTextBlock'
+        - $ref: '#/components/schemas/TemplateImageBlock'
+        - $ref: '#/components/schemas/TemplateButtonBlock'
+        - $ref: '#/components/schemas/TemplateDividerBlock'
+        - $ref: '#/components/schemas/TemplateSpacerBlock'
+        - $ref: '#/components/schemas/TemplateColumnsBlock'
+        - $ref: '#/components/schemas/TemplateFooterBlock'
+      discriminator:
+        propertyName: type
+        mapping:
+          heading: '#/components/schemas/TemplateHeadingBlock'
+          text: '#/components/schemas/TemplateTextBlock'
+          image: '#/components/schemas/TemplateImageBlock'
+          button: '#/components/schemas/TemplateButtonBlock'
+          divider: '#/components/schemas/TemplateDividerBlock'
+          spacer: '#/components/schemas/TemplateSpacerBlock'
+          columns: '#/components/schemas/TemplateColumnsBlock'
+          footer: '#/components/schemas/TemplateFooterBlock'
+
+    TemplateTheme:
+      type: object
+      required: [font, text_color, background, content_background, link_color]
+      additionalProperties: false
+      properties:
+        font: { type: string, enum: [sans, serif] }
+        text_color: { $ref: '#/components/schemas/TemplateColor' }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        content_background: { $ref: '#/components/schemas/TemplateColor' }
+        link_color: { $ref: '#/components/schemas/TemplateColor' }
+
+    TemplateContent:
+      type: object
+      required: [locales, default_locale, subject, preheader, theme, blocks]
+      additionalProperties: false
+      description: |
+        Obsah šablony jako strom bloků (ADR-258). Struktura je společná všem jazykům, texty jsou po jazycích šablony.
+        Kromě schématu API ověří úplnost překladů, jedinečnost id, povinnou patičku, odkazy, obrázky a limity politik,
+        porušení vrací 422 s cestou pole (ADR-259, ADR-260, ADR-262).
+      properties:
+        locales: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { $ref: '#/components/schemas/Locale' } }
+        default_locale: { $ref: '#/components/schemas/Locale' }
+        subject: { $ref: '#/components/schemas/LocalizedTemplatePlainInline' }
+        preheader: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        theme: { $ref: '#/components/schemas/TemplateTheme' }
+        blocks: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/TemplateBlock' } }
+
+    TemplateSummary:
+      type: object
+      required: [id, name, status, default_locale, locales, current_version, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, archived] }
+        default_locale: { $ref: '#/components/schemas/Locale' }
+        locales: { type: array, items: { $ref: '#/components/schemas/Locale' } }
+        current_version: { type: integer, description: 'Číslo platné verze obsahu' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer, description: 'Verze záznamu pro If-Match' }
+
+    Template:
+      allOf:
+        - $ref: '#/components/schemas/TemplateSummary'
+        - type: object
+          required: [content]
+          properties:
+            content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplateCreate:
+      type: object
+      required: [name, content]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplateUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Změna obsahu založí novou neměnnou verzi. Starší verze zůstávají pro kampaně, které je používají (ADR-261).
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        status: { type: string, enum: [active, archived] }
+        content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplateVersionSummary:
+      type: object
+      required: [version, locales, created_at, created_by, current, pinned]
+      properties:
+        version: { type: integer }
+        locales: { type: array, items: { $ref: '#/components/schemas/Locale' } }
+        created_at: { type: string, format: date-time }
+        created_by: { type: [string, 'null'], format: uuid }
+        current: { type: boolean }
+        pinned: { type: boolean, description: 'Verzi používá kampaň nebo čekající testovací odeslání, uchování ji nesmaže' }
+
+    TemplateVersion:
+      allOf:
+        - $ref: '#/components/schemas/TemplateVersionSummary'
+        - type: object
+          required: [template_id, content]
+          properties:
+            template_id: { type: string, format: uuid }
+            content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplatePreviewRequest:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        content: { $ref: '#/components/schemas/TemplateContent' }
+        locale: { $ref: '#/components/schemas/Locale' }
+
+    TemplateSubscriberPreviewRequest:
+      type: object
+      required: [content, subscriber_id]
+      additionalProperties: false
+      properties:
+        content: { $ref: '#/components/schemas/TemplateContent' }
+        subscriber_id: { type: string, format: uuid }
+
+    TemplatePreview:
+      type: object
+      required: [locale, subject, preheader, html, text, warnings]
+      description: |
+        Vykreslený náhled. Odkazy patičky jsou neaktivní adresy bez tokenu, náhled tak nikomu neodhlásí odběr. Web ho
+        zobrazuje v iframe se sandbox bez skriptů.
+      properties:
+        locale: { $ref: '#/components/schemas/Locale' }
+        subject: { type: string }
+        preheader: { type: string }
+        html: { type: string }
+        text: { type: string }
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [path, code, message]
+            properties:
+              path: { type: string }
+              code: { type: string, enum: [variable_empty, sender_identity_missing] }
+              message: { type: string }
+
+    TemplateTestSendRequest:
+      type: object
+      required: [locale]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 1, description: 'Verze obsahu, výchozí platná verze' }
+        locale: { $ref: '#/components/schemas/Locale' }
+
+    TemplateTestSend:
+      type: object
+      required: [id, template_id, version, locale, status, recipient]
+      description: Testovací odeslání s ukázkovými daty jen na ověřenou adresu přihlášeného uživatele z tokenu (ADR-263).
+      properties:
+        id: { type: string, format: uuid }
+        template_id: { type: string, format: uuid }
+        version: { type: integer }
+        locale: { $ref: '#/components/schemas/Locale' }
+        status: { type: string, enum: [queued] }
+        recipient: { type: string }
+
+    TemplateLocaleOption:
+      type: object
+      required: [locale, footer_texts]
+      properties:
+        locale: { $ref: '#/components/schemas/Locale' }
+        footer_texts: { type: boolean, description: 'Marketing má pro jazyk povinné texty patičky, jen takový jazyk jde šabloně přidat' }
+
+    SenderIdentity:
+      type: object
+      required: [legal_name, address, registration, version, updated_at]
+      description: Identifikace odesílatele v patičce každé obchodní zprávy (§ 7 odst. 4 zákona 480/2004 Sb., ADR-260).
+      properties:
+        legal_name: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
+        registration: { type: [string, 'null'], description: 'Například IČO a zápis v rejstříku' }
+        version: { type: integer, description: '0 dokud není vyplněná' }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    SenderIdentityUpdate:
+      type: object
+      required: [legal_name, address, registration]
+      additionalProperties: false
+      properties:
+        legal_name: { type: string, minLength: 1, maxLength: 200 }
+        address: { type: string, minLength: 1, maxLength: 300 }
+        registration: { type: [string, 'null'], minLength: 1, maxLength: 300 }
 
     InboundAccepted:
       type: object
@@ -1285,6 +1815,176 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/templates:
+    get:
+      operationId: listTemplates
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, archived] } }
+      responses:
+        '200': { description: Šablony bez obsahu od naposledy změněné, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateSummary' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateCreate' } } }
+      responses:
+        '201': { description: Založená šablona s verzí 1, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/templates/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Šablona s obsahem platné verze, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateUpdate' } } }
+      responses:
+        '200': { description: 'Upravená šablona, změna obsahu je nová verze', headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/templates/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: listTemplateVersions
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Uchované verze od nejnovější, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateVersionSummary' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/templates/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/TemplateVersionPath'
+    get:
+      operationId: getTemplateVersion
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Neměnná verze obsahu, content: { application/json: { schema: { $ref: '#/components/schemas/TemplateVersion' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/templates/{id}/test-sends:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: sendTemplateTest
+      x-process: api
+      x-required-permissions: [mk:templates:test_send]
+      description: |
+        Testovací odeslání verze s ukázkovými daty přes port poskytovatele (ADR-263). Příjemce se nezadává, je to ověřená
+        adresa přihlášeného z tokenu. Bez ověřené adresy nebo bez identifikace odesílatele 409, nad denní strop 429.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateTestSendRequest' } } }
+      responses:
+        '202': { description: Zpráva čeká ve frontě, content: { application/json: { schema: { $ref: '#/components/schemas/TemplateTestSend' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/template-previews:
+    post:
+      operationId: previewTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      description: Náhled neuloženého obsahu s ukázkovými daty v jazyce varianty. Nic neukládá.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplatePreviewRequest' } } }
+      responses:
+        '200': { description: Vykreslený náhled, content: { application/json: { schema: { $ref: '#/components/schemas/TemplatePreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/template-previews/subscriber:
+    post:
+      operationId: previewTemplateForSubscriber
+      x-process: api
+      x-required-permissions: [mk:templates:preview_personal, mk:subscribers:read]
+      description: |
+        Náhled s daty vybraného odběratele v jeho jazykové variantě. Přístup k údajům odběratele se zapíše do auditu
+        (templates.previewed_personal s id odběratele, bez obsahu). Vymazaný odběratel je 404.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateSubscriberPreviewRequest' } } }
+      responses:
+        '200': { description: Vykreslený náhled, content: { application/json: { schema: { $ref: '#/components/schemas/TemplatePreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/template-locales:
+    get:
+      operationId: listTemplateLocales
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Jazyky z politiky template_locales a zda pro ně jsou povinné texty patičky, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateLocaleOption' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/settings/sender-identity:
+    get:
+      operationId: getSenderIdentity
+      x-process: api
+      x-required-permissions: [mk:settings:read]
+      responses:
+        '200': { description: Identifikace odesílatele, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SenderIdentity' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: updateSenderIdentity
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SenderIdentityUpdate' } } }
+      responses:
+        '200': { description: Uložená identifikace, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SenderIdentity' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
 
   /v1/audit:
     get:

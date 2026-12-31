@@ -33,6 +33,11 @@ export type Database = {
   'delivery.soft_bounces': { tenant_id: string; email_hash: Buffer; occurred_at: Ts; provider_event_id: string }
   'delivery.sending_gate': { tenant_id: string; state: string; restore_point: TsNull; changed_at: Ts }
   'privacy.erasure_requests': { tenant_id: string; id: Generated<string>; subscriber_id: string; state: Generated<string>; reason_code: string; requested_by: string; requested_at: Ts; due_at: Ts; decided_by: string | null; decided_at: TsNull; rejection_code: string | null; counts: Json | null; journal_entry_id: string | null; version: Generated<number> }
+  'settings.sender_identity': { tenant_id: string; legal_name: string; address: string; registration: string | null; version: Generated<number>; changed_by: string | null; changed_at: Ts }
+  'templates.templates': { tenant_id: string; id: Generated<string>; name: string; status: Generated<string>; default_locale: string; locales: string[]; current_version: Generated<number>; created_by: string | null; created_at: Ts; updated_at: Ts; version: Generated<number> }
+  'templates.template_versions': { tenant_id: string; template_id: string; version: number; content: Json; locales: string[]; created_by: string | null; created_at: Ts }
+  'templates.version_pins': { tenant_id: string; template_id: string; version: number; kind: string; ref_id: string; created_at: Ts }
+  'templates.test_sends': { tenant_id: string; id: Generated<string>; template_id: string; version: number; locale: string; requested_by: string; recipient: string | null; status: Generated<string>; skip_reason: string | null; provider_message_id: string | null; created_at: Ts; sent_at: TsNull }
   'privacy.erasures': { tenant_id: string; id: Generated<string>; request_id: string | null; origin: string; subscriber_ids: string[]; counts: Json; journal_entry_id: string; erased_at: Ts }
   'crm_connector.records': { tenant_id: string; crm_type: string; crm_id: string; record_version: number; email: string | null; first_name: string | null; last_name: string | null; owner_id: string | null; legal_entity_id: string | null; crm_status: string | null; merged_into_id: string | null; anonymized: boolean; synced_at: Ts }
   'crm_connector.sync_state': { tenant_id: string; crm_type: string; updated_since: TsNull; last_success_at: TsNull; last_error_code: string | null }
