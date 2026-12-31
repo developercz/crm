@@ -35,6 +35,24 @@ const BATCH = 20
 
 type Table = 'platform.outbox' | 'platform.inbox'
 
+export type ClaimedItem = { id: string; type: string; payload: Record<string, unknown>; attempts: number; source: string | null }
+
+// Zabere dávku nejvýš limit položek a nastaví jim lease (ADR-135). Výběr s LIMIT a FOR UPDATE SKIP LOCKED je
+// materializovaná CTE, takže se vyhodnotí právě jednou. Podmínka IN nebo FROM s poddotazem to nezaručí: plánovač může
+// poddotaz dát na vnitřní stranu vnořené smyčky a vyhodnotit ho znovu pro každý řádek. Opakované vyhodnocení přeskočí
+// řádky, které tentýž příkaz už změnil, a zamkne další, takže dávka překročí limit a zůstanou zamčené i nevrácené řádky.
+export async function claimBatch(tx: TenantTx, table: Table, limit: number, leaseSeconds = LEASE_SECONDS): Promise<ClaimedItem[]> {
+  const r = await sql<ClaimedItem>`
+    WITH picked AS MATERIALIZED (
+      SELECT tenant_id, id FROM ${sql.table(table)}
+       WHERE status = 'pending' AND available_at <= now() AND (lease_until IS NULL OR lease_until < now())
+       ORDER BY available_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+    UPDATE ${sql.table(table)} q SET lease_until = now() + make_interval(secs => ${leaseSeconds}), attempts = q.attempts + 1
+      FROM picked WHERE q.tenant_id = picked.tenant_id AND q.id = picked.id
+    RETURNING q.id, q.type, q.payload, q.attempts, ${table === 'platform.inbox' ? sql`q.source` : sql`NULL::text`} AS source`.execute(tx)
+  return r.rows
+}
+
 export class QueueWorker {
   private timer: NodeJS.Timeout | null = null
   private running: Promise<unknown> | null = null
@@ -59,16 +77,7 @@ export class QueueWorker {
   }
 
   private async drain(tenantId: string, table: Table): Promise<number> {
-    const claimed = await withTenant(this.db, tenantId, async (tx) => {
-      const r = await sql<{ id: string; type: string; payload: Record<string, unknown>; attempts: number; source: string | null }>`
-        UPDATE ${sql.table(table)} q SET lease_until = now() + make_interval(secs => ${LEASE_SECONDS}), attempts = q.attempts + 1
-         WHERE (q.tenant_id, q.id) IN (
-           SELECT tenant_id, id FROM ${sql.table(table)}
-            WHERE status = 'pending' AND available_at <= now() AND (lease_until IS NULL OR lease_until < now())
-            ORDER BY available_at LIMIT ${BATCH} FOR UPDATE SKIP LOCKED)
-        RETURNING q.id, q.type, q.payload, q.attempts, ${table === 'platform.inbox' ? sql`q.source` : sql`NULL::text`} AS source`.execute(tx)
-      return r.rows
-    })
+    const claimed = await withTenant(this.db, tenantId, (tx) => claimBatch(tx, table, BATCH))
     for (const row of claimed) {
       const item: QueueItem = { tenantId, id: row.id, type: row.type, payload: row.payload, attempts: row.attempts }
       const handler = table === 'platform.inbox' ? this.inbox.get(row.source ?? '') : this.outbox.get(row.type)
