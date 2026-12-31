@@ -14,9 +14,10 @@ import { decodeCursor, encodeCursor } from '../cursor.js'
 import type { AudiencePort } from '../audience/index.js'
 import { TransportUnavailable, type EmailTransport } from './transport.js'
 import type { Senders } from '../../platform/config.js'
+import type { SegmentFieldProvider } from '../../platform/segment-sql.js'
 
 // Port poskytovatele pro moduly, které posílají přes něj (testovací odeslání šablony, ADR-263).
-export { TransportUnavailable, type EmailTransport } from './transport.js'
+export { listUnsubscribeHeaders, TransportUnavailable, type EmailTransport } from './transport.js'
 
 // Doručení (ADR-226): potlačovací seznam s předností před souhlasem, transakční zpráva double opt-in přes port
 // poskytovatele, události poskytovatele a blokace odesílání po obnově ze zálohy (ADR-243).
@@ -34,6 +35,8 @@ export type DeliveryPort = {
   sendingOpen(tx: TenantTx): Promise<boolean>
   blockSending(tx: TenantTx, restorePoint: Date): Promise<void>
   openSending(tx: TenantTx): Promise<void>
+  // Pole suppressed pro podmínky segmentu: adresa je v potlačovacím seznamu (ADR-282).
+  segmentProvider(): SegmentFieldProvider
 }
 
 export type DeliveryDeps = {
@@ -101,6 +104,23 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     },
     async openSending(tx) {
       await tx.insertInto('delivery.sending_gate').values({ tenant_id: tx.tenantId, state: 'open', restore_point: null, changed_at: new Date() }).onConflict((oc) => oc.column('tenant_id').doUpdateSet({ state: 'open', changed_at: new Date() })).execute()
+    },
+    segmentProvider: () => suppressionProvider,
+  }
+
+  const suppressionProvider: SegmentFieldProvider = {
+    group: 'delivery',
+    async fields() {
+      return [{ key: 'suppressed', type: 'boolean', group: 'delivery', label: null, personal: false }]
+    },
+    valueSql(field, row) {
+      if (field.key !== 'suppressed') return sql`NULL::jsonb`
+      return sql`to_jsonb(EXISTS (SELECT 1 FROM delivery.suppressions d WHERE d.email_hash = ${row.emailHash} AND d.removed_at IS NULL))`
+    },
+    async values(tx, subscribers) {
+      const hashes = subscribers.flatMap((x) => (x.emailHash ? [x.emailHash] : []))
+      const suppressed = await port.suppressedHashes(tx, hashes)
+      return new Map(subscribers.map((x) => [x.id, { suppressed: !!x.emailHash && suppressed.has(x.emailHash.toString('hex')) }]))
     },
   }
 

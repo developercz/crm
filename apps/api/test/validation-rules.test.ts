@@ -98,6 +98,39 @@ describe('kontrakt validačních pravidel a polí záznamu', () => {
     const h = doc()
     h['x-record-fields'].entities.deal.fields.name.ref = 'account'
     expect(() => readRecordFields(h)).toThrow(/ref jen a vždy u typu ref/)
+    // Pole bez příznaku osobního údaje nebo s jinou hodnotou než logickou zastaví start (ADR-281).
+    const i = doc()
+    delete i['x-record-fields'].entities.contact.fields.email.personal
+    expect(() => readRecordFields(i)).toThrow(/chybí příznak personal/)
+    const j = doc()
+    j['x-record-fields'].entities.lead.fields.status.personal = 'ne'
+    expect(() => readRecordFields(j)).toThrow(/chybí příznak personal/)
+  })
+
+  // Architektonický test příznaku osobního údaje (ADR-281): každé standardní pole ho má a pole, které je i v katalogu
+  // reportů, tam má stejnou hodnotu, aby reporty a integrace nerozhodovaly o témže poli různě.
+  it('každé standardní pole má příznak personal a shoduje se s katalogem reportů', () => {
+    const d = doc()
+    const missing: string[] = []
+    for (const [entity, e] of Object.entries<{ fields: Record<string, Record<string, unknown>> }>(d['x-record-fields'].entities)) {
+      for (const [key, f] of Object.entries(e.fields)) if (typeof f.personal !== 'boolean') missing.push(`${entity}.${key}`)
+    }
+    expect(missing).toEqual([])
+    const mismatch: string[] = []
+    for (const [entity, list] of Object.entries(contract.recordFields)) {
+      const report = d['x-report-catalog'].entities[entity]?.fields as Record<string, { personal: boolean }> | undefined
+      for (const f of list) if (report?.[f.key] && report[f.key]!.personal !== f.personal) mismatch.push(`${entity}.${f.key}`)
+    }
+    expect(mismatch).toEqual([])
+    // Kontaktní údaje osob jsou osobní údaj, technické odkazy a stavy ne.
+    const flag = (entity: keyof typeof contract.recordFields, key: string) => contract.recordFields[entity].find((f) => f.key === key)!.personal
+    for (const k of ['first_name', 'last_name', 'email', 'phone']) {
+      expect(flag('contact', k)).toBe(true)
+      expect(flag('lead', k)).toBe(true)
+    }
+    expect(flag('lead', 'disqualification_note')).toBe(true)
+    expect(flag('deal', 'loss_note')).toBe(true)
+    for (const k of ['owner_id', 'status', 'legal_entity_id', 'preferred_locale']) expect(flag('contact', k)).toBe(false)
   })
 
   it('text pravidla podle jazyka s přechodem na primární jazyk a základní hodnotu', () => {
@@ -428,7 +461,9 @@ describe.skipIf(!DATABASE_URL)('validační pravidla, rozložení a mapování k
       const fields = (await req('sales', 'GET', '/v1/record-fields/deal')).json()
       expect(contract.validateSchema('RecordFieldList', fields)).toEqual([])
       expect(fields.fields.find((f: { key: string }) => f.key === 'custom.duvod_vyhry')).toMatchObject({ source: 'custom', type: 'string' })
-      expect(fields.fields.find((f: { key: string }) => f.key === 'amount')).toMatchObject({ source: 'standard', type: 'money', form: 'edit', create_required: true })
+      expect(fields.fields.find((f: { key: string }) => f.key === 'amount')).toMatchObject({ source: 'standard', type: 'money', form: 'edit', create_required: true, personal: false })
+      expect(fields.fields.find((f: { key: string }) => f.key === 'loss_note')).toMatchObject({ source: 'standard', personal: true })
+      expect(fields.fields.every((f: { personal?: unknown }) => typeof f.personal === 'boolean')).toBe(true)
       expect(fields.fields.filter((f: { type: string }) => f.type === 'ref').map((f: { key: string; ref: string }) => `${f.key}:${f.ref}`).sort()).toEqual(['account_id:account', 'legal_entity_id:legal_entity', 'pipeline_id:pipeline', 'primary_contact_id:contact', 'stage_id:stage'])
       const legal = await t.signIn(randomUUID(), ['legal'])
       expect((await t.app.inject({ method: 'GET', url: '/v1/validation-rules/lead', headers: { authorization: legal } })).statusCode).toBe(403)

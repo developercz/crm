@@ -36,5 +36,14 @@
 | Zpráva odběrateli během čekající žádosti | zámek hned při podání | ADR-269 bod 1 |
 | Ztráta výmazu z Marketingu po obnově ze zálohy | položka deníku před potvrzením, přehrání uzavře obnovenou žádost | ADR-271, `test/erasure-requests.test.ts` |
 | Žádost o výmaz zapadne | lhůta politikou, overdue v API, metrika a alert MarketingErasureRequestOverdue | ADR-270 |
+| SQL injection přes podmínku segmentu | podmínka je strom JSON se schématem a statickou kontrolou, pole jen ze seznamu poskytovatelů, hodnoty jen jako parametry dotazu, převody v CASE, test s hodnotou s SQL | ADR-282, `test/segments.test.ts` |
+| Rozdílný výsledek segmentu v SQL a v paměti (zpráva mimo zamýšlené příjemce) | jeden neutrální strom z balíčku, testy vlastností v balíčku i nad databází, kolace und-x-icu, okamžiky v milisekundách | ADR-282 |
+| Zahlcení databáze náhledem nebo snímkem | strop uzlů, hloubky a seznamu, strop času dotazu politikou, strop náhledů na uživatele, strop příjemců kampaně | ADR-284, ADR-286 |
+| Atribut použitý mimo účel z mapování | segment jen atributy s účelem segmentace, šablona jen s personalizací, vynucení i při vykreslení a před snímkem | ADR-266 bod 3, ADR-282, ADR-283 |
+| Hodnota osobního údaje v uložené podmínce | osobní pole jen is_empty a is_not_empty v segmentu i v podmínce bloku | ADR-282 bod 4 |
+| Zpráva odhlášenému nebo potlačenému mezi snímkem a odesláním | kontrola souhlasu, potlačení, zámku a výmazu při zařazení do odeslání každé dávky | ADR-286 bod 4, `test/campaigns.test.ts` |
+| Dvojí odeslání téže zprávy | dávky s výčtem id příjemců bez sdílení, id zprávy je id příjemce, opakování jen pro neodeslané | ADR-286 |
+| Únik údajů odběratelů přes kampaň | snímek, fronta i přehled jen s id a počty, audit bez adres a obsahu | ADR-287, ADR-289 |
+| Zrušená kampaň dál odesílá | zrušení zruší čekající příjemce, dávka zkontroluje stav kampaně | ADR-286 bod 6 |
 
-Otevřené: brána odchozích volání (M6), vynucení účelu atributů v segmentech (M8) a šablonách (M7), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.
+Otevřené: brána odchozích volání (M6), schválení kampaně druhou osobou (bod pro vlastníka), OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

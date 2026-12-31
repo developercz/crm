@@ -35,6 +35,12 @@ describe('katalog textů webu', () => {
       'web.templates.block_': ['heading', 'text', 'image', 'button', 'divider', 'spacer', 'columns', 'footer'],
       'web.templates.align_': ['left', 'center', 'right'],
       'web.templates.padding_': ['none', 'small', 'medium', 'large'],
+      'web.campaign_status': ['draft', 'scheduled', 'sending', 'sent', 'cancelled', 'failed'],
+      'web.campaign_failure': ['segment_invalid', 'segment_archived', 'template_invalid', 'purpose_invalid', 'sender_identity_missing', 'sender_not_configured', 'too_many_recipients'],
+      'web.operator': ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not_in', 'contains', 'starts_with', 'is_empty', 'is_not_empty'],
+      'web.segment_group': ['subscriber', 'attribute', 'consent', 'delivery', 'engagement'],
+      'web.segment_field': ['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'suppressed', 'campaigns_received_30d', 'last_campaign_sent_at'],
+      'web.campaigns.stat_': ['recipients', 'sent', 'queued', 'failed', 'cancelled', 'skipped_no_consent', 'skipped_suppressed', 'skipped_locked', 'skipped_erased', 'excluded_no_consent', 'excluded_suppressed', 'excluded_locked'],
     }
     for (const [prefix, values] of Object.entries(families))
       for (const v of values) {

@@ -19,6 +19,8 @@ import { privacyModule, type PrivacyPort } from './privacy/index.js'
 import { settingsModule } from './settings/index.js'
 import { tenantsModule } from './tenants/index.js'
 import { templatesModule, type TemplatesPort } from './templates/index.js'
+import { segmentsModule, type SegmentsPort } from './segments/index.js'
+import { campaignsModule } from './campaigns/index.js'
 import type { Senders } from '../platform/config.js'
 
 // Registr modulů Marketingu (ADR-33, ADR-240). Moduly se skládají v pořadí závislostí a dostávají porty modulů,
@@ -40,22 +42,24 @@ export type ModuleDeps = {
   crm: Map<string, { client: CrmClient; webhookSecrets: string[] }>
 }
 
-export type Registry = { modules: ModuleDefinition[]; ports: { audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; privacy: PrivacyPort; templates: TemplatesPort } }
+export type Registry = { modules: ModuleDefinition[]; ports: { audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; privacy: PrivacyPort; templates: TemplatesPort; segments: SegmentsPort } }
 
 export function createModules(deps: ModuleDeps): Registry {
   const tenants = tenantsModule({ localization: deps.localization })
   const settings = settingsModule({ contract: deps.contract, policies: deps.policies })
   const audience = audienceModule()
   const delivery = deliveryModule({ db: deps.db, keys: deps.keys, transport: deps.transport, localization: deps.localization, policies: deps.policies, publicBaseUrl: deps.publicBaseUrl, senders: deps.senders, providerWebhookSecrets: deps.providerWebhookSecrets, metrics: deps.metrics, audience: audience.port })
-  const consent = consentModule({ db: deps.db, keys: deps.keys, journals: deps.journals, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, audience: audience.port, delivery: delivery.port, tenants: tenants.port })
+  const consent = consentModule({ publicBaseUrl: deps.publicBaseUrl, db: deps.db, keys: deps.keys, journals: deps.journals, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, audience: audience.port, delivery: delivery.port, tenants: tenants.port })
   const forms = formsModule({ db: deps.db, keys: deps.keys, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, publicBaseUrl: deps.publicBaseUrl, audience: audience.port, consent: consent.port, delivery: delivery.port, settings: settings.port, tenants: tenants.port })
   const templates = templatesModule({ db: deps.db, keys: deps.keys, policies: deps.policies, localization: deps.localization, metrics: deps.metrics, transport: deps.transport, publicBaseUrl: deps.publicBaseUrl, senders: deps.senders, audience: audience.port, delivery: delivery.port, settings: settings.port, tenants: tenants.port })
   const privacy = privacyModule({ journals: deps.journals, policies: deps.policies, metrics: deps.metrics, audience: audience.port, consent: consent.port, delivery: delivery.port })
   const crm = crmConnectorModule({ db: deps.db, keys: deps.keys, policies: deps.policies, metrics: deps.metrics, connections: deps.crm, audience: audience.port, privacy: privacy.port, tenants: tenants.port })
-  const modules = [tenants.module, settings.module, auditModule(), audience.module, delivery.module, consent.module, forms, templates.module, privacy.module, crm]
+  const segments = segmentsModule({ policies: deps.policies, quota: deps.quota, audience: audience.port, consent: consent.port, delivery: delivery.port, tenants: tenants.port })
+  const campaigns = campaignsModule({ db: deps.db, policies: deps.policies, metrics: deps.metrics, transport: deps.transport, senders: deps.senders, audience: audience.port, consent: consent.port, delivery: delivery.port, segments: segments.port, settings: settings.port, templates: templates.port, tenants: tenants.port })
+  const modules = [tenants.module, settings.module, auditModule(), audience.module, delivery.module, consent.module, forms, templates.module, privacy.module, crm, segments.module, campaigns.module]
   const order = moduleOrder(modules)
-  return { modules: order.map((id) => modules.find((m) => m.id === id)!), ports: { audience: audience.port, consent: consent.port, delivery: delivery.port, privacy: privacy.port, templates: templates.port } }
+  return { modules: order.map((id) => modules.find((m) => m.id === id)!), ports: { audience: audience.port, consent: consent.port, delivery: delivery.port, privacy: privacy.port, templates: templates.port, segments: segments.port } }
 }
 
 // Jména modulů v pořadí migrací. Nezávisí na konfiguraci, aby je mohl číst nástroj migrací bez tajemství.
-export const MODULE_IDS = ['tenants', 'settings', 'audit', 'audience', 'delivery', 'consent', 'forms', 'templates', 'privacy', 'crm_connector']
+export const MODULE_IDS = ['tenants', 'settings', 'audit', 'audience', 'delivery', 'consent', 'forms', 'templates', 'privacy', 'crm_connector', 'segments', 'campaigns']

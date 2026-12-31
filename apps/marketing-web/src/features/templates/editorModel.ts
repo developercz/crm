@@ -1,4 +1,5 @@
-import { DEFAULT_THEME, validateContent, type Block, type ContentBlock, type Issue, type Localized, type TemplateContent } from '@crm/email-templates'
+import { DEFAULT_THEME, issueMessageKey, validateContent, type AttributeInfo, type Block, type ContentBlock, type Issue, type Localized, type TemplateContent } from '@crm/email-templates'
+import type { ConditionField, Limits } from '@crm/conditions'
 
 // Pravidla editoru šablon (ADR-258, ADR-264). Úpravy stromu jsou čisté funkce nad TemplateContent, kontrola je stejná
 // funkce z @crm/email-templates jako v API, takže chyby mají stejné cesty jako odpověď 422.
@@ -178,8 +179,10 @@ export function errorsByBlock(content: TemplateContent, errors: { field: string;
   return { blocks, general }
 }
 
-export type CheckOptions = { allowedLocales: string[] | null; imageHosts: string[] | null; maxBlocks: number | null }
+// Atributy s účelem personalizace a pole podmínek zobrazení bloků z GET /v1/template-attributes (ADR-283). null kontrolu
+// vypne, dokud se seznam nenačte, API ji při uložení udělá vždy.
+export type CheckOptions = { allowedLocales: string[] | null; imageHosts: string[] | null; maxBlocks: number | null; attributes: AttributeInfo[] | null; conditionFields: (ConditionField & { personal: boolean })[] | null; conditionLimits?: Limits }
 
 export function check(content: TemplateContent, opts: CheckOptions, t: (key: string, params?: Record<string, string | number>) => string): { field: string; message: string }[] {
-  return validateContent(content, { ...opts, blockedLinkHosts: [] }).map((i: Issue) => ({ field: i.path, message: t(`api.templates.${i.code}`, i.params) }))
+  return validateContent(content, { ...opts, blockedLinkHosts: [] }).map((i: Issue) => ({ field: i.path, message: t(issueMessageKey(i.code), i.params) }))
 }

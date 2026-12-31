@@ -46,6 +46,9 @@ export type Database = {
   'crm_connector.mapping_warnings': { tenant_id: string; mapping_id: string; crm_type: string; crm_id: string; code: string; occurred_at: Ts }
   'crm_connector.mapping_previews': { tenant_id: string; id: Generated<string>; crm_type: string; crm_field: string; attribute_type: string; currency: string | null; state: Generated<string>; sampled: Generated<number>; accepted: Generated<number>; empty: Generated<number>; rejected: Json; linked_subscribers: Generated<number>; error_code: string | null; requested_by: string | null; created_at: Ts; finished_at: TsNull }
   'crm_connector.attribute_recalculations': { tenant_id: string; id: Generated<string>; state: Generated<string>; records: Generated<number>; subscribers: Generated<number>; accepted: Generated<number>; rejected: Generated<number>; removed: Generated<number>; error_code: string | null; requested_by: string | null; created_at: Ts; started_at: TsNull; finished_at: TsNull }
+  'segments.segments': { tenant_id: string; id: Generated<string>; name: string; description: string | null; condition: Json; status: Generated<string>; created_by: string | null; created_at: Ts; updated_by: string | null; updated_at: Ts; version: Generated<number> }
+  'campaigns.campaigns': { tenant_id: string; id: Generated<string>; name: string; status: Generated<string>; template_id: string; template_version: number; segment_id: string; purpose_key: string; scheduled_at: TsNull; scheduled_local: string | null; time_zone: string | null; snapshot_at: TsNull; completed_at: TsNull; cancelled_at: TsNull; failure_code: string | null; excluded_no_consent: Generated<number>; excluded_suppressed: Generated<number>; excluded_locked: Generated<number>; snapshot_attempts: Generated<number>; created_by: string | null; created_at: Ts; updated_by: string | null; updated_at: Ts; version: Generated<number> }
+  'campaigns.recipients': { tenant_id: string; id: Generated<string>; campaign_id: string; subscriber_id: string; status: Generated<string>; skip_reason: string | null; failure_code: string | null; provider_message_id: string | null; created_at: Ts; sent_at: TsNull }
   'crm_connector.erasure_requests': { tenant_id: string; request_id: string; state: string; records: Json; subscriber_ids: string[]; counts: Json | null; acquired_at: Ts; completed_at: TsNull; confirmed_at: TsNull }
 }
 
@@ -62,9 +65,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // Transakce s tenantem nastaveným přes set_config s platností jen pro transakci. Tenant mimo tvar UUID se odmítne dřív,
 // než se dostane do databáze.
-export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: TenantTx) => Promise<T>): Promise<T> {
+// repeatableRead dává konzistentní snímek dat pro celou transakci, například snímek příjemců kampaně po stránkách (ADR-286).
+export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: TenantTx) => Promise<T>, opts: { repeatableRead?: boolean } = {}): Promise<T> {
   if (!UUID.test(tenantId)) throw new Error('Neplatné id tenanta')
-  return db.transaction().execute(async (tx) => {
+  const builder = opts.repeatableRead ? db.transaction().setIsolationLevel('repeatable read') : db.transaction()
+  return builder.execute(async (tx) => {
     await sql`SELECT set_config('marketing.tenant_id', ${tenantId}, true)`.execute(tx)
     return fn(Object.assign(tx, { tenantId }) as TenantTx)
   })

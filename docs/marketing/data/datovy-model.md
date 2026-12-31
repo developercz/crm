@@ -53,7 +53,14 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | crm_connector.field_mappings | mapování pole CRM na atribut: entita, pole, typ pole v CRM, klíč a typ atributu, měna, popisek, účely, příznak osobního údaje, stav a verze (ADR-266). Aktivní pole entity a atribut entity jsou jedinečné | ne |
 | crm_connector.mapping_warnings | poslední nepřevedená hodnota podle mapování a záznamu CRM jen s kódem (ADR-267) | pseudonymní id záznamu, bez hodnoty |
 | crm_connector.mapping_previews | náhledy dopadu mapování jen s počty (ADR-267) | ne |
+| segments.segments | segmenty: název, popis, podmínka jazyka podmínek jako strom JSON bez hodnot osobních údajů, stav, verze (ADR-282, ADR-284) | ne, podmínka osobní údaj jen testuje na prázdnou hodnotu |
+| campaigns.campaigns | kampaně: stav, šablona a připnutá verze, segment, účel souhlasu, okamžik odeslání v UTC, zadaný místní čas a pásmo, čas snímku a dokončení, kód selhání, počty vynechaných při snímku, pokusy o snímek (ADR-285, ADR-286) | ne |
+| campaigns.recipients | snímek příjemců: id odběratele, stav queued, sent, skipped, failed, cancelled, důvod vynechání, id zprávy u poskytovatele a čas odeslání. Id příjemce je id zprávy. Bez adresy a obsahu (ADR-286, ADR-289) | pseudonymní id |
 | crm_connector.attribute_recalculations | přepočty atributů se stavem, počty a kódem chyby, nejvýš jeden rozpracovaný na tenanta (ADR-268) | ne |
+
+## Segmenty a kampaně (ADR-282 až ADR-289)
+
+Podmínka segmentu se vyhodnocuje dotazem nad `audience.subscribers s` přes `AudiencePort.selectSegment` a `countSegment`. Hodnotu každého pole dává modul, který data vlastní, jako jsonb výraz nad řádkem odběratele: `audience` údaje odběratele a `audience.subscriber_attributes` (kontakt před leadem), `consent` stav z `consent.states` (bez řádku `none`), `delivery` potlačení podle otisku a `campaigns` počet a čas odeslaných kampaní z `campaigns.recipients`. Překlad je v `platform/segment-sql.ts`. Snímek kampaně běží v transakci REPEATABLE READ a vkládá příjemce po stránkách podle id. Index `recipients_subscriber_sent` slouží počítaným polím zapojení, `campaigns_due` úloze odesílání.
 
 ## Stav souhlasu
 

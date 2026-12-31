@@ -1,4 +1,3 @@
-import { sql } from 'kysely'
 import { writeAudit } from '../../platform/audit.js'
 import { normalizeEmail, type TenantKeys } from '../../platform/crypto.js'
 import { withTenant, type Db, type TenantTx } from '../../platform/db.js'
@@ -9,6 +8,8 @@ import type { Metrics } from '../../platform/metrics.js'
 import type { ApiContext, ModuleDefinition, PublicContext } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, problems, ProblemError } from '../../platform/problem.js'
+import { sql } from 'kysely'
+import type { SegmentFieldDef, SegmentFieldProvider } from '../../platform/segment-sql.js'
 import type { QuotaBackend } from '../../platform/quota.js'
 import { decodeCursor, encodeCursor } from '../cursor.js'
 import type { AudiencePort, CrmType, Subscriber } from '../audience/index.js'
@@ -21,6 +22,9 @@ import { currentStates, stateWriter, type Channel, type State } from './states.j
 // Souhlasy (ADR-227): účely, stav, důkazy, deník souhlasů, double opt-in, centrum preferencí a odhlášení jedním
 // kliknutím podle RFC 8058. Odhlášení se zpracuje synchronně v transakci požadavku.
 
+export type { Purpose } from './purposes.js'
+export type { State } from './states.js'
+
 export type ConsentEntry = { purposeId: string; purposeKey: string; state: State; purposeVersion: number | null; changedAt: Date | null }
 
 export type ConsentPort = {
@@ -32,11 +36,20 @@ export type ConsentPort = {
   eraseFor(tx: TenantTx, subscriberIds: string[]): Promise<{ consentStates: number; doiRequests: number }>
   // Přehrání položky deníku po obnově ze zálohy (ADR-243). Jen odvolání, odhlášení a námitky.
   replay(tx: TenantTx, entry: ConsentJournalEntry): Promise<'applied' | 'already_applied' | 'missing_subscriber' | 'skipped'>
+  purposeByKey(tx: TenantTx, key: string): Promise<Purpose | null>
+  // Aktuální stav souhlasu odběratelů vůči účelu, odběratel bez záznamu má none (ADR-227 bod 1).
+  statesOf(tx: TenantTx, subscriberIds: string[], purposeId: string): Promise<Map<string, State>>
+  // Pole consent.<účel> pro podmínky segmentu s aktivními účely (ADR-282).
+  segmentProvider(): SegmentFieldProvider
+  // Odkazy obchodní zprávy s tokeny podepsanými klíčem tenanta: centrum preferencí v patičce a odhlášení jedním
+  // kliknutím z účelu kampaně pro hlavičku List-Unsubscribe (RFC 8058, ADR-226 bod 3).
+  messageLinks(tenantId: string, subscriberId: string, purposeKey: string): { preferences: string; unsubscribe: string; oneClick: string }
 }
 
 export type ConsentJournalEntry = { entry_id: string; tenant_id: string; occurred_at: string; action: string; channel: string; subscriber_id: string; email_hash: string; purpose_key: string; purpose_version: number; evidence_id: string }
 
 export type ConsentDeps = {
+  publicBaseUrl: string
   db: Db
   keys: TenantKeys
   journals: Journals
@@ -104,6 +117,46 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
       }
       await tx.insertInto('consent.journal_replays').values({ tenant_id: tx.tenantId, entry_id: entry.entry_id, outcome, applied_at: new Date() }).execute()
       return outcome
+    },
+    async purposeByKey(tx, key) {
+      return (await loadPurposes(tx, { keys: [key] }))[0] ?? null
+    },
+    async statesOf(tx, subscriberIds, purposeId) {
+      const out = new Map<string, State>(subscriberIds.map((id) => [id, 'none']))
+      if (!subscriberIds.length) return out
+      const rows = await tx.selectFrom('consent.states').select(['subscriber_id', 'state']).where('purpose_id', '=', purposeId).where('subscriber_id', 'in', subscriberIds).execute()
+      for (const r of rows) out.set(r.subscriber_id, r.state as State)
+      return out
+    },
+    segmentProvider: () => consentProvider,
+    messageLinks(tenantId, subscriberId, purposeKey) {
+      const pref = deps.keys.sign(tenantId, { k: 'pref', s: subscriberId })
+      const unsub = deps.keys.sign(tenantId, { k: 'unsub', s: subscriberId, p: purposeKey })
+      const preferences = `${deps.publicBaseUrl}/v1/public/preferences?token=${encodeURIComponent(pref)}`
+      return { preferences, unsubscribe: preferences, oneClick: `${deps.publicBaseUrl}/v1/public/unsubscribe?token=${encodeURIComponent(unsub)}` }
+    },
+  }
+
+  const STATES: State[] = ['none', 'pending', 'granted', 'withdrawn', 'objected']
+  const consentProvider: SegmentFieldProvider = {
+    group: 'consent',
+    async fields(tx, locale) {
+      const t = await tenants.info(tx)
+      return (await loadPurposes(tx, { activeOnly: true })).map((p): SegmentFieldDef => ({ key: `consent.${p.key}`, type: 'enum', values: STATES, group: 'consent', label: labelOf(p, locale, t.defaultLocale).label, personal: false, ref: p.id }))
+    },
+    valueSql(field) {
+      if (!field.ref) return sql`NULL::jsonb`
+      // Odběratel bez záznamu stavu má none.
+      return sql`coalesce((SELECT to_jsonb(c.state) FROM consent.states c WHERE c.subscriber_id = s.id AND c.purpose_id = ${field.ref}::uuid), '"none"'::jsonb)`
+    },
+    async values(tx, subscribers, fields) {
+      const out = new Map<string, Record<string, unknown>>(subscribers.map((x) => [x.id, {}]))
+      for (const f of fields) {
+        if (!f.ref) continue
+        const states = await port.statesOf(tx, subscribers.map((x) => x.id), f.ref)
+        for (const [id, st] of states) out.get(id)![f.key] = st
+      }
+      return out
     },
   }
 

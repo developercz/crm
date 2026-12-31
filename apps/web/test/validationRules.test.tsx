@@ -20,11 +20,11 @@ const ACCOUNT = '/accounts/10000000-0000-4000-8000-000000000000'
 const cs = createI18n('cs-CZ', 'Europe/Prague', MESSAGES)
 
 const FIELDS: RecordField[] = [
-  { key: 'name', source: 'standard', type: 'string', form: 'edit', create_required: true },
-  { key: 'amount', source: 'standard', type: 'money', form: 'edit', create_required: true },
-  { key: 'expected_close_date', source: 'standard', type: 'date', form: 'edit', create_required: false },
-  { key: 'status', source: 'standard', type: 'enum', values: ['open', 'won', 'lost'], form: 'none', create_required: false },
-  { key: 'custom.duvod', source: 'custom', type: 'string', form: 'edit', create_required: false, archived: false },
+  { key: 'name', source: 'standard', type: 'string', form: 'edit', create_required: true, personal: false },
+  { key: 'amount', source: 'standard', type: 'money', form: 'edit', create_required: true, personal: false },
+  { key: 'expected_close_date', source: 'standard', type: 'date', form: 'edit', create_required: false, personal: false },
+  { key: 'status', source: 'standard', type: 'enum', values: ['open', 'won', 'lost'], form: 'none', create_required: false, personal: false },
+  { key: 'custom.duvod', source: 'custom', type: 'string', form: 'edit', create_required: false, archived: false, personal: false },
 ]
 
 // Editor pravidel a rozložení v prohlížeči se stejnými cestami chyb jako API (ADR-200, ADR-202).

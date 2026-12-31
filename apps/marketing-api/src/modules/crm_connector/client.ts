@@ -3,9 +3,9 @@ import { PermanentError, RetryableError } from '../../platform/problem.js'
 import type { CrmType } from '../audience/index.js'
 
 // Port klienta CRM (ADR-224, ADR-245). Marketing je pro CRM obyčejný integrační klient s client credentials (ADR-214,
-// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.55 (docs/integrace/crm-public-api.yaml): filtr updated_since
+// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.56 (docs/integrace/crm-public-api.yaml): filtr updated_since
 // s řazením updated_at (ADR-234), oznámení výmazu a potvrzení účastníka (ADR-232, ADR-233), prominutí potvrzení (ADR-250)
-// a preferred_locale (ADR-238). Shodu operací, parametrů, těl a čtených polí s veřejným kontraktem hlídá kontraktový
+// preferred_locale (ADR-238) a příznak osobního údaje polí (ADR-281). Shodu operací, parametrů, těl a čtených polí s veřejným kontraktem hlídá kontraktový
 // test test/crm-contract.test.ts (ADR-256).
 
 // Výčty, které klient z CRM přijímá. Kontraktový test je porovná s výčty veřejného kontraktu.
@@ -39,7 +39,8 @@ export const CONDITION_FIELD_TYPES = ['string', 'enum', 'boolean', 'ref', 'user'
 export type ConditionFieldType = (typeof CONDITION_FIELD_TYPES)[number]
 
 // Pole entity z GET /v1/record-fields/{entity} (ADR-200). Neznámý typ se přenese jako null a pole nejde mapovat.
-export type RecordFieldInfo = { key: string; source: 'standard' | 'custom'; type: ConditionFieldType | null; archived: boolean }
+// personal je příznak osobního údaje z CRM (kontrakt CRM v1.56, ADR-281), chybějící příznak je osobní údaj (fail-closed).
+export type RecordFieldInfo = { key: string; source: 'standard' | 'custom'; type: ConditionFieldType | null; archived: boolean; personal: boolean }
 // Metadata vlastního pole z GET /v1/custom-fields/schemas/{entity} (ADR-196, ADR-235).
 export type CustomFieldInfo = { key: string; type: string; label: string; labelTranslations: Record<string, string>; personal: boolean; archived: boolean; ownerClientId: string | null; writable: boolean }
 
@@ -75,7 +76,7 @@ export interface CrmClient {
 
 export function recordFieldFromApi(r: Record<string, unknown>): RecordFieldInfo {
   if (typeof r.key !== 'string' || (r.source !== 'standard' && r.source !== 'custom')) throw new PermanentError('crm_invalid_record_field')
-  return { key: r.key, source: r.source, type: (CONDITION_FIELD_TYPES as readonly unknown[]).includes(r.type) ? (r.type as ConditionFieldType) : null, archived: r.archived === true }
+  return { key: r.key, source: r.source, type: (CONDITION_FIELD_TYPES as readonly unknown[]).includes(r.type) ? (r.type as ConditionFieldType) : null, archived: r.archived === true, personal: r.personal !== false }
 }
 
 export function customFieldFromApi(r: Record<string, unknown>): CustomFieldInfo {
