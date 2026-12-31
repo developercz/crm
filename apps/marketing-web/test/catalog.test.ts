@@ -40,6 +40,13 @@ describe('katalog textů webu', () => {
       'web.operator': ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not_in', 'contains', 'starts_with', 'is_empty', 'is_not_empty'],
       'web.segment_group': ['subscriber', 'attribute', 'consent', 'delivery', 'engagement'],
       'web.segment_field': ['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'suppressed', 'campaigns_received_30d', 'last_campaign_sent_at'],
+      'web.delivery_provider': ['disabled', 'memory', 'ses'],
+      'web.delivery_state': ['running', 'active', 'slowed', 'paused', 'blocked'],
+      'web.delivery_reason': ['bounce_rate', 'complaint_rate', 'manual', 'provider_account'],
+      'web.delivery_stream': ['transactional', 'bulk'],
+      'web.domain_check': ['verified', 'pending', 'failed', 'not_configured'],
+      'web.rate_level': ['not_evaluated', 'small_sample', 'ok', 'slow', 'pause'],
+      'web.delivery.rate_': ['bounce', 'complaint'],
       'web.campaigns.stat_': ['recipients', 'sent', 'queued', 'failed', 'cancelled', 'skipped_no_consent', 'skipped_suppressed', 'skipped_locked', 'skipped_erased', 'excluded_no_consent', 'excluded_suppressed', 'excluded_locked', 'outcome_delivered', 'outcome_bounced', 'outcome_complained', 'outcome_rejected'],
     }
     for (const [prefix, values] of Object.entries(families))

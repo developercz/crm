@@ -73,14 +73,14 @@ RFC 8058 vyžaduje, aby podpis DKIM pokrýval List-Unsubscribe a List-Unsubscrib
 
 Míry jsou v procentech odeslaných zpráv za `reputation_window_hours` u tenantů s aspoň `reputation_min_sample` zprávami. Brána sama zpomalí (stav `slowed`, strop na `warmup_slowdown_percent`) nebo zastaví (`paused`).
 
-1. `GET /v1/delivery/status`: stav, důvod, vzorek a míry.
+1. `GET /v1/delivery/status` nebo obrazovka Stav doručení ve webu Marketingu: stav, důvod, vzorek a míry s prahy.
 2. Najít kampaň nebo segment s odrazy a stížnostmi (M8). Typicky starý nebo importovaný seznam.
 3. Segment vyčistit, adresy bez doručení déle než 12 měsíců vynechat. Stížnosti už jsou v potlačovacím seznamu.
 4. Při 0,3 % stížností se Gmail vrací ke zmírnění až po 7 dnech pod prahem, tempo snížit ručně politikou `warmup_daily_limits` nebo nechat ve stavu `slowed`.
 
 ### MarketingBulkSendingPaused
 
-Hromadné odesílání tenanta stojí, transakční zprávy jdou dál. Obnovení až po odstranění příčiny: `POST /v1/delivery/bulk-sending/resume` s `If-Match` z `ETag` stavu, oprávnění `mk:delivery:manage` (admin). Obnovení vrátí stav `slowed` a okno reputace začne znovu. Audit `delivery.bulk_resumed`.
+Hromadné odesílání tenanta stojí, transakční zprávy jdou dál. Obnovení až po odstranění příčiny tlačítkem Obnovit hromadné odesílání na obrazovce Stav doručení nebo přes `POST /v1/delivery/bulk-sending/resume` s `If-Match` z `ETag` stavu, oprávnění `mk:delivery:manage` (admin). Obnovení vrátí stav `slowed` a okno reputace začne znovu. Audit `delivery.bulk_resumed`.
 
 ### MarketingTransactionalQueueStuck
 

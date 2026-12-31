@@ -17,7 +17,7 @@ describe('web Marketingu', () => {
   it('úvodní stránka přejde na první obrazovku podle oprávnění a navigace odpovídá oprávněním', async () => {
     const { view } = await open('/', 'Odběratelé', { role: 'analyst' })
     const nav = screen.getByRole('navigation', { name: 'Hlavní navigace' })
-    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Odběratelé', 'Účely souhlasu', 'Formuláře', 'Šablony e-mailů', 'Segmenty', 'Kampaně', 'Potlačené adresy', 'Pole z CRM', 'Nastavení'])
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Odběratelé', 'Účely souhlasu', 'Formuláře', 'Šablony e-mailů', 'Segmenty', 'Kampaně', 'Stav doručení', 'Potlačené adresy', 'Pole z CRM', 'Nastavení'])
     expect(await axeViolations(view.container)).toEqual([])
   })
 

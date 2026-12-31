@@ -20,6 +20,7 @@ import { SegmentEditorPage } from '../features/segments/SegmentEditorPage'
 import { CampaignsPage } from '../features/campaigns/CampaignsPage'
 import { CampaignWizardPage } from '../features/campaigns/CampaignWizardPage'
 import { CampaignPage } from '../features/campaigns/CampaignPage'
+import { DeliveryStatusPage } from '../features/delivery/DeliveryStatusPage'
 
 // Navigace Marketingu podle oprávnění z katalogu kontraktu. Položka bez oprávnění se nezobrazí, API ji stejně odmítne.
 export const NAV = [
@@ -29,6 +30,7 @@ export const NAV = [
   { to: '/templates', key: 'web.nav.templates', permission: 'mk:templates:read' },
   { to: '/segments', key: 'web.nav.segments', permission: 'mk:segments:read' },
   { to: '/campaigns', key: 'web.nav.campaigns', permission: 'mk:campaigns:read' },
+  { to: '/delivery', key: 'web.nav.delivery', permission: 'mk:delivery:read' },
   { to: '/suppressions', key: 'web.nav.suppressions', permission: 'mk:suppressions:read' },
   { to: '/crm-mappings', key: 'web.nav.crm_mappings', permission: 'mk:mappings:read' },
   { to: '/erasure-requests', key: 'web.nav.erasure_requests', permission: 'mk:privacy:read' },
@@ -94,6 +96,7 @@ export function routes(logout: () => void): RouteObject[] {
         { path: 'campaigns', element: <CampaignsPage /> },
         { path: 'campaigns/new', element: <CampaignWizardPage /> },
         { path: 'campaigns/:id', element: <CampaignPage /> },
+        { path: 'delivery', element: <DeliveryStatusPage /> },
         { path: 'suppressions', element: <SuppressionsPage /> },
         { path: 'crm-mappings', element: <CrmMappingsPage /> },
         { path: 'erasure-requests', element: <ErasureRequestsPage /> },
