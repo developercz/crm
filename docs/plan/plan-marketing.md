@@ -616,3 +616,4 @@ Body k rozhodnutí vlastníka:
 - Změna operací `pauseBulkSending` a `resumeBulkSending` na povinné tělo je pro dosavadní volající nekompatibilní (kromě webu Marketingu je nevolá nic).
 
 Pro právníka: P2 (pixel a osobní přesměrování v Česku, zda stačí souhlas s účelem tracking v podobě z formuláře a centra preferencí), P5 (lhůty uchování událostí a odkazů, souhrn bez identifikátorů po odvolání a výmazu jako anonymní údaj), P6 (počty v souhrnu mimo rozsah výmazu).
+- 1. 1. 2027 po M9 a M10: ADR-292 až ADR-299 schválené (výchozí prahy heuristik, otevření jen orientační a rozhoduje se podle kliků, uchování 395 a 730 dní do stanoviska právníka, povinný důvod zastavení a obnovení). ADR-300 až ADR-309 schválené (stropy 2 zprávy denně a 5 týdně s odkladem, okno pondělí až pátek 8 až 18 bez svátků, běhy se na novou verzi nepřevádějí, převedený lead ukončí běh jako předaný). Úkol ke kontaktu (related.contact_id v TaskCreate, nová verze kontraktu CRM) přijde s M11.
