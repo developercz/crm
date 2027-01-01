@@ -17,6 +17,7 @@
     "@crm/email-templates": "workspace:*",
     "@crm/i18n-runtime": "workspace:*",
     "@crm/outbound-gateway": "workspace:*",
+    "@crm/sequences": "workspace:*",
     "@crm/standard-webhooks": "workspace:*",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",

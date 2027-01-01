@@ -788,3 +788,129 @@ code {
 .break {
   overflow-wrap: anywhere;
 }
+
+/* Automatické řady (ADR-307): seznam kroků s větvemi a vlastnosti vybraného kroku, na úzké obrazovce pod sebou. */
+.badge-sequence-active,
+.badge-run-active {
+  color: var(--mk-accent-strong);
+}
+.badge-sequence-paused {
+  color: var(--mk-warn);
+}
+.badge-sequence-draft,
+.badge-sequence-archived,
+.badge-run-completed {
+  color: var(--mk-muted);
+}
+.badge-run-stopped {
+  color: var(--mk-danger);
+}
+.sequence-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--mk-space);
+  align-items: start;
+}
+.seq-steps {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.seq-step-row {
+  display: flex;
+  gap: 0.25rem;
+  align-items: stretch;
+}
+.seq-step-select {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: baseline;
+  text-align: start;
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  background: var(--mk-card);
+  color: var(--mk-ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.seq-step.selected > .seq-step-row .seq-step-select {
+  border-color: var(--mk-accent);
+  box-shadow: inset 4px 0 0 var(--mk-accent);
+}
+.seq-step.invalid > .seq-step-row .seq-step-select {
+  border-color: var(--mk-danger);
+}
+.seq-step-select:focus-visible,
+.seq-step-tools button:focus-visible {
+  outline: 3px solid var(--mk-focus);
+  outline-offset: 2px;
+}
+.seq-step-kind {
+  font-weight: 600;
+}
+.seq-step-summary {
+  color: var(--mk-muted);
+}
+.seq-step-error {
+  color: var(--mk-danger);
+  font-size: 0.9rem;
+}
+.seq-step-tools {
+  display: flex;
+  gap: 0.25rem;
+}
+.seq-step-tools button:disabled {
+  color: var(--mk-muted);
+  cursor: not-allowed;
+}
+.seq-branch {
+  margin-block-start: 0.5rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid var(--mk-line);
+}
+.seq-branch-title {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+  color: var(--mk-muted);
+}
+.seq-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  margin-block-start: 0.5rem;
+}
+.seq-add .field {
+  margin: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.seq-add select {
+  max-inline-size: 100%;
+}
+.step-properties h3 {
+  margin-block-start: 0;
+  overflow-wrap: anywhere;
+}
+.duration {
+  border: 1px solid var(--mk-line);
+  border-radius: var(--mk-radius);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.duration .field {
+  flex: 1 1 5rem;
+  min-inline-size: 0;
+}
+@media (max-width: 60rem) {
+  .sequence-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

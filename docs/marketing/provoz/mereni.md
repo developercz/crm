@@ -4,7 +4,7 @@ Měření běží jen u příjemců se souhlasem s aktivním účelem typu track
 
 ## Co se děje se zprávou
 
-- Composer kampaně při složení zprávy ověří souhlas s měřením. Se souhlasem přepíše odkazy https obsahu na `/v1/public/t/c/<token>`, doplní pixel `/v1/public/t/o/<token>` a uloží cíle odkazů do `tracking.links`. Bez souhlasu jde zpráva beze změny.
+- Composer kampaně (`campaigns.message`) i e-mailu řady (`sequences.email`) při složení zprávy ověří souhlas s měřením. Se souhlasem přepíše odkazy https obsahu na `/v1/public/t/c/<token>`, doplní pixel `/v1/public/t/o/<token>` a uloží cíle odkazů do `tracking.links`. Bez souhlasu jde zpráva beze změny.
 - Token nese jen tenanta, id zprávy a pořadí odkazu a je podepsaný klíčem odkazů tenanta (`link_keys` v `MARKETING_TENANT_SECRETS`). Rotace klíčů: nový klíč dát na první místo a starý ponechat, dokud odkazy v doručených zprávách mají fungovat (nejvýš `tracking_link_retention_days`). Odebraný klíč zneplatní přesměrování všech zpráv podepsaných jen jím (stránka 404).
 - Přesměrování jde vždy na uložený cíl s `Referrer-Policy: no-referrer`. Po `tracking_link_retention_days` cíl zmizí a odkaz ukáže stránku 410.
 

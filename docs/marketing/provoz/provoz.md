@@ -17,6 +17,10 @@
 
 Pixel a přesměrování jen u příjemců se souhlasem s měřením, politiky heuristik, uchování, rotace klíčů odkazů a metriky `marketing_tracking_*` popisuje `mereni.md` (ADR-292 až ADR-297). Alert zatím nemá, selhání zápisu událostí nezastaví přesměrování.
 
+## Automatické řady
+
+Engine řad, okno odesílání, stropy zpráv, zastavení a postupy jsou v `rady.md` (ADR-300 až ADR-309).
+
 ## Blokace odesílání
 
 `delivery.sending_gate` se stavem `blocked_restore` zastaví odesílání tenanta, zprávy čekají ve frontě `delivery.outgoing` a pokus se nepočítá. Stav nastavuje a ruší jen nástroj obnovy (`obnova-ze-zalohy.md`).

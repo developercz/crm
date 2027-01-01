@@ -44,6 +44,16 @@ export type RecordFieldInfo = { key: string; source: 'standard' | 'custom'; type
 // Metadata vlastního pole z GET /v1/custom-fields/schemas/{entity} (ADR-196, ADR-235).
 export type CustomFieldInfo = { key: string; type: string; label: string; labelTranslations: Record<string, string>; personal: boolean; archived: boolean; ownerClientId: string | null; writable: boolean }
 
+// Aktivita z GET /v1/activities/{id} po události activity.created (ADR-236). Jen vazby a směr, předmět ani úryvek se
+// nečtou, zastavení a spouštěče řad je nepotřebují.
+export const ACTIVITY_DIRECTIONS = ['inbound', 'outbound'] as const
+export type CrmActivity = { id: string; contactId: string | null; leadId: string | null; direction: (typeof ACTIVITY_DIRECTIONS)[number] | null }
+// Aktivní uživatel CRM z GET /v1/users pro Reply-To na vlastníka záznamu (ADR-306).
+export type CrmUser = { id: string; email: string | null }
+// Úkol a poznámka z kroku řady (ADR-306). Klíč idempotence je odvozený z id běhu a kroku, opakování nezaloží druhý záznam.
+export type CrmTaskInput = { title: string; dueAt: string; assigneeId: string; leadId: string }
+export type CrmNoteInput = { subject: string; occurredAt: string; contactId: string | null; leadId: string | null }
+
 export type ErasureConfirmation = { subscribers: number; consent_states: number; doi_requests: number; crm_records: number }
 
 // Oznámení výmazu pro účastníka (GET /v1/erasure-notices/{id}). Nese jen id zahrnutých záznamů bez osobních údajů.
@@ -72,6 +82,12 @@ export interface CrmClient {
   getRecordFields(type: CrmType): Promise<RecordFieldInfo[]>
   // Metadata vlastních polí entity: popisek, příznak osobního údaje, vlastník a zapisovatelnost (ADR-265).
   getCustomFieldSchema(type: CrmType): Promise<CustomFieldInfo[]>
+  // Aktivita po události activity.created, null mimo rozsah klienta (404).
+  getActivity(id: string): Promise<CrmActivity | null>
+  // Aktivní uživatelé v dosahu oprávnění klienta.
+  listUsers(): Promise<CrmUser[]>
+  createTask(input: CrmTaskInput, idempotencyKey: string): Promise<void>
+  createNote(input: CrmNoteInput, idempotencyKey: string): Promise<void>
 }
 
 export function recordFieldFromApi(r: Record<string, unknown>): RecordFieldInfo {
@@ -224,6 +240,35 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
       if (!res) throw new PermanentError('crm_custom_field_schema_not_found')
       const body = (await res.json()) as { fields: Record<string, unknown>[] }
       return body.fields.map(customFieldFromApi)
+    },
+    async getActivity(id) {
+      const res = await call('GET', `/v1/activities/${encodeURIComponent(id)}`)
+      if (!res) return null
+      const r = (await res.json()) as Record<string, unknown>
+      if (typeof r.id !== 'string') throw new PermanentError('crm_invalid_activity')
+      return {
+        id: r.id,
+        contactId: typeof r.contact_id === 'string' ? r.contact_id : null,
+        leadId: typeof r.lead_id === 'string' ? r.lead_id : null,
+        direction: (ACTIVITY_DIRECTIONS as readonly unknown[]).includes(r.direction) ? (r.direction as CrmActivity['direction']) : null,
+      }
+    },
+    async listUsers() {
+      const res = await call('GET', '/v1/users')
+      if (!res) throw new PermanentError('crm_users_not_found')
+      const body = (await res.json()) as { items?: Record<string, unknown>[] }
+      return (body.items ?? []).filter((u) => typeof u.id === 'string').map((u) => ({ id: u.id as string, email: typeof u.email === 'string' ? u.email : null }))
+    },
+    async createTask(input, idempotencyKey) {
+      const res = await call('POST', '/v1/tasks', { title: input.title, due_at: input.dueAt, assignee_id: input.assigneeId, related: { lead_id: input.leadId } }, { 'Idempotency-Key': idempotencyKey })
+      if (!res) throw new PermanentError('crm_404')
+    },
+    async createNote(input, idempotencyKey) {
+      const body: Record<string, unknown> = { kind: 'note', occurred_at: input.occurredAt, subject: input.subject }
+      if (input.contactId) body.contact_id = input.contactId
+      if (input.leadId) body.lead_id = input.leadId
+      const res = await call('POST', '/v1/activities', body, { 'Idempotency-Key': idempotencyKey })
+      if (!res) throw new PermanentError('crm_404')
     },
     async confirmErasure(requestId, counts) {
       // Klíč idempotence je id žádosti, opakování nezaloží druhé potvrzení (docs/integrace/idempotence.md). 409 znamená,

@@ -37,6 +37,8 @@ export type Config = {
   email: { transport: 'disabled' | 'memory' | 'ses'; providerWebhookSecrets: Map<string, string[]>; senders: Map<string, Senders> }
   // Dispečer brány odesílání v procesu worker: souběh v podu, rozpočet průchodu a velikost dávky (ADR-276).
   dispatch: { concurrency: number; budgetMs: number; batch: number }
+  // Počet běhů řad, které plánovač kroků zabere v jednom průchodu po tenantech (ADR-300).
+  sequenceSteps: { batch: number }
   // Nejvyšší počet podů procesu. Při výpadku Valkey dostane pod jen díl limitu transakčních zpráv (ADR-163 bod 4).
   maxReplicas: number
   journals: { consent: S3JournalConfig; erasure: S3JournalConfig } | null
@@ -163,6 +165,7 @@ export function loadConfig(env: Env = process.env): Config {
     },
     journals: writesJournals ? { consent: s3(env, 'CONSENT_JOURNAL'), erasure: s3(env, 'ERASURE_JOURNAL') } : null,
     dispatch: { concurrency: integer(env, 'DELIVERY_CONCURRENCY', 4, 1, 64), budgetMs: integer(env, 'DELIVERY_BUDGET_MS', 10000, 1000, 60000), batch: integer(env, 'DELIVERY_BATCH', 50, 1, 500) },
+    sequenceSteps: { batch: integer(env, 'SEQUENCE_STEP_BATCH', 50, 1, 500) },
     maxReplicas: integer(env, 'MAX_REPLICAS', 4, 1, 100),
   }
 }

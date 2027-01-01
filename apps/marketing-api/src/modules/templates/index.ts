@@ -27,8 +27,9 @@ export const FOOTER_KEYS = ['email.footer.notice', 'email.footer.unsubscribe', '
 
 export type TemplatesPort = {
   // Připnutí verze kampaní: verze se pak nesmaže uchováním a změna šablony kampaň nezmění (ADR-261).
-  pin(tx: TenantTx, input: { templateId: string; version: number; kind: 'campaign'; refId: string }): Promise<void>
-  unpin(tx: TenantTx, input: { templateId: string; version: number; kind: 'campaign'; refId: string }): Promise<void>
+  // Řada připíná verze publikovanou verzí řady, refId je id verze řady (ADR-301).
+  pin(tx: TenantTx, input: { templateId: string; version: number; kind: 'campaign' | 'sequence'; refId: string }): Promise<void>
+  unpin(tx: TenantTx, input: { templateId: string; version: number; kind: 'campaign' | 'sequence'; refId: string }): Promise<void>
   // Vykreslení připnuté verze pro příjemce v jeho jazykové variantě s odkazy odhlášení a preferencí s tokenem.
   render(tx: TenantTx, input: { templateId: string; version: number; recipient: { locale: string | null; data: RecipientData }; links: { unsubscribe: string; preferences: string } }): Promise<RenderedEmail & { locale: string }>
   // Vykreslení připnuté verze pro odběratele kampaně (ADR-283, ADR-286). Údaje odběratele a atributy s účelem personalizace
@@ -206,15 +207,24 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
 
   const pinned = async (tx: TenantTx, templateId: string) => {
     const pins = await tx.selectFrom('templates.version_pins').select('version').where('template_id', '=', templateId).execute()
-    return new Set(pins.map((p) => p.version))
+    const sequencePins = await tx.selectFrom('templates.sequence_pins').select('version').where('template_id', '=', templateId).execute()
+    return new Set([...pins, ...sequencePins].map((p) => p.version))
   }
 
   const port: TemplatesPort = {
     async pin(tx, input) {
       if (!(await loadVersion(tx, input.templateId, input.version))) throw problems.notFound()
+      if (input.kind === 'sequence') {
+        await tx.insertInto('templates.sequence_pins').values({ tenant_id: tx.tenantId, template_id: input.templateId, version: input.version, ref_id: input.refId }).onConflict((oc) => oc.doNothing()).execute()
+        return
+      }
       await tx.insertInto('templates.version_pins').values({ tenant_id: tx.tenantId, template_id: input.templateId, version: input.version, kind: input.kind, ref_id: input.refId }).onConflict((oc) => oc.doNothing()).execute()
     },
     async unpin(tx, input) {
+      if (input.kind === 'sequence') {
+        await tx.deleteFrom('templates.sequence_pins').where('template_id', '=', input.templateId).where('version', '=', input.version).where('ref_id', '=', input.refId).execute()
+        return
+      }
       await tx.deleteFrom('templates.version_pins').where('template_id', '=', input.templateId).where('version', '=', input.version).where('kind', '=', input.kind).where('ref_id', '=', input.refId).execute()
     },
     async render(tx, input) {
@@ -306,6 +316,7 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
          WHERE v.created_at < ${cutoff}
            AND v.version <> (SELECT t.current_version FROM templates.templates t WHERE t.id = v.template_id)
            AND NOT EXISTS (SELECT 1 FROM templates.version_pins p WHERE p.template_id = v.template_id AND p.version = v.version)
+           AND NOT EXISTS (SELECT 1 FROM templates.sequence_pins p WHERE p.template_id = v.template_id AND p.version = v.version)
         RETURNING v.template_id, v.version`.execute(tx)
       const byTemplate = new Map<string, number[]>()
       for (const r of deleted.rows) byTemplate.set(r.template_id, [...(byTemplate.get(r.template_id) ?? []), r.version])

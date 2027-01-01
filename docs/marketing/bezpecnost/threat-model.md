@@ -61,5 +61,13 @@
 | Dvojí odeslání téže zprávy | zpráva kampaně je ve frontě `delivery.outgoing` s id příjemce a jedinečným `dedupe_key`, nejistou zprávu brána znovu pošle až po lhůtě | ADR-276, ADR-286 |
 | Únik údajů odběratelů přes kampaň | snímek, fronta i přehled jen s id a počty, audit bez adres a obsahu | ADR-287, ADR-289 |
 | Zrušená kampaň dál odesílá | zrušení zruší čekající příjemce, composer pro zrušenou kampaň zprávu nesloží | ADR-286 bod 6 |
+| Dvojí e-mail řady po pádu podu | klíč deduplikace z id běhu a kroku ve frontě brány v téže transakci jako stav běhu, krok ve stromu proběhne nejvýš jednou, lease běhu | ADR-300, ADR-303, `test/sequences.test.ts` |
+| E-mail řady odhlášenému, potlačenému, zamčenému nebo vymazanému | posluchači v transakci změny zastaví běh, kontrola před každým krokem a v bráně těsně před odesláním (fail-closed) | ADR-304, `test/sequences.test.ts` |
+| Dvojí úkol v CRM po opakování | klíč idempotence z id běhu a kroku, síť mimo transakci, po lhůtě konec kroku bez dalších pokusů | ADR-306, `test/sequences.test.ts` |
+| Údaje odběratele v CRM nebo v logu z kroku řady | texty úkolu a poznámky jsou pevné bez proměnných, historie a metriky jen s kódy, adresa obchodníka jen v kopii uživatelů CRM, ne ve frontě | ADR-300, ADR-305, ADR-306 |
+| Zahlcení příjemců zprávami z řad a kampaní | okno odesílání a strop zpráv na odběratele za den a týden v bráně napříč řadami a kampaněmi | ADR-303, ADR-309 |
+| Únik údajů odběratelů přes historii řady | přehled jen s počty, běhy odběratele jen s oprávněním mk:sequences:runs_personal a auditem přístupu | ADR-305 |
+| Změna řady změní běžící běhy | neměnné verze bez práva UPDATE, běh drží verzi, připnutí verzí šablon | ADR-301 |
+| Plánovač řad zatěžuje databázi s počtem běhů | výběr jen splatných běhů nad částečným indexem materializovanou CTE, vstup do segmentu po stránkách se stropem času dotazu | ADR-302, ADR-303 |
 
 Otevřené: OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

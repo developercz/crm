@@ -40,8 +40,9 @@ export type OutgoingEntry = { id: string; kind: string; stream: Stream; subscrib
 // (testovací odeslání na adresu uživatele), jinak ji bere doručení z odběratele.
 export type Composed = { to?: string; subject: string; text: string; html: string; replyTo?: string }
 export type SettleOutcome = { status: 'sent'; providerMessageId: string } | { status: 'skipped'; reason: string }
+// defer vrátí zprávu do fronty do času until bez započtení pokusu, například mimo okno odesílání řad (ADR-303).
 export type Composer = {
-  compose(tx: TenantTx, entry: OutgoingEntry): Promise<Composed | { skip: string }>
+  compose(tx: TenantTx, entry: OutgoingEntry): Promise<Composed | { skip: string } | { defer: string; until: Date }>
   settle?(tx: TenantTx, entry: OutgoingEntry, outcome: SettleOutcome): Promise<void>
 }
 
@@ -72,6 +73,8 @@ export type DeliveryPort = {
   segmentProvider(): SegmentFieldProvider
   // Výsledky zpráv daného druhu a odkazu z událostí poskytovatele, jen počty (přehled kampaně, ADR-287).
   outcomes(tx: TenantTx, kind: string, refId: string): Promise<{ delivered: number; bounced: number; complained: number; rejected: number }>
+  // Posluchač nového potlačení adresy v transakci zápisu, například zastavení běhů řad (volitelný port, ADR-304).
+  onSuppressed(listener: (tx: TenantTx, hash: Buffer) => Promise<void>): void
 }
 
 export type DeliveryDeps = {
@@ -98,12 +101,14 @@ const dayIn = (timeZone: string, now = new Date()) => new Intl.DateTimeFormat('e
 
 type Prepared =
   | { skip: string }
+  | { defer: string; until: Date }
   | { requeue: string; delaySeconds: number }
   | { message: { from: string; to: string; replyTo?: string; subject: string; text: string; html: string; headers: Record<string, string> }; hash: Buffer }
 
 export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; port: DeliveryPort; dispatchOnce: (budgetMs?: number) => Promise<number> } {
   const { audience } = deps
   const composers = new Map<string, Composer>()
+  const suppressedListeners: ((tx: TenantTx, hash: Buffer) => Promise<void>)[] = []
   let consentGate: ConsentGate | null = null
   const log = deps.log ?? (() => {})
 
@@ -126,7 +131,10 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
         .onConflict((oc) => oc.columns(['tenant_id', 'email_hash']).where('removed_at', 'is', null).doNothing())
         .returning('id')
         .executeTakeFirst()
-      if (row) return { id: row.id, created: true }
+      if (row) {
+        for (const l of suppressedListeners) await l(tx, hash)
+        return { id: row.id, created: true }
+      }
       const existing = await tx.selectFrom('delivery.suppressions').select(['id', 'reason']).where('email_hash', '=', hash).where('removed_at', 'is', null).executeTakeFirstOrThrow()
       // Silnější důvod (odraz, stížnost, výmaz) nahradí ruční, aby ruční odebrání nemohlo zrušit potlačení z odrazu.
       if (existing.reason === 'manual' && reason !== 'manual') await tx.updateTable('delivery.suppressions').set({ reason }).where('id', '=', existing.id).execute()
@@ -205,6 +213,9 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
       await tx.insertInto('delivery.sending_gate').values({ tenant_id: tx.tenantId, state: 'open', restore_point: null, changed_at: new Date() }).onConflict((oc) => oc.column('tenant_id').doUpdateSet({ state: 'open', changed_at: new Date() })).execute()
     },
     segmentProvider: () => suppressionProvider,
+    onSuppressed(listener) {
+      suppressedListeners.push(listener)
+    },
     async outcomes(tx, kind, refId) {
       const rows = await tx.selectFrom('delivery.outgoing').select(['outcome', (eb) => eb.fn.countAll<string>().as('n')]).where('kind', '=', kind).where('ref_id', '=', refId).where('outcome', 'is not', null).groupBy('outcome').execute()
       const n = (o: string) => Number(rows.find((r) => r.outcome === o)?.n ?? 0)
@@ -301,6 +312,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     }
     const composed = await composer.compose(tx, entry)
     if ('skip' in composed) return { skip: composed.skip }
+    if ('defer' in composed) return { defer: composed.defer, until: composed.until }
     let to: string | null
     if (sub) {
       if (composed.to) return { skip: 'invalid_recipient' }
@@ -309,6 +321,11 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     if (!to) return { skip: 'invalid_recipient' }
     const hash = sub?.emailHash ?? deps.keys.emailHash(tx.tenantId, to)
     if (await port.isSuppressed(tx, hash)) return { skip: 'suppressed' }
+    // Strop obchodních sdělení na odběratele napříč řadami a kampaněmi. Potlačení má přednost, strop zprávu jen odloží.
+    if (entry.purposeKey && sub) {
+      const until = await frequencyCap(tx, entry, sub.id)
+      if (until) return { defer: 'frequency_cap', until }
+    }
     const from = deps.senders.get(tx.tenantId)?.[entry.stream]
     if (!from) return { requeue: 'sender_not_configured', delaySeconds: 300 }
     if (composed.replyTo) {
@@ -321,6 +338,35 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     const headers = entry.purposeKey ? listUnsubscribeHeaders(unsubscribeUrl(tx.tenantId, sub!.id, entry.purposeKey)) : {}
     await tx.updateTable('delivery.outgoing').set({ email_hash: hash }).where('id', '=', entry.id).execute()
     return { message: { from, to, ...(composed.replyTo ? { replyTo: composed.replyTo } : {}), subject: composed.subject, text: composed.text, html: composed.html, headers }, hash }
+  }
+
+  // Čas, kdy odběratel smí dostat další obchodní sdělení, nebo null, když strop nedosáhl (ADR-309). Okna jsou posledních
+  // 24 hodin a 7 dní podle času převzetí zprávy k odeslání. Počítají se zprávy, které prošly touto kontrolou (otisk
+  // adresy je nastavený) a jsou na cestě nebo odeslané. Zámek transakce po odběrateli seřadí souběžné kontroly téhož
+  // odběratele v dávce, takže dvě zprávy strop nepřekročí.
+  async function frequencyCap(tx: TenantTx, entry: OutgoingEntry, subscriberId: string): Promise<Date | null> {
+    const perDay = await deps.policies.get<number | null>(tx, 'subscriber_max_messages_per_day')
+    const perWeek = await deps.policies.get<number | null>(tx, 'subscriber_max_messages_per_week')
+    if (perDay === null && perWeek === null) return null
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`mk:freq:${tx.tenantId}:${subscriberId}`}, 0))`.execute(tx)
+    const limit = Math.max(perDay ?? 0, perWeek ?? 0)
+    const rows = await sql<{ sending_at: Date }>`
+      SELECT sending_at FROM delivery.outgoing
+       WHERE subscriber_id = ${subscriberId} AND purpose_key IS NOT NULL AND status IN ('sending', 'uncertain', 'sent')
+         AND email_hash IS NOT NULL AND id <> ${entry.id} AND sending_at > now() - interval '7 days'
+       ORDER BY sending_at DESC LIMIT ${limit}`.execute(tx)
+    const now = Date.now()
+    let until = 0
+    const check = (cap: number | null, windowMs: number, window: string) => {
+      if (cap === null) return
+      const inWindow = rows.rows.filter((r) => r.sending_at.getTime() > now - windowMs)
+      if (inWindow.length < cap) return
+      deps.metrics?.deliveryFrequencyCapped.inc({ window })
+      until = Math.max(until, inWindow[cap - 1]!.sending_at.getTime() + windowMs)
+    }
+    check(perDay, 86_400_000, 'day')
+    check(perWeek, 7 * 86_400_000, 'week')
+    return until ? new Date(until + 1000) : null
   }
 
   type Signal = 'continue' | 'stop_stream' | 'stop_tenant'
@@ -339,6 +385,20 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     }
     if ('skip' in prepared) {
       await settleSkip(tenantId, entry, prepared.skip)
+      return 'continue'
+    }
+    if ('defer' in prepared) {
+      // Odklad oknem nebo stropem pokus nepočítá a otisk adresy vynuluje, aby se zpráva do stropu nepočítala.
+      await withTenant(deps.db, tenantId, async (tx) => {
+        await releaseUsage(tx, entry)
+        await tx
+          .updateTable('delivery.outgoing')
+          .set((eb) => ({ status: 'queued', lease_until: null, last_error_code: prepared.defer, available_at: prepared.until, attempts: eb('attempts', '-', 1), email_hash: null }))
+          .where('id', '=', entry.id)
+          .where('status', '=', 'sending')
+          .execute()
+      })
+      deps.metrics?.messagesSent.inc({ kind: entry.kind, stream: entry.stream, outcome: `deferred_${prepared.defer}` })
       return 'continue'
     }
     if ('requeue' in prepared) {
@@ -432,7 +492,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
            WHERE status = 'queued' AND stream = ${stream} AND available_at <= now()
            ORDER BY available_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
         UPDATE delivery.outgoing o SET status = 'sending', lease_until = now() + make_interval(secs => ${LEASE_SECONDS}), attempts = o.attempts + 1,
-               usage_day = ${today}::date, sending_at = now()
+               usage_day = ${today}::date, sending_at = now(), email_hash = NULL
           FROM picked WHERE o.tenant_id = picked.tenant_id AND o.id = picked.id
         RETURNING o.id, o.kind, o.stream, o.subscriber_id, o.purpose_key, o.ref_id, o.params, o.attempts`.execute(tx)
       if (rows.rows.length) {

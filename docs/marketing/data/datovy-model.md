@@ -66,6 +66,14 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | tracking.events | událost otevření nebo kliku s pořadím odkazu, označením human, machine nebo suspected_bot a kódy signálů. Bez IP adresy a user agenta (ADR-294) | pseudonymní id odběratele, smaže se odvoláním, výmazem a uchováním |
 | tracking.summaries | počty na kampaň po odpojení zpráv: zprávy, otevření celkem, unikátní a strojová, kliky celkem, unikátní a podezřelé (ADR-296) | ne |
 | crm_connector.attribute_recalculations | přepočty atributů se stavem, počty a kódem chyby, nejvýš jeden rozpracovaný na tenanta (ADR-268) | ne |
+| crm_connector.users | aktivní uživatelé CRM z GET /v1/users jen s id a pracovní adresou pro Reply-To na vlastníka v e-mailech řad, neaktivní zmizí při dalším načtení (ADR-306) | pracovní adresa zaměstnance |
+| templates.sequence_pins | verze šablon připnuté publikovanými verzemi řad, `ref_id` je id verze řady, cizí klíč bez kaskády (ADR-301) | ne |
+| sequences.sequences | řady: název, popis, stav draft, active, paused, archived, koncept definice jako strom JSON, poslední publikovaná verze, čas pozastavení, verze záznamu (ADR-300, ADR-301, ADR-304) | ne |
+| sequences.versions | neměnné publikované verze s definicí s připnutými verzemi šablon, účelem a druhem spouštěče, aplikační role jen čte a přidává (ADR-301) | ne |
+| sequences.runs | běhy odběratelů: verze řady, id odběratele, účel, spouštěč, stav active, completed, stopped, aktuální krok a jeho stav, splatnost `due_at` a odložená splatnost při pozastavení, lease, pokusy, důvod konce. Aktivní běh odběratele v řadě je nejvýš jeden (jedinečný index), index `runs_due` nese frontu plánovače kroků (ADR-302 až ADR-304) | pseudonymní id |
+| sequences.run_steps | historie kroků jen pro přidávání: id běhu a kroku, výsledek, kód důvodu, čas, bez adres a obsahu (ADR-305) | ne |
+| sequences.segment_members | členové segmentu spouštěče při posledním vyhodnocení, výmaz je smaže (ADR-302) | pseudonymní id |
+| sequences.segment_checks | poslední vyhodnocení segmentu spouštěče a jeho segment (ADR-302) | ne |
 
 ## Segmenty a kampaně (ADR-282 až ADR-289)
 
@@ -73,7 +81,11 @@ Podmínka segmentu se vyhodnocuje dotazem nad `audience.subscribers s` přes `Au
 
 ## Měření (ADR-292 až ADR-297)
 
-Composer kampaní u příjemce se souhlasem s měřením založí `tracking.messages` a `tracking.links` v transakci složení zprávy. Když zpráva nakonec neodejde, vyrovnání výsledku záznam smaže. Událost zamkne řádek zprávy (`FOR UPDATE`), aby rozpoznání hromadného klikání skenerem viděl předchozí kliky. Odpojení (odvolání souhlasu, výmaz, uchování) přičte počty zprávy do `tracking.summaries`, smaže její události a nastaví `subscriber_id` na null a `summarized_at`. Omezení `(summarized_at IS NULL) = (subscriber_id IS NOT NULL)` drží obojí spolu. Přehled kampaně sečte živé události neshrnutých zpráv a souhrn. Pole segmentu `clicks_30d`, `last_click_at` a `last_open_at` čtou jen lidské události přes index `events_subscriber_human`. Shrnuté zprávy po `tracking_link_retention_days` úloha smaže, cíle odkazů a události padají kaskádou.
+Composer kampaní a řad (`sequences.email`, `ref_id` je id řady) u příjemce se souhlasem s měřením založí `tracking.messages` a `tracking.links` v transakci složení zprávy. Když zpráva nakonec neodejde, vyrovnání výsledku záznam smaže. Událost zamkne řádek zprávy (`FOR UPDATE`), aby rozpoznání hromadného klikání skenerem viděl předchozí kliky. Odpojení (odvolání souhlasu, výmaz, uchování) přičte počty zprávy do `tracking.summaries`, smaže její události a nastaví `subscriber_id` na null a `summarized_at`. Omezení `(summarized_at IS NULL) = (subscriber_id IS NOT NULL)` drží obojí spolu. Přehled kampaně sečte živé události neshrnutých zpráv a souhrn. Pole segmentu `clicks_30d`, `last_click_at` a `last_open_at` čtou jen lidské události přes index `events_subscriber_human`. Shrnuté zprávy po `tracking_link_retention_days` úloha smaže, cíle odkazů a události padají kaskádou.
+
+## Automatické řady (ADR-300 až ADR-309)
+
+Plánovač kroků bere splatné běhy materializovanou CTE se SKIP LOCKED nad částečným indexem `runs_due (tenant_id, due_at) WHERE status = 'active' AND due_at IS NOT NULL`, nastaví `lease_until` a krok zpracuje v transakci. E-mail kroku je zpráva `sequences.email` ve frontě `delivery.outgoing` s `dedupe_key` `sequences.email:<id běhu>:<id kroku>` a `ref_id` id běhu, výsledek zapíše brána přes `settle`. Zápis do CRM běží mimo transakci ve stavu `crm_pending` pod leasem. Pozastavení řady přesune `due_at` do `paused_due_at`. Stropy zpráv na odběratele počítá brána nad indexem `outgoing_subscriber_recent (tenant_id, subscriber_id, sending_at)` pro obchodní sdělení na cestě nebo odeslaná (ADR-309).
 
 ## Stav souhlasu
 

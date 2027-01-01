@@ -86,7 +86,11 @@ export type AudiencePort = {
   // Aktivní odběratelé splňující podmínku po stránkách podle id. unlockedOnly vynechá odběratele se zámkem výmazu.
   selectSegment(tx: TenantTx, where: (row: SubscriberRow) => RawBuilder<SqlBool>, opts: { afterId: string | null; limit: number; unlockedOnly: boolean }): Promise<SubscriberKey[]>
   countSegment(tx: TenantTx, where: (row: SubscriberRow) => RawBuilder<SqlBool>, opts: { locks: 'any' | 'unlocked' | 'locked' }): Promise<number>
+  // Posluchač zámku výmazu a výmazu odběratelů v transakci změny, například zastavení běhů řad (volitelný port, ADR-304).
+  onLifecycle(listener: LifecycleListener): void
 }
+
+export type LifecycleListener = (tx: TenantTx, event: { type: 'locked' | 'erased'; subscriberIds: string[] }) => Promise<void>
 
 type Row = {
   id: string
@@ -143,6 +147,10 @@ export function attributeConditionField(a: CatalogAttribute, group: SegmentField
 export function audienceModule(): { module: ModuleDefinition; port: AudiencePort } {
   const select = (tx: TenantTx) => tx.selectFrom('audience.subscribers').select([...COLUMNS])
   let attributeUse: ((tx: TenantTx) => Promise<Map<string, AttributeUse>>) | null = null
+  const lifecycle: LifecycleListener[] = []
+  const notify = async (tx: TenantTx, type: 'locked' | 'erased', subscriberIds: string[]) => {
+    for (const l of lifecycle) await l(tx, { type, subscriberIds })
+  }
   const ms = (d: Date | null) => (d ? new Date(Math.floor(d.getTime())).toISOString() : null)
 
   const subscriberProvider: SegmentFieldProvider = {
@@ -278,6 +286,7 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
         .values(ids.map((id) => ({ tenant_id: tx.tenantId, subscriber_id: id, request_id: requestId, acquired_at: new Date(), origin })))
         .onConflict((oc) => oc.columns(['tenant_id', 'subscriber_id', 'request_id']).doNothing())
         .execute()
+      await notify(tx, 'locked', ids)
     },
     async unlock(tx, requestId) {
       return Number((await tx.deleteFrom('audience.erasure_locks').where('request_id', '=', requestId).executeTakeFirst()).numDeletedRows)
@@ -287,6 +296,7 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
     },
     async erase(tx, ids) {
       if (!ids.length) return { subscribers: 0, attributes: 0 }
+      await notify(tx, 'erased', ids)
       await tx.deleteFrom('audience.erasure_locks').where('subscriber_id', 'in', ids).execute()
       const attrs = await tx.deleteFrom('audience.subscriber_attributes').where('subscriber_id', 'in', ids).executeTakeFirst()
       const r = await tx
@@ -370,6 +380,9 @@ export function audienceModule(): { module: ModuleDefinition; port: AudiencePort
         .returning('id')
         .execute()
       return rows.map((r) => r.id)
+    },
+    onLifecycle(listener) {
+      lifecycle.push(listener)
     },
     registerAttributeUse(fn) {
       attributeUse = fn

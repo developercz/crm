@@ -58,6 +58,14 @@ export type Database = {
   'tracking.links': { tenant_id: string; message_id: string; idx: number; link_id: string; url: string }
   'tracking.events': { tenant_id: string; id: Generated<string>; message_id: string; subscriber_id: string; type: string; link_idx: number | null; classification: string; signals: Generated<string[]>; occurred_at: Ts }
   'tracking.summaries': { tenant_id: string; kind: string; ref_id: string; messages: Generated<number>; opens_total: Generated<number>; opens_unique: Generated<number>; opens_machine: Generated<number>; clicks_total: Generated<number>; clicks_unique: Generated<number>; clicks_suspected_bot: Generated<number>; updated_at: Ts }
+  'crm_connector.users': { tenant_id: string; id: string; email: string; synced_at: Ts }
+  'templates.sequence_pins': { tenant_id: string; template_id: string; version: number; ref_id: string; created_at: Ts }
+  'sequences.sequences': { tenant_id: string; id: Generated<string>; name: string; description: string | null; status: Generated<string>; draft: Json; published_version: number | null; paused_at: TsNull; created_by: string | null; created_at: Ts; updated_by: string | null; updated_at: Ts; version: Generated<number> }
+  'sequences.versions': { tenant_id: string; sequence_id: string; version: number; id: Generated<string>; definition: Json; purpose_key: string; trigger_type: string; published_by: string | null; published_at: Ts }
+  'sequences.runs': { tenant_id: string; id: Generated<string>; sequence_id: string; version: number; subscriber_id: string; purpose_key: string; trigger: string; status: Generated<string>; step_id: string | null; step_state: string | null; step_started_at: TsNull; due_at: TsNull; paused_due_at: TsNull; lease_until: TsNull; attempts: Generated<number>; steps_executed: Generated<number>; exit_reason: string | null; entered_at: Ts; finished_at: TsNull; updated_at: Ts; version_lock: Generated<number> }
+  'sequences.run_steps': { tenant_id: string; run_id: string; step_id: string; outcome: string; sequence_id: string; version: number; kind: string; detail_code: string | null; at: Ts }
+  'sequences.segment_members': { tenant_id: string; sequence_id: string; subscriber_id: string; seen_at: Ts }
+  'sequences.segment_checks': { tenant_id: string; sequence_id: string; segment_id: string; checked_at: Ts }
   'crm_connector.erasure_requests': { tenant_id: string; request_id: string; state: string; records: Json; subscriber_ids: string[]; counts: Json | null; acquired_at: Ts; completed_at: TsNull; confirmed_at: TsNull }
 }
 

@@ -43,6 +43,14 @@ const COLUMNS = ['id', 'name', 'status', 'locale', 'purpose_ids', 'fields', 'all
 
 const dayIn = (timeZone: string, now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 
+// Port formulářů pro spouštěč řady po potvrzeném odeslání formuláře (ADR-302). Jen existence aktivního formuláře.
+export type FormsPort = { isActive(tx: TenantTx, id: string): Promise<boolean> }
+export const formsPort: FormsPort = {
+  async isActive(tx, id) {
+    return !!(await tx.selectFrom('forms.forms').select('id').where('id', '=', id).where('status', '=', 'active').executeTakeFirst())
+  },
+}
+
 export function formsModule(deps: FormsDeps): ModuleDefinition {
   const publicOrigin = new URL(deps.publicBaseUrl).origin
 
