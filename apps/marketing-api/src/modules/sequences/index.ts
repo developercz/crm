@@ -17,6 +17,7 @@ import type { SegmentsPort } from '../segments/index.js'
 import type { SettingsPort } from '../settings/index.js'
 import type { TemplatesPort } from '../templates/index.js'
 import type { TenantsPort } from '../tenants/index.js'
+import type { TrackingPort } from '../tracking/index.js'
 import { nextWindowStart, type SendWindow } from './window.js'
 
 // Automatické řady (ADR-228, ADR-300 až ADR-306). Jediný engine řad v produktu. Řada má koncept a neměnné publikované
@@ -57,6 +58,7 @@ export type SequencesDeps = {
   settings: SettingsPort
   templates: TemplatesPort
   tenants: TenantsPort
+  tracking: TrackingPort
   steps?: { batch?: number }
   log?: (message: string, fields?: Record<string, unknown>) => void
 }
@@ -656,20 +658,27 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
       const s = locate(def, stepId)?.step as EmailStep | undefined
       if (!s || s.kind !== 'email' || s.template_version === null) return { skip: 'cancelled' }
       const links = deps.consent.messageLinks(tx.tenantId, entry.subscriberId, run.purpose_key)
+      // Měření stejně jako u kampaní: přesměrování odkazů a pixel doplní composer jen u příjemce se souhlasem s měřením
+      // v okamžiku složení (ConsentPort.mayTrack uvnitř TrackingPort.begin), šablona je nenese (ADR-292). Přehled
+      // zapojení se sčítá po řadě (ref_id je id řady).
+      const tracker = await deps.tracking.begin(tx, { messageId: entry.id, subscriberId: entry.subscriberId, kind: KIND, refId: run.sequence_id })
       let rendered
       try {
-        rendered = (await deps.templates.renderForSubscribers(tx, { templateId: s.template_id, version: s.template_version, subscribers: [{ id: entry.subscriberId, links }] })).get(entry.subscriberId)
+        rendered = (await deps.templates.renderForSubscribers(tx, { templateId: s.template_id, version: s.template_version, subscribers: [{ id: entry.subscriberId, links, ...(tracker ? { rewriteLink: tracker.rewriteLink } : {}) }] })).get(entry.subscriberId)
       } catch {
         return { skip: 'template_invalid' }
       }
       if (!rendered) return { skip: 'erased' }
+      const body = tracker ? await tracker.finish(rendered) : rendered
       // Reply-To na vlastníka propojeného záznamu v CRM, odpověď tak dojde obchodníkovi (ADR-228 bod 4, ADR-306).
       const replyTo = s.reply_to === 'owner' && crm ? ((await crm.target(tx, entry.subscriberId))?.ownerEmail ?? null) : null
-      return { subject: rendered.subject, text: rendered.text, html: rendered.html, ...(replyTo ? { replyTo } : {}) }
+      return { subject: rendered.subject, text: body.text, html: body.html, ...(replyTo ? { replyTo } : {}) }
     },
     async settle(tx: TenantTx, entry: OutgoingEntry, outcome: SettleOutcome) {
       const run = await loadRun(tx, String(entry.params.run_id ?? ''), true)
       const stepId = String(entry.params.step_id ?? '')
+      // Zpráva složená s měřením, která neodešla, se mezi měřené nepočítá (ADR-297).
+      if (outcome.status !== 'sent') await deps.tracking.discard(tx, entry.id)
       if (!run) return
       await logStep(tx, run, { id: stepId, kind: 'email' }, outcome.status === 'sent' ? 'sent' : 'skipped', outcome.status === 'sent' ? null : outcome.reason)
       if (run.status !== 'active' || run.step_id !== stepId || run.step_state !== 'waiting_delivery') return
@@ -813,7 +822,7 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
     module: {
       id: 'sequences',
       category: 'domain',
-      dependsOn: ['tenants', 'settings', 'audience', 'consent', 'delivery', 'forms', 'templates', 'segments'],
+      dependsOn: ['tenants', 'settings', 'audience', 'consent', 'delivery', 'forms', 'templates', 'segments', 'tracking'],
       schema: 'sequences',
       operations: {
         async listSequences(ctx) {

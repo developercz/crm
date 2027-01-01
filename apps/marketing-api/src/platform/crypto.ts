@@ -6,6 +6,9 @@ import type { TenantSecrets } from './config.js'
 
 const b64u = (b: Buffer) => b.toString('base64url')
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const TRACKING_VERSION = 1
+const uuidBytes = (id: string) => Buffer.from(id.replaceAll('-', ''), 'hex')
+const uuidOf = (b: Buffer) => b.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
 
 export type TokenKind = 'doi' | 'pref' | 'unsub' | 'form'
 export type TokenPayload = { k: TokenKind; [key: string]: string | number }
@@ -73,6 +76,46 @@ export class TenantKeys {
 
   private formMac(key: Buffer, ids: Buffer): Buffer {
     return createHmac('sha256', key).update('form-key:').update(ids).digest().subarray(0, 16)
+  }
+
+  // Token měření v adrese pixelu a přesměrování (ADR-293): t<data>.<podpis>, data jsou bajty verze, druhu, tenanta, id zprávy
+  // a u kliku pořadí odkazu. Žádný osobní údaj ani cíl odkazu, jen pseudonymní id zprávy a odkazu. Podpis HMAC-SHA256
+  // klíčem odkazů tenanta zkrácený na 128 bitů s oddělením domény, ověří ho každý klíč v rotaci.
+  trackingToken(tenantId: string, kind: 'open' | 'click', messageId: string, linkIndex?: number): string {
+    if (!UUID.test(tenantId) || !UUID.test(messageId)) throw new Error('Token měření potřebuje id tenanta a zprávy')
+    const click = kind === 'click'
+    if (click && (!Number.isInteger(linkIndex) || linkIndex! < 1 || linkIndex! > 65535)) throw new Error('Token kliku potřebuje pořadí odkazu')
+    const data = Buffer.alloc(click ? 36 : 34)
+    data[0] = TRACKING_VERSION
+    data[1] = click ? 2 : 1
+    uuidBytes(tenantId).copy(data, 2)
+    uuidBytes(messageId).copy(data, 18)
+    if (click) data.writeUInt16BE(linkIndex!, 34)
+    return `${b64u(data)}.${b64u(this.trackingMac(this.of(tenantId).linkKeys[0]!, data))}`
+  }
+
+  parseTrackingToken(token: string): { tenantId: string; kind: 'open' | 'click'; messageId: string; linkIndex: number | null } | null {
+    if (token.length > 120) return null
+    const m = /^([A-Za-z0-9_-]{46,48})\.([A-Za-z0-9_-]{22})$/.exec(token)
+    if (!m) return null
+    const data = Buffer.from(m[1]!, 'base64url')
+    if (data[0] !== TRACKING_VERSION || !((data[1] === 1 && data.length === 34) || (data[1] === 2 && data.length === 36))) return null
+    const tenantId = uuidOf(data.subarray(2, 18))
+    if (!this.secrets.has(tenantId)) return null
+    const given = Buffer.from(m[2]!, 'base64url')
+    const ok = this.of(tenantId).linkKeys.some((k) => {
+      const expected = this.trackingMac(k, data)
+      return given.length === expected.length && timingSafeEqual(given, expected)
+    })
+    if (!ok) return null
+    const click = data[1] === 2
+    const linkIndex = click ? data.readUInt16BE(34) : null
+    if (click && linkIndex! < 1) return null
+    return { tenantId, kind: click ? 'click' : 'open', messageId: uuidOf(data.subarray(18, 34)), linkIndex }
+  }
+
+  private trackingMac(key: Buffer, data: Buffer): Buffer {
+    return createHmac('sha256', key).update('tracking-token:').update(data).digest().subarray(0, 16)
   }
 
   // Klíč bucketu kvóty z IP adresy: HMAC klíčem tenanta se dnem, stejný ve všech podech. IP se neukládá a klíč bucketu

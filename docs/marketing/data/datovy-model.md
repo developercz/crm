@@ -29,7 +29,7 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | templates.template_versions | neměnné verze obsahu jako strom bloků v JSON (ADR-258, ADR-261) | ne, obsah kampaně |
 | templates.version_pins | připnutí verze kampaní nebo čekajícím testovacím odesláním, cizí klíč bez kaskády | ne |
 | templates.test_sends | testovací odeslání: verze, jazyk, uživatel, stav, adresa příjemce jen do odeslání (ADR-263) | adresa uživatele do odeslání |
-| audit.log | audit bez těla požadavků a bez důvodů zadaných uživatelem | id uživatele |
+| audit.log | audit bez těla požadavků. Kód důvodu `reason_code` z výčtu operace a poznámka `note` do 500 znaků bez e-mailových adres a telefonních čísel jen u operací s důvodem (zastavení a obnovení hromadného odesílání, ADR-298), jinak null | id uživatele |
 | audience.subscribers | adresa, otisk HMAC, jméno u odběratele bez vazby na CRM, jazyk, zdroj, odkazy na CRM, potvrzení, stav | ano, výmaz je vynuluje |
 | audience.erasure_locks | zámky výmazu podle žádosti, `origin` crm (žádost v CRM) nebo marketing (žádost v Marketingu, ADR-269) | ne |
 | audience.attributes | definice atributů odběratele: klíč, typ, zdroj crm (ADR-266) | ne |
@@ -61,6 +61,10 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | segments.segments | segmenty: název, popis, podmínka jazyka podmínek jako strom JSON bez hodnot osobních údajů, stav, verze (ADR-282, ADR-284) | ne, podmínka osobní údaj jen testuje na prázdnou hodnotu |
 | campaigns.campaigns | kampaně: stav, šablona a připnutá verze, segment, účel souhlasu, okamžik odeslání v UTC, zadaný místní čas a pásmo, čas snímku a dokončení, kód selhání, počty vynechaných při snímku, pokusy o snímek (ADR-285, ADR-286) | ne |
 | campaigns.recipients | snímek příjemců: id odběratele, stav queued, sent, skipped, failed, cancelled, důvod vynechání, id zprávy u poskytovatele a čas odeslání. Id příjemce je id zprávy ve frontě `delivery.outgoing` (druh `campaigns.message`, `ref_id` je id kampaně). Bez adresy a obsahu (ADR-286, ADR-289) | pseudonymní id |
+| tracking.messages | měřená zpráva: id zprávy v bráně odesílání, odběratel (null po odpojení), druh a kampaň, čas složení, čas shrnutí. Vzniká jen u příjemce se souhlasem s měřením (ADR-292, ADR-295) | pseudonymní id odběratele do odpojení |
+| tracking.links | cíl odkazu zprávy podle pořadí, jen https do 2000 znaků, id odkazu z šablony. Přesměrování jde jen sem (ADR-293) | ne, adresy odkazů šablona neskládá z proměnných |
+| tracking.events | událost otevření nebo kliku s pořadím odkazu, označením human, machine nebo suspected_bot a kódy signálů. Bez IP adresy a user agenta (ADR-294) | pseudonymní id odběratele, smaže se odvoláním, výmazem a uchováním |
+| tracking.summaries | počty na kampaň po odpojení zpráv: zprávy, otevření celkem, unikátní a strojová, kliky celkem, unikátní a podezřelé (ADR-296) | ne |
 | crm_connector.attribute_recalculations | přepočty atributů se stavem, počty a kódem chyby, nejvýš jeden rozpracovaný na tenanta (ADR-268) | ne |
 | crm_connector.users | aktivní uživatelé CRM z GET /v1/users jen s id a pracovní adresou pro Reply-To na vlastníka v e-mailech řad, neaktivní zmizí při dalším načtení (ADR-306) | pracovní adresa zaměstnance |
 | templates.sequence_pins | verze šablon připnuté publikovanými verzemi řad, `ref_id` je id verze řady, cizí klíč bez kaskády (ADR-301) | ne |
@@ -74,6 +78,10 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 ## Segmenty a kampaně (ADR-282 až ADR-289)
 
 Podmínka segmentu se vyhodnocuje dotazem nad `audience.subscribers s` přes `AudiencePort.selectSegment` a `countSegment`. Hodnotu každého pole dává modul, který data vlastní, jako jsonb výraz nad řádkem odběratele: `audience` údaje odběratele a `audience.subscriber_attributes` (kontakt před leadem), `consent` stav z `consent.states` (bez řádku `none`), `delivery` potlačení podle otisku a `campaigns` počet a čas odeslaných kampaní z `campaigns.recipients`. Překlad je v `platform/segment-sql.ts`. Snímek kampaně běží v transakci REPEATABLE READ a vkládá příjemce po stránkách podle id. Index `recipients_subscriber_sent` slouží počítaným polím zapojení, `campaigns_due` úloze odesílání.
+
+## Měření (ADR-292 až ADR-297)
+
+Composer kampaní a řad (`sequences.email`, `ref_id` je id řady) u příjemce se souhlasem s měřením založí `tracking.messages` a `tracking.links` v transakci složení zprávy. Když zpráva nakonec neodejde, vyrovnání výsledku záznam smaže. Událost zamkne řádek zprávy (`FOR UPDATE`), aby rozpoznání hromadného klikání skenerem viděl předchozí kliky. Odpojení (odvolání souhlasu, výmaz, uchování) přičte počty zprávy do `tracking.summaries`, smaže její události a nastaví `subscriber_id` na null a `summarized_at`. Omezení `(summarized_at IS NULL) = (subscriber_id IS NOT NULL)` drží obojí spolu. Přehled kampaně sečte živé události neshrnutých zpráv a souhrn. Pole segmentu `clicks_30d`, `last_click_at` a `last_open_at` čtou jen lidské události přes index `events_subscriber_human`. Shrnuté zprávy po `tracking_link_retention_days` úloha smaže, cíle odkazů a události padají kaskádou.
 
 ## Automatické řady (ADR-300 až ADR-309)
 

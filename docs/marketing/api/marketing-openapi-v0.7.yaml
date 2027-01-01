@@ -10,7 +10,7 @@ info:
 
     Procesy (ADR-222, ADR-240): každá operace nese x-process. api jsou operace pro přihlášené uživatele a klienty,
     public veřejné operace bez přihlášení na hostu marketing-public (formuláře, potvrzení double opt-in, centrum preferencí,
-    odhlášení jedním klikem), inbound příjem webhooků z CRM a od poskytovatele s ověřením podpisu na hostu marketing-inbound.
+    odhlášení jedním klikem, pixel a přesměrování měření), inbound příjem webhooků z CRM a od poskytovatele s ověřením podpisu na hostu marketing-inbound.
     Proces obslouží jen operace své role, ostatní jsou pro něj neexistující trasy. Proces worker nemá žádné trasy.
 
     Tenant (ADR-229, ADR-241): přihlášený má tenanta podle vydavatele tokenu z registru tenantů. Veřejná operace ho bere
@@ -38,12 +38,19 @@ info:
     bloky šablon, politiky segment_* a campaign_*. Katalog polí CRM bere příznak osobního údaje z kontraktu CRM v1.56.
     Verze 0.4 je historická.
 
+    Verze 0.6 (M9 a rozhodnutí vlastníka 1. 1. 2027, ADR-292 až ADR-299): měření otevření a kliků jen u příjemců se
+    souhlasem s měřením, pixel a osobní přesměrování na hostu marketing-public s podepsaným tokenem bez osobních údajů
+    (trackOpen, trackClick a trackClickHead), rozpoznání strojových otevření a skenerů, politiky tracking_*, přehled
+    kampaně s otevřeními a kliky (stats.engagement), pole zapojení clicks_30d, last_click_at a last_open_at pro segmenty
+    a povinný kód důvodu s volitelnou poznámkou u zastavení a obnovení hromadného odesílání zapsaný do auditu
+    (AuditEntry.reason_code a note). Verze 0.5 je historická.
+
     Verze 0.7 (M10, ADR-300 až ADR-309): automatické řady jako verzovaný strom kroků (e-mail bránou odesílání s připnutou
     verzí šablony, čekání na čas nebo na událost s lhůtou, větvení podmínkou nad poli segmentů, úkol a aktivita do CRM,
     konec) se spouštěči vstup do segmentu, potvrzené odeslání formuláře, změna stavu leadu a aktivita v CRM a ruční
     zařazení, publikace verze, pozastavení a archivace řady s důvodem v auditu, historie jen s počty, běhy odběratele
     s oprávněním a auditem, oprávnění mk:sequences:* a politiky sequence_*, okno odesílání a stropy zpráv na odběratele (ADR-309)
-    napříč řadami a kampaněmi. Verze 0.5 je historická.
+    napříč řadami a kampaněmi. Verze 0.6 je historická.
   x-crm-alignment: |
     Napojení na operace a události CRM je za portem CrmClient podle veřejného kontraktu CRM v1.56 (ADR-232 až ADR-238,
     ADR-250 až ADR-257, ADR-281) a docs/integrace/crm-public-api.yaml, které hlídá kontraktový test (ADR-256). Katalog polí
@@ -157,6 +164,16 @@ components:
       required: true
       description: Podepsaný token odkazu z e-mailu (ADR-241)
       schema: { type: string, minLength: 20, maxLength: 600, pattern: '^v1\.[A-Za-z0-9._-]+$' }
+    TrackingToken:
+      name: token
+      in: path
+      required: true
+      description: |
+        Podepsaný token měření (ADR-293): bajty verze, druhu (otevření nebo klik), tenanta, id zprávy a u kliku pořadí
+        odkazu s podpisem HMAC-SHA256 klíčem odkazů tenanta zkráceným na 128 bitů. Bez osobních údajů a bez cíle odkazu.
+        Tvar se ověřuje až v obsluze, aby neplatný token dostal stejnou odpověď jako neznámý (pixel vždy obrázek). Delší
+        parametr než 100 znaků odmítne směrovač stavem 414.
+      schema: { type: string, minLength: 1, maxLength: 100 }
     TemplateVersionPath:
       name: version
       in: path
@@ -981,6 +998,64 @@ components:
           x-default: 200000
           x-policy-evaluation: { mode: current }
           description: 'Nejvyšší počet příjemců snímku jedné kampaně. Větší snímek kampaň neodešle a skončí stavem failed s kódem too_many_recipients (ADR-286).'
+        tracking_events_retention_days:
+          type: integer
+          minimum: 30
+          maximum: 1095
+          x-default: 395
+          x-policy-evaluation: { mode: current }
+          description: 'Jak dlouho od složení zprávy se uchovávají a zapisují události měření. Po lhůtě se události zprávy shrnou do počtů kampaně bez identifikátorů osob a smažou (ADR-296, stanovisko P5).'
+        tracking_link_retention_days:
+          type: integer
+          minimum: 30
+          maximum: 1825
+          x-default: 730
+          x-policy-evaluation: { mode: current }
+          description: 'Jak dlouho od složení zprávy funguje přesměrování měřeného odkazu. Po lhůtě se cíl smaže a odkaz vede na stránku s vysvětlením. Kratší hodnota než tracking_events_retention_days platí až po shrnutí událostí (ADR-296).'
+        tracking_scanner_window_seconds:
+          type: integer
+          minimum: 0
+          maximum: 600
+          x-default: 30
+          x-policy-evaluation: { mode: current }
+          description: 'Otevření nebo klik dřív než za tolik sekund od složení zprávy se označí jako strojové (signál scanner_timing), protože doručení a reakce člověka trvají déle (ADR-294).'
+        tracking_scanner_burst_links:
+          type: integer
+          minimum: 2
+          maximum: 20
+          x-default: 2
+          x-policy-evaluation: { mode: current }
+          description: 'Počet různých odkazů téže zprávy v okně tracking_scanner_burst_seconds, od kterého se všechny kliky v okně označí jako skener (signál scanner_burst, ADR-294).'
+        tracking_scanner_burst_seconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          x-default: 2
+          x-policy-evaluation: { mode: current }
+          description: 'Okno pro rozpoznání hromadného otevření odkazů skenerem v sekundách (ADR-294).'
+        tracking_scanner_user_agent_tokens:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, minLength: 3, maxLength: 60 }
+          x-default: [bot, crawler, spider, headlesschrome, python-requests, go-http-client, curl/, wget/, okhttp, java/]
+          x-policy-evaluation: { mode: current }
+          description: 'Části hlavičky User-Agent nástrojů a skenerů, porovnávají se bez ohledu na velikost písmen. Požadavek bez User-Agent se označí vždy (signál scanner_user_agent, ADR-294). User agent se neukládá.'
+        tracking_apple_proxy_cidrs:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items: { type: string, maxLength: 43, pattern: '^([0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}|[0-9a-fA-F:]+/[0-9]{1,3})$' }
+          x-default: ['17.0.0.0/8']
+          x-policy-evaluation: { mode: current }
+          description: 'Rozsahy adres proxy Apple Mail Privacy Protection. Otevření z nich se označí jako strojové (signál apple_proxy), protože proxy stahuje obrázky bez ohledu na přečtení. IP adresa se neukládá (ADR-294).'
+        tracking_quota_per_ip_per_minute:
+          type: integer
+          minimum: 10
+          maximum: 6000
+          x-default: 120
+          x-policy-evaluation: { mode: current }
+          description: 'Kvóta událostí měření na klíč odvozený z IP adresy za minutu. Nad kvótu se událost nezapíše, pixel i přesměrování fungují dál (ADR-293).'
         delivery_max_send_rate_per_second:
           type: [integer, 'null']
           minimum: 1
@@ -1223,7 +1298,7 @@ components:
 
     AuditEntry:
       type: object
-      required: [id, actor_type, actor_id, action, entity_type, entity_id, outcome, correlation_id, created_at]
+      required: [id, actor_type, actor_id, action, entity_type, entity_id, outcome, correlation_id, reason_code, note, created_at]
       properties:
         id: { type: string, format: uuid }
         actor_type: { type: string, enum: [user, client, system, public] }
@@ -1233,7 +1308,29 @@ components:
         entity_id: { type: [string, 'null'] }
         outcome: { type: string, enum: [success, denied] }
         correlation_id: { type: [string, 'null'] }
+        reason_code: { type: [string, 'null'], description: 'Kód důvodu akce z výčtu operace, například u zastavení a obnovení hromadného odesílání (ADR-298)' }
+        note: { type: [string, 'null'], description: 'Poznámka k důvodu bez osobních údajů (ADR-298)' }
         created_at: { type: string, format: date-time }
+
+    BulkSendingPause:
+      type: object
+      required: [reason_code]
+      additionalProperties: false
+      description: |
+        Důvod ručního zastavení hromadného odesílání do auditu (ADR-298). other vyžaduje poznámku. Poznámka nesmí nést
+        osobní údaje, text s e-mailovou adresou nebo telefonním číslem se odmítne s 422.
+      properties:
+        reason_code: { type: string, enum: [reputation_investigation, content_review, list_quality, provider_issue, planned_maintenance, other] }
+        note: { type: [string, 'null'], maxLength: 500 }
+
+    BulkSendingResume:
+      type: object
+      required: [reason_code]
+      additionalProperties: false
+      description: Důvod obnovení hromadného odesílání do auditu (ADR-298). Pravidla poznámky jako u BulkSendingPause.
+      properties:
+        reason_code: { type: string, enum: [cause_resolved, false_alarm, provider_resolved, maintenance_finished, other] }
+        note: { type: [string, 'null'], maxLength: 500 }
 
     FormChallenge:
       type: object
@@ -1857,7 +1954,8 @@ components:
         Pole odběratele pro podmínky (ADR-282). group subscriber jsou údaje odběratele v Marketingu (jazyk, zdroj, časy,
         propojení s CRM), attribute atributy z mapování polí CRM s účelem segmentace pod klíčem attr.<klíč> (ADR-266),
         consent stav souhlasu s aktivním účelem pod klíčem consent.<účel>, delivery potlačení adresy a engagement počítaná
-        pole z odeslaných kampaní. Popisek atributu je popisek mapování, popisky ostatních polí jsou texty aplikace
+        pole z odeslaných kampaní a z měření (clicks_30d, last_click_at a last_open_at jen z lidských událostí příjemců
+        se souhlasem s měřením, otevření je orientační kvůli proxy a skenerům, ADR-297). Popisek atributu je popisek mapování, popisky ostatních polí jsou texty aplikace
         segment_fields.<klíč> a popisek účelu z jeho textů.
       properties:
         key: { type: string }
@@ -1964,8 +2062,10 @@ components:
         zamčeni nebo vymazáni (ADR-277, ADR-286).
         outcomes jsou výsledky zpráv kampaně z událostí poskytovatele v bráně odesílání (doručeno, trvalý odraz, stížnost,
         odmítnutí poskytovatelem, ADR-276, ADR-287).
-      required: [recipients, queued, sent, failed, cancelled, skipped, excluded_at_snapshot, outcomes]
+        engagement jsou otevření a kliky jen od příjemců se souhlasem s měřením v okamžiku složení zprávy (ADR-297).
+      required: [recipients, queued, sent, failed, cancelled, skipped, excluded_at_snapshot, outcomes, engagement]
       properties:
+        engagement: { $ref: '#/components/schemas/CampaignEngagement' }
         outcomes:
           type: object
           required: [delivered, bounced, complained, rejected]
@@ -1994,6 +2094,33 @@ components:
             no_consent: { type: integer }
             suppressed: { type: integer }
             locked: { type: integer }
+
+    CampaignEngagement:
+      type: object
+      description: |
+        Otevření a kliky kampaně jen v počtech bez osobních údajů (ADR-227 bod 5, ADR-297). measured je počet zpráv
+        složených s měřením (příjemci se souhlasem s měřením), ostatní příjemci se neměří vůbec. unique je počet zpráv
+        s aspoň jednou lidskou událostí, total počet lidských událostí. Strojová otevření (proxy Apple Mail Privacy
+        Protection, přednačtení, skenery) a podezřelé kliky skenerů se do unique a total nepočítají a jsou zvlášť
+        v machine a suspected_bot (ADR-294). Otevření je i po odečtení strojových orientační údaj. Po uplynutí
+        tracking_events_retention_days nebo odvolání souhlasu zůstávají počty ze souhrnu bez identifikátorů (ADR-296).
+      required: [measured, opens, clicks]
+      properties:
+        measured: { type: integer, minimum: 0 }
+        opens:
+          type: object
+          required: [unique, total, machine]
+          properties:
+            unique: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 0 }
+            machine: { type: integer, minimum: 0 }
+        clicks:
+          type: object
+          required: [unique, total, suspected_bot]
+          properties:
+            unique: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 0 }
+            suspected_bot: { type: integer, minimum: 0 }
 
     Campaign:
       type: object
@@ -3445,14 +3572,20 @@ paths:
       operationId: pauseBulkSending
       x-process: api
       x-required-permissions: [mk:delivery:manage]
-      description: Ruční zastavení hromadného odesílání tenanta s auditem. Transakční zprávy odchází dál. Opakované zastavení nic nemění (ADR-278).
+      description: |
+        Ruční zastavení hromadného odesílání tenanta s auditem. Transakční zprávy odchází dál. Opakované zastavení nic
+        nemění a audit nezapíše (ADR-278). Tělo nese povinný kód důvodu a volitelnou poznámku, obojí jde do auditu (ADR-298).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/BulkSendingPause' } } }
       responses:
         '200': { description: Stav po zastavení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
 
   /v1/delivery/bulk-sending/resume:
     post:
@@ -3462,14 +3595,19 @@ paths:
       description: |
         Obnovení zastaveného hromadného odesílání s auditem. Odesílání pokračuje ve stavu slowed a okno reputace začne znovu,
         stav active se vrátí sám, až míry na dostatečném vzorku klesnou pod prahy zpomalení (ADR-278). Nezastavené odesílání je 409.
+        Tělo nese povinný kód důvodu a volitelnou poznámku, obojí jde do auditu (ADR-298).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/BulkSendingResume' } } }
       responses:
         '200': { description: Stav po obnovení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
 
   /v1/audit:
     get:
@@ -3909,6 +4047,52 @@ paths:
         '200': { description: Odhlášeno, content: { text/plain: { schema: { type: string } } } }
         '400': { description: Neplatný token nebo tělo, content: { text/plain: { schema: { type: string } } } }
         '503': { description: 'Deník souhlasů je nedostupný a je třeba to zkusit znovu', content: { text/plain: { schema: { type: string } } } }
+
+  /v1/public/t/o/{token}:
+    parameters:
+      - $ref: '#/components/parameters/TrackingToken'
+    get:
+      operationId: trackOpen
+      x-process: public
+      security: []
+      x-public-format: text
+      description: |
+        Měřicí pixel (ADR-227 bod 5, ADR-292 až ADR-294). Vloží ho jen composer do zprávy příjemce se souhlasem s měřením.
+        Vždy vrací průhledný GIF 1×1 bez cookies s Cache-Control no-store, i pro neplatný token, aby pixel neověřoval
+        tokeny. Otevření se zapíše jen u připojené zprávy v lhůtě tracking_events_retention_days, pod kvótou
+        tracking_quota_per_ip_per_minute a s trvajícím souhlasem s měřením. Strojové otevření se označí machine.
+      responses:
+        '200': { description: Průhledný obrázek, content: { image/gif: { schema: { type: string, format: binary } } } }
+
+  /v1/public/t/c/{token}:
+    parameters:
+      - $ref: '#/components/parameters/TrackingToken'
+    get:
+      operationId: trackClick
+      x-process: public
+      security: []
+      x-public-format: html
+      description: |
+        Osobní přesměrování měřeného odkazu (ADR-293). Cíl je odkaz uložený při složení zprávy, z tokenu ani z adresy se
+        nebere, takže přesměrování není otevřené. 302 s Referrer-Policy no-referrer a Cache-Control no-store. Klik se
+        zapíše za stejných podmínek jako otevření, podezřelý klik skeneru se označí suspected_bot (ADR-294). Chyba
+        zápisu přesměrování nezastaví. Neplatný token vrací 404 a odkaz po tracking_link_retention_days 410, obojí jako
+        stránka bez přesměrování.
+      responses:
+        '302': { description: Přesměrování na uložený cíl, headers: { Location: { schema: { type: string, format: uri } } } }
+        '404': { $ref: '#/components/responses/HtmlPage' }
+        '410': { $ref: '#/components/responses/HtmlPage' }
+        '414': { description: Token delší než 100 znaků odmítne směrovač }
+    head:
+      operationId: trackClickHead
+      x-process: public
+      security: []
+      x-public-format: html
+      description: Ověření odkazu bez stažení, které dělají skenery pošty. Stejná odpověď jako trackClick bez těla, klik se označí suspected_bot se signálem head_request (ADR-294).
+      responses:
+        '302': { description: Přesměrování na uložený cíl, headers: { Location: { schema: { type: string, format: uri } } } }
+        '404': { description: Neplatný token }
+        '410': { description: Odkaz už neplatí }
 
   /v1/inbound/crm/{tenant_id}/webhooks:
     parameters:

@@ -133,6 +133,13 @@ describe('kampaně ve webu', () => {
     const overview = screen.getByRole('region', { name: 'Přehled' })
     expect(within(overview).getByText('Odesláno').nextElementSibling?.textContent).toMatch(/^1\s238$/)
     expect(within(overview).getByText('Mezitím bez souhlasu').nextElementSibling?.textContent).toBe('7')
+    // Kliknutí a otevření jen od příjemců se souhlasem s měřením, skenery a strojová otevření zvlášť (ADR-297).
+    expect(within(overview).getByRole('heading', { level: 3, name: 'Kliknutí a otevření' })).toBeTruthy()
+    expect(within(overview).getByText(/Měřených zpráv: 512/)).toBeTruthy()
+    const value = (label: string) => within(overview).getByText(label).nextElementSibling?.textContent
+    expect([value('Zprávy s kliknutím'), value('Kliknutí celkem'), value('Kliknutí skenerů')]).toEqual(['64', '81', '37'])
+    expect([value('Otevřené zprávy'), value('Otevření celkem'), value('Strojová otevření')]).toEqual(['201', '284', '143'])
+    expect(within(overview).getByText(/Otevření jsou jen orientační/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Zrušit kampaň' })).toBeNull()
     expect(await axeViolations(view.container)).toEqual([])
     await user.click(screen.getByRole('link', { name: 'Zpět na kampaně' }))

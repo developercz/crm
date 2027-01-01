@@ -10,8 +10,8 @@ import { purposeLabel } from './CampaignWizardPage'
 
 type Campaign = Schemas['Campaign']
 
-// Přehled kampaně (ADR-287): stav, připnutá verze šablony, segment, účel a čas v pásmu tenanta a počty příjemců bez
-// osobních údajů. Akce podle stavu a oprávnění: naplánovat, vrátit do konceptu, zrušit.
+// Přehled kampaně (ADR-287, ADR-297): stav, připnutá verze šablony, segment, účel a čas v pásmu tenanta a počty příjemců
+// bez osobních údajů včetně otevření a kliků od příjemců se souhlasem s měřením. Akce podle stavu a oprávnění: naplánovat, vrátit do konceptu, zrušit.
 export function CampaignPage() {
   const { id } = useParams()
   const location = useLocation()
@@ -106,6 +106,12 @@ export function CampaignPage() {
         <dl className="stats">{[stat('recipients', c.stats.recipients), stat('sent', c.stats.sent), stat('queued', c.stats.queued), stat('failed', c.stats.failed), stat('cancelled', c.stats.cancelled)]}</dl>
         <h3>{t('web.campaigns.outcomes_title')}</h3>
         <dl className="stats">{(['delivered', 'bounced', 'complained', 'rejected'] as const).map((k) => stat(`outcome_${k}`, c.stats.outcomes[k]))}</dl>
+        {/* Otevření a kliky jen od příjemců se souhlasem s měřením, strojové události zvlášť (ADR-297). */}
+        <h3>{t('web.campaigns.engagement_title')}</h3>
+        <p className="hint">{t('web.campaigns.engagement_hint', { measured: i18n.number(c.stats.engagement.measured) })}</p>
+        <dl className="stats">{[stat('clicks_unique', c.stats.engagement.clicks.unique), stat('clicks_total', c.stats.engagement.clicks.total), stat('clicks_suspected_bot', c.stats.engagement.clicks.suspected_bot)]}</dl>
+        <p className="hint">{t('web.campaigns.opens_hint')}</p>
+        <dl className="stats">{[stat('opens_unique', c.stats.engagement.opens.unique), stat('opens_total', c.stats.engagement.opens.total), stat('opens_machine', c.stats.engagement.opens.machine)]}</dl>
         <h3>{t('web.campaigns.skipped_title')}</h3>
         <dl className="stats">{(['no_consent', 'suppressed', 'locked', 'erased'] as const).map((k) => stat(`skipped_${k}`, c.stats.skipped[k]))}</dl>
         <h3>{t('web.campaigns.excluded_title')}</h3>

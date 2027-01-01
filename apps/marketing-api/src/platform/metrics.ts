@@ -95,6 +95,13 @@ export class Metrics {
   readonly outboundRequests = new Counter('marketing_outbound_requests_total', 'Odchozí volání brány podle systému, poolu a třídy stavu')
   readonly outboundThrottled = new Counter('marketing_outbound_throttled_total', 'Zdržení odchozích volání bránou podle systému a zdroje limitu')
   readonly outboundWait = new Histogram('marketing_outbound_wait_seconds', 'Čekání odchozích volání na token a semafor podle systému a poolu')
+  readonly trackingInstrumented = new Counter('marketing_tracking_instrumented_total', 'Zprávy s měřením podle druhu, jen se souhlasem s měřením (ADR-292)')
+  readonly trackingEvents = new Counter('marketing_tracking_events_total', 'Zapsané události měření podle typu a označení human, machine, suspected_bot (ADR-294)')
+  readonly trackingSignals = new Counter('marketing_tracking_signals_total', 'Signály rozpoznání strojových událostí podle typu události a signálu (ADR-294)')
+  readonly trackingSkipped = new Counter('marketing_tracking_skipped_total', 'Nezapsané události měření podle typu a důvodu (odpojená zpráva, bez souhlasu, kvóta, chyba)')
+  readonly trackingRejected = new Counter('marketing_tracking_rejected_total', 'Odmítnuté tokeny a odkazy měření podle důvodu (ADR-293)')
+  readonly trackingDetached = new Counter('marketing_tracking_detached_total', 'Zprávy odpojené od odběratele odvoláním souhlasu s měřením nebo výmazem (ADR-295)')
+  readonly trackingRetention = new Counter('marketing_tracking_retention_total', 'Zprávy shrnuté a smazané podle uchování (ADR-296)')
   readonly sequenceRuns = new Counter('marketing_sequence_runs_total', 'Vstupy do řad a konce běhů podle události a důvodu, bez odběratelů (ADR-302, ADR-304)')
   readonly sequenceSteps = new Counter('marketing_sequence_steps_total', 'Proběhlé kroky řad podle druhu a výsledku (ADR-305)')
   readonly deliveryFrequencyCapped = new Counter('marketing_delivery_frequency_capped_total', 'Obchodní sdělení odložená stropem zpráv na odběratele podle okna (ADR-309)')
@@ -116,7 +123,7 @@ export class Metrics {
 
   async render(): Promise<string> {
     const lines: string[] = []
-    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.sequenceRuns, this.sequenceSteps, this.deliveryFrequencyCapped, this.providerLimit]) lines.push(...m.render())
+    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.trackingInstrumented, this.trackingEvents, this.trackingSignals, this.trackingSkipped, this.trackingRejected, this.trackingDetached, this.trackingRetention, this.providerLimit, this.sequenceRuns, this.sequenceSteps, this.deliveryFrequencyCapped]) lines.push(...m.render())
     for (const [name, g] of this.gauges) {
       lines.push(`# HELP ${name} ${g.help}`, `# TYPE ${name} gauge`)
       for (const v of await g.read()) lines.push(`${name}${Object.keys(v.labels).length ? `{${key(v.labels)}}` : ''} ${v.value}`)

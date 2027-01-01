@@ -39,7 +39,7 @@ describe('katalog textů webu', () => {
       'web.campaign_failure': ['segment_invalid', 'segment_archived', 'template_invalid', 'purpose_invalid', 'sender_identity_missing', 'sender_not_configured', 'too_many_recipients'],
       'web.operator': ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'not_in', 'contains', 'starts_with', 'is_empty', 'is_not_empty'],
       'web.segment_group': ['subscriber', 'attribute', 'consent', 'delivery', 'engagement'],
-      'web.segment_field': ['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'suppressed', 'campaigns_received_30d', 'last_campaign_sent_at'],
+      'web.segment_field': ['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'suppressed', 'clicks_30d', 'last_click_at', 'last_open_at', 'campaigns_received_30d', 'last_campaign_sent_at'],
       'web.delivery_provider': ['disabled', 'memory', 'ses'],
       'web.delivery_state': ['running', 'active', 'slowed', 'paused', 'blocked'],
       'web.delivery_reason': ['bounce_rate', 'complaint_rate', 'manual', 'provider_account'],
@@ -70,7 +70,9 @@ describe('katalog textů webu', () => {
       'web.sequences.paused_': ['notice'],
       'web.sequences.resumed_': ['notice'],
       'web.sequences.archived_': ['notice'],
-      'web.campaigns.stat_': ['recipients', 'sent', 'queued', 'failed', 'cancelled', 'skipped_no_consent', 'skipped_suppressed', 'skipped_locked', 'skipped_erased', 'excluded_no_consent', 'excluded_suppressed', 'excluded_locked', 'outcome_delivered', 'outcome_bounced', 'outcome_complained', 'outcome_rejected'],
+      'web.campaigns.stat_': ['recipients', 'sent', 'queued', 'failed', 'cancelled', 'skipped_no_consent', 'skipped_suppressed', 'skipped_locked', 'skipped_erased', 'excluded_no_consent', 'excluded_suppressed', 'excluded_locked', 'outcome_delivered', 'outcome_bounced', 'outcome_complained', 'outcome_rejected', 'clicks_unique', 'clicks_total', 'clicks_suspected_bot', 'opens_unique', 'opens_total', 'opens_machine'],
+      'web.pause_reason': ['reputation_investigation', 'content_review', 'list_quality', 'provider_issue', 'planned_maintenance', 'other'],
+      'web.resume_reason': ['cause_resolved', 'false_alarm', 'provider_resolved', 'maintenance_finished', 'other'],
     }
     for (const [prefix, values] of Object.entries(families))
       for (const v of values) {

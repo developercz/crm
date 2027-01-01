@@ -207,6 +207,27 @@ describe('automatické řady', () => {
       expect(await steps(runId)).toEqual(['uvod:queued', 'uvod:sent', 'pauza:done', 'pripominka:queued', 'pripominka:sent'])
     })
 
+    it('měření doplní composer řady jen se souhlasem s měřením a neodeslaná zpráva se mezi měřené nepočítá', async () => {
+      const seq = await published(definition([email('mereny')]))
+      const [mira, nela, olga] = [await subscriber('mereni.mira'), await subscriber('mereni.nela'), await subscriber('mereni.olga')]
+      // Míra a Olga mají souhlas s měřením, Nela ne.
+      await env.tx(async (tx) => {
+        const tracking = await tx.selectFrom('consent.purposes').select('id').where('key', '=', 'tracking').executeTakeFirstOrThrow()
+        for (const id of [mira, olga]) await tx.insertInto('consent.states').values({ tenant_id: TENANT, subscriber_id: id, purpose_id: tracking.id, state: 'granted', purpose_version: 1, changed_at: new Date() }).execute()
+      })
+      for (const id of [mira, nela, olga]) await enroll(seq.id, id)
+      await tick()
+      // Olžina adresa se potlačí po zařazení zprávy: složená zpráva neodejde.
+      await env.tx((tx) => tx.insertInto('delivery.suppressions').values({ tenant_id: TENANT, email_hash: env.keys.emailHash(TENANT, 'mereni.olga@example.com'), reason: 'hard_bounce', created_by: null, removed_at: null, removed_by: null }).execute())
+      await settle()
+      const pixel = /\/v1\/public\/t\/o\/[A-Za-z0-9_.-]+/
+      expect(sentTo('mereni.mira@example.com')[0]!.html).toMatch(pixel)
+      expect(sentTo('mereni.nela@example.com')[0]!.html).not.toMatch(pixel)
+      expect(sentTo('mereni.olga@example.com')).toHaveLength(0)
+      const measured = await env.tx((tx) => tx.selectFrom('tracking.messages').select(['subscriber_id', 'kind', 'ref_id']).where('ref_id', '=', seq.id).execute())
+      expect(measured).toEqual([{ subscriber_id: mira, kind: 'sequences.email', ref_id: seq.id }])
+    })
+
     it('souběžné průchody plánovače běh zpracují jednou', async () => {
       const seq = await published(definition([email('jen')]))
       const ids = [await subscriber('soubeh.a'), await subscriber('soubeh.b'), await subscriber('soubeh.c')]

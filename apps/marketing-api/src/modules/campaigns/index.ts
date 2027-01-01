@@ -16,6 +16,7 @@ import type { SegmentsPort } from '../segments/index.js'
 import type { SettingsPort } from '../settings/index.js'
 import type { TemplatesPort } from '../templates/index.js'
 import type { TenantsPort } from '../tenants/index.js'
+import type { TrackingPort } from '../tracking/index.js'
 import { zonedInput, zonedInstant } from '@crm/i18n-runtime'
 
 // Kampaně (ADR-285 až ADR-287). Koncept s připnutou verzí šablony, segmentem a účelem souhlasu se naplánuje na místní
@@ -65,6 +66,7 @@ export type CampaignsDeps = {
   settings: SettingsPort
   templates: TemplatesPort
   tenants: TenantsPort
+  tracking: TrackingPort
 }
 
 const iso = (d: Date | null) => d?.toISOString() ?? null
@@ -81,8 +83,8 @@ const KIND = 'campaigns.message'
 type SkipReason = (typeof SKIP_REASONS)[number]
 
 export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition } {
-  // Počítaná pole zapojení pro segmenty z odeslaných kampaní (plán oddíl 12). Jiná pole zapojení (kliky, otevření,
-  // skóre) přibudou s daty M9 a M11.
+  // Počítaná pole zapojení pro segmenty z odeslaných kampaní (plán oddíl 12). Kliky a otevření dodává modul tracking
+  // (ADR-297), skóre přibude s M11.
   const engagement: SegmentFieldProvider = {
     group: 'engagement',
     async fields() {
@@ -165,8 +167,9 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
     const s = (await stats(tx, [c.id])).get(c.id)
     const tz = c.time_zone ?? (await deps.tenants.info(tx)).timeZone
     const b = body({ ...c, time_zone: tz }, s)
-    // Doručení, odrazy a stížnosti z událostí poskytovatele v bráně odesílání (ADR-287).
-    return { status, body: { ...b, stats: { ...b.stats, outcomes: await deps.delivery.outcomes(tx, KIND, c.id) } }, headers: { ETag: etag(c.version) } }
+    // Doručení, odrazy a stížnosti z událostí poskytovatele v bráně odesílání (ADR-287), otevření a kliky jen od příjemců
+    // se souhlasem s měřením se strojovými událostmi zvlášť (ADR-297).
+    return { status, body: { ...b, stats: { ...b.stats, outcomes: await deps.delivery.outcomes(tx, KIND, c.id), engagement: await deps.tracking.engagement(tx, KIND, c.id) } }, headers: { ETag: etag(c.version) } }
   }
 
   // Účel kampaně: aktivní, typu marketing (obchodní sdělení) a se základem souhlas. Výjimku pro vlastní zákazníky
@@ -293,9 +296,12 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
       if (!c || !entry.subscriberId) return { skip: 'cancelled' }
       if (c.status === 'cancelled' || c.status === 'failed') return { skip: 'cancelled' }
       const links = deps.consent.messageLinks(tx.tenantId, entry.subscriberId, c.purpose_key)
+      // Měření jen u příjemce se souhlasem s měřením v okamžiku složení: přesměrování odkazů a pixel doplní composer,
+      // šablona je nenese (ADR-227 bod 5, ADR-292). Bez souhlasu jdou odkazy přímo na cíl.
+      const tracker = await deps.tracking.begin(tx, { messageId: entry.id, subscriberId: entry.subscriberId, kind: KIND, refId: c.id })
       let rendered
       try {
-        rendered = (await deps.templates.renderForSubscribers(tx, { templateId: c.template_id, version: c.template_version, subscribers: [{ id: entry.subscriberId, links }] })).get(entry.subscriberId)
+        rendered = (await deps.templates.renderForSubscribers(tx, { templateId: c.template_id, version: c.template_version, subscribers: [{ id: entry.subscriberId, links, ...(tracker ? { rewriteLink: tracker.rewriteLink } : {}) }] })).get(entry.subscriberId)
       } catch {
         // Identifikace odesílatele zmizela nebo verze nejde vykreslit: kampaň skončí stavem failed a zbylí příjemci se zruší.
         const code: FailureCode = (await deps.settings.senderIdentity(tx)) ? 'template_invalid' : 'sender_identity_missing'
@@ -305,11 +311,14 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
         return { skip: 'cancelled' }
       }
       if (!rendered) return { skip: 'erased' }
-      return { subject: rendered.subject, text: rendered.text, html: rendered.html }
+      const body = tracker ? await tracker.finish(rendered) : rendered
+      return { subject: rendered.subject, text: body.text, html: body.html }
     },
     async settle(tx: TenantTx, entry: OutgoingEntry, outcome: SettleOutcome) {
       const id = String(entry.params.recipient_id ?? '')
       if (!id || !entry.refId) return
+      // Zpráva složená s měřením, která neodešla, se mezi měřené nepočítá (ADR-297).
+      if (outcome.status !== 'sent') await deps.tracking.discard(tx, entry.id)
       // Zpráva předaná poskytovateli je odeslaná, i kdyby mezitím kampaň někdo zrušil.
       if (outcome.status === 'sent') await tx.updateTable('campaigns.recipients').set({ status: 'sent', skip_reason: null, failure_code: null, provider_message_id: outcome.providerMessageId, sent_at: new Date() }).where('id', '=', id).execute()
       else if (MAPPED_SKIPS.has(outcome.reason)) await tx.updateTable('campaigns.recipients').set({ status: 'skipped', skip_reason: outcome.reason }).where('id', '=', id).where('status', 'in', ['queued', 'cancelled']).execute()
@@ -331,7 +340,7 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
     module: {
       id: 'campaigns',
       category: 'domain',
-      dependsOn: ['tenants', 'settings', 'audience', 'consent', 'delivery', 'templates', 'segments'],
+      dependsOn: ['tenants', 'settings', 'audience', 'consent', 'delivery', 'templates', 'segments', 'tracking'],
       schema: 'campaigns',
       operations: {
         async listCampaigns(ctx) {
@@ -343,7 +352,7 @@ export function campaignsModule(deps: CampaignsDeps): { module: ModuleDefinition
           const items = []
           for (const r of rows) {
             const b = body({ ...r, time_zone: r.time_zone ?? tz }, s.get(r.id))
-            items.push({ ...b, stats: { ...b.stats, outcomes: await deps.delivery.outcomes(ctx.tx, KIND, r.id) } })
+            items.push({ ...b, stats: { ...b.stats, outcomes: await deps.delivery.outcomes(ctx.tx, KIND, r.id), engagement: await deps.tracking.engagement(ctx.tx, KIND, r.id) } })
           }
           return { status: 200, body: { items } }
         },

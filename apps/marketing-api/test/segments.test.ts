@@ -69,7 +69,7 @@ describe('segmenty', () => {
     const r = await api.inject({ method: 'GET', url: '/v1/segment-fields', headers: await auth(['analyst']) })
     expect(r.statusCode).toBe(200)
     const keys = r.json().items.map((f: { key: string }) => f.key)
-    expect(keys).toEqual(['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'attr.jmeno', 'attr.mesto', 'attr.narozeniny', 'attr.obrat', 'attr.posledni_nakup', 'attr.vip', 'attr.zajmy', 'consent.newsletter', 'suppressed', 'campaigns_received_30d', 'last_campaign_sent_at'])
+    expect(keys).toEqual(['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'attr.jmeno', 'attr.mesto', 'attr.narozeniny', 'attr.obrat', 'attr.posledni_nakup', 'attr.vip', 'attr.zajmy', 'consent.newsletter', 'suppressed', 'clicks_30d', 'last_click_at', 'last_open_at', 'campaigns_received_30d', 'last_campaign_sent_at'])
     // Atribut jen s účelem personalizace do segmentu nepatří (ADR-266 bod 3).
     expect(keys).not.toContain('attr.osloveni')
     expect(r.json().items.find((f: { key: string }) => f.key === 'attr.jmeno')).toEqual({ key: 'attr.jmeno', type: 'string', group: 'attribute', label: 'Atribut jmeno', personal: true })
@@ -150,6 +150,16 @@ describe('segmenty', () => {
           if (r.next() < 0.15) await tx.insertInto('delivery.suppressions').values({ tenant_id: TENANT, email_hash: hash, reason: 'manual', created_by: null, removed_at: null, removed_by: null }).execute()
           if (r.next() < 0.1) await tx.insertInto('audience.erasure_locks').values({ tenant_id: TENANT, subscriber_id: s.id, request_id: randomUUID(), acquired_at: new Date() }).execute()
           if (r.next() < 0.3) await tx.insertInto('campaigns.recipients').values({ tenant_id: TENANT, campaign_id: campaign.id, subscriber_id: s.id, status: 'sent', skip_reason: null, failure_code: null, provider_message_id: null, sent_at: new Date(Date.now() - r.int(0, 60) * 86_400_000) }).execute()
+          // Události měření (ADR-297): lidské i strojové otevření a kliky v různém stáří, pole počítají jen lidské.
+          if (r.next() < 0.5) {
+            const messageId = randomUUID()
+            await tx.insertInto('tracking.messages').values({ tenant_id: TENANT, message_id: messageId, subscriber_id: s.id, kind: 'campaigns.message', ref_id: campaign.id, composed_at: new Date(Date.now() - 70 * 86_400_000), summarized_at: null }).execute()
+            for (let k = r.int(0, 4); k > 0; k--) {
+              const type = r.pick(['open', 'click'] as const)
+              const classification = type === 'open' ? r.pick(['human', 'machine']) : r.pick(['human', 'suspected_bot'])
+              await tx.insertInto('tracking.events').values({ tenant_id: TENANT, message_id: messageId, subscriber_id: s.id, type, link_idx: type === 'click' ? 1 : null, classification, signals: [], occurred_at: new Date(Date.now() - r.int(0, 60) * 86_400_000 - r.int(0, 86_399) * 1000) }).execute()
+            }
+          }
         }
         // Vymazaný odběratel se nepočítá nikdy.
         await tx.insertInto('audience.subscribers').values({ tenant_id: TENANT, email: null, email_hash: null, first_name: null, last_name: null, locale: 'cs-CZ', source: 'form', status: 'erased', crm_contact_id: null, crm_lead_id: null, confirmed_at: null, erased_at: new Date() }).execute()

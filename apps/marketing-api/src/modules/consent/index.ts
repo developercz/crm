@@ -48,10 +48,18 @@ export type ConsentPort = {
   // granted, u výjimky pro vlastní zákazníky každý stav kromě objected a withdrawn (§ 7 odst. 3 zákona 480/2004 Sb.).
   // Zda je odběratel zákazník, určuje segment kampaně (M8). Neznámý účel zprávu zastaví (ADR-277).
   mayReceive(tx: TenantTx, subscriberId: string, purposeKey: string): Promise<boolean>
+  // Smí se u odběratele v tuto chvíli měřit otevření a kliky? Jen udělený souhlas s aktivním účelem typu tracking
+  // (ADR-227 bod 5). Čte se při složení zprávy i při každé události měření (ADR-292, ADR-295).
+  mayTrack(tx: TenantTx, subscriberId: string): Promise<boolean>
+  // Volitelný port pro modul měření: posluchač se zavolá v transakci změny, když odběratel ztratí udělený souhlas
+  // s účelem typu tracking, a s all po archivaci účelu typu tracking (ADR-290, ADR-295).
+  onTrackingConsentEnded(listener: TrackingConsentListener): void
   // Posluchač změny stavu souhlasu v transakci změny: odvolání a odhlášení zastaví běhy řad, potvrzení double opt-in
   // z formuláře je spouštěč řady (volitelný port, ADR-302, ADR-304).
   onStateChange(listener: ConsentListener): void
 }
+
+export type TrackingConsentListener = (tx: TenantTx, target: { subscriberId: string } | { all: true }) => Promise<void>
 
 export type ConsentChange = { subscriberId: string; purposeKey: string; action: 'request' | 'grant' | 'withdraw' | 'unsubscribe' | 'object'; state: State; channel: Channel; formId: string | null }
 export type ConsentListener = (tx: TenantTx, change: ConsentChange) => Promise<void>
@@ -74,7 +82,10 @@ export type ConsentDeps = {
 
 export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; port: ConsentPort } {
   const { audience, delivery, tenants } = deps
-  const writeState = stateWriter({ journals: deps.journals, metrics: deps.metrics })
+  const trackingListeners: TrackingConsentListener[] = []
+  const writeState = stateWriter({ journals: deps.journals, metrics: deps.metrics, onTrackingEnded: async (tx, subscriberId) => {
+    for (const l of trackingListeners) await l(tx, { subscriberId })
+  } })
   const listeners: ConsentListener[] = []
   // Každá změna stavu jde přes tuto funkci, takže posluchači vidí odvolání a odhlášení ze všech kanálů včetně přehrání
   // deníku po obnově ze zálohy.
@@ -104,6 +115,15 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
       if (!purpose || purpose.status !== 'active' || purpose.type !== 'marketing') return false
       const state = (await currentStates(tx, subscriberId)).get(purpose.id)?.state ?? 'none'
       return purpose.legalBasis === 'consent' ? state === 'granted' : state !== 'objected' && state !== 'withdrawn'
+    },
+    async mayTrack(tx, subscriberId) {
+      const tracking = (await loadPurposes(tx, { activeOnly: true })).filter((p) => p.type === 'tracking' && p.legalBasis === 'consent')
+      if (!tracking.length) return false
+      const states = await currentStates(tx, subscriberId)
+      return tracking.some((p) => states.get(p.id)?.state === 'granted')
+    },
+    onTrackingConsentEnded(listener) {
+      trackingListeners.push(listener)
     },
     activePurposes: (tx, ids) => loadPurposes(tx, { activeOnly: true, ...(ids ? { ids } : {}) }),
     async request(tx, input) {
@@ -381,6 +401,8 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
           const b = ctx.body as { texts?: PurposeTexts; status?: Purpose['status'] }
           if (b.texts) checkTexts(b.texts, (await tenants.info(ctx.tx)).defaultLocale)
           const updated = await updatePurpose(ctx.tx, p, b, ctx.principal.id)
+          // Archivace účelu měření ukončí souhlas s měřením všem, kdo neměli jiný udělený účel měření (ADR-295).
+          if (p.type === 'tracking' && p.status === 'active' && updated.status === 'archived') for (const l of trackingListeners) await l(ctx.tx, { all: true })
           await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'consent.purpose_updated', entityType: 'purpose', entityId: p.id, changedFields: Object.keys(b), correlationId: ctx.correlationId })
           return { status: 200, body: purposeBody(updated), headers: { ETag: etag(updated.version) } }
         },

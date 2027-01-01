@@ -80,7 +80,7 @@ Míry jsou v procentech odeslaných zpráv za `reputation_window_hours` u tenant
 
 ### MarketingBulkSendingPaused
 
-Hromadné odesílání tenanta stojí, transakční zprávy jdou dál. Obnovení až po odstranění příčiny tlačítkem Obnovit hromadné odesílání na obrazovce Stav doručení nebo přes `POST /v1/delivery/bulk-sending/resume` s `If-Match` z `ETag` stavu, oprávnění `mk:delivery:manage` (admin). Obnovení vrátí stav `slowed` a okno reputace začne znovu. Audit `delivery.bulk_resumed`.
+Hromadné odesílání tenanta stojí, transakční zprávy jdou dál. Obnovení až po odstranění příčiny tlačítkem Obnovit hromadné odesílání na obrazovce Stav doručení nebo přes `POST /v1/delivery/bulk-sending/resume` s `If-Match` z `ETag` stavu a tělem s kódem důvodu (`cause_resolved`, `false_alarm`, `provider_resolved`, `maintenance_finished`, `other`) a volitelnou poznámkou bez osobních údajů, u `other` povinnou, oprávnění `mk:delivery:manage` (admin). Ruční zastavení `POST /v1/delivery/bulk-sending/pause` má kódy `reputation_investigation`, `content_review`, `list_quality`, `provider_issue`, `planned_maintenance` a `other`. Obnovení vrátí stav `slowed` a okno reputace začne znovu. Audit `delivery.bulk_resumed` a `delivery.bulk_paused` nese `reason_code` a `note` (ADR-298).
 
 ### MarketingTransactionalQueueStuck
 

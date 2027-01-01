@@ -48,7 +48,8 @@ export function nextState(current: State, action: Action, basis: Purpose['legalB
 
 export type StateWriter = (tx: TenantTx, change: Change) => Promise<State | null>
 
-export function stateWriter(deps: { journals: Journals; metrics: Metrics | null }): StateWriter {
+// onTrackingEnded se zavolá v transakci změny, když odběratel ztratí udělený souhlas s účelem typu tracking (ADR-295).
+export function stateWriter(deps: { journals: Journals; metrics: Metrics | null; onTrackingEnded?: (tx: TenantTx, subscriberId: string) => Promise<void> }): StateWriter {
   return async (tx, c) => {
     // Vymazaný odběratel nemá adresu ani otisk a souhlas se mu nemění.
     if (c.subscriber.status === 'erased' || !c.subscriber.emailHash) return null
@@ -108,6 +109,7 @@ export function stateWriter(deps: { journals: Journals; metrics: Metrics | null 
       }
     }
     deps.metrics?.consentChanges.inc({ action, channel: c.channel })
+    if (c.purpose.type === 'tracking' && current === 'granted' && after !== 'granted') await deps.onTrackingEnded?.(tx, c.subscriber.id)
     return after
   }
 }

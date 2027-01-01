@@ -170,7 +170,7 @@ describe('kampaně', () => {
     await env.drain()
     const done = await get(ids.c1!)
     expect(done.status).toBe('sent')
-    expect(done.stats).toEqual({ recipients: 3, queued: 0, sent: 1, failed: 0, cancelled: 0, skipped: { no_consent: 1, suppressed: 1, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 1, suppressed: 1, locked: 1 }, outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 } })
+    expect(done.stats).toEqual({ recipients: 3, queued: 0, sent: 1, failed: 0, cancelled: 0, skipped: { no_consent: 1, suppressed: 1, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 1, suppressed: 1, locked: 1 }, outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 }, engagement: { measured: 0, opens: { unique: 0, total: 0, machine: 0 }, clicks: { unique: 0, total: 0, suspected_bot: 0 } } })
     const sent = env.transport.sent.filter((m) => m.stream === 'bulk')
     expect(sent.map((m) => m.to)).toEqual(['jana@example.com'])
     const m = sent[0]!

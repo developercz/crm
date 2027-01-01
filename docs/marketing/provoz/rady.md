@@ -36,6 +36,10 @@ Odhlášení, odvolání souhlasu s účelem řady, potlačení, zámek výmazu,
 - Zpoždění plánovače: metrika `marketing_sequence_steps_total` podle druhu a výsledku a `marketing_sequence_runs_total` podle události a důvodu konce. Alert na zpoždění kroků přijde s M13.
 - Chyba zpracování běhu se neztratí: běh dostane splatnost za 5 minut a log `chyba zpracování běhu řady` s typem chyby bez údajů odběratele.
 
+## Měření v e-mailech řad
+
+Composer `sequences.email` doplní pixel a osobní přesměrování stejně jako composer kampaní jen u příjemce se souhlasem s měřením v okamžiku složení (`TrackingPort.begin`, který čte `ConsentPort.mayTrack`). Záznam v `tracking.messages` má druh `sequences.email` a `ref_id` id řady. Když zpráva nakonec neodejde, vyrovnání výsledku záznam smaže. Kliky z řad se počítají do polí segmentů `clicks_30d` a `last_click_at`, postupy měření jsou v `mereni.md` (ADR-292 až ADR-297).
+
 ## Co se nedělá
 
-Migrace běžících běhů na novou verzi řady (ADR-301 bod 3), pracovní kalendáře a svátky v okně odesílání (ADR-303), úkol v CRM ke kontaktu bez leadu (ADR-306), otevření a kliky jako události řad (přijdou s M9).
+Migrace běžících běhů na novou verzi řady (ADR-301 bod 3), pracovní kalendáře a svátky v okně odesílání (ADR-303), úkol v CRM ke kontaktu bez leadu (ADR-306, přijde s M11), otevření a kliky jako událost čekání nebo podmínka větvení řady.

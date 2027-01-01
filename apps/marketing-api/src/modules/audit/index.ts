@@ -13,7 +13,7 @@ export function auditModule(): ModuleDefinition {
       async listAudit(ctx) {
         const limit = Number(ctx.query.limit ?? 50)
         const cursor = decodeCursor(ctx.query.cursor)
-        let q = ctx.tx.selectFrom('audit.log').select(['id', 'actor_type', 'actor_id', 'action', 'entity_type', 'entity_id', 'outcome', 'correlation_id', 'created_at'])
+        let q = ctx.tx.selectFrom('audit.log').select(['id', 'actor_type', 'actor_id', 'action', 'entity_type', 'entity_id', 'outcome', 'correlation_id', 'reason_code', 'note', 'created_at'])
         if (cursor) q = q.where(sql<boolean>`(created_at, id) < (${cursor.t}::timestamptz, ${cursor.id}::uuid)`)
         const rows = await q.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(limit + 1).execute()
         const page = rows.slice(0, limit)
