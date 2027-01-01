@@ -284,6 +284,9 @@ importers:
       '@crm/outbound-gateway':
         specifier: workspace:*
         version: link:../../packages/outbound-gateway
+      '@crm/scoring':
+        specifier: workspace:*
+        version: link:../../packages/scoring
       '@crm/sequences':
         specifier: workspace:*
         version: link:../../packages/sequences
@@ -342,6 +345,9 @@ importers:
       '@crm/i18n-runtime':
         specifier: workspace:*
         version: link:../../packages/i18n-runtime
+      '@crm/scoring':
+        specifier: workspace:*
+        version: link:../../packages/scoring
       '@crm/sequences':
         specifier: workspace:*
         version: link:../../packages/sequences
@@ -519,6 +525,22 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
 
   packages/outbound-gateway:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(yaml@2.9.1))
+
+  packages/scoring:
+    dependencies:
+      '@crm/conditions':
+        specifier: workspace:*
+        version: link:../conditions
     devDependencies:
       '@types/node':
         specifier: 26.6.11

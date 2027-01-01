@@ -1,6 +1,6 @@
 # Katalog událostí – CRM
 
-Verze katalogu 0.21. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143, ADR-158, ADR-176, ADR-181, ADR-219, ADR-232, ADR-236 a ADR-251.
+Verze katalogu 0.22. Řídí se ADR-36, ADR-61, ADR-67, ADR-75, ADR-89, ADR-95, ADR-107, ADR-135, ADR-137, ADR-143, ADR-158, ADR-176, ADR-181, ADR-219, ADR-232, ADR-236, ADR-251 a ADR-317.
 
 Stav: návrh. Žádná událost zatím nemá nasazeného producenta, proto lze v1 ještě měnit bez nové verze (ADR-75). Schémata jsou v `schemas/` ve formátu JSON Schema 2020-12.
 
@@ -41,6 +41,7 @@ Sloupec producent uvádí id modulu z registru `apps/api/src/modules/index.ts`, 
 
 ## Changelog
 
+- **0.22:** výčet `source` v `lead.created` má hodnotu `marketing` pro lead, který při předání založí aplikace Marketing (ADR-317). Změna jen přidává hodnotu výčtu, producent ani příjemci se nemění. Žádný producent není nasazený (ADR-75).
 - **0.21:** nová událost `erasure_notice.confirmation_overdue` od modulu `integrations` s agregátem `erasure_notice` (id žádosti o výmaz). Publikuje ji úloha integrations.erasure_confirmation_overdue jednou za účast, jejíž potvrzení chybí po lhůtě a nebylo prominuto. `aggregate_version` je pořadí upozornění na téže žádosti. Nese jen id žádosti, id integračního klienta a lhůtu. Odebírá ji `notifications.notify` a upozorní aktivní držitele `crm:settings:admin` (ADR-251, doplňuje ADR-122 a ADR-165). Webhookem odebírat nejde. Žádný producent není nasazený (ADR-75).
 - **0.20:** změny pro Marketing (ADR-232, ADR-236). `privacy.erasure_lock_acquired`, `privacy.erasure_lock_released` a `privacy.erasure_completed` jdou odebírat webhookem jen integračním klientům s příznakem `erasure_participant` a oprávněním `crm:privacy:participate`, bez ohledu na rozsah dat, doručení nese jen id žádosti a zahrnuté záznamy klient dočte z oznámení výmazu. Odebírá je nový odběratel `integrations.erasure_notices`, který běží i u vypnutého modulu. `activity.created` nese povinné nulovatelné `direction` (inbound, outbound) a jde odebírat webhookem s rozsahem dat podle autora aktivity. Žádný producent není nasazený, proto se v1 mění bez nové verze (ADR-75). Schémata událostí výmazu se nemění.
 - **0.19:** obálka připouští aktéra `client`, integrační klient z registru modulu `integrations` s id klienta (ADR-214). Nová událost `webhook.subscription_suspended` od modulu `webhooks` (ADR-218). Odběratel `webhooks.fanout` rozesílá do fronty odchozích webhooků jen typy z `x-webhook-events` kontraktu a doručení nese jen typ, verzi, čas a id záznamu (ADR-219). Žádný producent není nasazený, proto se v1 obálky mění bez nové verze (ADR-75).

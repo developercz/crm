@@ -532,6 +532,7 @@ export type Database = {
     deal_id: string | null
     account_id: string | null
     lead_id: string | null
+    contact_id: string | null
     created_by: string | null
     source_ref: string | null
     anonymized_at: Timestamp | null

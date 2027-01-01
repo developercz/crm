@@ -11,6 +11,7 @@ import { msg, PermanentError, problems, RetryableError } from '../../platform/pr
 import { enqueue } from '../../platform/queue.js'
 import type { AttributePurpose, AttributeType, AttributeUse, AttributeWrite, AudiencePort, CrmType } from '../audience/index.js'
 import type { PrivacyPort } from '../privacy/index.js'
+import type { FieldKeys, FieldStatus, ScoringCrmSignal, ScoringPort } from '../scoring/index.js'
 import type { CrmSignal, SequencesPort } from '../sequences/index.js'
 import type { TenantsPort } from '../tenants/index.js'
 import type { ConditionFieldType, CrmClient, CrmRecord, ErasureConfirmation, ErasureNotice } from './client.js'
@@ -31,6 +32,7 @@ export type CrmConnectorDeps = {
   privacy: PrivacyPort
   tenants: TenantsPort
   sequences: SequencesPort
+  scoring: ScoringPort
 }
 
 // Události záznamů, které konektor zpracuje dočtením záznamu. Lead událost úpravy nemá (ADR-234), změny jeho údajů
@@ -40,6 +42,9 @@ type AttrStats = { records: number; subscribers: number; accepted: number; rejec
 
 // Aktivita pro zastavení a spouštěče řad (ADR-236, ADR-302). Dočte se jen vazba a směr přes GET /v1/activities/{id}.
 export const ACTIVITY_EVENTS = ['activity.created'] as const
+
+// Obchody pro signály skóre (ADR-314). Stav a hlavní kontakt se dočtou přes GET /v1/deals/{id}.
+export const DEAL_EVENTS = ['deal.created', 'deal.stage_changed'] as const
 
 export const ERASURE_EVENTS = ['privacy.erasure_lock_acquired', 'privacy.erasure_lock_released', 'privacy.erasure_completed'] as const
 // Další běh rekonciliace začíná od začátku předchozího úspěšného běhu minus 15 minut, protože updated_at je čas zápisu
@@ -78,6 +83,49 @@ export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
     createNote: (tenantId, input, key) => clientOf(tenantId).createNote(input, key),
   })
 
+  // Akce v CRM pro skórování a předání (ADR-313). Stav polí skóre se čte z katalogu polí, který konektor načítá
+  // workerem, v transakci se síť nevolá. Pole musí spravovat Marketing (vlastník zápisu je jeho klient).
+  const EXPECTED: Record<keyof FieldKeys, string> = { score: 'number', status: 'picklist' }
+  deps.scoring.registerCrm({
+    connected: (tenantId) => deps.connections.has(tenantId),
+    async target(tx, subscriberId) {
+      const sub = await audience.get(tx, subscriberId)
+      if (!sub || sub.status === 'erased') return null
+      const lead = sub.crmLeadId ? await tx.selectFrom('crm_connector.records').select('crm_status').where('crm_type', '=', 'lead').where('crm_id', '=', sub.crmLeadId).executeTakeFirst() : undefined
+      return { contactId: sub.crmContactId, leadId: sub.crmLeadId, leadStatus: lead?.crm_status ?? null }
+    },
+    async fieldStatus(tx, type, keys) {
+      const row = await catalogOf(tx, type)
+      const fields = row?.fetched_at ? ((row.fields as CatalogField[] | undefined) ?? []) : null
+      const one = (which: keyof FieldKeys): FieldStatus => {
+        if (!fields) return 'unknown'
+        const f = fields.find((x) => x.key === `custom.${keys[which]}`)
+        if (!f || f.archived) return 'missing'
+        if (f.not_mappable_reason !== 'managed_by_marketing') return 'not_owned'
+        return f.custom_type === EXPECTED[which] ? 'ok' : 'wrong_type'
+      }
+      return { score: one('score'), status: one('status') }
+    },
+    createLead: (tenantId, input, key) => clientOf(tenantId).createLead(input, key),
+    writeCustom: (tenantId, type, id, custom) => clientOf(tenantId).writeCustom(type, id, custom),
+  })
+
+  const scoreSignal = async (tx: TenantTx, refs: { type: CrmType; id: string | null }[], s: ScoringCrmSignal) => {
+    const ids = new Set<string>()
+    for (const r of refs) if (r.id) for (const sub of await audience.findByCrmRef(tx, r.type, r.id)) ids.add(sub.id)
+    if (ids.size) await deps.scoring.crmSignal(tx, [...ids], s)
+  }
+
+  // Obchod pro signály skóre: vznik, výhra a prohra u odběratelů propojených s hlavním kontaktem obchodu (ADR-314).
+  async function syncDeal(tenantId: string, id: string, event: string) {
+    const deal = await clientOf(tenantId).getDeal(id)
+    if (!deal || !deal.primaryContactId) return 'ignored' as const
+    const kind = event === 'deal.created' ? 'deal_created' : deal.status === 'won' ? 'deal_won' : deal.status === 'lost' ? 'deal_lost' : null
+    if (!kind) return 'ignored' as const
+    await withTenant(deps.db, tenantId, (tx) => scoreSignal(tx, [{ type: 'contact', id: deal.primaryContactId }], { kind, ref: `deal:${deal.id}:${deal.version}:${kind}` }))
+    return 'done' as const
+  }
+
   // Signál pro řady odběratelům propojeným se záznamem (zastavení, spouštěče, čekání na událost a cíl, ADR-302 až ADR-304).
   const signal = async (tx: TenantTx, refs: { type: CrmType; id: string | null }[], s: CrmSignal) => {
     const ids = new Set<string>()
@@ -88,7 +136,11 @@ export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
   async function syncActivity(tenantId: string, id: string) {
     const activity = await clientOf(tenantId).getActivity(id)
     if (!activity) return 'ignored' as const
-    await withTenant(deps.db, tenantId, (tx) => signal(tx, [{ type: 'contact', id: activity.contactId }, { type: 'lead', id: activity.leadId }], { kind: 'activity', direction: activity.direction }))
+    await withTenant(deps.db, tenantId, async (tx) => {
+      const refs = [{ type: 'contact' as const, id: activity.contactId }, { type: 'lead' as const, id: activity.leadId }]
+      await signal(tx, refs, { kind: 'activity', direction: activity.direction })
+      await scoreSignal(tx, refs, { kind: 'activity', direction: activity.direction, ref: `activity:${activity.id}` })
+    })
     return 'done' as const
   }
 
@@ -204,7 +256,12 @@ export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
     const outcome = await withTenant(deps.db, tenantId, async (tx) => {
       const out = await apply(tx, type, id, record)
       // Změna stavu leadu je signál řad, každá jiná změna záznamu jen přepočet cíle (ADR-302, ADR-304).
-      if (out === 'applied' && record && !record.mergedIntoId) await signal(tx, [{ type, id }], type === 'lead' && (event === 'lead.status_changed' || event === 'lead.converted') && record.status ? { kind: 'lead_status', status: record.status } : { kind: 'record_changed' })
+      if (out === 'applied' && record && !record.mergedIntoId) {
+        await signal(tx, [{ type, id }], type === 'lead' && (event === 'lead.status_changed' || event === 'lead.converted') && record.status ? { kind: 'lead_status', status: record.status } : { kind: 'record_changed' })
+        // Signály skóre ze stavu leadu a konverze, klíč idempotence je verze záznamu (ADR-314).
+        if (type === 'lead' && event === 'lead.converted') await scoreSignal(tx, [{ type, id }], { kind: 'lead_converted', ref: `lead:${id}:${record.version}:converted` })
+        else if (type === 'lead' && event === 'lead.status_changed' && record.status) await scoreSignal(tx, [{ type, id }], { kind: 'lead_status', status: record.status, ref: `lead:${id}:${record.version}:${record.status}` })
+      }
       return out
     })
     deps.metrics?.crmSync.inc({ kind: 'webhook', outcome })
@@ -305,6 +362,7 @@ export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
       return 'done'
     }
     if ((ACTIVITY_EVENTS as readonly string[]).includes(item.type)) return syncActivity(item.tenantId, String(item.payload.record_id))
+    if ((DEAL_EVENTS as readonly string[]).includes(item.type)) return syncDeal(item.tenantId, String(item.payload.record_id), item.type)
     if ((ERASURE_EVENTS as readonly string[]).includes(item.type) && item.payload.record_type === 'erasure_notice') return onErasureEvent(item)
     // Ostatní typy (webhook.ping) se vědomě nezpracovávají.
     return 'ignored'
@@ -701,7 +759,7 @@ export function crmConnectorModule(deps: CrmConnectorDeps): ModuleDefinition {
   return {
     id: 'crm_connector',
     category: 'connector',
-    dependsOn: ['tenants', 'audience', 'privacy', 'sequences'],
+    dependsOn: ['tenants', 'audience', 'privacy', 'sequences', 'scoring'],
     schema: 'crm_connector',
     inboundVerifiers: { crm: verifyCrm },
     inboxHandlers: { crm: inbox },

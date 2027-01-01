@@ -7,6 +7,7 @@ import { ApiError, type Schemas } from '../../api/client'
 import { Btn, Field, FormDialog, Loading, PageHeader, ProblemAlert, StateBadge } from '../../components/ui'
 import { useI18n } from '../../i18n/I18n'
 import { SubscriberSequenceRuns } from '../sequences/SubscriberSequenceRuns'
+import { SubscriberScore } from '../scoring/SubscriberScore'
 
 const REASONS: Schemas['ErasureReasonCode'][] = ['subject_request', 'objection', 'unlawful_processing', 'retention_expired']
 
@@ -123,6 +124,7 @@ export function SubscriberPage() {
           </li>
         ))}
       </ol>
+      {session.can('mk:scoring:read_personal') && s.status === 'active' ? <SubscriberScore subscriberId={s.id} /> : null}
       {session.can('mk:sequences:runs_personal') ? <SubscriberSequenceRuns subscriberId={s.id} active={s.status === 'active' && !s.locked} /> : null}
       <FormDialog title={t('web.erasure.request_title')} isOpen={erasing} onOpenChange={(o) => !o && setErasing(false)}>
         <form

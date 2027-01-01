@@ -66,6 +66,11 @@ export type Database = {
   'sequences.run_steps': { tenant_id: string; run_id: string; step_id: string; outcome: string; sequence_id: string; version: number; kind: string; detail_code: string | null; at: Ts }
   'sequences.segment_members': { tenant_id: string; sequence_id: string; subscriber_id: string; seen_at: Ts }
   'sequences.segment_checks': { tenant_id: string; sequence_id: string; segment_id: string; checked_at: Ts }
+  'sequences.step_log': { tenant_id: string; run_id: string; step_id: string; outcome: string; sequence_id: string; version: number; kind: string; detail_code: string | null; at: Ts }
+  'scoring.rules': { tenant_id: string; id: Generated<string>; name: string; description: string | null; event: string; definition: Json; status: Generated<string>; created_by: string | null; created_at: Ts; updated_by: string | null; updated_at: Ts; version: Generated<number> }
+  'scoring.scores': { tenant_id: string; subscriber_id: string; value: number; score: number; value_at: Ts; won_at: TsNull; handover_state: Generated<string>; handover_code: string | null; handover_seq: Generated<number>; crm_type: string | null; crm_id: string | null; handover_requested_at: TsNull; handover_completed_at: TsNull; blocked_at: TsNull; crm_synced_score: number | null; crm_sync_pending: Generated<boolean>; updated_at: Ts }
+  'scoring.history': { tenant_id: string; id: Generated<string>; subscriber_id: string; source: string; rule_id: string | null; sequence_id: string | null; points: number; capped: Generated<boolean>; source_ref: string | null; occurred_at: Ts }
+  'scoring.recalculations': { tenant_id: string; id: Generated<string>; status: Generated<string>; requested_by: string | null; requested_at: Ts; finished_at: TsNull; subscribers: Generated<number>; changed: Generated<number>; handovers: Generated<number> }
   'crm_connector.erasure_requests': { tenant_id: string; request_id: string; state: string; records: Json; subscriber_ids: string[]; counts: Json | null; acquired_at: Ts; completed_at: TsNull; confirmed_at: TsNull }
 }
 

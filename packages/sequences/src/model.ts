@@ -2,7 +2,7 @@ import type { Condition } from '@crm/conditions'
 
 // Model automatické řady (ADR-300). Definice je strom kroků: větev má seznamy then a else a po jejich konci běh
 // pokračuje krokem za větví. Cykly tak vzniknout nemohou, každý krok proběhne v běhu nejvýš jednou a id kroku je
-// zároveň klíč idempotence kroku v běhu. Tvar odpovídá schématu SequenceDefinition kontraktu Marketingu v0.7.
+// zároveň klíč idempotence kroku v běhu. Tvar odpovídá schématu SequenceDefinition kontraktu Marketingu v0.8.
 
 export type Duration = { days: number; hours: number; minutes: number }
 export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'disqualified' | 'converted'
@@ -26,9 +26,12 @@ export type BranchStep = { id: string; kind: 'branch'; condition: Condition; the
 export type CrmTaskStep = { id: string; kind: 'crm_task'; title: string; due_in: Duration }
 export type CrmActivityStep = { id: string; kind: 'crm_activity'; subject: string }
 export type ExitStep = { id: string; kind: 'exit' }
-export type Step = EmailStep | WaitStep | WaitEventStep | BranchStep | CrmTaskStep | CrmActivityStep | ExitStep
+// Zápis skóre: přičte nebo odečte body skóre odběratele s důvodem krok řady (ADR-315). Zápis atributu přijde až
+// s vlastními atributy Marketingu, dnes má odběratel jen atributy z CRM, které Marketing nemění (ADR-224).
+export type ScoreStep = { id: string; kind: 'score'; points: number }
+export type Step = EmailStep | WaitStep | WaitEventStep | BranchStep | CrmTaskStep | CrmActivityStep | ScoreStep | ExitStep
 export type StepKind = Step['kind']
-export const STEP_KINDS: readonly StepKind[] = ['email', 'wait', 'wait_event', 'branch', 'crm_task', 'crm_activity', 'exit']
+export const STEP_KINDS: readonly StepKind[] = ['email', 'wait', 'wait_event', 'branch', 'crm_task', 'crm_activity', 'score', 'exit']
 
 export type Definition = {
   purpose_key: string
@@ -41,7 +44,7 @@ export type Definition = {
 
 // Technické meze stromu, ne obchodní pravidla: hloubka vnoření větví a délka textů. Počet kroků je politika
 // sequence_max_steps.
-export const LIMITS = { depth: 4, title: 200, subject: 300, maxDurationMinutes: 365 * 24 * 60 } as const
+export const LIMITS = { depth: 4, title: 200, subject: 300, maxDurationMinutes: 365 * 24 * 60, scorePoints: 100 } as const
 export const STEP_ID_PATTERN = /^[a-z][a-z0-9_]{0,39}$/
 export const PURPOSE_KEY_PATTERN = /^[a-z][a-z0-9_]{1,39}$/
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

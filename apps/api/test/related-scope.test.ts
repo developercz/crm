@@ -80,9 +80,9 @@ describe.skipIf(!DATABASE_URL)('vazby jen na záznamy v rozsahu dat (ADR-127)', 
     expect(patch.json().errors[0].field).toBe('primary_contact_id')
   })
 
-  it('úkol jen u obchodu, firmy a leadu v rozsahu dat', async () => {
+  it('úkol jen u obchodu, firmy, leadu a kontaktu v rozsahu dat (ADR-316)', async () => {
     const task = (related: object) => req('POST', '/v1/tasks', 'alice', { title: 'Zavolat', due_at: '2027-01-10T09:00:00Z', related })
-    for (const k of ['deal', 'account', 'lead'] as const) {
+    for (const k of ['deal', 'account', 'lead', 'contact'] as const) {
       expect((await task({ [`${k}_id`]: foreign[k] })).statusCode).toBe(422)
       expect((await task({ [`${k}_id`]: own[k] })).statusCode).toBe(201)
     }

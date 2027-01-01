@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
-import { ACTIVITY_DIRECTIONS, CONDITION_FIELD_TYPES, CONFIRMATION_STATUSES, httpCrmClient, LOCALE_PATTERN, NOTICE_STATUSES, RECORD_TYPES, RELEASE_CAUSES } from '../src/modules/crm_connector/client.js'
+import { ACTIVITY_DIRECTIONS, CONDITION_FIELD_TYPES, CONFIRMATION_STATUSES, DEAL_STATUSES, httpCrmClient, LOCALE_PATTERN, NOTICE_STATUSES, RECORD_TYPES, RELEASE_CAUSES } from '../src/modules/crm_connector/client.js'
 import { buildCatalog, fieldValue } from '../src/modules/crm_connector/mapping.js'
-import { ACTIVITY_EVENTS, ERASURE_EVENTS, RECORD_EVENTS } from '../src/modules/crm_connector/index.js'
+import { ACTIVITY_EVENTS, DEAL_EVENTS, ERASURE_EVENTS, RECORD_EVENTS } from '../src/modules/crm_connector/index.js'
 
 // Kontraktový test klienta CRM (ADR-256). Klient Marketingu volá CRM jen přes veřejné API, proto každá operace, parametr,
 // tělo požadavku a každé pole odpovědi, které klient čte, musí existovat ve veřejné části kontraktu CRM
@@ -43,7 +43,7 @@ const typesOf = (s: Doc): string[] => (Array.isArray(s.type) ? s.type : s.type ?
 
 // Vzorová hodnota schématu: všechna pole objektu, jedna položka pole, první hodnota výčtu, formát a vzor podle schématu.
 // Nulovatelné pole dostane hodnotu, aby klient četl skutečný typ. Výsledek se vždy ověří proti schématu.
-const PATTERN_SAMPLES = ['en-GB', 'cs', 'abc', 'a1', 'A', '+420123456789', '12345678', 'x_1', 'CZK']
+const PATTERN_SAMPLES = ['en-GB', 'cs', 'abc', 'a1', 'A', '+420123456789', '12345678', 'x_1', 'CZK', '10.00']
 function sample(schema: Doc | undefined, depth = 0): unknown {
   const s = deref(schema)
   if (s.oneOf || s.anyOf) return sample((s.oneOf ?? s.anyOf).find((x: Doc) => deref(x).type !== 'null') ?? (s.oneOf ?? s.anyOf)[0], depth)
@@ -184,13 +184,22 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     // Kroky a signály řad (ADR-236, ADR-306): aktivita po události, aktivní uživatelé, úkol a poznámka s klíčem idempotence.
     const activity = await client.getActivity(ID)
     const users = await client.listUsers()
-    await client.createTask({ title: 'Zavolat', dueAt: '2027-01-02T10:00:00.000Z', assigneeId: ID, leadId: ID }, `marketing-sequence-${ID}-ukol`)
+    await client.createTask({ title: 'Zavolat', dueAt: '2027-01-02T10:00:00.000Z', assigneeId: ID, leadId: ID, contactId: null }, `marketing-sequence-${ID}-ukol`)
+    // Úkol ke kontaktu bez leadu (kontrakt CRM v1.57, ADR-315, ADR-316).
+    await client.createTask({ title: 'Zavolat', dueAt: '2027-01-02T10:00:00.000Z', assigneeId: ID, leadId: null, contactId: ID }, `marketing-sequence-${ID}-ukol2`)
     await client.createNote({ subject: 'Řada', occurredAt: '2027-01-02T10:00:00.000Z', contactId: ID, leadId: null }, `marketing-sequence-${ID}-poznamka`)
+    // Skórování a předání (ADR-313, ADR-314): obchod po události, nový lead se zdrojem marketing a zápis polí s If-Match.
+    const deal = await client.getDeal(ID)
+    const created = await client.createLead({ firstName: 'Eva', lastName: 'Nová', email: 'eva@example.cz', locale: 'cs', custom: { marketing_score: '60', marketing_status: 'mql' } }, `marketing-handover-${ID}-1`)
+    expect(await client.writeCustom('contact', ID, { marketing_score: '60', marketing_status: 'mql' })).toBe('written')
+    expect(await client.writeCustom('lead', ID, { marketing_score: '0', marketing_status: null })).toBe('written')
+    expect(deal).toEqual({ id: ID, version: 1, status: 'open', primaryContactId: ID })
+    expect(created).toEqual({ id: ID })
     expect(activity).toEqual({ id: ID, contactId: ID, leadId: ID, direction: 'inbound' })
     expect(users).toEqual([{ id: ID, email: 'eva@example.cz' }])
     expect(crm.violations).toEqual([])
     expect(crm.unknownReads()).toEqual([])
-    expect(crm.calls.map((c) => c.operationId)).toEqual(['getContact', 'getLead', 'listContacts', 'listLeads', 'getErasureNotice', 'listErasureNotices', 'confirmErasureNotice', 'getRecordFields', 'getCustomFieldSchema', 'getActivity', 'listUsers', 'createTask', 'createActivity'])
+    expect(crm.calls.map((c) => c.operationId)).toEqual(['getContact', 'getLead', 'listContacts', 'listLeads', 'getErasureNotice', 'listErasureNotices', 'confirmErasureNotice', 'getRecordFields', 'getCustomFieldSchema', 'getActivity', 'listUsers', 'createTask', 'createTask', 'createActivity', 'getDeal', 'createLead', 'getContact', 'updateContact', 'getLead', 'updateLead'])
     expect(recordFields[0]).toMatchObject({ source: 'standard', type: 'string', archived: true })
     expect(customFields[0]).toMatchObject({ key: expect.any(String), label: expect.any(String), personal: true, ownerClientId: ID, writable: true })
     expect(buildCatalog('contact', recordFields, customFields)).toHaveLength(1)
@@ -224,6 +233,24 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     expect(crm.unknownReads()).toEqual([])
   })
 
+  it('zápis polí spravovaných integrací při 412 záznam dočte a zapíše znovu, opakovaný konflikt nechá na outboxu', async () => {
+    let conflicts = 1
+    const crm = contractCrm({ statusFor: (id) => (id === 'updateLead' && conflicts-- > 0 ? 412 : id === 'updateLead' ? 200 : 200) })
+    const client = httpCrmClient(connection, crm.fetcher)
+    expect(await client.writeCustom('lead', ID, { marketing_score: '55', marketing_status: 'mql' })).toBe('written')
+    expect(crm.calls).toEqual([
+      { operationId: 'getLead', status: 200 },
+      { operationId: 'updateLead', status: 412 },
+      { operationId: 'getLead', status: 200 },
+      { operationId: 'updateLead', status: 200 },
+    ])
+    const always = contractCrm({ statusFor: (id) => (id === 'updateContact' ? 412 : 200) })
+    await expect(httpCrmClient(connection, always.fetcher).writeCustom('contact', ID, { marketing_score: '1' })).rejects.toMatchObject({ code: 'crm_412' })
+    expect(always.calls.filter((c) => c.operationId === 'updateContact')).toHaveLength(3)
+    expect([...crm.violations, ...always.violations]).toEqual([])
+    expect(crm.unknownReads()).toEqual([])
+  })
+
   it('výčty a vzory, které klient přijímá, jsou stejné jako v kontraktu', () => {
     const s = doc.components.schemas
     const notice = deref(s.ErasureNotice)
@@ -236,6 +263,10 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     // Typy polí a entity katalogu mapování (ADR-265).
     expect([...CONDITION_FIELD_TYPES].sort()).toEqual([...enumOf(s.ConditionFieldType)].sort())
     expect([...ACTIVITY_DIRECTIONS].sort()).toEqual([...enumOf(deref(s.Activity).properties.direction)].sort())
+    expect([...DEAL_STATUSES].sort()).toEqual([...enumOf(deref(s.Deal).properties.status)].sort())
+    // Lead z předání nese zdroj marketing a úkol jde navázat na kontakt (kontrakt CRM v1.57, ADR-316, ADR-317).
+    expect(enumOf(deref(s.LeadCreate).properties.source)).toContain('marketing')
+    expect(Object.keys(deref(deref(s.TaskCreate).properties.related).properties)).toContain('contact_id')
     expect(enumOf(s.CustomFieldEntity)).toEqual(expect.arrayContaining(['contact', 'lead']))
     expect(deref(s.RecordField).properties.source.enum).toEqual(['standard', 'custom'])
     expect(deref(s.CustomField).properties.status.enum).toEqual(expect.arrayContaining(['archived']))
@@ -245,6 +276,7 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     const events = doc['x-webhook-events'] as Record<string, { record: string; permission: string }>
     expect([...RECORD_EVENTS].filter((t) => !events[t])).toEqual([])
     for (const t of ACTIVITY_EVENTS) expect(events[t]).toMatchObject({ record: 'activity', permission: 'crm:activities:read' })
+    for (const t of DEAL_EVENTS) expect(events[t]).toMatchObject({ record: 'deal', permission: 'crm:deals:read' })
     for (const t of ERASURE_EVENTS) expect(events[t]).toMatchObject({ record: 'erasure_notice', permission: 'crm:privacy:participate' })
   })
 

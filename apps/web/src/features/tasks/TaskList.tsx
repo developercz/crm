@@ -19,7 +19,7 @@ import ui from '../../components/ui.module.css'
 import styles from './Tasks.module.css'
 import { SubmitButton } from '../../components/SubmitButton'
 
-export type TaskParent = { deal_id: string } | { account_id: string } | { lead_id: string }
+export type TaskParent = { deal_id: string } | { account_id: string } | { lead_id: string } | { contact_id: string }
 
 // Otevřené úkoly záznamu nebo uživatele s přímým splněním (UX 6). Splnění posílá If-Match podle verze úkolu.
 export function TaskList({ query, parent, showRelated = false, writable = true, title }: { query: Query; parent?: TaskParent; showRelated?: boolean; writable?: boolean; title: string }) {
@@ -102,6 +102,7 @@ function RelatedLink({ task }: { task: Task }) {
   if (r.deal_id) return <Link to={`/deals/${r.deal_id}`}>{t('tasks.related', { type: 'deal' })}</Link>
   if (r.lead_id) return <Link to={`/leads/${r.lead_id}`}>{t('tasks.related', { type: 'lead' })}</Link>
   if (r.account_id) return <Link to={`/accounts/${r.account_id}`}>{t('tasks.related', { type: 'account' })}</Link>
+  if (r.contact_id) return <Link to={`/contacts/${r.contact_id}`}>{t('tasks.related', { type: 'contact' })}</Link>
   return <span />
 }
 

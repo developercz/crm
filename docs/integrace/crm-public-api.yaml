@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: CRM API pro integrace
-  version: 1.56.0
+  version: 1.57.0
   description: Veřejná část kontraktu CRM pro integrační klienty, vygenerovaná z docs/api skriptem tools/ci/public-contract.py.
     Obsahuje jen operace dostupné integracím. Přihlášení, kvóty, idempotence, chyby, webhooky a zastarávání popisuje průvodce
     docs/integrace.
@@ -1240,6 +1240,12 @@ paths:
         schema:
           type: string
           format: uuid
+      - name: contact_id
+        in: query
+        description: Úkoly navázané na kontakt (ADR-118, ADR-316)
+        schema:
+          type: string
+          format: uuid
       - name: assignee_id
         in: query
         schema:
@@ -1305,8 +1311,8 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: Navázaný lead je zamčený výmazem (conflict, ADR-89) nebo anonymizovaný (subject-anonymized, ADR-170),
-            nebo je navázaná firma či lead sloučený do jiného záznamu (conflict, ADR-172)
+          description: Navázaný lead nebo kontakt je zamčený výmazem (conflict, ADR-89) nebo anonymizovaný (subject-anonymized,
+            ADR-170), nebo je navázaná firma, lead či kontakt sloučený do jiného záznamu (conflict, ADR-172, ADR-316)
           content:
             application/problem+json:
               schema:
@@ -3777,6 +3783,7 @@ components:
           - manual
           - import
           - referral
+          - marketing
         status:
           type: string
           enum:
@@ -3919,6 +3926,7 @@ components:
           - manual
           - import
           - referral
+          - marketing
         owner_id:
           type: string
           format: uuid
@@ -4477,6 +4485,7 @@ components:
           format: uuid
         related:
           type: object
+          description: Nejvýš jeden navázaný záznam. Prázdný objekt znamená úkol bez vazby.
           properties:
             deal_id:
               type: string
@@ -4487,6 +4496,10 @@ components:
             lead_id:
               type: string
               format: uuid
+            contact_id:
+              type: string
+              format: uuid
+              description: Kontakt úkolu (ADR-316)
         anonymized_at:
           type:
           - string
@@ -4524,6 +4537,13 @@ components:
         related:
           type: object
           maxProperties: 1
+          description: 'Nejvýš jeden navázaný záznam. Záznam musí existovat a být v rozsahu dat volajícího, jinak 422 u related.<pole>.
+
+            Lead a kontakt nesmí být zamčené výmazem ani anonymizované, firma, lead a kontakt nesmí být sloučené (409).
+
+            contact_id přidává verze 1.57 pro úkol ke kontaktu bez leadu, například z kroku automatické řady Marketingu (ADR-316).
+
+            '
           properties:
             deal_id:
               type: string
@@ -4532,6 +4552,9 @@ components:
               type: string
               format: uuid
             lead_id:
+              type: string
+              format: uuid
+            contact_id:
               type: string
               format: uuid
     TaskUpdate:

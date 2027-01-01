@@ -14,7 +14,7 @@ Průvodce pro vývojáře integrací (Make, Zapier, n8n, vlastní skripty). Inte
 - [Stav souhlasu pro CRM](marketing-souhlas.md): co CRM čte z aplikace Marketing a v jakém tvaru.
 - [Změny verzí a zastarávání](zmeny-verzi.md): co se smí změnit bez upozornění a jak se ohlašuje odebrání.
 
-Aplikace Marketing (ADR-221 až ADR-231) je pro CRM obyčejná integrace a tento průvodce platí pro ni stejně. Typické nastavení klienta Marketingu: oprávnění `crm:contacts:read`, `crm:contacts:write`, `crm:leads:read`, `crm:leads:write`, `crm:activities:read`, `crm:activities:write`, `crm:tasks:write`, `crm:users:read`, `crm:webhooks:manage` a `crm:privacy:participate`, příznak účastníka výmazu, rozsah dat podle toho, které kontakty má Marketing vidět, a vlastník polí skóre a stavu předání.
+Aplikace Marketing (ADR-221 až ADR-231) je pro CRM obyčejná integrace a tento průvodce platí pro ni stejně. Typické nastavení klienta Marketingu: oprávnění `crm:contacts:read`, `crm:contacts:write`, `crm:leads:read`, `crm:leads:write`, `crm:activities:read`, `crm:activities:write`, `crm:tasks:write`, `crm:users:read`, `crm:deals:read`, `crm:webhooks:manage` a `crm:privacy:participate`, příznak účastníka výmazu, rozsah dat podle toho, které kontakty má Marketing vidět, a vlastník polí skóre a stavu předání.
 
 Kontrakt pro integrace je [crm-public-api.yaml](crm-public-api.yaml) (OpenAPI 3.1). Obsahuje jen operace, které integrace smí volat, a objekt webhooks s tvarem doručení. Soubor se generuje z kontraktu CRM a ručně se neupravuje.
 

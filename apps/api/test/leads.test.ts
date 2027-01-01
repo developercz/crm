@@ -41,6 +41,18 @@ describe.skipIf(!DATABASE_URL)('leady a číselníky (ADR-31, ADR-44, ADR-47, AD
     expect(due - before).toBeLessThan(24 * 3_600_000 + 60_000)
   })
 
+  it('zdroj marketing: lead z předání Marketingu nese zdroj v odpovědi, detailu i události (ADR-317)', async () => {
+    const res = await createLead({ last_name: 'Předaný', email: 'predany@example.cz', source: 'marketing' })
+    expect(res.statusCode).toBe(201)
+    const lead = res.json().lead
+    expect(contract.validateSchema('Lead', lead)).toEqual([])
+    expect(lead.source).toBe('marketing')
+    const ev = await t.db.selectFrom('platform.outbox').select('data').where('aggregate_id', '=', lead.id).where('type', '=', 'lead.created').executeTakeFirstOrThrow()
+    expect(ev.data).toMatchObject({ lead_id: lead.id, source: 'marketing' })
+    expect((await t.app.inject({ method: 'GET', url: `/v1/leads/${lead.id}`, headers: { authorization: sales } })).json().source).toBe('marketing')
+    expect((await createLead({ last_name: 'Neznámý', source: 'newsletter' })).statusCode).toBe(422)
+  })
+
   it('projde stavovým modelem, diskvalifikace vyžaduje aktivní kód a znovuotevření oprávnění', async () => {
     const lead = (await createLead({ last_name: 'Stavy', source: 'manual', owner_id: SALES })).json().lead
     expect((await status(lead.id, { status: 'contacted' }, '"1"')).statusCode).toBe(200)

@@ -65,11 +65,11 @@ describe('segmenty', () => {
 
   const fieldsOf = async (): Promise<SegmentFieldDef[]> => env.tx((tx) => env.registry.ports.segments.fields(tx, 'cs-CZ'))
 
-  it('pole segmentu: údaje odběratele, atributy jen s účelem segmentace, souhlasy, potlačení a zapojení', async () => {
+  it('pole segmentu: údaje odběratele, atributy jen s účelem segmentace, souhlasy, potlačení, zapojení a skóre (ADR-315)', async () => {
     const r = await api.inject({ method: 'GET', url: '/v1/segment-fields', headers: await auth(['analyst']) })
     expect(r.statusCode).toBe(200)
     const keys = r.json().items.map((f: { key: string }) => f.key)
-    expect(keys).toEqual(['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'attr.jmeno', 'attr.mesto', 'attr.narozeniny', 'attr.obrat', 'attr.posledni_nakup', 'attr.vip', 'attr.zajmy', 'consent.newsletter', 'suppressed', 'clicks_30d', 'last_click_at', 'last_open_at', 'campaigns_received_30d', 'last_campaign_sent_at'])
+    expect(keys).toEqual(['locale', 'source', 'created_at', 'confirmed_at', 'crm_contact_linked', 'crm_lead_linked', 'attr.jmeno', 'attr.mesto', 'attr.narozeniny', 'attr.obrat', 'attr.posledni_nakup', 'attr.vip', 'attr.zajmy', 'consent.newsletter', 'suppressed', 'clicks_30d', 'last_click_at', 'last_open_at', 'score', 'score_handover', 'crm_won_at', 'campaigns_received_30d', 'last_campaign_sent_at'])
     // Atribut jen s účelem personalizace do segmentu nepatří (ADR-266 bod 3).
     expect(keys).not.toContain('attr.osloveni')
     expect(r.json().items.find((f: { key: string }) => f.key === 'attr.jmeno')).toEqual({ key: 'attr.jmeno', type: 'string', group: 'attribute', label: 'Atribut jmeno', personal: true })

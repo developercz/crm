@@ -42,13 +42,15 @@ const FORBIDDEN = [
 
 // Jednorázové výjimky z pravidla aditivních migrací. Platí jen pro uvedený soubor s přesně tímto kontrolním součtem,
 // změněný obsah projde běžnou kontrolou a zastaví se. Povolené výjimky jsou přestavba aktivit na partition podle ADR-140
-// a uvolnění kontroly měny obchodu podle ADR-182. Podmínka výjimky ADR-140 (značka prostředí, v produkci prázdná tabulka)
-// je v souboru samém, takže ji kontrolní součet chrání spolu s přestavbou. Uvolnění kontroly neztrácí data a staré pody
-// zapisují jen hodnoty, které nová kontrola přijme. Architektonický test hlídá, že seznam má právě tyto dvě položky.
+// a uvolnění kontrol měny obchodu podle ADR-182 a zdroje leadu podle ADR-317. Podmínka výjimky ADR-140 (značka prostředí,
+// v produkci prázdná tabulka) je v souboru samém, takže ji kontrolní součet chrání spolu s přestavbou. Uvolnění kontroly
+// neztrácí data a staré pody zapisují jen hodnoty, které nová kontrola přijme. Architektonický test hlídá, že seznam má
+// právě tyto tři položky.
 export type DestructiveException = { module: string; name: string; checksum: string; adr: string }
 export const DESTRUCTIVE_EXCEPTIONS: readonly DestructiveException[] = [
   { module: 'activities', name: '0002_partition_activities.sql', checksum: 'fca788de894239133b476d93be297be0a34b4764d33d5045c6422d38c889e201', adr: 'ADR-140' },
   { module: 'deals', name: '0007_currency_format.sql', checksum: 'f65a73cf44a4ae9093c1bb2eeaa5104d82a36a3faf7866e0ed594b58297e16fc', adr: 'ADR-182' },
+  { module: 'leads', name: '0009_source_marketing.sql', checksum: 'f95ade6f71c23cbc74892daecb5b501453d6fe557ae1118209fd7be992b27fd6', adr: 'ADR-317' },
 ]
 
 export function destructiveException(f: MigrationFile): DestructiveException | null {

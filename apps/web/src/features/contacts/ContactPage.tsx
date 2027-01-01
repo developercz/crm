@@ -220,7 +220,10 @@ function ContactDetail({ contact }: { contact: Contact }) {
         </Tabs>
         <aside className={record.aside} aria-label={t('record.aside')}>
           {can('crm:activities:read') || can('crm:tasks:read') ? (
-            <>{can('crm:activities:read') ? <Timeline record={{ contact_id: contact.id }} writable={!contact.erasure_pending && !contact.anonymized_at} /> : null}</>
+            <>
+              {can('crm:tasks:read') ? <TaskList query={{ contact_id: contact.id }} parent={{ contact_id: contact.id }} writable={!contact.erasure_pending && !contact.anonymized_at && !contact.merged_into_id} title={t('tasks.title')} /> : null}
+              {can('crm:activities:read') ? <Timeline record={{ contact_id: contact.id }} writable={!contact.erasure_pending && !contact.anonymized_at} /> : null}
+            </>
           ) : null}
         </aside>
       </div>

@@ -830,7 +830,7 @@ export function fakeApi(opts: { permissions?: string[]; slowUsers?: boolean; dis
         return { items: activities.filter((a) => keys.every((k) => !query?.[k] || a[k] === query[k])).map((a) => (withFiles ? { ...a, attachment_count: count(a.id) } : { ...a })), next_cursor: null } as T
       }
       if (path === '/v1/tasks') {
-        const rel = (['deal_id', 'account_id', 'lead_id'] as const).find((k) => query?.[k])
+        const rel = (['deal_id', 'account_id', 'lead_id', 'contact_id'] as const).find((k) => query?.[k])
         return {
           items: tasks
             .filter((x) => (!query?.status || x.status === query.status) && (!query?.assignee_id || x.assignee_id === query.assignee_id) && (!rel || x.related?.[rel] === query?.[rel]))
