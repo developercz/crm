@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../src/app/App'
-import { createApi, type Api } from '../src/api/client'
-import { bulkAction, bulkView, isStale, rateLevel, thresholdsOf, transactionalView, usageFraction } from '../src/features/delivery/deliveryModel'
+import { ApiError, createApi, type Api } from '../src/api/client'
+import { bulkAction, bulkView, isStale, noteProblem, PAUSE_REASONS, rateLevel, reasonBody, reasonsFor, RESUME_REASONS, thresholdsOf, transactionalView, usageFraction } from '../src/features/delivery/deliveryModel'
 import { axeViolations } from './axe'
 import { fakeApi, sampleData, sampleDelivery, type DeliveryScenario } from './fakeApi'
 
@@ -53,6 +53,20 @@ describe('model stavu doručení', () => {
     const policies = sampleData().policies
     expect(thresholdsOf(policies)).toEqual({ minSample: 100, bounceSlow: 2, bouncePause: 5, complaintSlow: 0.1, complaintPause: 0.3, slowdownPercent: 50 })
     expect(thresholdsOf(undefined)).toBeNull()
+  })
+
+  it('důvod zastavení a obnovení: výčty podle operace a pravidla poznámky jako v API (ADR-298)', () => {
+    expect(reasonsFor('pause')).toEqual(PAUSE_REASONS)
+    expect(reasonsFor('resume')).toEqual(RESUME_REASONS)
+    expect(PAUSE_REASONS).not.toContain('cause_resolved')
+    expect(noteProblem('content_review', '')).toBeNull()
+    expect(noteProblem('other', '   ')).toBe('required')
+    expect(noteProblem('other', 'Kontrola obsahu')).toBeNull()
+    expect(noteProblem('list_quality', 'psal jan.novak@example.com')).toBe('personal')
+    expect(noteProblem('list_quality', 'volal 777 123 456')).toBe('personal')
+    expect(noteProblem('list_quality', 'kampaň 2026-12')).toBeNull()
+    expect(reasonBody('other', '  Poznámka  ')).toEqual({ reason_code: 'other', note: 'Poznámka' })
+    expect(reasonBody('false_alarm', ' ')).toEqual({ reason_code: 'false_alarm', note: null })
   })
 
   it('klient API posílá If-Match jako verzi v uvozovkách', async () => {
@@ -139,7 +153,7 @@ describe('obrazovka Stav doručení', () => {
 
   it('zastavení v potvrzovacím dialogu s If-Match z verze stavu, potom obnovení do stavu zpomaleno', async () => {
     const user = userEvent.setup()
-    const { ifMatch, calls, view } = await open()
+    const { ifMatch, calls, view, data } = await open()
     await user.click(screen.getByRole('button', { name: 'Zastavit hromadné odesílání' }))
     const dialog = await screen.findByRole('dialog', { name: 'Zastavit hromadné odesílání' })
     expect(within(dialog).getByText(/Transakční zprávy odchází dál/)).toBeTruthy()
@@ -149,9 +163,11 @@ describe('obrazovka Stav doručení', () => {
     expect(calls.filter((c) => c.method === 'POST')).toEqual([])
 
     await user.click(screen.getByRole('button', { name: 'Zastavit hromadné odesílání' }))
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Zastavit odesílání' }))
+    const pause = await screen.findByRole('dialog')
+    await user.click(within(pause).getByRole('radio', { name: 'Kontrola obsahu kampaně' }))
+    await user.click(within(pause).getByRole('button', { name: 'Zastavit odesílání' }))
     expect(await screen.findByText('Hromadné odesílání je zastavené. Zprávy zůstávají ve frontě.')).toBeTruthy()
-    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/v1/delivery/bulk-sending/pause'])
+    expect(calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body])).toEqual([['/v1/delivery/bulk-sending/pause', { reason_code: 'content_review', note: null }]])
     expect(ifMatch).toEqual([2])
     expect(within(section('Hromadné zprávy')).getByText('Zastaveno')).toBeTruthy()
     expect(screen.getByText('Důvod: ruční zastavení')).toBeTruthy()
@@ -159,12 +175,61 @@ describe('obrazovka Stav doručení', () => {
     await user.click(screen.getByRole('button', { name: 'Obnovit hromadné odesílání' }))
     const resume = await screen.findByRole('dialog', { name: 'Obnovit hromadné odesílání' })
     expect(within(resume).getByText(/poběží zpomaleně se stropem sníženým na 50 %/)).toBeTruthy()
+    // Dialog obnovení nabízí jiné důvody a začíná bez výběru.
+    expect(within(resume).queryByRole('radio', { name: 'Kontrola obsahu kampaně' })).toBeNull()
+    expect(within(resume).getAllByRole('radio').every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    await user.click(within(resume).getByRole('radio', { name: 'Příčina je odstraněná' }))
+    await user.type(within(resume).getByRole('textbox', { name: 'Poznámka (nepovinná)' }), 'Segment vyčištěn')
     await user.click(within(resume).getByRole('button', { name: 'Obnovit odesílání' }))
     expect(await screen.findByText('Hromadné odesílání je obnovené a běží zpomaleně.')).toBeTruthy()
     expect(ifMatch).toEqual([2, 3])
     expect(within(section('Hromadné zprávy')).getByText('Zpomaleno')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Zastavit hromadné odesílání' })).toBeTruthy()
     expect(await axeViolations(view.container)).toEqual([])
+    expect(data.audit).toEqual([
+      { action: 'delivery.bulk_paused', reason_code: 'content_review', note: null },
+      { action: 'delivery.bulk_resumed', reason_code: 'cause_resolved', note: 'Segment vyčištěn' },
+    ])
+  })
+
+  it('dialog nepošle akci bez důvodu, u důvodu Jiný bez poznámky a s osobním údajem v poznámce, chyby u pole jako API', async () => {
+    const user = userEvent.setup()
+    const { calls } = await open()
+    await user.click(screen.getByRole('button', { name: 'Zastavit hromadné odesílání' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Zastavit hromadné odesílání' })
+    const confirm = within(dialog).getByRole('button', { name: 'Zastavit odesílání' })
+    await user.click(confirm)
+    expect(within(dialog).getByText('Vyberte důvod.')).toBeTruthy()
+    expect(within(dialog).getByRole('radiogroup', { name: 'Důvod' }).getAttribute('aria-describedby')).toBeTruthy()
+    await user.click(within(dialog).getByRole('radio', { name: 'Jiný důvod' }))
+    const note = within(dialog).getByRole('textbox', { name: 'Poznámka' })
+    await user.click(confirm)
+    expect(within(dialog).getByText('U důvodu Jiný důvod napište krátkou poznámku.')).toBeTruthy()
+    expect(note.getAttribute('aria-invalid')).toBe('true')
+    await user.type(note, 'Stížnost od jan.novak@example.com')
+    await user.click(confirm)
+    expect(within(dialog).getByText('Poznámka nesmí obsahovat e-mailovou adresu ani telefonní číslo. Audit osobní údaje neukládá.')).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
+    expect(await axeViolations(dialog)).toEqual([])
+    await user.clear(note)
+    await user.type(note, 'Kontrola po stížnosti zákazníka')
+    await user.click(confirm)
+    expect(await screen.findByText('Hromadné odesílání je zastavené. Zprávy zůstávají ve frontě.')).toBeTruthy()
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ reason_code: 'other', note: 'Kontrola po stížnosti zákazníka' }])
+  })
+
+  it('chyba 422 z API se ukáže u pole poznámky a dialog zůstane otevřený', async () => {
+    const user = userEvent.setup()
+    const fake = fakeApi()
+    // API s jinými pravidly, než zná web: poznámku odmítne i po kontrole ve webu.
+    const api: Api = { ...fake.api, post: async (path, body, o) => (path.includes('bulk-sending') ? Promise.reject(new ApiError(422, { type: 'x', title: 'Neplatný požadavek', status: 422, errors: [{ field: 'note', message: 'Poznámka je příliš dlouhá.' }] })) : fake.api.post(path, body, o)) }
+    render(<App api={api} logout={() => undefined} initialPath="/delivery" />)
+    await user.click(await screen.findByRole('button', { name: 'Zastavit hromadné odesílání' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('radio', { name: 'Plánovaná údržba' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Zastavit odesílání' }))
+    expect(await within(dialog).findByText('Poznámka je příliš dlouhá.')).toBeTruthy()
+    expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
   it('souběh: změněná verze (412) i obnovení nezastaveného odesílání (409) zavřou dialog, ukážou hlášku a načtou stav znovu', async () => {
@@ -173,7 +238,9 @@ describe('obrazovka Stav doručení', () => {
     // Jiný správce mezitím odesílání obnovil, obrazovka drží starý stav.
     Object.assign(data.delivery, { bulk: { ...data.delivery.bulk, state: 'slowed', reason: null }, version: data.delivery.version + 1 })
     await user.click(screen.getByRole('button', { name: 'Obnovit hromadné odesílání' }))
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Obnovit odesílání' }))
+    const d1 = await screen.findByRole('dialog')
+    await user.click(within(d1).getByRole('radio', { name: 'Planý poplach' }))
+    await user.click(within(d1).getByRole('button', { name: 'Obnovit odesílání' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/Stav hromadného odesílání se mezitím změnil, akce se neprovedla/)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() => expect(within(section('Hromadné zprávy')).getByText('Zpomaleno')).toBeTruthy())
@@ -187,7 +254,9 @@ describe('obrazovka Stav doručení', () => {
     // Stav se změnil bez zvýšení verze, API vrátí 409 podle kontraktu.
     data.delivery.bulk.state = 'slowed'
     await user.click(screen.getByRole('button', { name: 'Obnovit hromadné odesílání' }))
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Obnovit odesílání' }))
+    const d2 = await screen.findByRole('dialog')
+    await user.click(within(d2).getByRole('radio', { name: 'Údržba skončila' }))
+    await user.click(within(d2).getByRole('button', { name: 'Obnovit odesílání' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/akce se neprovedla/)
     await waitFor(() => expect(calls.filter((c) => c.path === '/v1/delivery/status').length).toBe(2))
     await waitFor(() => expect(within(section('Hromadné zprávy')).getByText('Zpomaleno')).toBeTruthy())

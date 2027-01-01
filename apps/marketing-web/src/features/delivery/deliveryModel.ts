@@ -66,3 +66,31 @@ export function bulkAction(state: BulkState): 'pause' | 'resume' {
 export function isStale(status: number): boolean {
   return status === 409 || status === 412
 }
+
+// Kódy důvodu ručního zastavení a obnovení v pořadí nabídky (ADR-298). Výčty jsou v kontraktu u BulkSendingPause
+// a BulkSendingResume, pořadí odpovídá kontraktu.
+export const PAUSE_REASONS = ['reputation_investigation', 'content_review', 'list_quality', 'provider_issue', 'planned_maintenance', 'other'] as const satisfies readonly Schemas['BulkSendingPause']['reason_code'][]
+export const RESUME_REASONS = ['cause_resolved', 'false_alarm', 'provider_resolved', 'maintenance_finished', 'other'] as const satisfies readonly Schemas['BulkSendingResume']['reason_code'][]
+
+export function reasonsFor(action: 'pause' | 'resume'): readonly string[] {
+  return action === 'pause' ? PAUSE_REASONS : RESUME_REASONS
+}
+
+// Kontrola poznámky se stejnými pravidly jako API (ADR-298): u kódu other je povinná a nesmí obsahovat e-mailovou adresu
+// ani telefonní číslo, protože audit osobní údaje nenese. Chyba má stejné pole (note) a stejný text jako odpověď API.
+export type NoteProblem = 'required' | 'personal' | null
+
+export function noteProblem(code: string, note: string): NoteProblem {
+  const v = note.trim()
+  if (code === 'other' && !v) return 'required'
+  if (v && (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(v) || /(?:\+?\d[\s./-]?){9,}/.test(v))) return 'personal'
+  return null
+}
+
+export const NOTE_PROBLEM_KEYS: Record<Exclude<NoteProblem, null>, string> = { required: 'api.delivery.poznamka_povinna', personal: 'api.delivery.poznamka_osobni_udaj' }
+
+// Tělo požadavku: prázdná poznámka se neposílá jako text, ale jako null.
+export function reasonBody(code: string, note: string): { reason_code: string; note: string | null } {
+  const v = note.trim()
+  return { reason_code: code, note: v ? v : null }
+}

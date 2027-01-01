@@ -3,6 +3,7 @@ import { chooseLocale, DEFAULT_THEME, issueMessageKey, renderEmail, validateCont
 import { checkCondition, DEFAULT_LIMITS, evaluate, personalValueFilters, type Condition } from '@crm/conditions'
 import { zonedInput, zonedInstant } from '@crm/i18n-runtime'
 import { ApiError, type Api, type Query, type Schemas } from '../src/api/client'
+import { NOTE_PROBLEM_KEYS, noteProblem, reasonsFor } from '../src/features/delivery/deliveryModel'
 
 // Testovací API v paměti pro ukázku bez backendu a testy webu. Chyby skládá jen z katalogu textů jako API (ADR-110).
 type Data = {
@@ -28,6 +29,8 @@ type Data = {
   // Hodnoty polí segmentu odběratelů ukázky pro náhled počtu, jen v paměti.
   segmentValues: { id: string; locked: boolean; values: Record<string, unknown> }[]
   delivery: Schemas['DeliveryStatus']
+  // Zápisy auditu ukázky s důvodem zastavení a obnovení (ADR-298).
+  audit: { action: string; reason_code: string; note: string | null }[]
 }
 
 const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read', 'mk:mappings:read', 'mk:mappings:write', 'mk:privacy:read', 'mk:privacy:request', 'mk:privacy:approve', 'mk:segments:read', 'mk:segments:write', 'mk:campaigns:read', 'mk:campaigns:write', 'mk:campaigns:send', 'mk:delivery:read', 'mk:delivery:manage']
@@ -170,11 +173,14 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin', delivery: Delive
       { key: 'attr.jmeno', type: 'string', group: 'attribute', label: 'Jméno', personal: true },
       { key: 'consent.newsletter', type: 'enum', values: ['none', 'pending', 'granted', 'withdrawn', 'objected'], group: 'consent', label: 'Newsletter', personal: false },
       { key: 'suppressed', type: 'boolean', group: 'delivery', label: null, personal: false },
+      { key: 'clicks_30d', type: 'number', group: 'engagement', label: null, personal: false },
+      { key: 'last_click_at', type: 'datetime', group: 'engagement', label: null, personal: false },
+      { key: 'last_open_at', type: 'datetime', group: 'engagement', label: null, personal: false },
       { key: 'campaigns_received_30d', type: 'number', group: 'engagement', label: null, personal: false },
     ],
     segments: [{ id: '9a500000-0000-4000-8000-000000000001', name: 'Velkoobchod', description: 'Odběratelé ze segmentu Velkoobchod', condition: { all: [{ field: 'attr.segment', op: 'eq', value: 'Velkoobchod' }, { field: 'attr.obrat', op: 'gte', value: '100000' }] }, status: 'active', created_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-29T08:00:00Z', updated_at: '2026-12-29T08:00:00Z', version: 1 }],
     campaigns: [
-      campaign({ id: '9a600000-0000-4000-8000-000000000001', name: 'Prosincový newsletter', status: 'sent', template_version: 1, scheduled_at: '2026-12-20T08:00:00.000Z', scheduled_local: '2026-12-20T09:00', snapshot_at: '2026-12-20T08:00:05.000Z', completed_at: '2026-12-20T08:03:00.000Z', stats: { outcomes: { delivered: 1221, bounced: 9, complained: 1, rejected: 0 }, recipients: 1250, queued: 0, sent: 1238, failed: 0, cancelled: 0, skipped: { no_consent: 7, suppressed: 4, locked: 1, erased: 0 }, excluded_at_snapshot: { no_consent: 310, suppressed: 22, locked: 2 } } }),
+      campaign({ id: '9a600000-0000-4000-8000-000000000001', name: 'Prosincový newsletter', status: 'sent', template_version: 1, scheduled_at: '2026-12-20T08:00:00.000Z', scheduled_local: '2026-12-20T09:00', snapshot_at: '2026-12-20T08:00:05.000Z', completed_at: '2026-12-20T08:03:00.000Z', stats: { outcomes: { delivered: 1221, bounced: 9, complained: 1, rejected: 0 }, engagement: { measured: 512, opens: { unique: 201, total: 284, machine: 143 }, clicks: { unique: 64, total: 81, suspected_bot: 37 } }, recipients: 1250, queued: 0, sent: 1238, failed: 0, cancelled: 0, skipped: { no_consent: 7, suppressed: 4, locked: 1, erased: 0 }, excluded_at_snapshot: { no_consent: 310, suppressed: 22, locked: 2 } } }),
       campaign({ id: '9a600000-0000-4000-8000-000000000002', name: 'Lednová nabídka', status: 'draft' }),
     ],
     templateAttributes: [
@@ -182,6 +188,7 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin', delivery: Delive
       { key: 'vip', type: 'boolean', label: 'VIP zákazník', personal: false },
     ],
     delivery: sampleDelivery(delivery),
+    audit: [],
     segmentValues: [
       { id: '9c000000-0000-4000-8000-000000000001', locked: false, values: { locale: 'cs-CZ', source: 'form', 'consent.newsletter': 'granted', suppressed: true, campaigns_received_30d: 1 } },
       { id: '9c000000-0000-4000-8000-000000000002', locked: true, values: { locale: 'cs-CZ', source: 'crm', 'attr.segment': 'Velkoobchod', 'attr.obrat': 125000, 'consent.newsletter': 'granted', suppressed: false, campaigns_received_30d: 1 } },
@@ -204,7 +211,7 @@ function campaign(over: Partial<Schemas['Campaign']> & { id: string; name: strin
     completed_at: null,
     cancelled_at: null,
     failure_code: null,
-    stats: { outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 }, recipients: 0, queued: 0, sent: 0, failed: 0, cancelled: 0, skipped: { no_consent: 0, suppressed: 0, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 0, suppressed: 0, locked: 0 } },
+    stats: { outcomes: { delivered: 0, bounced: 0, complained: 0, rejected: 0 }, engagement: { measured: 0, opens: { unique: 0, total: 0, machine: 0 }, clicks: { unique: 0, total: 0, suspected_bot: 0 } }, recipients: 0, queued: 0, sent: 0, failed: 0, cancelled: 0, skipped: { no_consent: 0, suppressed: 0, locked: 0, erased: 0 }, excluded_at_snapshot: { no_consent: 0, suppressed: 0, locked: 0 } },
     created_by: '0b000000-0000-4000-8000-000000000001',
     created_at: '2026-12-29T08:00:00Z',
     updated_at: '2026-12-29T08:00:00Z',
@@ -560,6 +567,11 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst'; delivery?: DeliveryS
       if (bulk) {
         // Stejné pořadí kontrol jako API: oprávnění, verze z If-Match (412), stav (409 jen u obnovení), ADR-278.
         need('mk:delivery:manage')
+        // Tělo s kódem důvodu a poznámkou jako API (ADR-298): výčet podle operace, poznámka podle stejných pravidel.
+        const reason = (body ?? {}) as { reason_code?: string; note?: string | null }
+        if (!reason.reason_code || !reasonsFor(bulk[1] as 'pause' | 'resume').includes(reason.reason_code)) throw problem(422, 'validation', [{ field: 'reason_code', message: text('api.schema.enum') }])
+        const noteIssue = noteProblem(reason.reason_code, reason.note ?? '')
+        if (noteIssue) throw problem(422, 'validation', [{ field: 'note', message: text(NOTE_PROBLEM_KEYS[noteIssue]) }])
         const d = data.delivery
         if (d.version !== opts?.ifMatch) throw problem(412, 'precondition-failed')
         if (bulk[1] === 'pause') {
@@ -571,6 +583,7 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst'; delivery?: DeliveryS
           const daily = full === undefined ? null : Math.floor((full * DELIVERY_POLICIES.warmup_slowdown_percent) / 100)
           Object.assign(d, { bulk: { ...d.bulk, state: 'slowed', reason: null, daily_limit: daily, reputation: { ...d.bulk.reputation, sample: 0, bounce_rate: null, complaint_rate: null, evaluated_at: null } }, version: d.version + 1 })
         }
+        data.audit.push({ action: bulk[1] === 'pause' ? 'delivery.bulk_paused' : 'delivery.bulk_resumed', reason_code: reason.reason_code, note: reason.note?.trim() || null })
         return clone(d) as T
       }
       const action = /^\/v1\/campaigns\/([^/]+)\/(schedule|unschedule|cancel)$/.exec(path)

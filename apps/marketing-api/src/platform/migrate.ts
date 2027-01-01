@@ -45,7 +45,7 @@ export function findDestructive(sql: string): string[] {
 }
 
 // Schémata dat Marketingu, kde každá tabulka nese tenant_id s vynucenou RLS.
-export const DATA_SCHEMAS = ['platform', 'settings', 'audit', 'audience', 'consent', 'forms', 'delivery', 'templates', 'privacy', 'crm_connector', 'segments', 'campaigns']
+export const DATA_SCHEMAS = ['platform', 'settings', 'audit', 'audience', 'consent', 'forms', 'delivery', 'templates', 'privacy', 'crm_connector', 'segments', 'campaigns', 'tracking']
 // Registr tenantů má RLS zapnutou bez FORCE, aby ho funkce vlastníka našly před nastavením tenanta (migrace tenants 0001).
 export const REGISTRY_TABLES = ['tenants.tenants', 'tenants.identities']
 // Tabulka historie migrací tenanta nemá.

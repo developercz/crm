@@ -176,6 +176,28 @@ describe('vykreslení', () => {
     expect(r.html).toContain('href="https://forms.example.cz/v1/public/preferences?token=v1.t.u.s"')
     expect(r.html).not.toContain('www.example.com/zkusit')
   })
+
+  it('textová verze dostane stejné přepsané adresy jako HTML a patička zůstane beze změny (M9)', () => {
+    const seen: string[] = []
+    const r = renderEmail(sampleContent(), context('cs-CZ', { rewriteLink: (h, id) => {
+      seen.push(id)
+      return h.startsWith('https://') ? `https://forms.example.cz/v1/public/t/${id}` : h
+    } }))
+    // Každý odkaz obsahu se přepíše jen jednou, i když je v HTML i v textu.
+    expect(new Set(seen).size).toBe(seen.length)
+    for (const l of r.links.filter((x) => x.href.startsWith('https://'))) {
+      expect(r.text).toContain(`https://forms.example.cz/v1/public/t/${l.id}`)
+      expect(r.text).not.toContain(`(${l.href})`)
+    }
+    expect(r.text).toContain('https://forms.example.cz/v1/public/preferences?token=v1.t.u.s')
+  })
+
+  it('bez přepisu se textová verze nemění', () => {
+    const a = renderEmail(sampleContent(), context('cs-CZ'))
+    const b = renderEmail(sampleContent(), context('cs-CZ', { rewriteLink: (h) => h }))
+    expect(b.text).toBe(a.text)
+    expect(b.html).toBe(a.html)
+  })
 })
 
 // Atributy odběratele v proměnných a podmíněné bloky (ADR-283).

@@ -85,3 +85,17 @@ test('zrušení kampaně v dialogu z klávesnice, fokus se po zavření vrátí'
   await expect(dialog).toBeHidden()
   await expect(trigger).toBeFocused()
 })
+
+test('přehled kampaně ukáže kliknutí a otevření se strojovými zvlášť, přístupně i na 320 px (M9)', async ({ page }) => {
+  await open(page, '/campaigns/9a600000-0000-4000-8000-000000000001', 'Prosincový newsletter')
+  const overview = page.getByRole('region', { name: 'Přehled' })
+  await expect(overview.getByRole('heading', { level: 3, name: 'Kliknutí a otevření' })).toBeVisible()
+  await expect(overview.getByText(/Měřených zpráv: 512/)).toBeVisible()
+  await expect(overview.getByText('Kliknutí skenerů', { exact: true })).toBeVisible()
+  await expect(overview.getByText('Strojová otevření', { exact: true })).toBeVisible()
+  await expect(overview.getByText(/Otevření jsou jen orientační/)).toBeVisible()
+  await expectAccessible(page)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectReflow(page)
+  await expectAccessible(page)
+})

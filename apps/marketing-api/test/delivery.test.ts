@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, InjectOptions } from 'fastify'
 import { signedHeaders } from '@crm/standard-webhooks'
 import { listUnsubscribeHeaders, TransportUnavailable } from '../src/modules/delivery/transport.js'
 import { ALLOWED_ORIGIN, createTestEnv, OTHER_TENANT, seedForm, solvePow, TENANT, type TestEnv } from './helpers.js'
@@ -212,17 +212,58 @@ describe('doručení', () => {
     const audit = await env.tx((tx) => tx.selectFrom('audit.log').select(['action', 'actor_type']).where('action', 'like', 'delivery.%').execute())
     expect(audit).toEqual([{ action: 'delivery.bulk_paused', actor_type: 'system' }])
     expect(await env.metrics.render()).toMatch(/marketing_delivery_warmup_transitions_total\{reason="complaint_rate",to="paused"\} 1/)
-    expect((await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth(['marketer'])), 'if-match': `"${status.version}"` } })).statusCode).toBe(403)
-    expect((await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth()), 'if-match': '"999"' } })).statusCode).toBe(412)
-    const resumed = await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth()), 'if-match': `"${status.version}"` } })
+    const resumeBody = { reason_code: 'cause_resolved', note: 'Seznam vyčištěn po kontrole zdroje' }
+    expect((await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth(['marketer'])), 'if-match': `"${status.version}"` }, payload: resumeBody })).statusCode).toBe(403)
+    expect((await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth()), 'if-match': '"999"' }, payload: resumeBody })).statusCode).toBe(412)
+    const resumed = await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth()), 'if-match': `"${status.version}"` }, payload: resumeBody })
     expect(resumed.statusCode).toBe(200)
     expect(resumed.json().bulk).toMatchObject({ state: 'slowed', reason: null })
-    expect((await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth()), 'if-match': resumed.headers.etag as string } })).statusCode).toBe(409)
+    expect((await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/resume', headers: { ...(await auth()), 'if-match': resumed.headers.etag as string }, payload: resumeBody })).statusCode).toBe(409)
     await env.drain()
     expect(env.transport.sent.at(-1)!.stream).toBe('bulk')
     status = (await api.inject({ method: 'GET', url: '/v1/delivery/status', headers: await auth() })).json()
-    const paused = await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/pause', headers: { ...(await auth()), 'if-match': `"${status.version}"` } })
+    const paused = await api.inject({ method: 'POST', url: '/v1/delivery/bulk-sending/pause', headers: { ...(await auth()), 'if-match': `"${status.version}"` }, payload: { reason_code: 'planned_maintenance' } })
     expect(paused.json().bulk).toMatchObject({ state: 'paused', reason: 'manual' })
+  })
+
+  it('zastavení a obnovení vyžaduje kód důvodu, poznámka bez osobních údajů a důvod jde do auditu (ADR-298)', async () => {
+    const statusOf = async () => (await api.inject({ method: 'GET', url: '/v1/delivery/status', headers: await auth() })).json()
+    const act = async (action: 'pause' | 'resume', payload: unknown) => {
+      const s = await statusOf()
+      const opts: InjectOptions = { method: 'POST', url: `/v1/delivery/bulk-sending/${action}`, headers: { ...(await auth()), 'if-match': `"${s.version}"` } }
+      if (payload !== undefined) Object.assign(opts, { payload })
+      return api.inject(opts)
+    }
+    if ((await statusOf()).bulk.state === 'paused') expect((await act('resume', { reason_code: 'false_alarm' })).statusCode).toBe(200)
+    // Bez těla, s neznámým kódem nebo s kódem jiné operace je to 422 a stav se nemění.
+    expect((await act('pause', undefined)).statusCode).toBe(422)
+    const unknown = await act('pause', { reason_code: 'nevim' })
+    expect(unknown.statusCode).toBe(422)
+    expect(unknown.json().errors[0].field).toBe('reason_code')
+    expect((await act('pause', { reason_code: 'cause_resolved' })).statusCode).toBe(422)
+    expect((await act('pause', { reason_code: 'content_review', extra: 1 })).statusCode).toBe(422)
+    const other = await act('pause', { reason_code: 'other', note: '   ' })
+    expect(other.json().errors).toEqual([{ field: 'note', message: 'U důvodu Jiný důvod napište krátkou poznámku.' }])
+    for (const note of ['Stížnost od jan.novak@example.com', 'Volal +420 777 123 456']) {
+      const r = await act('pause', { reason_code: 'list_quality', note })
+      expect(r.statusCode).toBe(422)
+      expect(r.json().errors).toEqual([{ field: 'note', message: 'Poznámka nesmí obsahovat e-mailovou adresu ani telefonní číslo. Audit osobní údaje neukládá.' }])
+    }
+    expect((await statusOf()).bulk.state).not.toBe('paused')
+    const p = await act('pause', { reason_code: 'other', note: '  Kontrola obsahu kampaně Prosinec  ' })
+    expect(p.statusCode).toBe(200)
+    const r = await act('resume', { reason_code: 'maintenance_finished', note: null })
+    expect(r.statusCode).toBe(200)
+    const rows = await env.tx((tx) => tx.selectFrom('audit.log').select(['action', 'actor_type', 'reason_code', 'note']).where('action', 'in', ['delivery.bulk_paused', 'delivery.bulk_resumed']).where('actor_type', '=', 'user').orderBy('created_at', 'desc').limit(2).execute())
+    expect(rows).toEqual([
+      { action: 'delivery.bulk_resumed', actor_type: 'user', reason_code: 'maintenance_finished', note: null },
+      { action: 'delivery.bulk_paused', actor_type: 'user', reason_code: 'other', note: 'Kontrola obsahu kampaně Prosinec' },
+    ])
+    // Audit API vrací důvod i poznámku, záznamy bez důvodu mají null.
+    const list = (await api.inject({ method: 'GET', url: '/v1/audit?limit=50', headers: await auth() })).json().items as { action: string; reason_code: string | null; note: string | null }[]
+    expect(list.find((x) => x.action === 'delivery.bulk_paused' && x.reason_code === 'other')).toMatchObject({ note: 'Kontrola obsahu kampaně Prosinec' })
+    expect(list.find((x) => x.action === 'delivery.bulk_resumed' && x.reason_code === 'maintenance_finished')).toMatchObject({ note: null })
+    expect(list.every((x) => 'reason_code' in x && 'note' in x)).toBe(true)
   })
 
   it('trvalé odrazy nad prahem zpomalení sníží denní strop na politiku warmup_slowdown_percent', async () => {

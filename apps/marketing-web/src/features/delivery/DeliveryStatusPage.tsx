@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { FieldError, Label, Radio, RadioGroup } from 'react-aria-components'
 import { useApi, useSession } from '../../api/ApiContext'
 import { ApiError, type Schemas } from '../../api/client'
-import { Btn, FormDialog, Loading, PageHeader, ProblemAlert } from '../../components/ui'
+import { Btn, Field, FormDialog, Loading, PageHeader, ProblemAlert } from '../../components/ui'
 import { useI18n } from '../../i18n/I18n'
-import { bulkAction, bulkView, isStale, rateLevel, thresholdsOf, transactionalView, usageFraction, type DeliveryStatus, type StreamView, type Thresholds } from './deliveryModel'
+import { bulkAction, bulkView, isStale, NOTE_PROBLEM_KEYS, noteProblem, rateLevel, reasonBody, reasonsFor, thresholdsOf, transactionalView, usageFraction, type DeliveryStatus, type StreamView, type Thresholds } from './deliveryModel'
 
 // Stav doručení (ADR-279, ADR-291): proudy transactional a bulk, nahřívání, reputace a odesílací domény jen v počtech, bez
 // adres a obsahu zpráv. Zastavit a obnovit hromadné odesílání smí jen držitel citlivého mk:delivery:manage (ADR-278).
 // Prahy a minimální vzorek jsou politiky, čtou se s mk:settings:read. Stav se obnovuje každou minutu, protože reputace se
-// vyhodnocuje nejvýš jednou za minutu.
+// vyhodnocuje nejvýš jednou za minutu. Potvrzovací dialog sbírá povinný kód důvodu a volitelnou poznámku bez osobních
+// údajů, obojí jde do auditu (ADR-298).
 const REFRESH_MS = 60_000
 
 export function DeliveryStatusPage() {
@@ -22,10 +24,13 @@ export function DeliveryStatusPage() {
   const canPolicies = session.can('mk:settings:read')
   const policies = useQuery({ queryKey: ['policies'], queryFn: () => api.get<Schemas['Policies']>('/v1/settings/policies'), enabled: canPolicies })
   const [dialog, setDialog] = useState<'pause' | 'resume' | null>(null)
+  const [reasonCode, setReasonCode] = useState('')
+  const [note, setNote] = useState('')
+  const [formErrors, setFormErrors] = useState<{ reason_code?: string; note?: string }>({})
   const [notice, setNotice] = useState<string | null>(null)
   const [stale, setStale] = useState(false)
   const act = useMutation({
-    mutationFn: ({ action, version }: { action: 'pause' | 'resume'; version: number }) => api.post<DeliveryStatus>(`/v1/delivery/bulk-sending/${action}`, undefined, { ifMatch: version }),
+    mutationFn: ({ action, version, body }: { action: 'pause' | 'resume'; version: number; body: ReturnType<typeof reasonBody> }) => api.post<DeliveryStatus>(`/v1/delivery/bulk-sending/${action}`, body, { ifMatch: version }),
     onMutate: () => {
       setNotice(null)
       setStale(false)
@@ -75,7 +80,28 @@ export function DeliveryStatusPage() {
   const th = thresholdsOf(policies.data)
   const canManage = session.can('mk:delivery:manage')
   const action = bulkAction(s.bulk.state)
-  const dialogError = act.error instanceof ApiError && isStale(act.error.status) ? null : act.error
+  const apiErrors = act.error instanceof ApiError ? Object.fromEntries((act.error.problem.errors ?? []).map((e) => [e.field, e.message])) : {}
+  const dialogError = act.error instanceof ApiError && (isStale(act.error.status) || act.error.problem.errors?.length) ? null : act.error
+  const openDialog = (a: 'pause' | 'resume') => {
+    act.reset()
+    setReasonCode('')
+    setNote('')
+    setFormErrors({})
+    setDialog(a)
+  }
+  // Stejná pravidla jako API. Chyba se ukáže u pole a akce se neodešle.
+  const confirm = () => {
+    if (!dialog) return
+    const errors: { reason_code?: string; note?: string } = {}
+    if (!reasonCode) errors.reason_code = t('web.delivery.reason_required')
+    const problem = noteProblem(reasonCode, note)
+    if (problem) errors.note = t(NOTE_PROBLEM_KEYS[problem])
+    setFormErrors(errors)
+    if (errors.reason_code || errors.note) return
+    act.mutate({ action: dialog, version: s.version, body: reasonBody(reasonCode, note) })
+  }
+  const reasonError = formErrors.reason_code ?? apiErrors.reason_code
+  const noteError = formErrors.note ?? apiErrors.note
 
   return (
     <>
@@ -122,11 +148,7 @@ export function DeliveryStatusPage() {
         {canManage ? (
           <div className="actions">
             {/* Jedno tlačítko pro obě akce, aby se fokus po zavření dialogu vrátil na existující prvek. */}
-            <Btn variant={action === 'pause' ? 'danger' : 'primary'} onPress={() => {
-                act.reset()
-                setDialog(action)
-              }}
-            >
+            <Btn variant={action === 'pause' ? 'danger' : 'primary'} onPress={() => openDialog(action)}>
               {t(action === 'pause' ? 'web.delivery.pause' : 'web.delivery.resume')}
             </Btn>
           </div>
@@ -193,16 +215,36 @@ export function DeliveryStatusPage() {
         ) : (
           <p>{t('web.delivery.pause_text')}</p>
         )}
-        <p className="hint">{t('web.delivery.audit_hint')}</p>
-        <ProblemAlert error={dialogError} />
-        <div className="actions">
-          <Btn variant={dialog === 'resume' ? 'primary' : 'danger'} isDisabled={act.isPending} onPress={() => dialog && act.mutate({ action: dialog, version: s.version })}>
-            {t(dialog === 'resume' ? 'web.delivery.resume_confirm' : 'web.delivery.pause_confirm')}
-          </Btn>
-          <Btn variant="secondary" onPress={() => setDialog(null)}>
-            {t('web.common.cancel')}
-          </Btn>
-        </div>
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault()
+            confirm()
+          }}
+        >
+          {dialog ? (
+            <RadioGroup className="radio-group" value={reasonCode} onChange={setReasonCode} isRequired isInvalid={!!reasonError} validationBehavior="aria">
+              <Label>{t('web.delivery.reason_label')}</Label>
+              {reasonsFor(dialog).map((code) => (
+                <Radio key={code} value={code}>
+                  {t(`web.${dialog}_reason.${code}`)}
+                </Radio>
+              ))}
+              <FieldError className="field-error">{reasonError}</FieldError>
+            </RadioGroup>
+          ) : null}
+          <Field label={t(reasonCode === 'other' ? 'web.delivery.note_label_required' : 'web.delivery.note_label')} name="note" value={note} onChange={setNote} multiline isRequired={reasonCode === 'other'} description={t('web.delivery.note_hint')} {...(noteError ? { error: noteError } : {})} />
+          <p className="hint">{t('web.delivery.audit_hint')}</p>
+          <ProblemAlert error={dialogError} />
+          <div className="actions">
+            <Btn type="submit" variant={dialog === 'resume' ? 'primary' : 'danger'} isDisabled={act.isPending}>
+              {t(dialog === 'resume' ? 'web.delivery.resume_confirm' : 'web.delivery.pause_confirm')}
+            </Btn>
+            <Btn variant="secondary" onPress={() => setDialog(null)}>
+              {t('web.common.cancel')}
+            </Btn>
+          </div>
+        </form>
       </FormDialog>
     </>
   )

@@ -33,7 +33,8 @@ export type TemplatesPort = {
   render(tx: TenantTx, input: { templateId: string; version: number; recipient: { locale: string | null; data: RecipientData }; links: { unsubscribe: string; preferences: string } }): Promise<RenderedEmail & { locale: string }>
   // Vykreslení připnuté verze pro odběratele kampaně (ADR-283, ADR-286). Údaje odběratele a atributy s účelem personalizace
   // načte modul sám, atribut bez účelu do proměnné ani podmínky bloku nedá. Vymazaný odběratel ve výsledku chybí.
-  renderForSubscribers(tx: TenantTx, input: { templateId: string; version: number; subscribers: { id: string; links: { unsubscribe: string; preferences: string } }[] }): Promise<Map<string, RenderedEmail & { locale: string }>>
+  // rewriteLink dodá composer s přístrojem měření jen u příjemce se souhlasem s měřením (ADR-292). Šablona měření nenese.
+  renderForSubscribers(tx: TenantTx, input: { templateId: string; version: number; subscribers: { id: string; links: { unsubscribe: string; preferences: string }; rewriteLink?: (href: string, linkId: string) => string }[] }): Promise<Map<string, RenderedEmail & { locale: string }>>
   // Kontrola verze pro kampaň: verze existuje a jde vykreslit (ADR-285).
   versionUsable(tx: TenantTx, templateId: string, version: number): Promise<boolean>
   // Platná verze aktivní šablony, null když šablona neexistuje nebo je archivovaná.
@@ -142,11 +143,11 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
     return { first_name: t(msg('email.sample.first_name')), last_name: t(msg('email.sample.last_name')), email: t(msg('email.sample.email')), confirmed_at: new Date() }
   }
 
-  const render = async (tx: TenantTx, content: TemplateContent, locale: string, data: RecipientData, links: { unsubscribe: string; preferences: string }, preview: boolean, visibility?: { fields: readonly ConditionField[]; values: RecordValues; today: string }) => {
+  const render = async (tx: TenantTx, content: TemplateContent, locale: string, data: RecipientData, links: { unsubscribe: string; preferences: string }, preview: boolean, visibility?: { fields: readonly ConditionField[]; values: RecordValues; today: string }, rewriteLink?: (href: string, linkId: string) => string) => {
     const identity = await deps.settings.senderIdentity(tx)
     if (!identity && !preview) throw problems.conflict(msg('api.templates.chybi_identifikace_odesilatele'))
     const tenant = await deps.tenants.info(tx)
-    const rendered = renderEmail(content, { locale, data, formatDate: formatDate(locale, tenant.timeZone), footer: footer(locale, identity, links), ...(visibility ? { visibility } : {}) })
+    const rendered = renderEmail(content, { locale, data, formatDate: formatDate(locale, tenant.timeZone), footer: footer(locale, identity, links), ...(visibility ? { visibility } : {}), ...(rewriteLink ? { rewriteLink } : {}) })
     return { rendered, identity }
   }
 
@@ -234,7 +235,7 @@ export function templatesModule(deps: TemplatesDeps): { module: ModuleDefinition
         const r = data.get(sub.id)
         if (!r) continue
         const locale = chooseLocale(content, r.locale)
-        const { rendered } = await render(tx, content, locale, r.data(locale), sub.links, false, r.visibility)
+        const { rendered } = await render(tx, content, locale, r.data(locale), sub.links, false, r.visibility, sub.rewriteLink)
         out.set(sub.id, { ...rendered, locale })
       }
       return out
