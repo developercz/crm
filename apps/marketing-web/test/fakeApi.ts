@@ -4,6 +4,7 @@ import { checkCondition, DEFAULT_LIMITS, evaluate, personalValueFilters, type Co
 import { zonedInput, zonedInstant } from '@crm/i18n-runtime'
 import { ApiError, type Api, type Query, type Schemas } from '../src/api/client'
 import { NOT_HANDLED, sampleSequences, sequencesApi, type SequenceData } from './fakeSequences'
+import { sampleScoring, scoringApi, type ScoringData } from './fakeScoring'
 import { NOTE_PROBLEM_KEYS, noteProblem, reasonsFor } from '../src/features/delivery/deliveryModel'
 
 // Testovací API v paměti pro ukázku bez backendu a testy webu. Chyby skládá jen z katalogu textů jako API (ADR-110).
@@ -31,12 +32,13 @@ type Data = {
   segmentValues: { id: string; locked: boolean; values: Record<string, unknown> }[]
   delivery: Schemas['DeliveryStatus']
   sequences: SequenceData
+  scoring: ScoringData
   // Zápisy auditu ukázky s důvodem zastavení a obnovení (ADR-298).
   audit: { action: string; reason_code: string; note: string | null }[]
 }
 
-const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read', 'mk:mappings:read', 'mk:mappings:write', 'mk:privacy:read', 'mk:privacy:request', 'mk:privacy:approve', 'mk:segments:read', 'mk:segments:write', 'mk:campaigns:read', 'mk:campaigns:write', 'mk:campaigns:send', 'mk:delivery:read', 'mk:delivery:manage', 'mk:sequences:read', 'mk:sequences:write', 'mk:sequences:publish', 'mk:sequences:enroll', 'mk:sequences:runs_personal']
-const ANALYST = ['mk:templates:read', 'mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read', 'mk:mappings:read', 'mk:segments:read', 'mk:campaigns:read', 'mk:delivery:read', 'mk:sequences:read']
+const ALL = ['mk:templates:read', 'mk:templates:write', 'mk:templates:preview_personal', 'mk:templates:test_send', 'mk:subscribers:read', 'mk:consents:read', 'mk:consents:withdraw', 'mk:purposes:read', 'mk:purposes:write', 'mk:forms:read', 'mk:forms:write', 'mk:suppressions:read', 'mk:suppressions:write', 'mk:suppressions:remove', 'mk:settings:read', 'mk:settings:admin', 'mk:audit:read', 'mk:mappings:read', 'mk:mappings:write', 'mk:privacy:read', 'mk:privacy:request', 'mk:privacy:approve', 'mk:segments:read', 'mk:segments:write', 'mk:campaigns:read', 'mk:campaigns:write', 'mk:campaigns:send', 'mk:delivery:read', 'mk:delivery:manage', 'mk:sequences:read', 'mk:sequences:write', 'mk:sequences:publish', 'mk:sequences:enroll', 'mk:sequences:runs_personal', 'mk:scoring:read', 'mk:scoring:write', 'mk:scoring:read_personal']
+const ANALYST = ['mk:templates:read', 'mk:subscribers:read', 'mk:consents:read', 'mk:purposes:read', 'mk:forms:read', 'mk:suppressions:read', 'mk:settings:read', 'mk:mappings:read', 'mk:segments:read', 'mk:campaigns:read', 'mk:delivery:read', 'mk:sequences:read', 'mk:scoring:read']
 const OTHER_ADMIN = '0b000000-0000-4000-8000-000000000002'
 const field = (key: string, over: Partial<Schemas['CrmField']> = {}): Schemas['CrmField'] => ({ key, source: key.startsWith('custom.') ? 'custom' : 'standard', crm_type: 'string', custom_type: null, label: null, label_translations: {}, personal: false, archived: false, mappable: true, not_mappable_reason: null, target_types: ['string', 'number', 'boolean', 'date', 'datetime'], ...over })
 const text = (key: string) => (messages as Record<string, string>)[key]!
@@ -50,8 +52,11 @@ const now = () => new Date('2026-12-29T09:30:00Z').toISOString()
 // Politiky řad a stropů zpráv s výchozími hodnotami z kontraktu (ADR-300 až ADR-306).
 const SEQUENCE_POLICIES = { sequence_max_steps: 50, sequences_max_active: 100, sequence_send_window: { weekdays: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' }, subscriber_max_messages_per_day: 2, subscriber_max_messages_per_week: 5, sequence_crm_step_timeout_hours: 72, sequence_segment_check_minutes: 15, sequence_segment_batch_size: 500, crm_users_refresh_minutes: 60 }
 
+// Politiky skórování s výchozími hodnotami z kontraktu (ADR-311).
+const SCORING_POLICIES = { score_half_life_days: 90, mql_threshold: 50, score_open_max_points: 0, score_disqualified_action: 'reset_and_stop' as const, score_history_retention_days: 395, score_crm_sync_min_delta: 10, scoring_landing_domains: [] as string[], scoring_rules_max_active: 50, score_recalculations_per_day: 1, handover_blocked_retry_hours: 24, crm_score_fields: { contact: { score: 'marketing_score', status: 'marketing_status' }, lead: { score: 'marketing_score', status: 'marketing_status' } } }
+
 // Politiky doručení s výchozími hodnotami z kontraktu (ADR-278).
-const DELIVERY_POLICIES = { ...SEQUENCE_POLICIES, warmup_daily_limits: [500, 1000, 2000, 5000, 10000], warmup_slowdown_percent: 50, reputation_window_hours: 24, reputation_min_sample: 100, bulk_bounce_rate_slow_percent: 2, bulk_bounce_rate_pause_percent: 5, bulk_complaint_rate_slow_percent: 0.1, bulk_complaint_rate_pause_percent: 0.3 }
+const DELIVERY_POLICIES = { ...SEQUENCE_POLICIES, ...SCORING_POLICIES, warmup_daily_limits: [500, 1000, 2000, 5000, 10000], warmup_slowdown_percent: 50, reputation_window_hours: 24, reputation_min_sample: 100, bulk_bounce_rate_slow_percent: 2, bulk_bounce_rate_pause_percent: 5, bulk_complaint_rate_slow_percent: 0.1, bulk_complaint_rate_pause_percent: 0.3 }
 
 // Scénáře stavu doručení pro ukázku a testy: běží s malým vzorkem, zpomaleno pro odrazy, zastaveno pro stížnosti a
 // blokováno po obnově ze zálohy na začátku nahřívání bez vyhodnocení.
@@ -182,6 +187,9 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin', delivery: Delive
       { key: 'last_click_at', type: 'datetime', group: 'engagement', label: null, personal: false },
       { key: 'last_open_at', type: 'datetime', group: 'engagement', label: null, personal: false },
       { key: 'campaigns_received_30d', type: 'number', group: 'engagement', label: null, personal: false },
+      { key: 'score', type: 'number', group: 'engagement', label: null, personal: false },
+      { key: 'score_handover', type: 'enum', values: ['none', 'pending', 'done', 'blocked', 'failed'], group: 'engagement', label: null, personal: false },
+      { key: 'crm_won_at', type: 'datetime', group: 'engagement', label: null, personal: false },
     ],
     segments: [{ id: '9a500000-0000-4000-8000-000000000001', name: 'Velkoobchod', description: 'Odběratelé ze segmentu Velkoobchod', condition: { all: [{ field: 'attr.segment', op: 'eq', value: 'Velkoobchod' }, { field: 'attr.obrat', op: 'gte', value: '100000' }] }, status: 'active', created_by: '0b000000-0000-4000-8000-000000000001', created_at: '2026-12-29T08:00:00Z', updated_at: '2026-12-29T08:00:00Z', version: 1 }],
     campaigns: [
@@ -194,6 +202,7 @@ export function sampleData(role: 'admin' | 'analyst' = 'admin', delivery: Delive
     ],
     delivery: sampleDelivery(delivery),
     sequences: sampleSequences(),
+    scoring: sampleScoring(),
     audit: [],
     segmentValues: [
       { id: '9c000000-0000-4000-8000-000000000001', locked: false, values: { locale: 'cs-CZ', source: 'form', 'consent.newsletter': 'granted', suppressed: true, campaigns_received_30d: 1 } },
@@ -321,10 +330,13 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst'; delivery?: DeliveryS
     templateVersion: (tid: string) => data.templates.find((x) => x.summary.id === tid)?.summary.current_version ?? null,
     userId: data.user.id,
   }
+  const scoringCtx = { ...seqCtx, policy: (key: string) => (data.policies.values as Record<string, unknown>)[key] }
   const api: Api = {
     async get<T>(path: string, query: Query = {}): Promise<T> {
       const handled = sequencesApi(data.sequences, seqCtx, 'GET', path, {}, { query })
       if (handled !== NOT_HANDLED) return handled as T
+      const scored = scoringApi(data.scoring, scoringCtx, 'GET', path, {}, { query })
+      if (scored !== NOT_HANDLED) return scored as T
       calls.push({ method: 'GET', path })
       if (path === '/v1/me') return clone(data.user) as T
       if (path.startsWith('/v1/i18n/messages/')) return { locale: 'cs-CZ', messages } as T
@@ -436,6 +448,8 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst'; delivery?: DeliveryS
       const b = (body ?? {}) as Record<string, unknown>
       const handled = sequencesApi(data.sequences, seqCtx, 'POST', path, b, opts)
       if (handled !== NOT_HANDLED) return handled as T
+      const scored = scoringApi(data.scoring, scoringCtx, 'POST', path, b, opts)
+      if (scored !== NOT_HANDLED) return scored as T
       const refresh = /^\/v1\/crm-fields\/(contact|lead)\/refresh$/.exec(path)
       if (refresh) {
         need('mk:mappings:write')
@@ -648,6 +662,8 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst'; delivery?: DeliveryS
       const b = body as Record<string, unknown>
       const handled = sequencesApi(data.sequences, seqCtx, 'PATCH', path, b, opts)
       if (handled !== NOT_HANDLED) return handled as T
+      const scored = scoringApi(data.scoring, scoringCtx, 'PATCH', path, b, opts)
+      if (scored !== NOT_HANDLED) return scored as T
       const purpose = /^\/v1\/consent-purposes\/([^/]+)$/.exec(path)
       if (purpose) {
         const p = data.purposes.find((x) => x.id === purpose[1])!
@@ -708,7 +724,7 @@ export function fakeApi(opts: { role?: 'admin' | 'analyst'; delivery?: DeliveryS
       if (path === '/v1/settings/policies') {
         need('mk:settings:admin')
         const values = b.values as Record<string, unknown>
-        const bad = Object.entries(values).filter(([k, v]) => (k === 'template_image_hosts' ? !Array.isArray(v) || v.some((h) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(String(h))) : !Number.isInteger(v)))
+        const bad = Object.entries(values).filter(([k, v]) => (k === 'template_image_hosts' ? !Array.isArray(v) || v.some((h) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(String(h))) : k === 'score_disqualified_action' ? !['reset_and_stop', 'none'].includes(String(v)) : !Number.isInteger(v)))
         if (bad.length) throw problem(422, 'validation', bad.map(([k]) => ({ field: `values.${k}`, message: text('api.schema.type').replace('{type}', 'integer') })))
         Object.assign(data.policies.values, values)
         data.policies.version += 1

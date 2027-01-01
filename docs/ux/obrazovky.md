@@ -29,7 +29,7 @@ Routy definuje `web/app/App.tsx` (pole `routes`). Všechny obrazovky kromě rozv
 | `/accounts` | pohled Firmy | `AccountsView` v `web/features/accounts/AccountsView.tsx` | `crm:accounts:read`, tlačítko Nová firma `crm:accounts:write` | 5 |
 | `/accounts/:id` | stránka firmy | `AccountPage` v `web/features/accounts/AccountPage.tsx` | API, části podle `crm:contacts:read`, `crm:deals:read`, `crm:leads:read`, `crm:attachments:read`, `crm:tasks:read`, `crm:activities:read` | 6, 6.1 |
 | `/contacts` | pohled Kontakty | `ContactsView` v `web/features/contacts/ContactsView.tsx` | `crm:contacts:read` | 5 |
-| `/contacts/:id` | stránka kontaktu | `ContactPage` v `web/features/contacts/ContactPage.tsx` | API, výmaz `crm:privacy:request` | 6, 6.2 |
+| `/contacts/:id` | stránka kontaktu, úkoly kontaktu s `crm:tasks:read` (ADR-316) | `ContactPage` v `web/features/contacts/ContactPage.tsx` | API, výmaz `crm:privacy:request` | 6, 6.2 |
 | `/leads` | pohled Leady | `LeadsView` v `web/features/leads/LeadsView.tsx` | `crm:leads:read` | 5 |
 | `/leads/:id` | stránka leadu | `LeadPage` v `web/features/leads/LeadPage.tsx` | API, znovuotevření `crm:leads:reopen` | 6, 6.3 |
 | `/deals` | pohled Obchody, seznam | `DealsView` v `web/features/deals/DealsView.tsx` | `crm:deals:read` | 5 |

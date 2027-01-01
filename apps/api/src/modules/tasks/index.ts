@@ -9,7 +9,7 @@ import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText 
 import { writeAudit } from '../../platform/audit.js'
 import { requireActiveUsers } from '../../platform/users.js'
 import { auditImported, originColumns, originOf, type ImportWriter, type RecordOrigin } from '../../platform/origin.js'
-import { accountForWrite } from '../core/index.js'
+import { accountForWrite, contactForWrite } from '../core/index.js'
 import { dealInfo, heldDealsDue } from '../deals/index.js'
 import { erasureDealIds, leadForWrite } from '../leads/index.js'
 import { ANONYMIZED } from '../core/index.js'
@@ -19,7 +19,7 @@ import { taskReport } from './report.js'
 type Row = Selectable<Database['tasks.tasks']>
 
 function toTask(t: Row) {
-  const related = t.deal_id ? { deal_id: t.deal_id } : t.account_id ? { account_id: t.account_id } : t.lead_id ? { lead_id: t.lead_id } : {}
+  const related = t.deal_id ? { deal_id: t.deal_id } : t.account_id ? { account_id: t.account_id } : t.lead_id ? { lead_id: t.lead_id } : t.contact_id ? { contact_id: t.contact_id } : {}
   return {
     id: t.id,
     title: t.title,
@@ -49,9 +49,10 @@ async function load(ctx: RequestContext, id: string, forUpdate: boolean) {
 }
 
 // Navázaný záznam musí existovat, být v rozsahu dat uživatele a nesmí být zamčený výmazem, anonymizovaný ani sloučený
-// (ADR-89, ADR-98, ADR-127, ADR-170, ADR-172). Firma a lead se čtou se sdíleným zámkem řádku kvůli souběhu se sloučením.
-// Záznam mimo rozsah dat se chová jako neexistující.
-async function checkRelated(ctx: RequestContext, related: { deal_id?: string; account_id?: string; lead_id?: string } | undefined) {
+// (ADR-89, ADR-98, ADR-127, ADR-170, ADR-172). Firma, lead a kontakt se čtou se sdíleným zámkem řádku kvůli souběhu se
+// sloučením, výmazem a anonymizací. Záznam mimo rozsah dat se chová jako neexistující. Kontakt přidává ADR-316.
+type Related = { deal_id?: string; account_id?: string; lead_id?: string; contact_id?: string }
+async function checkRelated(ctx: RequestContext, related: Related | undefined) {
   if (!related) return
   if (related.deal_id) {
     const deal = await dealInfo(ctx.db, related.deal_id)
@@ -68,6 +69,13 @@ async function checkRelated(ctx: RequestContext, related: { deal_id?: string; ac
     if (lead.anonymized) throw problems.subjectAnonymized(msg('api.tasks.lead_je_anonymizovany'))
     if (lead.locked) throw problems.conflict(msg('api.tasks.lead_je_zamceny_zadosti'))
     if (lead.mergedIntoId) throw problems.conflict(msg('api.tasks.zaznam_je_slouceny'))
+  }
+  if (related.contact_id) {
+    const contact = await contactForWrite(ctx.db as Tx, related.contact_id)
+    if (!contact.exists || !(await ownerInScope(ctx, contact.ownerId))) throw problems.validation([{ field: 'related.contact_id', message: msg('api.tasks.kontakt_neexistuje') }])
+    if (contact.anonymized) throw problems.subjectAnonymized(msg('api.tasks.kontakt_je_anonymizovany'))
+    if (contact.locked) throw problems.conflict(msg('api.tasks.kontakt_je_zamceny_zadosti'))
+    if (contact.mergedIntoId) throw problems.conflict(msg('api.tasks.zaznam_je_slouceny'))
   }
 }
 
@@ -95,6 +103,7 @@ const holdReminderJob: Job = {
           deal_id: d.id,
           account_id: null,
           lead_id: null,
+          contact_id: null,
           created_by: null,
           source_ref: `deal_hold:${d.id}:${d.on_hold_until}`,
           version: 1,
@@ -146,6 +155,7 @@ export async function importTask(
       deal_id: b.related.deal_id ?? null,
       account_id: b.related.account_id ?? null,
       lead_id: b.related.lead_id ?? null,
+      contact_id: null,
       created_by: null,
       source_ref: null,
       version: 1,
@@ -185,14 +195,20 @@ export const tasksModule: ModuleDefinition = {
       'tasks.tasks.status',
     ],
   },
-  // Úkoly zahrnutého leadu a obchodů zasažených výmazem. Úkol zůstává kvůli průběhu, název nahradí značka.
+  // Úkoly zahrnutého leadu, kontaktu (ADR-316) a obchodů zasažených výmazem. Úkol zůstává kvůli průběhu, název nahradí značka.
   async erase(tx, scope) {
     const dealIds = await erasureDealIds(tx, scope)
-    if (!scope.leadIds.length && !dealIds.length) return { tasks: 0 }
+    if (!scope.leadIds.length && !scope.contactIds.length && !dealIds.length) return { tasks: 0 }
     const rows = await tx
       .updateTable('tasks.tasks')
       .set((eb) => ({ title: ANONYMIZED, anonymized_at: new Date(), version: eb('version', '+', 1), updated_at: new Date() }))
-      .where((eb) => eb.or([...(scope.leadIds.length ? [eb('lead_id', 'in', scope.leadIds)] : []), ...(dealIds.length ? [eb('deal_id', 'in', dealIds)] : [])]))
+      .where((eb) =>
+        eb.or([
+          ...(scope.leadIds.length ? [eb('lead_id', 'in', scope.leadIds)] : []),
+          ...(scope.contactIds.length ? [eb('contact_id', 'in', scope.contactIds)] : []),
+          ...(dealIds.length ? [eb('deal_id', 'in', dealIds)] : []),
+        ]),
+      )
       .where('anonymized_at', 'is', null)
       .returning('id')
       .execute()
@@ -200,9 +216,9 @@ export const tasksModule: ModuleDefinition = {
     return { tasks: rows.length }
   },
   jobs: [holdReminderJob],
+  // Sloučení přesune úkoly na přeživší firmu, lead nebo kontakt (ADR-68, ADR-316).
   async mergeParticipant(ctx, entity, mergedId, survivorId) {
-    if (entity === 'contact') return
-    const column = entity === 'account' ? 'account_id' : 'lead_id'
+    const column = entity === 'account' ? 'account_id' : entity === 'lead' ? 'lead_id' : 'contact_id'
     await (ctx.db as Tx).updateTable('tasks.tasks').set({ [column]: survivorId }).where(column, '=', mergedId).execute()
   },
   // Opakování podle klíče idempotence čte aktuální stav záznamu (ADR-142).
@@ -218,7 +234,7 @@ export const tasksModule: ModuleDefinition = {
       if (owners) q = q.where((eb) => eb.or([eb('assignee_id', 'in', owners), eb('created_by', '=', ctx.principal.id)]))
       if (ctx.query.assignee_id) q = q.where('assignee_id', '=', ctx.query.assignee_id)
       // Úkoly záznamu pro jeho stránku (ADR-118).
-      for (const k of ['deal_id', 'account_id', 'lead_id'] as const) if (ctx.query[k]) q = q.where(k, '=', ctx.query[k])
+      for (const k of ['deal_id', 'account_id', 'lead_id', 'contact_id'] as const) if (ctx.query[k]) q = q.where(k, '=', ctx.query[k])
       if (ctx.query.status) q = q.where('status', '=', ctx.query.status)
       if (cursor) {
         const t = cursorTime(cursor.t)
@@ -247,6 +263,7 @@ export const tasksModule: ModuleDefinition = {
           deal_id: b.related?.deal_id ?? null,
           account_id: b.related?.account_id ?? null,
           lead_id: b.related?.lead_id ?? null,
+          contact_id: b.related?.contact_id ?? null,
           created_by: ctx.principal.id,
           source_ref: null,
           version: 1,

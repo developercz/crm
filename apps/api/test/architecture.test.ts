@@ -228,8 +228,8 @@ describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
     }
   })
 
-  it('seznam výjimek má právě přestavbu aktivit podle ADR-140 a uvolnění kontroly měny podle ADR-182 s kontrolním součtem souboru', () => {
-    expect(DESTRUCTIVE_EXCEPTIONS.map((e) => `${e.module}/${e.name} ${e.adr}`)).toEqual(['activities/0002_partition_activities.sql ADR-140', 'deals/0007_currency_format.sql ADR-182'])
+  it('seznam výjimek má právě přestavbu aktivit podle ADR-140, uvolnění kontroly měny podle ADR-182 a zdroje leadu podle ADR-317 s kontrolním součtem souboru', () => {
+    expect(DESTRUCTIVE_EXCEPTIONS.map((e) => `${e.module}/${e.name} ${e.adr}`)).toEqual(['activities/0002_partition_activities.sql ADR-140', 'deals/0007_currency_format.sql ADR-182', 'leads/0009_source_marketing.sql ADR-317'])
     for (const e of DESTRUCTIVE_EXCEPTIONS) {
       const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === e.module && f.name === e.name)
       expect(file?.checksum).toBe(e.checksum)
@@ -244,6 +244,15 @@ describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
     expect(findDestructive(code.replace(/ALTER TABLE deals\.deals DROP CONSTRAINT deals_currency_check;/, ''))).toEqual([])
     expect(code.indexOf('ADD CONSTRAINT deals_currency_format')).toBeLessThan(code.indexOf('DROP CONSTRAINT deals_currency_check'))
     expect(code).toMatch(/NOT VALID;/)
+    expect(code).toContain("SET LOCAL lock_timeout")
+  })
+
+  it('výjimka ADR-317 jen uvolňuje kontrolu zdroje leadu: nová kontrola s původními hodnotami a marketing NOT VALID před zrušením staré a s lock_timeout', () => {
+    const file = readMigrations(MIGRATIONS_DIR, migrationOrder(modules)).find((f) => f.module === 'leads' && f.name === '0009_source_marketing.sql')!
+    const code = file.sql.replace(/--.*$/gm, '')
+    expect(findDestructive(code.replace(/ALTER TABLE leads\.leads DROP CONSTRAINT leads_source_check;/, ''))).toEqual([])
+    expect(code.indexOf('ADD CONSTRAINT leads_source_values')).toBeLessThan(code.indexOf('DROP CONSTRAINT leads_source_check'))
+    expect(code).toContain("CHECK (source IN ('web', 'eshop', 'manual', 'import', 'referral', 'marketing')) NOT VALID;")
     expect(code).toContain("SET LOCAL lock_timeout")
   })
 

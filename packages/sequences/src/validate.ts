@@ -121,6 +121,9 @@ export function validateDefinition(value: unknown, options: ValidateOptions, pre
         if (options.crmAvailable === false) add(path, 'crm_neni_pripojeno')
         text(step.subject, `${path}.subject`, LIMITS.subject, add)
         break
+      case 'score':
+        if (!isInt(step.points, -LIMITS.scorePoints, LIMITS.scorePoints) || step.points === 0) add(`${path}.points`, 'neplatne_body', { max: LIMITS.scorePoints })
+        break
       case 'exit':
         break
       default:

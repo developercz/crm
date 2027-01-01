@@ -105,6 +105,10 @@ export class Metrics {
   readonly sequenceRuns = new Counter('marketing_sequence_runs_total', 'Vstupy do řad a konce běhů podle události a důvodu, bez odběratelů (ADR-302, ADR-304)')
   readonly sequenceSteps = new Counter('marketing_sequence_steps_total', 'Proběhlé kroky řad podle druhu a výsledku (ADR-305)')
   readonly deliveryFrequencyCapped = new Counter('marketing_delivery_frequency_capped_total', 'Obchodní sdělení odložená stropem zpráv na odběratele podle okna (ADR-309)')
+  readonly scoringPoints = new Counter('marketing_scoring_points_total', 'Záznamy bodů skóre podle zdroje a výsledku (awarded, capped, duplicate), bez odběratelů (ADR-310)')
+  readonly scoringHandovers = new Counter('marketing_scoring_handovers_total', 'Předání do CRM podle způsobu (create, update) a výsledku nebo kódu zablokování (ADR-313)')
+  readonly scoringCrmWrites = new Counter('marketing_scoring_crm_writes_total', 'Zápisy skóre do polí CRM spravovaných integrací podle výsledku (ADR-313)')
+  readonly scoringResets = new Counter('marketing_scoring_resets_total', 'Vynulování skóre podle důvodu (ADR-314)')
   readonly providerLimit = new SetGauge('marketing_provider_limit', 'Limity účtu poskytovatele z posledního čtení (per_second, daily, sent_24h)')
   private readonly gauges = new Map<string, { help: string; read: () => Promise<{ labels: Labels; value: number }[]> }>()
 
@@ -123,7 +127,7 @@ export class Metrics {
 
   async render(): Promise<string> {
     const lines: string[] = []
-    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.trackingInstrumented, this.trackingEvents, this.trackingSignals, this.trackingSkipped, this.trackingRejected, this.trackingDetached, this.trackingRetention, this.providerLimit, this.sequenceRuns, this.sequenceSteps, this.deliveryFrequencyCapped]) lines.push(...m.render())
+    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.trackingInstrumented, this.trackingEvents, this.trackingSignals, this.trackingSkipped, this.trackingRejected, this.trackingDetached, this.trackingRetention, this.providerLimit, this.sequenceRuns, this.sequenceSteps, this.deliveryFrequencyCapped, this.scoringPoints, this.scoringHandovers, this.scoringCrmWrites, this.scoringResets]) lines.push(...m.render())
     for (const [name, g] of this.gauges) {
       lines.push(`# HELP ${name} ${g.help}`, `# TYPE ${name} gauge`)
       for (const v of await g.read()) lines.push(`${name}${Object.keys(v.labels).length ? `{${key(v.labels)}}` : ''} ${v.value}`)

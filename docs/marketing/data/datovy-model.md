@@ -71,9 +71,14 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | sequences.sequences | řady: název, popis, stav draft, active, paused, archived, koncept definice jako strom JSON, poslední publikovaná verze, čas pozastavení, verze záznamu (ADR-300, ADR-301, ADR-304) | ne |
 | sequences.versions | neměnné publikované verze s definicí s připnutými verzemi šablon, účelem a druhem spouštěče, aplikační role jen čte a přidává (ADR-301) | ne |
 | sequences.runs | běhy odběratelů: verze řady, id odběratele, účel, spouštěč, stav active, completed, stopped, aktuální krok a jeho stav, splatnost `due_at` a odložená splatnost při pozastavení, lease, pokusy, důvod konce. Aktivní běh odběratele v řadě je nejvýš jeden (jedinečný index), index `runs_due` nese frontu plánovače kroků (ADR-302 až ADR-304) | pseudonymní id |
-| sequences.run_steps | historie kroků jen pro přidávání: id běhu a kroku, výsledek, kód důvodu, čas, bez adres a obsahu (ADR-305) | ne |
+| sequences.run_steps | historie kroků jen pro přidávání do M10: id běhu a kroku, výsledek, kód důvodu, čas, bez adres a obsahu (ADR-305). Od M11 se jen čte | ne |
+| sequences.step_log | historie kroků jen pro přidávání od M11 se stejnými sloupci a klíčem jako run_steps, druh a výsledek s kontrolou tvaru kódu místo výčtu kvůli kroku Zápis skóre (ADR-315) | ne |
 | sequences.segment_members | členové segmentu spouštěče při posledním vyhodnocení, výmaz je smaže (ADR-302) | pseudonymní id |
 | sequences.segment_checks | poslední vyhodnocení segmentu spouštěče a jeho segment (ADR-302) | ne |
+| scoring.rules | pravidla bodů: název, popis, událost, definice jako JSON (filtr, podmínka, body, strop), stav active, archived, verze záznamu (ADR-310) | ne |
+| scoring.scores | skóre odběratele: přesná hodnota a čas přepočtu, celé skóre pro segmenty, čas poslední výhry obchodu, stav předání (none, pending, done, blocked, failed) s kódem, pořadím předání a časy, odkaz na záznam CRM z předání, skóre zapsané v CRM a příznak čekajícího zápisu. Index `scores_decay` pro denní rozpad (ADR-311, ADR-313) | pseudonymní id |
+| scoring.history | historie bodů: id odběratele, zdroj, id pravidla nebo řady, body, příznak stropu, klíč idempotence zdroje s jedinečným indexem, čas. Bez zprávy, odkazu a adresy. Aplikační role nesmí měnit (ADR-312) | pseudonymní id |
+| scoring.recalculations | přepočty skóre: stav, kdo a kdy spustil, počty odběratelů, změn a předání, jedinečný index jednoho běžícího (ADR-311) | ne |
 
 ## Segmenty a kampaně (ADR-282 až ADR-289)
 
@@ -86,6 +91,10 @@ Composer kampaní a řad (`sequences.email`, `ref_id` je id řady) u příjemce 
 ## Automatické řady (ADR-300 až ADR-309)
 
 Plánovač kroků bere splatné běhy materializovanou CTE se SKIP LOCKED nad částečným indexem `runs_due (tenant_id, due_at) WHERE status = 'active' AND due_at IS NOT NULL`, nastaví `lease_until` a krok zpracuje v transakci. E-mail kroku je zpráva `sequences.email` ve frontě `delivery.outgoing` s `dedupe_key` `sequences.email:<id běhu>:<id kroku>` a `ref_id` id běhu, výsledek zapíše brána přes `settle`. Zápis do CRM běží mimo transakci ve stavu `crm_pending` pod leasem. Pozastavení řady přesune `due_at` do `paused_due_at`. Stropy zpráv na odběratele počítá brána nad indexem `outgoing_subscriber_recent (tenant_id, subscriber_id, sending_at)` pro obchodní sdělení na cestě nebo odeslaná (ADR-309).
+
+## Skórování (ADR-310 až ADR-315)
+
+Body přičte `apply` v transakci zdroje: řádek `scoring.scores` se zamkne (`FOR UPDATE`), záznamy historie se vloží s `ON CONFLICT DO NOTHING` podle klíče idempotence a hodnota se rozpadne do okamžiku přičtení (`value * 0.5^(uplynulý čas / poločas) + body`, nejméně nula). Dosažení `mql_threshold` ve stavu none přepne stav na pending a zařadí `scoring.handover`. Denní rozpad bere řádky s `value_at` starším než den materializovanou CTE se SKIP LOCKED a `UPDATE ... FROM`. Pole segmentu `score`, `score_handover` a `crm_won_at` čtou `scoring.scores` poddotazem podle id odběratele, chybějící řádek je 0, none a prázdné. Výmaz smaže řádky skóre i historie odběratele.
 
 ## Stav souhlasu
 

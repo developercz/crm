@@ -14,12 +14,14 @@ COPY packages/conditions/package.json packages/conditions/
 COPY packages/email-templates/package.json packages/email-templates/
 COPY packages/i18n-runtime/package.json packages/i18n-runtime/
 COPY packages/sequences/package.json packages/sequences/
+COPY packages/scoring/package.json packages/scoring/
 RUN pnpm install --frozen-lockfile --filter @crm/marketing-web...
 COPY tools/api-types tools/api-types
 COPY packages/conditions packages/conditions
 COPY packages/email-templates packages/email-templates
 COPY packages/i18n-runtime packages/i18n-runtime
 COPY packages/sequences packages/sequences
+COPY packages/scoring packages/scoring
 COPY docs/marketing/api docs/marketing/api
 COPY i18n/marketing i18n/marketing
 COPY apps/marketing-web apps/marketing-web

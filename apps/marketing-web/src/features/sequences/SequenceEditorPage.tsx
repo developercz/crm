@@ -12,7 +12,7 @@ import { SelectField } from '../templates/fields'
 import { ConditionEditor } from '../conditions/ConditionEditor'
 import { errorsByItem, fromCondition, newGroup, toCondition, type Group } from '../conditions/conditionModel'
 import { useSegmentFields } from '../segments/SegmentEditorPage'
-import { ADDABLE, addStep, errorsByStep, findStep, moveStep, removeStep, stepSummary, updateStep, validateDraft, type FieldIssue, type Place } from './sequenceModel'
+import { ADDABLE, addStep, errorsByStep, findStep, moveStep, parsePoints, removeStep, stepSummary, updateStep, validateDraft, type FieldIssue, type Place } from './sequenceModel'
 
 type Sequence = Schemas['Sequence']
 type Reason = Schemas['SequencePauseReason']
@@ -562,9 +562,26 @@ function StepProperties(props: { step: Step; path: string; readOnly: boolean; on
           <Field label={t('web.sequences.note_subject')} name="note-subject" value={step.subject} isReadOnly={readOnly} onChange={(v) => props.onChange((s) => ({ ...s, subject: v }) as Step)} description={t('web.sequences.note_hint')} {...(e('subject').length ? { error: e('subject').join(' ') } : {})} />
         </>
       )
+    case 'score':
+      return <ScorePoints step={step} readOnly={readOnly} errors={e('points')} general={general} onChange={(points) => props.onChange((s) => ({ ...s, points }) as Step)} />
     case 'exit':
       return <p className="hint">{t('web.sequences.exit_step_hint')}</p>
   }
+}
+
+// Body kroku zápisu skóre (ADR-315). Text pole drží rozepsanou hodnotu, do definice jde číslo nebo NaN pro kontrolu.
+function ScorePoints({ step, readOnly, errors, general, onChange }: { step: Extract<Step, { kind: 'score' }>; readOnly: boolean; errors: string[]; general: string[]; onChange(points: number): void }) {
+  const { t } = useI18n()
+  const [text, setText] = useState(Number.isFinite(step.points) ? String(step.points) : '')
+  return (
+    <>
+      <Errors messages={general} />
+      <Field label={t('web.sequences.score_points')} name="score-points" inputMode="numeric" value={text} isReadOnly={readOnly} description={t('web.sequences.score_hint')} onChange={(v) => {
+        setText(v)
+        onChange(parsePoints(v))
+      }} {...(errors.length ? { error: errors.join(' ') } : {})} />
+    </>
+  )
 }
 
 function Versions({ sequence, canWrite, onLoad }: { sequence: Sequence; canWrite: boolean; onLoad(d: Definition): void }) {

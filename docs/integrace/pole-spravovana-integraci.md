@@ -9,3 +9,5 @@ Některé údaje na kontaktu nebo leadu vlastní integrace, ne uživatelé CRM, 
 - Historie změn vlastních polí ukazuje váš zápis s `actor_type: client` a id klienta.
 - Import, konverze leadu ani uživatelský formulář do pole nezapíšou. Po konverzi leadu zapište hodnotu na nový kontakt sami podle události `lead.converted`.
 - V reportech, validačních pravidlech a automatizaci CRM se pole chová jako ostatní vlastní pole.
+- Vlastní pole typu number zapisujte jako desetinné číslo v řetězci (například `"54"`), číselník kódem volby.
+- Marketing zapisuje skóre a stav předání do polí `marketing_score` (number) a `marketing_status` (picklist s volbou `mql`), klíče jde změnit v Marketingu politikou `crm_score_fields`. Nový lead z předání má zdroj `marketing` (ADR-313, ADR-317).

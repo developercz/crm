@@ -7,6 +7,8 @@ Engine řad Marketingu (ADR-228, ADR-300 až ADR-309). Jediný engine řad v pro
 - Proces worker má smyčku `sequences.steps`, která každou sekundu zabere nejvýš `SEQUENCE_STEP_BATCH` (výchozí 50, 1 až 500) splatných běhů na tenanta. Výběr je materializovaná CTE se `FOR UPDATE SKIP LOCKED` nad indexem `runs_due`, běh dostane lease na 120 sekund. Více podů workeru se nepřekrývá.
 - E-mail kroku jde do brány odesílání jako `sequences.email` s klíčem deduplikace `sequences.email:<id běhu>:<id kroku>`. Běh pak čeká na výsledek od brány. Nahřívání, kvóty, blokace po obnově a reputace platí stejně jako pro kampaně (`doruceni.md`).
 - Úkol a poznámka v CRM se zapisují mimo transakci s `Idempotency-Key` `marketing-sequence-<id běhu>-<id kroku>`. Nedostupné CRM se opakuje s odstupem až 1 hodina nebo podle Retry-After, po `sequence_crm_step_timeout_hours` krok skončí kódem `crm_timeout` a řada pokračuje.
+- Krok Zápis skóre přičte body skóre s klíčem z id běhu a kroku, dosažení prahu spustí předání do CRM (`skore.md`, ADR-315). Předání zastaví běhy odběratele s důvodem handed_over, vynulování skóre diskvalifikací s důvodem lead_status. Úkol z kroku jde bez leadu ke kontaktu.
+- Historie kroků se od M11 zapisuje do `sequences.step_log`, starší záznamy zůstávají v `sequences.run_steps` a detail běhu i historie řady čtou obě tabulky.
 - Úloha `sequences.segment_entry` po `sequence_segment_check_minutes` vyhodnotí segmenty spouštěčů. Vypršený čas dotazu (`segment_statement_timeout_ms`) nebo konflikt souběhu jen odloží vyhodnocení do dalšího běhu.
 - Úloha `crm_connector.users` po `crm_users_refresh_minutes` načte aktivní uživatele CRM pro Reply-To. Bez oprávnění `crm:users:read` úloha selhává s kódem `crm_403` a e-maily odchází bez Reply-To.
 

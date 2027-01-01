@@ -1,9 +1,9 @@
 import { RetryableError } from '../src/platform/problem.js'
 import { PermanentError } from '../src/platform/problem.js'
-import type { CrmActivity, CrmClient, CrmNoteInput, CrmRecord, CrmTaskInput, CrmUser, CustomFieldInfo, ErasureConfirmation, ErasureNotice, RecordFieldInfo } from '../src/modules/crm_connector/client.js'
+import type { CrmActivity, CrmClient, CrmDeal, CrmLeadInput, CrmNoteInput, CrmRecord, CrmTaskInput, CrmUser, CustomFieldInfo, CustomWriteResult, ErasureConfirmation, ErasureNotice, RecordFieldInfo } from '../src/modules/crm_connector/client.js'
 import type { CrmType } from '../src/modules/audience/index.js'
 
-// Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.56. Drží záznamy a oznámení výmazu, umí výpadek
+// Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.57. Drží záznamy a oznámení výmazu, umí výpadek
 // a stránkování podle updated_since (ADR-232 až ADR-234).
 export class FakeCrm implements CrmClient {
   readonly records = new Map<string, CrmRecord & { updatedAt: Date }>()
@@ -118,5 +118,41 @@ export class FakeCrm implements CrmClient {
     this.check()
     if (this.failWrites) throw new PermanentError('crm_422')
     if (!this.notes.has(key)) this.notes.set(key, input)
+  }
+
+  // Obchody, nové leady z předání a zápisy polí spravovaných integrací (ADR-313, ADR-314). Nový lead se stejným klíčem
+  // idempotence vrátí stejné id. failCustom simuluje trvalé odmítnutí zápisu (409).
+  readonly deals = new Map<string, CrmDeal>()
+  readonly createdLeads = new Map<string, { id: string; input: CrmLeadInput }>()
+  readonly customWrites: { type: CrmType; id: string; custom: Record<string, unknown> }[] = []
+  failCustom = false
+
+  async getDeal(id: string) {
+    this.check()
+    return this.deals.get(id) ?? null
+  }
+
+  async createLead(input: CrmLeadInput, key: string) {
+    this.writeCalls++
+    this.check()
+    if (this.failWrites) throw new PermanentError('crm_422')
+    const existing = this.createdLeads.get(key)
+    if (existing) return { id: existing.id }
+    const id = crypto.randomUUID()
+    this.createdLeads.set(key, { id, input: structuredClone(input) })
+    this.put({ type: 'lead', id, version: 1, email: input.email, lastName: input.lastName, firstName: input.firstName, status: 'new', raw: { custom: input.custom } })
+    return { id }
+  }
+
+  async writeCustom(type: CrmType, id: string, custom: Record<string, unknown>): Promise<CustomWriteResult> {
+    this.writeCalls++
+    this.check()
+    if (this.failCustom) throw new PermanentError('crm_409')
+    const r = this.records.get(`${type}:${id}`)
+    if (!r) return 'not_found'
+    r.version++
+    r.raw = { ...r.raw, custom: { ...((r.raw.custom as Record<string, unknown>) ?? {}), ...custom } }
+    this.customWrites.push({ type, id, custom: structuredClone(custom) })
+    return 'written'
   }
 }

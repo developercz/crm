@@ -3,9 +3,10 @@ import { PermanentError, RetryableError } from '../../platform/problem.js'
 import type { CrmType } from '../audience/index.js'
 
 // Port klienta CRM (ADR-224, ADR-245). Marketing je pro CRM obyčejný integrační klient s client credentials (ADR-214,
-// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.56 (docs/integrace/crm-public-api.yaml): filtr updated_since
+// ADR-223 bod 4). Tvary podle veřejného kontraktu CRM v1.57 (docs/integrace/crm-public-api.yaml): filtr updated_since
 // s řazením updated_at (ADR-234), oznámení výmazu a potvrzení účastníka (ADR-232, ADR-233), prominutí potvrzení (ADR-250)
-// preferred_locale (ADR-238) a příznak osobního údaje polí (ADR-281). Shodu operací, parametrů, těl a čtených polí s veřejným kontraktem hlídá kontraktový
+// preferred_locale (ADR-238), příznak osobního údaje polí (ADR-281), obchod pro signály skóre, nový lead se zdrojem
+// marketing a zápis polí spravovaných integrací s If-Match (ADR-313, ADR-314, ADR-317) a úkol ke kontaktu (ADR-316). Shodu operací, parametrů, těl a čtených polí s veřejným kontraktem hlídá kontraktový
 // test test/crm-contract.test.ts (ADR-256).
 
 // Výčty, které klient z CRM přijímá. Kontraktový test je porovná s výčty veřejného kontraktu.
@@ -51,7 +52,15 @@ export type CrmActivity = { id: string; contactId: string | null; leadId: string
 // Aktivní uživatel CRM z GET /v1/users pro Reply-To na vlastníka záznamu (ADR-306).
 export type CrmUser = { id: string; email: string | null }
 // Úkol a poznámka z kroku řady (ADR-306). Klíč idempotence je odvozený z id běhu a kroku, opakování nezaloží druhý záznam.
-export type CrmTaskInput = { title: string; dueAt: string; assigneeId: string; leadId: string }
+// Úkol jde k leadu, a když odběratel lead nemá, ke kontaktu (kontrakt CRM v1.57, ADR-315, ADR-316). Právě jedna vazba.
+export type CrmTaskInput = { title: string; dueAt: string; assigneeId: string; leadId: string | null; contactId: string | null }
+// Obchod z GET /v1/deals/{id} pro signály skóre (ADR-314). Jen stav a hlavní kontakt, částky ani název se nečtou.
+export const DEAL_STATUSES = ['open', 'won', 'lost'] as const
+export type CrmDeal = { id: string; version: number; status: (typeof DEAL_STATUSES)[number]; primaryContactId: string | null }
+// Nový lead při předání (ADR-313). Zdroj je vždy marketing (ADR-317), vlastníka přidělí automatizace CRM.
+export type CrmLeadInput = { firstName: string | null; lastName: string; email: string; locale: string | null; custom: Record<string, unknown> }
+// Zápis polí spravovaných integrací (ADR-235). not_found záznam neexistuje nebo je mimo rozsah klienta.
+export type CustomWriteResult = 'written' | 'not_found'
 export type CrmNoteInput = { subject: string; occurredAt: string; contactId: string | null; leadId: string | null }
 
 export type ErasureConfirmation = { subscribers: number; consent_states: number; doi_requests: number; crm_records: number }
@@ -88,7 +97,16 @@ export interface CrmClient {
   listUsers(): Promise<CrmUser[]>
   createTask(input: CrmTaskInput, idempotencyKey: string): Promise<void>
   createNote(input: CrmNoteInput, idempotencyKey: string): Promise<void>
+  // Obchod po události deal.created nebo deal.stage_changed, null mimo rozsah klienta (404).
+  getDeal(id: string): Promise<CrmDeal | null>
+  // Nový lead se zdrojem marketing s klíčem idempotence z odběratele a předání. Vrací id leadu i při opakování.
+  createLead(input: CrmLeadInput, idempotencyKey: string): Promise<{ id: string }>
+  // Zápis vlastních polí kontaktu nebo leadu s If-Match. Při 412 záznam dočte a zapíše znovu, protože pole vlastní jen
+  // Marketing a nic nepřepíše (docs/integrace/pole-spravovana-integraci.md).
+  writeCustom(type: CrmType, id: string, custom: Record<string, unknown>): Promise<CustomWriteResult>
 }
+
+const WRITE_ATTEMPTS = 3
 
 export function recordFieldFromApi(r: Record<string, unknown>): RecordFieldInfo {
   if (typeof r.key !== 'string' || (r.source !== 'standard' && r.source !== 'custom')) throw new PermanentError('crm_invalid_record_field')
@@ -177,7 +195,8 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
     return token.value
   }
 
-  const call = async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}, retried = false, opts409 = false): Promise<Response | null> => {
+  // allow jsou stavy, které volající řeší sám (409 potvrzení výmazu, 412 zápisu s If-Match).
+  const call = async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}, retried = false, allow: number[] = []): Promise<Response | null> => {
     const res = await fetcher(conn.baseUrl + path, {
       method,
       headers: { Authorization: `Bearer ${await accessToken()}`, Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...extra },
@@ -189,7 +208,7 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
     })
     if (res.status === 401 && !retried) {
       token = null
-      return call(method, path, body, extra, true, opts409)
+      return call(method, path, body, extra, true, allow)
     }
     if (res.status === 404) return null
     if (res.status === 429 || res.status === 503) {
@@ -197,7 +216,7 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
       throw new RetryableError(`crm_${res.status}`, Number.isFinite(ra) && ra > 0 ? ra : null)
     }
     if (res.status >= 500) throw new RetryableError(`crm_${res.status}`)
-    if (res.status === 409 && opts409) return res
+    if (allow.includes(res.status)) return res
     if (!res.ok) throw new PermanentError(`crm_${res.status}`)
     return res
   }
@@ -260,8 +279,40 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
       return (body.items ?? []).filter((u) => typeof u.id === 'string').map((u) => ({ id: u.id as string, email: typeof u.email === 'string' ? u.email : null }))
     },
     async createTask(input, idempotencyKey) {
-      const res = await call('POST', '/v1/tasks', { title: input.title, due_at: input.dueAt, assignee_id: input.assigneeId, related: { lead_id: input.leadId } }, { 'Idempotency-Key': idempotencyKey })
+      const related = input.leadId ? { lead_id: input.leadId } : input.contactId ? { contact_id: input.contactId } : null
+      if (!related) throw new PermanentError('crm_task_without_record')
+      const res = await call('POST', '/v1/tasks', { title: input.title, due_at: input.dueAt, assignee_id: input.assigneeId, related }, { 'Idempotency-Key': idempotencyKey })
       if (!res) throw new PermanentError('crm_404')
+    },
+    async getDeal(id) {
+      const res = await call('GET', `/v1/deals/${encodeURIComponent(id)}`)
+      if (!res) return null
+      const r = (await res.json()) as Record<string, unknown>
+      if (typeof r.id !== 'string' || typeof r.version !== 'number' || !(DEAL_STATUSES as readonly unknown[]).includes(r.status)) throw new PermanentError('crm_invalid_deal')
+      return { id: r.id, version: r.version, status: r.status as CrmDeal['status'], primaryContactId: typeof r.primary_contact_id === 'string' ? r.primary_contact_id : null }
+    },
+    async createLead(input, idempotencyKey) {
+      const body: Record<string, unknown> = { last_name: input.lastName, email: input.email, source: 'marketing', custom: input.custom }
+      if (input.firstName) body.first_name = input.firstName
+      if (input.locale && LOCALE_PATTERN.test(input.locale)) body.preferred_locale = input.locale
+      const res = await call('POST', '/v1/leads', body, { 'Idempotency-Key': idempotencyKey })
+      if (!res) throw new PermanentError('crm_404')
+      const r = (await res.json()) as { lead?: { id?: unknown } }
+      if (typeof r.lead?.id !== 'string') throw new PermanentError('crm_invalid_lead')
+      return { id: r.lead.id }
+    },
+    async writeCustom(type, id, custom) {
+      for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+        const current = await call('GET', `${PATHS[type]}/${encodeURIComponent(id)}`)
+        if (!current) return 'not_found'
+        const r = (await current.json()) as { version?: unknown }
+        if (typeof r.version !== 'number') throw new PermanentError('crm_invalid_record')
+        const res = await call('PATCH', `${PATHS[type]}/${encodeURIComponent(id)}`, { custom }, { 'If-Match': `"${r.version}"` }, false, [412])
+        if (!res) return 'not_found'
+        if (res.status !== 412) return 'written'
+      }
+      // Záznam se mezi čtením a zápisem měnil pořád dokola. Outbox zápis zopakuje s odstupem.
+      throw new RetryableError('crm_412')
     },
     async createNote(input, idempotencyKey) {
       const body: Record<string, unknown> = { kind: 'note', occurred_at: input.occurredAt, subject: input.subject }
@@ -273,7 +324,7 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
     async confirmErasure(requestId, counts) {
       // Klíč idempotence je id žádosti, opakování nezaloží druhé potvrzení (docs/integrace/idempotence.md). 409 znamená,
       // že oznámení už potvrzené je nebo ještě není dokončené, rozhodne stav oznámení.
-      const res = await call('POST', `/v1/erasure-notices/${encodeURIComponent(requestId)}/confirmation`, { counts }, { 'Idempotency-Key': requestId }, false, true)
+      const res = await call('POST', `/v1/erasure-notices/${encodeURIComponent(requestId)}/confirmation`, { counts }, { 'Idempotency-Key': requestId }, false, [409])
       if (!res) throw new PermanentError('crm_erasure_notice_not_found')
       if (res.status === 409) {
         const notice = await client.getErasureNotice(requestId)

@@ -53,6 +53,7 @@ describe.skipIf(!DATABASE_URL)('deduplikace, sloučení a vazby (ADR-68, ADR-79,
     const a = (await req('POST', '/v1/contacts', 'sales', { last_name: 'Nová', email: 'jana@x.cz', owner_id: SALES })).json()
     const b = (await req('POST', '/v1/contacts', 'sales', { last_name: 'Nová', email: 'JANA@x.cz', phone: '+420601000111', owner_id: SALES, account_id: account.id })).json()
     await req('POST', '/v1/activities', 'sales', { kind: 'call', occurred_at: '2026-12-01T10:00:00Z', contact_id: b.id })
+    const task = (await req('POST', '/v1/tasks', 'sales', { title: 'Zavolat', due_at: '2027-01-10T09:00:00Z', related: { contact_id: b.id } })).json()
     const deal = (await req('POST', '/v1/deals', 'sales', { name: 'D', account_id: account.id, primary_contact_id: b.id, pipeline_id: pipeline.id, stage_id: pipeline.stages[0]!.id, amount: czk('1.00'), owner_id: SALES })).json()
     const [c] = await candidatesFor(b.id)
     expect(contract.validateSchema('DedupeCandidate', c)).toEqual([])
@@ -66,6 +67,12 @@ describe.skipIf(!DATABASE_URL)('deduplikace, sloučení a vazby (ADR-68, ADR-79,
     expect((await req('GET', `/v1/contacts/${b.id}`, 'sales')).json()).toMatchObject({ status: 'archived', merged_into_id: a.id })
     expect((await req('GET', `/v1/activities?contact_id=${a.id}`, 'sales')).json().items).toHaveLength(1)
     expect((await req('GET', `/v1/deals/${deal.id}`, 'sales')).json().primary_contact_id).toBe(a.id)
+    // Úkol kontaktu přejde na přeživší kontakt (ADR-316) a seznam úkolů kontaktu ho najde.
+    expect((await req('GET', `/v1/tasks/${task.id}`, 'sales')).json().related).toEqual({ contact_id: a.id })
+    expect((await req('GET', `/v1/tasks?contact_id=${a.id}`, 'sales')).json().items.map((x: { id: string }) => x.id)).toEqual([task.id])
+    expect((await req('GET', `/v1/tasks?contact_id=${b.id}`, 'sales')).json().items).toEqual([])
+    // Ke sloučenému kontaktu úkol nevznikne (ADR-172).
+    expect((await req('POST', '/v1/tasks', 'sales', { title: 'X', due_at: '2027-01-10T09:00:00Z', related: { contact_id: b.id } })).statusCode).toBe(409)
     expect((await decide(res.json(), { decision: 'reject' })).statusCode).toBe(409)
   })
 

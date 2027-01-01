@@ -21,6 +21,8 @@ Pixel a přesměrování jen u příjemců se souhlasem s měřením, politiky h
 
 Engine řad, okno odesílání, stropy zpráv, zastavení a postupy jsou v `rady.md` (ADR-300 až ADR-309).
 
+Skórování, stavy a kódy předání do CRM, přepočet a metriky skóre jsou v `skore.md` (ADR-310 až ADR-319).
+
 ## Blokace odesílání
 
 `delivery.sending_gate` se stavem `blocked_restore` zastaví odesílání tenanta, zprávy čekají ve frontě `delivery.outgoing` a pokus se nepočítá. Stav nastavuje a ruší jen nástroj obnovy (`obnova-ze-zalohy.md`).

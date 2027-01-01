@@ -20,7 +20,7 @@ describe.skipIf(!DATABASE_URL)('zápis k anonymizovanému kontaktu a leadu (ADR-
   let pipeline: { id: string; stages: { id: string }[] }
   let accountId: string
   // Anonymizovaný kontakt s aktivitou, přílohou a obchodem, anonymizovaný lead s úkolem a předprodejem.
-  const c = { id: '', activityId: '', documentId: '', dealId: '' }
+  const c = { id: '', activityId: '', documentId: '', dealId: '', taskId: '' }
   const l = { id: '', taskId: '', processId: '' }
 
   const req = (method: string, url: string, who: string, payload?: object, ifMatch?: string) =>
@@ -79,6 +79,7 @@ describe.skipIf(!DATABASE_URL)('zápis k anonymizovanému kontaktu a leadu (ADR-
     c.activityId = (await activity({ contact_id: c.id })).json().id
     c.documentId = (await attachmentRow('contact', c.id, 'available')).documentId
     c.dealId = (await req('POST', '/v1/deals', 'sales', { name: 'Servis', account_id: accountId, pipeline_id: pipeline.id, stage_id: pipeline.stages[0]!.id, amount: czk('10.00'), owner_id: SALES })).json().id
+    c.taskId = (await req('POST', '/v1/tasks', 'sales', { title: 'Zavolat panu Novému', due_at: '2027-01-10T09:00:00Z', related: { contact_id: c.id } })).json().id
     await erase('contact', c.id)
 
     l.id = (await lead()).id
@@ -117,6 +118,13 @@ describe.skipIf(!DATABASE_URL)('zápis k anonymizovanému kontaktu a leadu (ADR-
     const pending = await attachmentRow('lead', l.id, 'pending')
     expectAnonymized(await req('POST', `/v1/attachments/${pending.id}/complete`, 'sales', {}, '"1"'))
     expect((await init('deal', c.dealId)).statusCode).toBe(201)
+  })
+
+  it('úkol ke kontaktu: výmaz kontaktu anonymizuje jeho úkoly a nový úkol k anonymizovanému kontaktu nevznikne (ADR-316)', async () => {
+    expectAnonymized(await req('POST', '/v1/tasks', 'sales', { title: 'Nový úkol', due_at: '2027-01-10T09:00:00Z', related: { contact_id: c.id } }))
+    const task = (await req('GET', `/v1/tasks/${c.taskId}`, 'sales')).json()
+    expect(task).toMatchObject({ title: 'anonymized', related: { contact_id: c.id } })
+    expect(task.anonymized_at).not.toBeNull()
   })
 
   it('úkol k leadu a změna názvu anonymizovaného úkolu, stav úkolu se změnit smí', async () => {

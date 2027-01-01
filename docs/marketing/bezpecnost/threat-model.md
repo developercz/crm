@@ -68,6 +68,11 @@
 | Zahlcení příjemců zprávami z řad a kampaní | okno odesílání a strop zpráv na odběratele za den a týden v bráně napříč řadami a kampaněmi | ADR-303, ADR-309 |
 | Únik údajů odběratelů přes historii řady | přehled jen s počty, běhy odběratele jen s oprávněním mk:sequences:runs_personal a auditem přístupu | ADR-305 |
 | Změna řady změní běžící běhy | neměnné verze bez práva UPDATE, běh drží verzi, připnutí verzí šablon | ADR-301 |
+| Body za klik skeneru nebo za otevření proxy | body z měření jen po ustálení rozpoznání a jen za událost human, body za otevření omezuje politika s výchozí nulou | ADR-310, `test/scoring.test.ts` |
+| Dvojí lead v CRM nebo dvojí body po opakování | klíč idempotence předání z odběratele a pořadí, klíče zdroje v historii bodů s jedinečným indexem | ADR-310, ADR-313, `test/scoring.test.ts` |
+| Přepsání změny obchodníka v CRM | Marketing zapisuje jen pole spravovaná integrací s If-Match, uživatel je zapsat nemůže, při 412 dočtení a nový zápis | ADR-235, ADR-313 |
+| Profil odběratele v historii skóre | historie jen s body a zdrojem bez zprávy a odkazu, detail jen s mk:scoring:read_personal a auditem, výmaz smaže, odvolání souhlasu s měřením odebere body z měření, uchování politikou | ADR-312 |
+| Zahlcení CRM zápisy skóre | zápis až po předání a při změně aspoň o politiku, slévání podle příznaku, outbox s odstupem a Retry-After | ADR-313 |
 | Plánovač řad zatěžuje databázi s počtem běhů | výběr jen splatných běhů nad částečným indexem materializovanou CTE, vstup do segmentu po stránkách se stropem času dotazu | ADR-302, ADR-303 |
 
 Otevřené: OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.

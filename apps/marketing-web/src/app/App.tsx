@@ -24,6 +24,8 @@ import { DeliveryStatusPage } from '../features/delivery/DeliveryStatusPage'
 import { SequencesPage } from '../features/sequences/SequencesPage'
 import { SequenceEditorPage } from '../features/sequences/SequenceEditorPage'
 import { SequenceRunPage } from '../features/sequences/SequenceRunPage'
+import { ScoringPage } from '../features/scoring/ScoringPage'
+import { ScoringRulePage } from '../features/scoring/ScoringRulePage'
 
 // Navigace Marketingu podle oprávnění z katalogu kontraktu. Položka bez oprávnění se nezobrazí, API ji stejně odmítne.
 export const NAV = [
@@ -34,6 +36,7 @@ export const NAV = [
   { to: '/segments', key: 'web.nav.segments', permission: 'mk:segments:read' },
   { to: '/campaigns', key: 'web.nav.campaigns', permission: 'mk:campaigns:read' },
   { to: '/sequences', key: 'web.nav.sequences', permission: 'mk:sequences:read' },
+  { to: '/scoring', key: 'web.nav.scoring', permission: 'mk:scoring:read' },
   { to: '/delivery', key: 'web.nav.delivery', permission: 'mk:delivery:read' },
   { to: '/suppressions', key: 'web.nav.suppressions', permission: 'mk:suppressions:read' },
   { to: '/crm-mappings', key: 'web.nav.crm_mappings', permission: 'mk:mappings:read' },
@@ -104,6 +107,9 @@ export function routes(logout: () => void): RouteObject[] {
         { path: 'sequences/new', element: <SequenceEditorPage /> },
         { path: 'sequences/:id', element: <SequenceEditorPage /> },
         { path: 'sequence-runs/:id', element: <SequenceRunPage /> },
+        { path: 'scoring', element: <ScoringPage /> },
+        { path: 'scoring/rules/new', element: <ScoringRulePage /> },
+        { path: 'scoring/rules/:id', element: <ScoringRulePage /> },
         { path: 'delivery', element: <DeliveryStatusPage /> },
         { path: 'suppressions', element: <SuppressionsPage /> },
         { path: 'crm-mappings', element: <CrmMappingsPage /> },

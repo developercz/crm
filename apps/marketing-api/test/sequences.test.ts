@@ -64,7 +64,8 @@ describe('automatické řady', () => {
   const enroll = async (sequenceId: string, subscriberId: string) => api.inject({ method: 'POST', url: `/v1/sequences/${sequenceId}/enrollments`, headers: await auth(), payload: { subscriber_id: subscriberId } })
   const run = (id: string) => env.tx(async (tx) => tx.selectFrom('sequences.runs').selectAll().where('id', '=', id).executeTakeFirstOrThrow())
   const runOf = (sequenceId: string, subscriberId: string) => env.tx(async (tx) => tx.selectFrom('sequences.runs').selectAll().where('sequence_id', '=', sequenceId).where('subscriber_id', '=', subscriberId).orderBy('entered_at', 'desc').executeTakeFirstOrThrow())
-  const steps = (runId: string) => env.tx(async (tx) => (await tx.selectFrom('sequences.run_steps').select(['step_id', 'outcome', 'detail_code']).where('run_id', '=', runId).orderBy('at').orderBy('outcome').execute()).map((r) => `${r.step_id}:${r.outcome}${r.detail_code ? `:${r.detail_code}` : ''}`))
+  // Historie kroků jde od M11 do sequences.step_log (ADR-315).
+  const steps = (runId: string) => env.tx(async (tx) => (await tx.selectFrom('sequences.step_log').select(['step_id', 'outcome', 'detail_code']).where('run_id', '=', runId).orderBy('at').orderBy('outcome').execute()).map((r) => `${r.step_id}:${r.outcome}${r.detail_code ? `:${r.detail_code}` : ''}`))
   const due = (runId: string) => env.admin.query(`UPDATE sequences.runs SET due_at = now() - interval '1 second' WHERE id = $1 AND due_at IS NOT NULL`, [runId])
   const sentTo = (address: string) => env.transport.sent.filter((m) => m.to === address)
   const subscriber = async (name: string, opts: { consent?: string; locale?: string; lead?: string; contact?: string } = {}) =>
@@ -490,7 +491,7 @@ describe('automatické řady', () => {
       const runId = (await enroll(seq.id, sub)).json().id
       await settle()
       expect(sentTo('lead.ukol@example.com')[0]!.replyTo).toBe('obchodnik@example.cz')
-      expect([...env.crm.tasks.entries()]).toEqual([[`marketing-sequence-${runId}-ukol`, { title: 'Zavolat zájemci', dueAt: expect.any(String), assigneeId: OWNER, leadId: L3 }]])
+      expect([...env.crm.tasks.entries()]).toEqual([[`marketing-sequence-${runId}-ukol`, { title: 'Zavolat zájemci', dueAt: expect.any(String), assigneeId: OWNER, leadId: L3, contactId: null }]])
       expect([...env.crm.notes.values()]).toEqual([{ subject: 'Řada odeslala nabídku', occurredAt: expect.any(String), contactId: null, leadId: L3 }])
       expect(await run(runId)).toMatchObject({ status: 'completed' })
       // Pád po zápisu: krok se zopakuje se stejným klíčem a CRM druhý úkol nezaloží.
@@ -513,12 +514,31 @@ describe('automatické řady', () => {
       expect(await steps(r2)).toEqual(['ukol2:failed:crm_timeout', 'potom:queued', 'potom:sent'])
     })
 
-    it('krok CRM bez propojeného leadu se vynechá s kódem', async () => {
+    it('krok CRM bez propojeného záznamu se vynechá s kódem', async () => {
       const seq = await published(definition([{ id: 'ukol', kind: 'crm_task', title: 'Zavolat', due_in: day }]))
       const sub = await subscriber('bez.leadu')
       const runId = (await enroll(seq.id, sub)).json().id
       await settle()
-      expect(await steps(runId)).toEqual(['ukol:skipped:crm_lead_missing'])
+      expect(await steps(runId)).toEqual(['ukol:skipped:crm_record_missing'])
+    })
+
+    it('úkol ke kontaktu bez leadu jde vlastníkovi kontaktu s vazbou na kontakt (kontrakt CRM v1.57, ADR-315)', async () => {
+      const C2 = 'a2000000-0000-4000-8000-000000000009'
+      env.crm.users = [{ id: OWNER, email: 'obchodnik@example.cz' }]
+      env.crm.put({ type: 'contact', id: C2, version: 1, email: 'kontakt.ukol@example.com', ownerId: OWNER })
+      const w = await deliver('contact.created', { record_type: 'contact', record_id: C2 })
+      expect(w.statusCode).toBe(202)
+      await env.drain()
+      const sub = await env.tx(async (tx) => (await tx.selectFrom('audience.subscribers').select('id').where('crm_contact_id', '=', C2).executeTakeFirstOrThrow()).id)
+      await env.tx(async (tx) => {
+        const purpose = await tx.selectFrom('consent.purposes').select('id').where('key', '=', 'newsletter').executeTakeFirstOrThrow()
+        await tx.insertInto('consent.states').values({ tenant_id: TENANT, subscriber_id: sub, purpose_id: purpose.id, state: 'granted', purpose_version: 1, changed_at: new Date() }).execute()
+      })
+      const seq = await published(definition([{ id: 'ukol', kind: 'crm_task', title: 'Zavolat kontaktu', due_in: day }]))
+      const runId = (await enroll(seq.id, sub)).json().id
+      await settle()
+      expect(await steps(runId)).toEqual(['ukol:done'])
+      expect(env.crm.tasks.get(`marketing-sequence-${runId}-ukol`)).toEqual({ title: 'Zavolat kontaktu', dueAt: expect.any(String), assigneeId: OWNER, leadId: null, contactId: C2 })
     })
   })
 

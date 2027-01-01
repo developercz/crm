@@ -135,3 +135,14 @@ describe('statická kontrola definice (ADR-300)', () => {
     expect(validateDefinition(null, OPTS)).toEqual([{ path: 'draft', code: 'neplatna_struktura' }])
   })
 })
+
+describe('krok zápisu skóre (ADR-315)', () => {
+  it('body jsou nenulové celé číslo v mezích', () => {
+    const def = (points: number) => ({ ...emptyDefinition('newsletter'), steps: [{ id: 'body', kind: 'score' as const, points }] })
+    expect(validateDefinition(def(10), OPTS)).toEqual([])
+    expect(validateDefinition(def(-100), OPTS)).toEqual([])
+    expect(validateDefinition(def(0), OPTS)).toEqual([{ path: 'draft.steps.0.points', code: 'neplatne_body', params: { max: 100 } }])
+    expect(validateDefinition(def(101), OPTS)).toEqual([{ path: 'draft.steps.0.points', code: 'neplatne_body', params: { max: 100 } }])
+    expect(validateDefinition(def(1.5), OPTS)).toEqual([{ path: 'draft.steps.0.points', code: 'neplatne_body', params: { max: 100 } }])
+  })
+})

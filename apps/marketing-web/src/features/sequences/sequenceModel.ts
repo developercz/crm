@@ -10,7 +10,7 @@ export type Translate = (key: string, params?: Record<string, string | number>) 
 export type FieldIssue = { field: string; message: string }
 export type Place = { parentId: string | null; branch: 'then' | 'else' | null }
 
-export const ADDABLE: readonly StepKind[] = ['email', 'wait', 'wait_event', 'branch', 'crm_task', 'crm_activity', 'exit']
+export const ADDABLE: readonly StepKind[] = ['email', 'wait', 'wait_event', 'branch', 'crm_task', 'crm_activity', 'score', 'exit']
 const EMPTY_DURATION: Duration = { days: 1, hours: 0, minutes: 0 }
 
 // Nové id kroku jedinečné v řadě: druh a pořadové číslo.
@@ -34,6 +34,8 @@ export function newStep(def: Definition, kind: StepKind): Step {
       return { id, kind, title: '', due_in: { ...EMPTY_DURATION } }
     case 'crm_activity':
       return { id, kind, subject: '' }
+    case 'score':
+      return { id, kind, points: 10 }
     case 'exit':
       return { id, kind }
   }
@@ -117,6 +119,9 @@ export function errorsByStep(def: Definition, errors: readonly FieldIssue[]): Ma
 export const durationText = (d: Duration, t: Translate) =>
   [d.days ? t('web.sequences.days', { count: d.days }) : null, d.hours ? t('web.sequences.hours', { count: d.hours }) : null, d.minutes ? t('web.sequences.minutes', { count: d.minutes }) : null].filter(Boolean).join(' ') || t('web.sequences.now')
 
+// Body kroku zápisu skóre z textu pole. Neplatný text dá NaN a kontrola ho odmítne se stejnou cestou jako API.
+export const parsePoints = (v: string) => (/^-?\d{1,4}$/.test(v.trim()) ? Number(v.trim()) : Number.NaN)
+
 // Popisek kroku v seznamu: druh a nejdůležitější vlastnost.
 export function stepSummary(step: Step, t: Translate, names: { template(id: string): string | null; form(id: string): string | null }): string {
   switch (step.kind) {
@@ -132,6 +137,8 @@ export function stepSummary(step: Step, t: Translate, names: { template(id: stri
       return step.title || t('web.sequences.no_text')
     case 'crm_activity':
       return step.subject || t('web.sequences.no_text')
+    case 'score':
+      return t('web.sequences.score_summary', { points: step.points })
     case 'exit':
       return ''
   }

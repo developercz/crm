@@ -32,7 +32,16 @@ export type Engagement = {
   clicks: { unique: number; total: number; suspected_bot: number }
 }
 
+// Lidská událost měření pro skórování (ADR-310). settleAfter je okamžik, po kterém se označení události už nezmění
+// (okno hromadného klikání skeneru), teprve pak smí příjemce událost použít.
+export type HumanEvent = { eventId: string; subscriberId: string; type: 'open' | 'click'; occurredAt: Date; settleAfter: Date }
+export type EventInfo = { subscriberId: string; type: 'open' | 'click'; classification: string; host: string | null; occurredAt: Date }
+
 export type TrackingPort = {
+  // Volitelný port posluchačů lidských událostí v transakci zápisu události (skórování, ADR-310).
+  onHumanEvent(listener: (tx: TenantTx, event: HumanEvent) => Promise<void>): void
+  // Aktuální označení události a host cíle odkazu u kliku, null když událost už neexistuje (odvolání, výmaz, uchování).
+  eventInfo(tx: TenantTx, eventId: string): Promise<EventInfo | null>
   // Přístroj pro složení zprávy, nebo null, když příjemce souhlas s měřením nemá. Bez něj zpráva jde beze změny.
   begin(tx: TenantTx, input: { messageId: string; subscriberId: string; kind: string; refId: string }): Promise<Instrumenter | null>
   // Počty otevření a kliků zpráv daného druhu a odkazu, strojové události zvlášť (přehled kampaně, ADR-297).
@@ -171,7 +180,28 @@ export function trackingModule(deps: TrackingDeps): { module: ModuleDefinition; 
   }
   deps.segments.registerProvider(engagementProvider)
 
+  const humanListeners: ((tx: TenantTx, event: HumanEvent) => Promise<void>)[] = []
+
   const port: TrackingPort = {
+    onHumanEvent(listener) {
+      humanListeners.push(listener)
+    },
+    async eventInfo(tx, eventId) {
+      const e = await tx.selectFrom('tracking.events').select(['subscriber_id', 'type', 'classification', 'message_id', 'link_idx', 'occurred_at']).where('id', '=', eventId).executeTakeFirst()
+      if (!e) return null
+      let host: string | null = null
+      if (e.type === 'click' && e.link_idx !== null) {
+        const link = await tx.selectFrom('tracking.links').select('url').where('message_id', '=', e.message_id).where('idx', '=', e.link_idx).executeTakeFirst()
+        if (link) {
+          try {
+            host = new URL(link.url).hostname.toLowerCase()
+          } catch {
+            host = null
+          }
+        }
+      }
+      return { subscriberId: e.subscriber_id, type: e.type as 'open' | 'click', classification: e.classification, host, occurredAt: e.occurred_at }
+    },
     async begin(tx, input) {
       if (!(await deps.consent.mayTrack(tx, input.subscriberId))) return null
       const links: { idx: number; linkId: string; url: string }[] = []
@@ -249,7 +279,8 @@ export function trackingModule(deps: TrackingDeps): { module: ModuleDefinition; 
         appleProxy: blockListOf(await policy<string[]>(tx, 'tracking_apple_proxy_cidrs')),
       }
       const c = classify({ type, method, ip: ctx.ip, userAgent: ctx.headers['user-agent'], headers: ctx.headers, secondsSinceComposed: (Date.now() - m.composed_at.getTime()) / 1000 }, rules)
-      await tx.insertInto('tracking.events').values({ tenant_id: tenantId, message_id: messageId, subscriber_id: m.subscriber_id, type, link_idx: linkIdx, classification: c.classification, signals: c.signals, occurred_at: new Date() }).execute()
+      const occurredAt = new Date()
+      const inserted = await tx.insertInto('tracking.events').values({ tenant_id: tenantId, message_id: messageId, subscriber_id: m.subscriber_id, type, link_idx: linkIdx, classification: c.classification, signals: c.signals, occurred_at: occurredAt }).returning('id').executeTakeFirstOrThrow()
       deps.metrics?.trackingEvents.inc({ type, classification: c.classification })
       for (const s of c.signals) deps.metrics?.trackingSignals.inc({ type, signal: s })
       if (type === 'click') {
@@ -264,6 +295,12 @@ export function trackingModule(deps: TrackingDeps): { module: ModuleDefinition; 
                                WHERE message_id = ${messageId}::uuid AND type = 'click' AND occurred_at >= ${since} AND NOT (${burst} = ANY(signals))`.execute(tx)
           if (Number(r.numAffectedRows ?? 0)) deps.metrics?.trackingSignals.inc({ type, signal: burst }, Number(r.numAffectedRows))
         }
+      }
+      // Posluchači dostanou jen lidskou událost a použijí ji až po okně hromadného klikání, kdy se označení už nezmění.
+      if (c.classification === 'human' && humanListeners.length) {
+        const burstSeconds = await policy<number>(tx, 'tracking_scanner_burst_seconds')
+        const event: HumanEvent = { eventId: inserted.id, subscriberId: m.subscriber_id, type, occurredAt, settleAfter: new Date(occurredAt.getTime() + (burstSeconds + 5) * 1000) }
+        for (const l of humanListeners) await l(tx, event)
       }
       return 'recorded'
     })

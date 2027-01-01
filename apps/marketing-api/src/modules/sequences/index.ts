@@ -13,6 +13,7 @@ import type { AudiencePort } from '../audience/index.js'
 import type { ConsentPort } from '../consent/index.js'
 import type { DeliveryPort, OutgoingEntry, SettleOutcome } from '../delivery/index.js'
 import type { FormsPort } from '../forms/index.js'
+import type { ScoringPort } from '../scoring/index.js'
 import type { SegmentsPort } from '../segments/index.js'
 import type { SettingsPort } from '../settings/index.js'
 import type { TemplatesPort } from '../templates/index.js'
@@ -33,7 +34,8 @@ export type CrmTarget = { contactId: string | null; leadId: string | null; owner
 export type CrmAdapter = {
   connected(tenantId: string): boolean
   target(tx: TenantTx, subscriberId: string): Promise<CrmTarget | null>
-  createTask(tenantId: string, input: { title: string; dueAt: string; assigneeId: string; leadId: string }, idempotencyKey: string): Promise<void>
+  // Úkol k leadu, a když odběratel lead nemá, ke kontaktu (kontrakt CRM v1.57, ADR-315). Právě jedna vazba.
+  createTask(tenantId: string, input: { title: string; dueAt: string; assigneeId: string; leadId: string | null; contactId: string | null }, idempotencyKey: string): Promise<void>
   createNote(tenantId: string, input: { subject: string; occurredAt: string; contactId: string | null; leadId: string | null }, idempotencyKey: string): Promise<void>
 }
 
@@ -54,6 +56,7 @@ export type SequencesDeps = {
   consent: ConsentPort
   delivery: DeliveryPort
   forms: FormsPort
+  scoring: ScoringPort
   segments: SegmentsPort
   settings: SettingsPort
   templates: TemplatesPort
@@ -177,9 +180,10 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
     )
   }
 
+  // Historie kroků jde od M11 do sequences.step_log, run_steps se jen čte (ADR-315).
   const logStep = async (tx: TenantTx, run: Pick<RunRow, 'id' | 'sequence_id' | 'version'>, step: { id: string; kind: Step['kind'] }, outcome: string, detail: string | null = null) => {
     await tx
-      .insertInto('sequences.run_steps')
+      .insertInto('sequences.step_log')
       .values({ tenant_id: tx.tenantId, run_id: run.id, step_id: step.id, outcome, sequence_id: run.sequence_id, version: run.version, kind: step.kind, detail_code: detail, at: new Date() })
       .onConflict((oc) => oc.doNothing())
       .execute()
@@ -370,6 +374,11 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
       for (const seq of await activeByTrigger(tx, 'form_submitted')) if ((seq.definition.trigger as Extract<Trigger, { type: 'form_submitted' }>).form_id === formId) await enroll(tx, seq, c.subscriberId, 'form_submitted')
     }
   })
+  // Předání obchodníkovi ze skórování a vynulování skóre diskvalifikací zastaví běhy (ADR-304, ADR-314).
+  deps.scoring.onHandover((tx, ids) => port.handOver(tx, ids))
+  deps.scoring.onReset(async (tx, ids) => {
+    await stopSubscribers(tx, ids, 'lead_status')
+  })
   deps.audience.onLifecycle(async (tx, e) => {
     await stopSubscribers(tx, e.subscriberIds, e.type)
     if (e.type === 'erased') await tx.deleteFrom('sequences.segment_members').where('subscriber_id', 'in', e.subscriberIds).execute()
@@ -497,6 +506,13 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
           await setState(tx, run.id, { step_state: 'crm_pending', due_at: addMinutes(new Date(), LEASE_SECONDS / 60), lease_until: addMinutes(new Date(), LEASE_SECONDS / 60) })
           return op
         }
+        case 'score': {
+          // Zápis skóre s klíčem z id běhu a kroku, opakování body nepřičte znovu (ADR-315).
+          const r = await deps.scoring.addFromSequence(tx, run.subscriber_id, { sequenceId: run.sequence_id, points: s.points, ref: `${run.id}:${s.id}` })
+          await logStep(tx, run, s, r === 'skipped' ? 'skipped' : 'done', r === 'skipped' ? 'not_scorable' : null)
+          next = nextAfter(def, s.id)
+          break
+        }
         case 'exit': {
           await finish(tx, [run.id], 'completed', 'completed')
           return null
@@ -510,8 +526,8 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
     throw new PermanentError('sequence_step_limit')
   }
 
-  // Zápis do CRM pro krok úkolu nebo poznámky, nebo důvod vynechání (ADR-306). Úkol jde jen k propojenému leadu
-  // s vlastníkem, protože úkol v CRM nejde navázat na kontakt. Poznámka jde ke kontaktu i leadu.
+  // Zápis do CRM pro krok úkolu nebo poznámky, nebo důvod vynechání (ADR-306). Úkol jde k propojenému leadu a bez leadu
+  // ke kontaktu (kontrakt CRM v1.57, ADR-315) pro vlastníka záznamu. Poznámka jde ke kontaktu i leadu.
   async function crmOperation(tx: TenantTx, run: RunRow, s: Extract<Step, { kind: 'crm_task' | 'crm_activity' }>): Promise<CrmOp | { skip: string }> {
     const adapter = crm
     if (!adapter || !adapter.connected(tx.tenantId)) return { skip: 'crm_not_connected' }
@@ -519,11 +535,11 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
     const key = `marketing-sequence-${run.id}-${s.id}`
     const tenantId = tx.tenantId
     if (s.kind === 'crm_task') {
-      if (!target?.leadId) return { skip: 'crm_lead_missing' }
+      if (!target?.leadId && !target?.contactId) return { skip: 'crm_record_missing' }
       if (!target.ownerId) return { skip: 'crm_owner_missing' }
       // Termín od začátku kroku, opakovaný pokus ho neposune.
       const dueAt = addMinutes(run.step_started_at ?? new Date(), minutesOf(s.due_in)).toISOString()
-      const input = { title: s.title, dueAt, assigneeId: target.ownerId, leadId: target.leadId }
+      const input = { title: s.title, dueAt, assigneeId: target.ownerId, leadId: target.leadId, contactId: target.leadId ? null : target.contactId }
       return { runId: run.id, stepId: s.id, kind: s.kind, key, call: () => adapter.createTask(tenantId, input, key) }
     }
     if (!target?.contactId && !target?.leadId) return { skip: 'crm_record_missing' }
@@ -731,6 +747,28 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
 
   // ---------- odpovědi ----------
 
+  // Historie kroků ze starší tabulky run_steps a z step_log od M11. Klíč záznamu je stejný, během nasazení ho mohly
+  // zapsat obě verze, proto se počítá jednou (ADR-315).
+  const stepRows = async (tx: TenantTx, runId: string) =>
+    (
+      await sql<{ step_id: string; kind: string; outcome: string; detail_code: string | null; at: Date }>`
+        SELECT DISTINCT ON (step_id, outcome) step_id, kind, outcome, detail_code, at FROM (
+          SELECT step_id, kind, outcome, detail_code, at FROM sequences.run_steps WHERE run_id = ${runId}::uuid
+          UNION ALL
+          SELECT step_id, kind, outcome, detail_code, at FROM sequences.step_log WHERE run_id = ${runId}::uuid) x
+        ORDER BY step_id, outcome, at`.execute(tx)
+    ).rows.sort((a, b) => a.at.getTime() - b.at.getTime() || a.outcome.localeCompare(b.outcome))
+
+  const stepCounts = async (tx: TenantTx, sequenceId: string, version: number | undefined) =>
+    (
+      await sql<{ step_id: string; outcome: string; n: number }>`
+        SELECT step_id, outcome, count(*)::int AS n FROM (
+          SELECT run_id, step_id, outcome FROM sequences.run_steps WHERE sequence_id = ${sequenceId}::uuid AND (${version ?? null}::int IS NULL OR version = ${version ?? null}::int)
+          UNION
+          SELECT run_id, step_id, outcome FROM sequences.step_log WHERE sequence_id = ${sequenceId}::uuid AND (${version ?? null}::int IS NULL OR version = ${version ?? null}::int)) x
+        GROUP BY step_id, outcome`.execute(tx)
+    ).rows
+
   const runCounts = async (tx: TenantTx, ids: string[], version?: number) => {
     const out = new Map<string, { active: number; completed: number; stopped: number }>()
     for (const id of ids) out.set(id, { active: 0, completed: 0, stopped: 0 })
@@ -768,7 +806,7 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
 
   const runDetail = async (tx: TenantTx, r: RunRow) => {
     const seq = await loadSeq(tx, r.sequence_id)
-    const steps = await tx.selectFrom('sequences.run_steps').select(['step_id', 'kind', 'outcome', 'detail_code', 'at']).where('run_id', '=', r.id).orderBy('at').orderBy('outcome').execute()
+    const steps = await stepRows(tx, r.id)
     return {
       ...runBrief(r, seq?.name ?? ''),
       subscriber_id: r.subscriber_id,
@@ -822,7 +860,7 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
     module: {
       id: 'sequences',
       category: 'domain',
-      dependsOn: ['tenants', 'settings', 'audience', 'consent', 'delivery', 'forms', 'templates', 'segments', 'tracking'],
+      dependsOn: ['tenants', 'settings', 'audience', 'consent', 'delivery', 'forms', 'templates', 'segments', 'tracking', 'scoring'],
       schema: 'sequences',
       operations: {
         async listSequences(ctx) {
@@ -979,14 +1017,9 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
             .select(['step_id', (eb) => eb.fn.countAll<string>().as('n')])
             .where('sequence_id', '=', s.id)
             .where('status', '=', 'active')
-          let stepsQ = ctx.tx
-            .selectFrom('sequences.run_steps')
-            .select(['step_id', 'outcome', (eb) => eb.fn.countAll<string>().as('n')])
-            .where('sequence_id', '=', s.id)
           if (version !== undefined) {
             runsQ = runsQ.where('version', '=', version)
             waitingQ = waitingQ.where('version', '=', version)
-            stepsQ = stepsQ.where('version', '=', version)
           }
           const runs = { active: 0, completed: 0, stopped: 0 }
           const exits: Record<string, number> = {}
@@ -996,7 +1029,7 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
           }
           const waiting = new Map((await waitingQ.groupBy('step_id').execute()).map((r) => [r.step_id, Number(r.n)]))
           const outcomes = new Map<string, Record<string, number>>()
-          for (const r of await stepsQ.groupBy(['step_id', 'outcome']).execute()) outcomes.set(r.step_id, { ...(outcomes.get(r.step_id) ?? {}), [r.outcome]: Number(r.n) })
+          for (const r of await stepCounts(ctx.tx, s.id, version)) outcomes.set(r.step_id, { ...(outcomes.get(r.step_id) ?? {}), [r.outcome]: r.n })
           // Pořadí kroků podle zvolené nebo poslední publikované verze, kroky jiných verzí za nimi.
           const v = version ?? s.published_version
           const order = v ? walk(await definitionOf(ctx.tx, s.id, v).catch(() => ({ steps: [] }) as unknown as Definition)).map((l) => l.step.id) : []
