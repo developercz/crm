@@ -46,7 +46,7 @@ COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /src/apps/marketing-api/dist ./dist
 COPY apps/marketing-api/migrations ./migrations
-COPY docs/marketing/api/marketing-openapi-v0.5.yaml ./contract/marketing-openapi.yaml
+COPY docs/marketing/api/marketing-openapi-v0.6.yaml ./contract/marketing-openapi.yaml
 COPY docs/marketing/provoz/schemas ./contract/schemas
 COPY i18n/marketing ./i18n/messages
 # Uživatel nonroot (65532) bez práv k zápisu do /app. Souborový systém je v Kubernetes jen pro čtení.

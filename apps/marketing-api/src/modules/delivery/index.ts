@@ -656,6 +656,17 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     })
   }
 
+  // Důvod ručního zastavení a obnovení do auditu (ADR-298): kód z výčtu kontraktu a volitelná poznámka bez osobních
+  // údajů. Kód other vyžaduje poznámku. Poznámka s e-mailovou adresou nebo telefonním číslem se odmítne, protože audit
+  // osobní údaje nenese a poznámka se z něj nemaže.
+  const bulkReason = (body: unknown): { code: string; note: string | null } => {
+    const b = body as { reason_code: string; note?: string | null }
+    const note = b.note?.trim() ? b.note.trim() : null
+    if (b.reason_code === 'other' && !note) throw problems.validation([{ field: 'note', message: msg('api.delivery.poznamka_povinna') }])
+    if (note && (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(note) || /(?:\+?\d[\s./-]?){9,}/.test(note))) throw problems.validation([{ field: 'note', message: msg('api.delivery.poznamka_osobni_udaj') }])
+    return { code: b.reason_code, note }
+  }
+
   const ensureWarmup = (tx: TenantTx) => tx.insertInto('delivery.warmup').values({ tenant_id: tx.tenantId, changed_at: new Date(), changed_by: null }).onConflict((oc) => oc.column('tenant_id').doNothing()).execute()
 
   return {
@@ -700,12 +711,13 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
         },
         // Ruční zastavení hromadného odesílání tenanta, například při podezření na únik seznamu. Transakční zprávy běží dál.
         async pauseBulkSending(ctx) {
+          const reason = bulkReason(ctx.body)
           await ensureWarmup(ctx.tx)
           const w = await ctx.tx.selectFrom('delivery.warmup').select(['state', 'version']).executeTakeFirstOrThrow()
           requireVersion(ctx.ifMatch, w.version)
           if (w.state !== 'paused') {
             await ctx.tx.updateTable('delivery.warmup').set((eb) => ({ state: 'paused', reason: 'manual', changed_at: new Date(), changed_by: ctx.principal.id, version: eb('version', '+', 1) })).execute()
-            await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'delivery.bulk_paused', entityType: 'delivery', entityId: null, changedFields: ['manual'], correlationId: ctx.correlationId })
+            await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'delivery.bulk_paused', entityType: 'delivery', entityId: null, changedFields: ['manual'], correlationId: ctx.correlationId, reasonCode: reason.code, note: reason.note })
             deps.metrics?.warmupTransitions.inc({ to: 'paused', reason: 'manual' })
           }
           const body = await statusBody(ctx.tx)
@@ -713,12 +725,13 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
         },
         // Obnovení po zastavení. Okno reputace začne znovu, aby staré odrazy obnovení hned nezastavily (ADR-278).
         async resumeBulkSending(ctx) {
+          const reason = bulkReason(ctx.body)
           await ensureWarmup(ctx.tx)
           const w = await ctx.tx.selectFrom('delivery.warmup').select(['state', 'version']).executeTakeFirstOrThrow()
           requireVersion(ctx.ifMatch, w.version)
           if (w.state !== 'paused') throw problems.conflict(msg('api.delivery.odesilani_neni_zastavene'))
           await ctx.tx.updateTable('delivery.warmup').set((eb) => ({ state: 'slowed', reason: null, evaluated_since: new Date(), bounce_rate: null, complaint_rate: null, sample: 0, changed_at: new Date(), changed_by: ctx.principal.id, version: eb('version', '+', 1) })).execute()
-          await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'delivery.bulk_resumed', entityType: 'delivery', entityId: null, correlationId: ctx.correlationId })
+          await writeAudit(ctx.tx, { actorType: 'user', actorId: ctx.principal.id, action: 'delivery.bulk_resumed', entityType: 'delivery', entityId: null, correlationId: ctx.correlationId, reasonCode: reason.code, note: reason.note })
           deps.metrics?.warmupTransitions.inc({ to: 'slowed', reason: 'manual_resume' })
           const body = await statusBody(ctx.tx)
           return { status: 200, body, headers: { ETag: `"${body.version}"` } }

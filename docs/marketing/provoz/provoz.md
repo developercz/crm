@@ -13,6 +13,10 @@
 | MarketingComplaintRateHigh, MarketingComplaintRateCritical, MarketingBounceRateHigh, MarketingBulkSendingPaused, MarketingTransactionalQueueStuck, MarketingDeliveryUncertain, MarketingDeliveryFailed, MarketingProviderAccountError, MarketingProviderEventsRejected, MarketingSenderDomainUnhealthy | Doručení přes Amazon SES, nahřívání a reputace, postup v `doruceni.md` (ADR-279). |
 | MarketingAccessTokenLifetimeRejected | Realm marketing vydává tokeny delší než 5 minut nebo bez iat. Opravte nastavení realmu v Terraformu. |
 
+## Měření otevření a kliků
+
+Pixel a přesměrování jen u příjemců se souhlasem s měřením, politiky heuristik, uchování, rotace klíčů odkazů a metriky `marketing_tracking_*` popisuje `mereni.md` (ADR-292 až ADR-297). Alert zatím nemá, selhání zápisu událostí nezastaví přesměrování.
+
 ## Blokace odesílání
 
 `delivery.sending_gate` se stavem `blocked_restore` zastaví odesílání tenanta, zprávy čekají ve frontě `delivery.outgoing` a pokus se nepočítá. Stav nastavuje a ruší jen nástroj obnovy (`obnova-ze-zalohy.md`).

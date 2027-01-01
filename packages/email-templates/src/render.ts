@@ -115,10 +115,15 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
     return v
   }
 
+  // Přepsané adresy podle id odkazu. Textová verze vezme tutéž adresu jako HTML, odkaz se přepíše jen jednou.
+  const rewritten = new Map<string, string>()
   const linkHref = (href: string, id: string) => {
     links.push({ id, href })
-    return ctx.rewriteLink ? ctx.rewriteLink(href, id) : href
+    const out = ctx.rewriteLink ? ctx.rewriteLink(href, id) : href
+    rewritten.set(id, out)
+    return out
   }
+  const shownHref = (href: string, id: string) => rewritten.get(id) ?? href
 
   // Vnitřek textu pro HTML. Konec řádku v textu je <br>.
   const inlineHtml = (nodes: Inline[], path: string, blockId: string, counter: { n: number }, linkColor: string): string =>
@@ -137,15 +142,17 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
       })
       .join('')
 
-  const inlineText = (nodes: Inline[], path: string): string =>
+  // Id odkazů v textu se počítají stejně jako v HTML (blok a pořadí), aby text dostal stejnou přepsanou adresu.
+  const inlineText = (nodes: Inline[], path: string, blockId: string, counter: { n: number }): string =>
     nodes
       .map((n, i) => {
         const p = `${path}.${i}`
         if (n.type === 'var') return value(n, p)
         if (n.type === 'link') {
-          const label = inlineText(n.children, `${p}.children`)
-          if (label === n.href || `mailto:${label}` === n.href || `tel:${label}` === n.href) return label
-          return `${label} (${n.href})`
+          const href = shownHref(n.href, `${blockId}-${++counter.n}`)
+          const label = inlineText(n.children, `${p}.children`, blockId, counter)
+          if (href === n.href && (label === n.href || `mailto:${label}` === n.href || `tel:${label}` === n.href)) return label
+          return `${label} (${href})`
         }
         return n.text
       })
@@ -165,13 +172,15 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
       .join('')
   }
 
-  const richText = (rich: RichText, path: string) =>
-    rich
+  const richText = (rich: RichText, path: string, blockId: string) => {
+    const counter = { n: 0 }
+    return rich
       .map((b, i) => {
-        if (b.type === 'paragraph') return inlineText(b.children, `${path}.${i}.children`)
-        return b.items.map((item, j) => `${b.ordered ? `${j + 1}.` : '-'} ${inlineText(item, `${path}.${i}.items.${j}`)}`).join('\n')
+        if (b.type === 'paragraph') return inlineText(b.children, `${path}.${i}.children`, blockId, counter)
+        return b.items.map((item, j) => `${b.ordered ? `${j + 1}.` : '-'} ${inlineText(item, `${path}.${i}.items.${j}`, blockId, counter)}`).join('\n')
       })
       .join('\n\n')
+  }
 
   // Obsah jednoho bloku jako buňka tabulky a jako text.
   const contentHtml = (b: ContentBlock, path: string, width: number): string => {
@@ -202,16 +211,17 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
   const contentText = (b: ContentBlock, path: string): string => {
     switch (b.type) {
       case 'heading':
-        return inlineText(b.text[L]!, `${path}.text.${L}`)
+        return inlineText(b.text[L]!, `${path}.text.${L}`, b.id, { n: 0 })
       case 'text':
-        return richText(b.content[L]!, `${path}.content.${L}`)
+        return richText(b.content[L]!, `${path}.content.${L}`, b.id)
       case 'image': {
         const alt = b.alt[L]!.trim()
-        if (!alt) return b.href ? b.href : ''
-        return b.href ? `[${alt}] (${b.href})` : `[${alt}]`
+        const href = b.href ? shownHref(b.href, `${b.id}-1`) : null
+        if (!alt) return href ?? ''
+        return href ? `[${alt}] (${href})` : `[${alt}]`
       }
       case 'button':
-        return `${b.label[L]}: ${b.href[L]}`
+        return `${b.label[L]}: ${shownHref(b.href[L]!, `${b.id}-1`)}`
       case 'divider':
         return '----------'
       case 'spacer':
@@ -261,14 +271,14 @@ export function renderEmail(content: TemplateContent, ctx: RenderContext): Rende
       const footerLink = (l: { label: string; url: string }) => `<a href="${escapeHtml(l.url)}" style="${style({ color: theme.link_color, 'text-decoration': 'underline' })}">${escapeHtml(l.label)}</a>`
       const inner = `${note ? `${note}<div style="${style({ height: '12px', 'font-size': '0', 'line-height': '0' })}">&nbsp;</div>` : ''}<p style="${style({ margin: '0 0 12px', ...small })}">${lines}</p><p style="${style({ margin: '0', ...small })}">${footerLink(f.preferences)} &middot; ${footerLink(f.unsubscribe)}</p>`
       htmlRows.push(cell({ ...b, padding: b.padding ?? 'large' }, inner))
-      textParts.push(['----------', ...(b.note ? [richText(b.note[L]!, `${path}.note.${L}`)] : []), [f.notice, ...f.identity].join('\n'), `${f.preferences.label}: ${f.preferences.url}`, `${f.unsubscribe.label}: ${f.unsubscribe.url}`].join('\n\n'))
+      textParts.push(['----------', ...(b.note ? [richText(b.note[L]!, `${path}.note.${L}`, b.id)] : []), [f.notice, ...f.identity].join('\n'), `${f.preferences.label}: ${f.preferences.url}`, `${f.unsubscribe.label}: ${f.unsubscribe.url}`].join('\n\n'))
     } else {
       htmlRows.push(cell(b, contentHtml(b, path, INNER), alignOf(b)))
       textParts.push(contentText(b, path))
     }
   })
 
-  const subject = oneLine(inlineText(content.subject[L] as PlainInline[], `content.subject.${L}`))
+  const subject = oneLine(inlineText(content.subject[L] as PlainInline[], `content.subject.${L}`, 'subject', { n: 0 }))
   const preheader = oneLine(content.preheader[L]!)
   const html = [
     '<!doctype html>',

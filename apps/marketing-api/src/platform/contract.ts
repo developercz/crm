@@ -6,7 +6,7 @@ import { msg, type FieldError, type Msg } from './problem.js'
 
 // Kontrakt Marketingu je jediný zdroj tras, validace a oprávnění (ADR-222, ADR-240). Porušení pravidel zastaví start.
 
-export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete' | 'options'
+export type Method = 'get' | 'head' | 'post' | 'put' | 'patch' | 'delete' | 'options'
 export const PROCESSES = ['api', 'public', 'inbound'] as const
 export type RouteProcess = (typeof PROCESSES)[number]
 // Proces worker nemá trasy, zpracovává frontu a úlohy.
@@ -46,7 +46,9 @@ export type Contract = {
   validatePolicies(values: Record<string, unknown>): FieldError[]
 }
 
-const METHODS: Method[] = ['get', 'post', 'put', 'patch', 'delete', 'options']
+// HEAD jen výslovně v kontraktu, automatické trasy HEAD aplikace nevytváří (exposeHeadRoutes false). Přesměrování měření
+// ji potřebuje kvůli skenerům, které odkaz ověřují bez stažení (ADR-294).
+const METHODS: Method[] = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
 // Rozšíření operace, která vrstva kontraktu zná. Jiné x-* na operaci zastaví start, aby neznámé pravidlo nebylo tiše ignorováno.
 const KNOWN_OP_EXTENSIONS = new Set(['x-process', 'x-required-permissions', 'x-inbound-source', 'x-public-cors', 'x-public-format'])
 const BODY_TYPES = new Set(['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data'])
@@ -137,9 +139,11 @@ export function checkContractRules(doc: Doc): string[] {
           if (op['x-public-cors'] !== undefined && op['x-public-cors'] !== 'form') errors.push(`${id}: neznámá hodnota x-public-cors`)
           if (op['x-public-format'] !== undefined && !['json', 'html', 'text', 'auto'].includes(op['x-public-format'])) errors.push(`${id}: neznámá hodnota x-public-format`)
           if (method === 'options' && op['x-public-cors'] !== 'form') errors.push(`${id}: OPTIONS jen pro CORS formulářů`)
+          if (method === 'head' && !item.get) errors.push(`${id}: HEAD jen u cesty s GET`)
         }
       }
       if (method === 'options' && proc !== 'public') errors.push(`${id}: OPTIONS jen na veřejném hostu`)
+      if (method === 'head' && proc !== 'public') errors.push(`${id}: HEAD jen na veřejném hostu`)
       // text/plain jen u příjmu webhooků, Amazon SNS posílá JSON s tímto typem (ADR-275). Tělo čte až ověřovač podpisu.
       for (const ct of Object.keys(op.requestBody?.content ?? {})) if (!BODY_TYPES.has(ct) && !(proc === 'inbound' && ct === 'text/plain')) errors.push(`${id}: nepodporovaný typ těla ${ct}`)
     }

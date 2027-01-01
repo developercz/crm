@@ -12,6 +12,7 @@ import { decodeCursor, encodeCursor } from '../cursor.js'
 import type { AudiencePort } from '../audience/index.js'
 import type { ConsentPort } from '../consent/index.js'
 import type { DeliveryPort } from '../delivery/index.js'
+import type { TrackingPort } from '../tracking/index.js'
 
 // Výmaz v Marketingu (ADR-225, ADR-244, ADR-269). Modul vlastní průběh výmazu, žádosti o výmaz odběratele bez vazby
 // na CRM a deník výmazů, data maže přes porty modulů, které je vlastní. Adresa zůstane jen jako klíčovaný otisk
@@ -64,7 +65,7 @@ type RequestRow = {
 
 const REQUEST_COLUMNS = ['id', 'subscriber_id', 'state', 'reason_code', 'requested_by', 'requested_at', 'due_at', 'decided_by', 'decided_at', 'rejection_code', 'counts', 'version'] as const
 
-export function privacyModule(deps: { journals: Journals; policies: PolicyReader; metrics: Metrics | null; audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort }): { module: ModuleDefinition; port: PrivacyPort } {
+export function privacyModule(deps: { journals: Journals; policies: PolicyReader; metrics: Metrics | null; audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; tracking: TrackingPort }): { module: ModuleDefinition; port: PrivacyPort } {
   const wipe = async (tx: TenantTx, subscriberIds: string[], hashes: Buffer[]) => {
     const subs = await deps.audience.getMany(tx, subscriberIds)
     const all = new Map<string, Buffer>()
@@ -72,6 +73,8 @@ export function privacyModule(deps: { journals: Journals; policies: PolicyReader
     // Odběratel s adresou ze zahrnutého záznamu CRM, i když nemá odkaz na CRM (přihlásil se formulářem).
     for (const s of await deps.audience.findByHashes(tx, [...all.values()])) if (!subscriberIds.includes(s.id)) subscriberIds = [...subscriberIds, s.id]
     const consent = await deps.consent.eraseFor(tx, subscriberIds)
+    // Události měření se smažou a zprávy odpojí, tokeny v doručených zprávách už nic nezapíšou (ADR-295).
+    await deps.tracking.eraseFor(tx, subscriberIds)
     for (const h of all.values()) {
       await deps.delivery.suppress(tx, h, 'erasure', null)
       await deps.delivery.forgetHash(tx, h)
@@ -206,7 +209,7 @@ export function privacyModule(deps: { journals: Journals; policies: PolicyReader
     module: {
       id: 'privacy',
       category: 'domain',
-      dependsOn: ['tenants', 'audience', 'consent', 'delivery'],
+      dependsOn: ['tenants', 'audience', 'consent', 'delivery', 'tracking'],
       schema: 'privacy',
       operations: {
         async listErasureRequests(ctx) {
