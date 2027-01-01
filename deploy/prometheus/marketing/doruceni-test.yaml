@@ -1,7 +1,8 @@
 # Jednotkové testy alertů doručení Marketingu pro promtool test rules (ADR-279). Soubor pravidel vytvoří
-# deploy/check-marketing.py z PrometheusRule marketing.
+# deploy/check-marketing.py z PrometheusRule marketing. Soubor pravidel SLO marketing-slo.rules.yaml se načte také.
 rule_files:
   - marketing.rules.yaml
+  - marketing-slo.rules.yaml
 evaluation_interval: 1m
 tests:
   # Míra stížností 0,15 % vyvolá warning po 15 minutách, 0,3 % critical po 5 minutách.
@@ -22,6 +23,7 @@ tests:
             exp_annotations:
               summary: Míra stížností hromadných e-mailů je 0,1 % nebo víc, Gmail vyžaduje méně
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingcomplaintratehigh
       - eval_time: 27m
         alertname: MarketingComplaintRateCritical
         exp_alerts: []
@@ -32,6 +34,7 @@ tests:
             exp_annotations:
               summary: Míra stížností hromadných e-mailů dosáhla 0,3 %, Gmail a Yahoo přestávají zprávy doručovat
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingcomplaintratecritical
       - eval_time: 32m
         alertname: MarketingBounceRateHigh
         exp_alerts: []
@@ -53,6 +56,7 @@ tests:
             exp_annotations:
               summary: Hromadné odesílání tenanta je zastavené pro reputaci nebo ručně a čeká na obnovení
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingbulksendingpaused
       - eval_time: 10m
         alertname: MarketingTransactionalQueueStuck
         exp_alerts: []
@@ -63,6 +67,7 @@ tests:
             exp_annotations:
               summary: Potvrzovací e-maily čekají ve frontě déle než 15 minut
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingtransactionalqueuestuck
 
   # Odmítnuté události poskytovatele a chyba účtu.
   - interval: 1m
@@ -84,6 +89,7 @@ tests:
             exp_annotations:
               summary: Host inbound odmítá události poskytovatele (podpis, téma nebo stáří zprávy SNS)
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingprovidereventsrejected
       - eval_time: 4m
         alertname: MarketingProviderAccountError
         exp_alerts:
@@ -91,6 +97,7 @@ tests:
             exp_annotations:
               summary: Poskytovatel e-mailu odmítá odesílání pro stav účtu, přístup nebo konfiguraci
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingprovideraccounterror
 
   # Ztracené DKIM odesílací domény po hodině a nejistá zpráva po dvou hodinách.
   - interval: 5m
@@ -110,6 +117,7 @@ tests:
             exp_annotations:
               summary: Odesílací doména ztratila ověření, DKIM nebo vlastní MAIL FROM u poskytovatele
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingsenderdomainunhealthy
       - eval_time: 115m
         alertname: MarketingDeliveryUncertain
         exp_alerts: []
@@ -120,3 +128,4 @@ tests:
             exp_annotations:
               summary: Zprávy s nejistým výsledkem odeslání čekají déle než dvě hodiny na událost poskytovatele
               runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingdeliveryuncertain

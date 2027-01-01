@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import { writeAudit } from '../../platform/audit.js'
-import { json, type TenantTx } from '../../platform/db.js'
+import { json, type Db, type TenantTx } from '../../platform/db.js'
+import { acrossTenants } from '../../platform/observability.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import { JournalRejected, type Journals } from '../../platform/journal.js'
 import type { Metrics } from '../../platform/metrics.js'
@@ -65,7 +66,7 @@ type RequestRow = {
 
 const REQUEST_COLUMNS = ['id', 'subscriber_id', 'state', 'reason_code', 'requested_by', 'requested_at', 'due_at', 'decided_by', 'decided_at', 'rejection_code', 'counts', 'version'] as const
 
-export function privacyModule(deps: { journals: Journals; policies: PolicyReader; metrics: Metrics | null; audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; tracking: TrackingPort }): { module: ModuleDefinition; port: PrivacyPort } {
+export function privacyModule(deps: { db: Db; journals: Journals; policies: PolicyReader; metrics: Metrics | null; audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; tracking: TrackingPort }): { module: ModuleDefinition; port: PrivacyPort } {
   const wipe = async (tx: TenantTx, subscriberIds: string[], hashes: Buffer[]) => {
     const subs = await deps.audience.getMany(tx, subscriberIds)
     const all = new Map<string, Buffer>()
@@ -290,6 +291,14 @@ export function privacyModule(deps: { journals: Journals; policies: PolicyReader
           return decide(ctx, row, { state: 'withdrawn' }, 'privacy.erasure_withdrawn')
         },
       },
+      gauges: [
+        {
+          name: 'marketing_erasure_requests_overdue',
+          help: 'Čekající žádosti o výmaz v Marketingu po lhůtě erasure_request_due_days (ADR-270)',
+          labels: [],
+          read: async () => [{ labels: {}, value: (await acrossTenants(deps.db, (tx) => port.overdueRequests(tx))).reduce((a, b) => a + b, 0) }],
+        },
+      ],
     },
   }
 }

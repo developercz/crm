@@ -138,7 +138,7 @@ describe('formuláře', () => {
     expect(r.statusCode).toBe(429)
     expect(Number(r.headers['retry-after'])).toBeGreaterThan(0)
     expect(r.headers['access-control-allow-origin']).toBe(ALLOWED_ORIGIN)
-    const dump = JSON.stringify(await env.admin.query("SELECT * FROM platform.outbox UNION ALL SELECT tenant_id, id, 'x', payload, status, attempts, available_at, lease_until, last_error_code, null, received_at, processed_at FROM platform.inbox"))
+    const dump = JSON.stringify(await env.admin.query("SELECT * FROM platform.outbox UNION ALL SELECT tenant_id, id, 'x', payload, status, attempts, available_at, lease_until, last_error_code, null, received_at, processed_at, null FROM platform.inbox"))
     expect(dump).not.toContain('127.0.0.1')
   })
 

@@ -16,6 +16,7 @@ Modul `scoring` Marketingu (ADR-230, ADR-310 až ADR-319). Skóre vlastní Marke
 - Skóre po přičtení bodů dosáhne `mql_threshold` a odběratel ještě nebyl předán: stav předání pending a zpráva `scoring.handover`.
 - Odběratel bez vazby na CRM dostane nový lead se zdrojem marketing, jménem a příjmením z formuláře, adresou, jazykem a poli skóre a stavu mql, bez vlastníka. Přidělení obchodníkovi dělá automatizace CRM. Klíč idempotence `marketing-handover-<odběratel>-<pořadí>`, opakování lead nezdvojí. Lead se hned propojí s odběratelem.
 - Propojený kontakt a otevřený lead dostanou do polí skóre a stav mql přes `PATCH` s `If-Match`. Při 412 klient záznam dočte a zapíše znovu, po třech neúspěších zprávu zopakuje outbox.
+- Volání CRM jdou přes bránu odchozích volání (systém `crm`, ADR-324). Odpověď 429 s Retry-After a hlavičky RateLimit s vyčerpanou kvótou zapíše brána jako sdílené čekání ve Valkey pro všechny pody. Další předání CRM nevolají a počkají, položka se odloží bez započítání pokusu (`marketing_queue_processed_total{outcome="deferred"}`), takže trvalé omezení kvóty předání do dead letter nepošle. Zátěžový test v `docs/marketing/data/vykon-odesilani.md`.
 - Po předání se skóre zapisuje znovu při změně aspoň o `score_crm_sync_min_delta` a při vynulování (zpráva `scoring.crm_sync`).
 - Předání zastaví aktivní běhy řad odběratele s důvodem handed_over.
 
@@ -23,7 +24,7 @@ Modul `scoring` Marketingu (ADR-230, ADR-310 až ADR-319). Skóre vlastní Marke
 
 | Stav | Kód | Co dělat |
 |---|---|---|
-| pending | | zápis čeká ve frontě, při výpadku CRM outbox opakuje s odstupem a respektuje Retry-After |
+| pending | | zápis čeká ve frontě, při výpadku CRM outbox opakuje s odstupem, po 429 čeká podle sdíleného Retry-After bez započítání pokusu |
 | done | | předáno, v CRM je lead nebo stav mql |
 | blocked | `crm_not_connected` | tenant nemá připojené CRM, úloha zkusí znovu po `handover_blocked_retry_hours` |
 | blocked | `name_missing` | odběratel nemá příjmení, CRM lead bez něj nezaloží. Úloha zkusí znovu, až ho odběratel doplní formulářem |
@@ -76,4 +77,47 @@ Přepočet (Skórování, Spustit přepočet) spočítá skóre všech odběrate
 | `marketing_scoring_crm_writes_total` | outcome (written, not_found, rejected) | zápisy polí skóre do CRM |
 | `marketing_scoring_resets_total` | reason | vynulování diskvalifikací |
 
-Dead letter předání hlásí stávající alert `MarketingDeadLetter` nad metrikou `marketing_dead_letter_items`.
+Stav předání ukazují `marketing_scoring_handovers_open` (stav a kód), `marketing_scoring_handover_pending_oldest_seconds` a `marketing_scoring_handover_duration_seconds` (SLO předání 99 % do hodiny, `observabilita.md`). Volání CRM podle stavu jsou v `marketing_crm_requests_total`.
+
+## Runbooky alertů
+
+### MarketingHandoverDeadLetter
+
+**Příčina.** Předání selhalo po `outbox_max_attempts` pokusech (stav failed, kód `dead_letter`). Typicky dlouhý výpadek CRM nebo opakované 5xx. Odpověď 429 pokus nespotřebuje, omezení kvóty samo dead letter nezpůsobí.
+
+**Diagnostika.** `marketing_scoring_handovers_open{state="failed",code="dead_letter"}`, položky `scoring.handover` v `platform.outbox` se stavem dead a `last_error_code` (`crm_unavailable`, `crm_5xx`, `crm_token_*`). `marketing_crm_requests_total` podle stavu.
+
+**Postup.** Po odstranění příčiny vrátit položky z dead letter do pending (`provoz.md#marketingdeadletter`). Obsluha pozná stav failed s kódem `dead_letter` a předání dokončí se stejným klíčem idempotence, lead v CRM nevznikne dvakrát.
+
+### MarketingHandoverRejected
+
+**Příčina.** CRM zápis trvale odmítlo (stav failed, kód `crm_rejected`), například 409 u sloučeného záznamu, 422 u chybějící volby mql v číselníku nebo 403 bez oprávnění klienta.
+
+**Diagnostika.** Log workeru `předání do CRM odmítnuto` s kódem (`crm_409`, `crm_422`, `crm_403`). Přehled Skórování ukáže počty podle kódu a stav polí v CRM.
+
+**Postup.** Opravit v CRM (volba mql v poli stavu, oprávnění klienta marketing, pole spravovaná integrací) a spustit přepočet skóre, který stav předání vyhodnotí znovu.
+
+### MarketingHandoverDelayed
+
+**Příčina.** Nejstarší čekající předání čeká déle než hodinu. CRM je nedostupné, kvóta klienta marketing v CRM nestačí objemu, nebo worker nestíhá.
+
+**Diagnostika.** `marketing_scoring_handover_pending_oldest_seconds`, `marketing_queue_oldest_seconds{queue="outbox"}`, `marketing_crm_requests_total` podle stavu (429 kvóta, 5xx a error výpadek), `marketing_outbound_throttled_total{system="crm"}` (čekání brány na sdílený limit) a `marketing_queue_processed_total{type="scoring.handover",outcome="deferred"}`.
+
+**Postup.** Výpadek CRM řešit v CRM, předání po obnovení doběhnou sama. Vyčerpaná kvóta: zvýšit `quota_per_minute` a `quota_burst` klienta marketing v registru integrací CRM (ADR-216) nebo počkat, předání projdou rychlostí kvóty bez ztrát. Nestíhající worker podle `provoz.md#marketingqueuebacklog`.
+
+### MarketingHandoverBlocked
+
+**Příčina.** Předání jsou déle než den zablokovaná s kódem `crm_not_connected` (tenant nemá připojené CRM) nebo `fields_missing` (pole skóre a stavu v CRM chybí, nespravuje je klient Marketingu nebo mají jiný typ). Úloha `scoring.handover_retry` je zkouší znovu, ale bez zásahu neprojdou.
+
+**Diagnostika.** `marketing_scoring_handovers_open{state="blocked"}` podle kódu, přehled Skórování se stavem polí v CRM, katalog Pole z CRM.
+
+**Postup.** `crm_not_connected`: nastavit konektor CRM tenanta (`CRM_CONNECTIONS`, tajemství `marketing/crm`). `fields_missing`: v CRM založit vlastní pole `marketing_score` (number) a `marketing_status` (picklist s volbou mql) s vlastníkem zápisu klientem marketing (ADR-235), načíst katalog Pole z CRM a počkat na hodinovou úlohu.
+
+### MarketingCrmThrottled
+
+**Příčina.** Víc než pětina volání CRM končí 429. Bucket integračního klienta marketing v CRM (ADR-216, výchozí 600 za minutu a kapacita 120) nestačí objemu předání, zápisů skóre, rekonciliace a kroků řad.
+
+**Diagnostika.** `marketing_crm_requests_total` podle metody a stavu, `marketing_outbound_throttled_total{system="crm",source="remote"}`. V CRM registr integračních klientů ukáže kvóty klienta. Brána po 429 čeká sdíleně, takže trvale vysoký podíl znamená souběh více podů nebo kvótu menší než stálý objem.
+
+**Postup.** Zvýšit `quota_per_minute` a `quota_burst` klienta marketing v CRM s revizí druhou osobou, nebo snížit objem (přepočet skóre mimo špičku). Nic se neztrácí, práce jen čeká.
+

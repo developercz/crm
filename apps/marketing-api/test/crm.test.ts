@@ -193,7 +193,7 @@ describe('konektor CRM', () => {
     }) as unknown as typeof fetch)
     expect(await client.get('contact', C1)).toMatchObject({ id: C1, version: 3, email: 'a@example.com', anonymized: false })
     expect(await client.get('contact', C2)).toBeNull()
-    await expect(client.listChanged('lead', { updatedSince: new Date('2026-12-01T00:00:00Z'), cursor: null, limit: 50 })).rejects.toEqual(new RetryableError('crm_429', 7))
+    await expect(client.listChanged('lead', { updatedSince: new Date('2026-12-01T00:00:00Z'), cursor: null, limit: 50 })).rejects.toEqual(new RetryableError('crm_429', 7, true))
     await client.confirmErasure(REQ, { subscribers: 1, consent_states: 0, doi_requests: 0, crm_records: 1 })
     expect(calls[0]!.init.body!.toString()).toContain('grant_type=client_credentials')
     expect(calls[3]!.url).toBe('https://crm.test/v1/leads?limit=50&sort=updated_at&updated_since=2026-12-01T00%3A00%3A00.000Z')

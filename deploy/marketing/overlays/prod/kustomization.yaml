@@ -17,6 +17,8 @@ configMapGenerator:
     behavior: merge
     literals:
       - MARKETING_ENVIRONMENT=prod
+      # Prostředí v atributech stop OpenTelemetry (ADR-323).
+      - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=prod
       - OIDC_ISSUER=https://auth.example.cz/realms/marketing
       - PUBLIC_BASE_URL=https://forms.example.cz
       - CONSENT_JOURNAL_S3_BUCKET=marketing-prod-consent-journal

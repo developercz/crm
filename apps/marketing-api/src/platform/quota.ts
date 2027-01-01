@@ -80,6 +80,11 @@ export class ValkeyQuota implements QuotaBackend {
     }
   }
 
+  // Dostupnost pro metriku marketing_valkey_available (ADR-321).
+  available(): boolean {
+    return this.client.isReady
+  }
+
   // Připojený klient se zavře řádně, klient ve stavu opakovaného připojování se ukončí hned.
   async close() {
     if (this.client.isReady) await this.client.close().catch(() => undefined)

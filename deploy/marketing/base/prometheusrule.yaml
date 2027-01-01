@@ -1,4 +1,7 @@
-# Alerty Marketingu první části okruhu MK (plán oddíl 15). Postupy jsou v docs/marketing/provoz/.
+# Alerty Marketingu (plán oddíl 15, ADR-279, ADR-322). Každý alert má severity, summary, runbook s cestou k souboru
+# v repozitáři a runbook_url s odkazem na oddíl téhož souboru pojmenovaný jako alert (kontrola v deploy/check-marketing.py).
+# Ukazatele z databáze vystavuje jen proces worker a jsou to souhrny přes tenanty, proto max bez štítku podu.
+# SLO a spalování rozpočtu chyb jsou v prometheusrule-slo.yaml. Přehled alertů je v docs/marketing/provoz/observabilita.md.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -16,16 +19,115 @@ spec:
           annotations:
             summary: Zápis do deníku souhlasů nebo výmazů selhává, odhlášení a souhlasy se nepotvrzují
             runbook: docs/marketing/provoz/provoz.md
-    - name: marketing-queues
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingjournalwritefailing
+    - name: marketing-platform
       rules:
-        - alert: MarketingDeadLetter
-          expr: max(marketing_dead_letter_items) > 0
+        # Proces nemá žádný cíl sběru, který odpovídá, nebo ho Prometheus vůbec nesbírá. Bez workeru nic neodchází
+        # a ukazatele z databáze chybí, takže ostatní alerty mlčí.
+        - alert: MarketingTargetsDown
+          expr: sum by (job) (up{job=~"marketing-(api|public|inbound|worker)"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Žádný pod procesu Marketingu neodpovídá na sběr metrik
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingtargetsdown
+        - alert: MarketingTargetsMissing
+          expr: absent(up{job="marketing-api"}) or absent(up{job="marketing-public"}) or absent(up{job="marketing-inbound"}) or absent(up{job="marketing-worker"})
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Prometheus nemá cíl sběru pro některý proces Marketingu, alerty Marketingu nemusí platit
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingtargetsmissing
+        # Smyčka workeru (dispečer brány odesílání, fronta, plánovač kroků řad, plánovač úloh) neskončila průchod
+        # úspěšně déle než 5 minut. Proces běží, ale práce stojí (ADR-322).
+        - alert: MarketingWorkerStalled
+          expr: time() - max by (loop) (marketing_worker_loop_last_success_timestamp_seconds) > 300
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Smyčka workeru Marketingu {{ $labels.loop }} neskončila úspěšně déle než 5 minut
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingworkerstalled
+        # Tabulka bez vynucené RLS nebo aplikační role s BYPASSRLS znamená možný únik dat mezi tenanty (ADR-229, ADR-241).
+        - alert: MarketingDbRlsViolation
+          expr: max(marketing_db_rls_problems) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Databáze Marketingu má tabulku bez vynucené RLS nebo aplikační roli s BYPASSRLS
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdbrlsviolation
+        - alert: MarketingDbPoolSaturated
+          expr: max by (job) (marketing_db_pool_connections{state="waiting"}) > 0
           for: 10m
           labels:
             severity: warning
           annotations:
-            summary: Položka inboxu nebo outboxu Marketingu je v dead letter
+            summary: Požadavky procesu {{ $labels.job }} čekají na volné spojení poolu Postgresu déle než 10 minut
             runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdbpoolsaturated
+        - alert: MarketingQuotaBackendDown
+          expr: sum(increase(marketing_quota_backend_fallback_total[5m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Valkey kvót Marketingu je nedostupný, kvóty běží lokálně v podech
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingquotabackenddown
+        # Bez Valkey brány odchozích volání hromadné zprávy čekají, transakční jdou lokálním bucketem (ADR-163 bod 4).
+        - alert: MarketingOutboundBackendDown
+          expr: min(marketing_valkey_available{client="outbound"}) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Brána odchozích volání nemá Valkey, hromadné odesílání stojí
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingoutboundbackenddown
+        # Ukazatel z databáze nejde přečíst, alerty nad ním mlčí.
+        - alert: MarketingMetricsReadErrors
+          expr: sum by (metric) (increase(marketing_metrics_read_errors_total[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Ukazatel {{ $labels.metric }} nejde při sběru přečíst, alerty nad ním neplatí
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingmetricsreaderrors
+        - alert: MarketingAccessTokenLifetimeRejected
+          expr: sum(increase(marketing_access_token_rejected_total[5m])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: Marketing odmítá přístupové tokeny delší než 5 minut nebo bez iat, zkontrolujte realm marketing
+            runbook: docs/marketing/provoz/identita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/identita.md#marketingaccesstokenlifetimerejected
+    - name: marketing-queues
+      rules:
+        - alert: MarketingDeadLetter
+          expr: max by (queue, type) (marketing_dead_letter_items) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Položka {{ $labels.type }} ve frontě {{ $labels.queue }} Marketingu je v dead letter
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdeadletter
+        - alert: MarketingQueueBacklog
+          expr: max by (queue) (marketing_queue_oldest_seconds) > 900
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Nejstarší splatná položka fronty {{ $labels.queue }} čeká na zpracování déle než 15 minut
+            runbook: docs/marketing/provoz/provoz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingqueuebacklog
         # Žádost o výmaz odběratele bez vazby na CRM čeká na schválení druhou osobou déle než lhůta (ADR-270).
         - alert: MarketingErasureRequestOverdue
           expr: max(marketing_erasure_requests_overdue) > 0
@@ -35,6 +137,7 @@ spec:
           annotations:
             summary: Žádost o výmaz v Marketingu čeká po lhůtě na schválení nebo zamítnutí
             runbook: docs/marketing/provoz/vymaz.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/vymaz.md#marketingerasurerequestoverdue
         - alert: MarketingCrmSyncFailing
           expr: sum(increase(marketing_crm_sync_total{outcome="error"}[1h])) > 0
           for: 1h
@@ -43,32 +146,7 @@ spec:
           annotations:
             summary: Rekonciliace s CRM selhává déle než hodinu
             runbook: docs/marketing/provoz/provoz.md
-    - name: marketing-public
-      rules:
-        # Veřejný host má SLO 99,9 % za 30 dní, protože nedostupné odhlášení porušuje požadavky Gmailu, Yahoo i zákon (plán oddíl 15).
-        - alert: MarketingPublicErrors
-          expr: sum(rate(marketing_http_requests_total{process="public",status=~"5.."}[10m])) / clamp_min(sum(rate(marketing_http_requests_total{process="public"}[10m])), 1e-9) > 0.001
-          for: 10m
-          labels:
-            severity: critical
-          annotations:
-            summary: Veřejný host Marketingu (formuláře a odhlášení) vrací chyby serveru nad 0,1 %
-            runbook: docs/marketing/provoz/provoz.md
-        - alert: MarketingQuotaBackendDown
-          expr: sum(increase(marketing_quota_backend_fallback_total[5m])) > 0
-          for: 10m
-          labels:
-            severity: warning
-          annotations:
-            summary: Valkey kvót Marketingu je nedostupný, kvóty běží lokálně v podech
-            runbook: docs/marketing/provoz/provoz.md
-        - alert: MarketingAccessTokenLifetimeRejected
-          expr: sum(increase(marketing_access_token_rejected_total[5m])) > 0
-          labels:
-            severity: critical
-          annotations:
-            summary: Marketing odmítá přístupové tokeny delší než 5 minut nebo bez iat, zkontrolujte realm marketing
-            runbook: docs/marketing/provoz/identita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingcrmsyncfailing
     # Brána odesílání a reputace (ADR-276 až ADR-279, plán oddíl 9.1 a 15). Míry jsou v procentech odeslaných zpráv za okno
     # reputation_window_hours u tenantů s dostatečným vzorkem. Prahy 0,1 % a 0,3 % jsou požadavky Gmailu a Yahoo.
     - name: marketing-delivery
@@ -81,6 +159,7 @@ spec:
           annotations:
             summary: Míra stížností hromadných e-mailů je 0,1 % nebo víc, Gmail vyžaduje méně
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingcomplaintratehigh
         - alert: MarketingComplaintRateCritical
           expr: max(marketing_delivery_reputation_rate{kind="complaint"}) >= 0.3
           for: 5m
@@ -89,6 +168,7 @@ spec:
           annotations:
             summary: Míra stížností hromadných e-mailů dosáhla 0,3 %, Gmail a Yahoo přestávají zprávy doručovat
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingcomplaintratecritical
         - alert: MarketingBounceRateHigh
           expr: max(marketing_delivery_reputation_rate{kind="hard_bounce"}) >= 2
           for: 30m
@@ -97,6 +177,7 @@ spec:
           annotations:
             summary: Míra trvalých odrazů hromadných e-mailů je 2 % nebo víc
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingbounceratehigh
         - alert: MarketingBulkSendingPaused
           expr: max(marketing_delivery_bulk_state{state="paused"}) > 0
           for: 5m
@@ -105,6 +186,7 @@ spec:
           annotations:
             summary: Hromadné odesílání tenanta je zastavené pro reputaci nebo ručně a čeká na obnovení
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingbulksendingpaused
         - alert: MarketingTransactionalQueueStuck
           expr: max(marketing_delivery_queue_oldest_seconds{stream="transactional"}) > 900
           for: 10m
@@ -113,6 +195,21 @@ spec:
           annotations:
             summary: Potvrzovací e-maily čekají ve frontě déle než 15 minut
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingtransactionalqueuestuck
+        # Hromadná zpráva čeká déle než hodinu, přestože dnešní strop nahřívání není vyčerpaný a odesílání není zastavené.
+        # Vyčerpaný strop a okno odesílání zprávu odkládají záměrně a alert nespustí (ADR-322).
+        - alert: MarketingBulkQueueStalled
+          expr: |
+            max(marketing_delivery_queue_oldest_seconds{stream="bulk"}) > 3600
+              and on () max(marketing_delivery_warmup{measure="usage_ratio"}) < 0.99
+              and on () max(marketing_delivery_bulk_state{state="paused"}) == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Hromadné zprávy čekají ve frontě déle než hodinu, i když strop nahřívání není vyčerpaný
+            runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingbulkqueuestalled
         - alert: MarketingDeliveryUncertain
           expr: max(marketing_delivery_queue_messages{status="uncertain"}) > 0
           for: 2h
@@ -121,6 +218,7 @@ spec:
           annotations:
             summary: Zprávy s nejistým výsledkem odeslání čekají déle než dvě hodiny na událost poskytovatele
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingdeliveryuncertain
         - alert: MarketingDeliveryFailed
           expr: sum(increase(marketing_messages_total{outcome="dead"}[1h])) > 0
           labels:
@@ -128,6 +226,7 @@ spec:
           annotations:
             summary: Zpráva skončila po vyčerpání pokusů ve stavu failed
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingdeliveryfailed
         - alert: MarketingProviderAccountError
           expr: sum(increase(marketing_provider_account_errors_total[10m])) > 0
           labels:
@@ -135,6 +234,7 @@ spec:
           annotations:
             summary: Poskytovatel e-mailu odmítá odesílání pro stav účtu, přístup nebo konfiguraci
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingprovideraccounterror
         - alert: MarketingProviderEventsRejected
           expr: sum(increase(marketing_inbound_requests_total{source="provider",outcome="rejected"}[15m])) > 5
           labels:
@@ -142,6 +242,7 @@ spec:
           annotations:
             summary: Host inbound odmítá události poskytovatele (podpis, téma nebo stáří zprávy SNS)
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingprovidereventsrejected
         - alert: MarketingSenderDomainUnhealthy
           expr: min(marketing_sender_domain_ok) < 1
           for: 1h
@@ -150,3 +251,66 @@ spec:
           annotations:
             summary: Odesílací doména ztratila ověření, DKIM nebo vlastní MAIL FROM u poskytovatele
             runbook: docs/marketing/provoz/doruceni.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingsenderdomainunhealthy
+    # Plánovač kroků automatických řad (ADR-303, ADR-322). Běh čekající na okno odesílání nebo čas se do zpoždění nepočítá.
+    - name: marketing-sequences
+      rules:
+        - alert: MarketingSequenceStepsDelayed
+          expr: max(marketing_sequence_steps_due{measure="oldest_seconds"}) > 900
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Splatné kroky automatických řad čekají na plánovač déle než 15 minut
+            runbook: docs/marketing/provoz/rady.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/rady.md#marketingsequencestepsdelayed
+    # Předání do CRM (ADR-313, ADR-322, ADR-324).
+    - name: marketing-handover
+      rules:
+        - alert: MarketingHandoverDeadLetter
+          expr: max(marketing_scoring_handovers_open{state="failed",code="dead_letter"}) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Předání do CRM selhalo po vyčerpání pokusů a čeká na přehrání z dead letter
+            runbook: docs/marketing/provoz/skore.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketinghandoverdeadletter
+        - alert: MarketingHandoverRejected
+          expr: max(marketing_scoring_handovers_open{state="failed",code="crm_rejected"}) > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: CRM trvale odmítlo předání leadu nebo zápis skóre
+            runbook: docs/marketing/provoz/skore.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketinghandoverrejected
+        - alert: MarketingHandoverDelayed
+          expr: max(marketing_scoring_handover_pending_oldest_seconds) > 3600
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Nejstarší předání do CRM čeká déle než hodinu
+            runbook: docs/marketing/provoz/skore.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketinghandoverdelayed
+        # Zablokovaná předání, která vyžadují zásah v CRM nebo v nastavení, ne čekání.
+        - alert: MarketingHandoverBlocked
+          expr: max by (code) (marketing_scoring_handovers_open{state="blocked",code=~"crm_not_connected|fields_missing"}) > 0
+          for: 24h
+          labels:
+            severity: warning
+          annotations:
+            summary: Předání do CRM jsou zablokovaná s kódem {{ $labels.code }} déle než den
+            runbook: docs/marketing/provoz/skore.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketinghandoverblocked
+        # Podíl volání CRM s odpovědí 429 ukazuje, že bucket integračního klienta marketing v CRM nestačí (ADR-216).
+        - alert: MarketingCrmThrottled
+          expr: sum(rate(marketing_crm_requests_total{status="429"}[15m])) / sum(rate(marketing_crm_requests_total[15m])) > 0.2
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Víc než pětina volání CRM končí 429, kvóta klienta marketing v CRM nestačí
+            runbook: docs/marketing/provoz/skore.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketingcrmthrottled

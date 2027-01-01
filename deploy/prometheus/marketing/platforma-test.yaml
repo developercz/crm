@@ -1,0 +1,220 @@
+# Jednotkové testy alertů platformy, front, řad a předání do CRM Marketingu pro promtool test rules (ADR-322). Soubory
+# pravidel vytvoří deploy/check-marketing.py z PrometheusRule marketing a marketing-slo.
+rule_files:
+  - marketing.rules.yaml
+  - marketing-slo.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Worker neodpovídá na sběr 5 minut, cíl veřejného hostu chybí úplně.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="marketing-worker",pod="w1"}'
+        values: '1x3 0x10'
+      - series: 'up{job="marketing-api",pod="a1"}'
+        values: '1x15'
+      - series: 'up{job="marketing-inbound",pod="i1"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MarketingTargetsDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: MarketingTargetsDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: marketing-worker }
+            exp_annotations:
+              summary: Žádný pod procesu Marketingu neodpovídá na sběr metrik
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingtargetsdown
+      - eval_time: 11m
+        alertname: MarketingTargetsMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, job: marketing-public }
+            exp_annotations:
+              summary: Prometheus nemá cíl sběru pro některý proces Marketingu, alerty Marketingu nemusí platit
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingtargetsmissing
+
+  # Dispečer brány odesílání přestal hlásit úspěšný průchod, fronta pokračuje. Čas posledního úspěchu je v sekundách.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_worker_loop_last_success_timestamp_seconds{loop="delivery.dispatch",pod="w1"}'
+        values: '0+60x2 120x20'
+      - series: 'marketing_worker_loop_last_success_timestamp_seconds{loop="queue",pod="w1"}'
+        values: '0+60x22'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: MarketingWorkerStalled
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: MarketingWorkerStalled
+        exp_alerts:
+          - exp_labels: { severity: critical, loop: delivery.dispatch }
+            exp_annotations:
+              summary: Smyčka workeru Marketingu delivery.dispatch neskončila úspěšně déle než 5 minut
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingworkerstalled
+
+  # Porušení RLS hned, čekání na pool po 10 minutách, nedostupný Valkey brány po 5 minutách, chyba čtení ukazatele.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_db_rls_problems{kind="table",job="marketing-worker",pod="w1"}'
+        values: '0 0 1x10'
+      - series: 'marketing_db_rls_problems{kind="role",job="marketing-worker",pod="w1"}'
+        values: '0x12'
+      - series: 'marketing_db_pool_connections{state="waiting",job="marketing-api",pod="a1"}'
+        values: '0 3x15'
+      - series: 'marketing_valkey_available{client="outbound",job="marketing-worker",pod="w1"}'
+        values: '1 0x10'
+      - series: 'marketing_valkey_available{client="quota",job="marketing-public",pod="p1"}'
+        values: '1x11'
+      - series: 'marketing_metrics_read_errors_total{metric="marketing_queue_pending",job="marketing-worker",pod="w1"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MarketingDbRlsViolation
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Databáze Marketingu má tabulku bez vynucené RLS nebo aplikační roli s BYPASSRLS
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdbrlsviolation
+      - eval_time: 8m
+        alertname: MarketingDbPoolSaturated
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MarketingDbPoolSaturated
+        exp_alerts:
+          - exp_labels: { severity: warning, job: marketing-api }
+            exp_annotations:
+              summary: Požadavky procesu marketing-api čekají na volné spojení poolu Postgresu déle než 10 minut
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdbpoolsaturated
+      - eval_time: 7m
+        alertname: MarketingOutboundBackendDown
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Brána odchozích volání nemá Valkey, hromadné odesílání stojí
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingoutboundbackenddown
+      - eval_time: 35m
+        alertname: MarketingMetricsReadErrors
+        exp_alerts:
+          - exp_labels: { severity: warning, metric: marketing_queue_pending }
+            exp_annotations:
+              summary: Ukazatel marketing_queue_pending nejde při sběru přečíst, alerty nad ním neplatí
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingmetricsreaderrors
+
+  # Dead letter podle typu položky a fronta outboxu, která nestíhá.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_dead_letter_items{queue="outbox",type="scoring.handover",pod="w1"}'
+        values: '0 1x15'
+      - series: 'marketing_dead_letter_items{queue="inbox",type="none",pod="w1"}'
+        values: '0x16'
+      - series: 'marketing_queue_oldest_seconds{queue="outbox",pod="w1"}'
+        values: '0 1000x20'
+      - series: 'marketing_queue_oldest_seconds{queue="inbox",pod="w1"}'
+        values: '30x21'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MarketingDeadLetter
+        exp_alerts:
+          - exp_labels: { severity: warning, queue: outbox, type: scoring.handover }
+            exp_annotations:
+              summary: Položka scoring.handover ve frontě outbox Marketingu je v dead letter
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdeadletter
+      - eval_time: 8m
+        alertname: MarketingQueueBacklog
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MarketingQueueBacklog
+        exp_alerts:
+          - exp_labels: { severity: warning, queue: outbox }
+            exp_annotations:
+              summary: Nejstarší splatná položka fronty outbox čeká na zpracování déle než 15 minut
+              runbook: docs/marketing/provoz/provoz.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingqueuebacklog
+
+  # Hromadná fronta čeká s volným stropem nahřívání (alert), pak se strop vyčerpá (alert skončí, čekání je záměrné).
+  - interval: 1m
+    input_series:
+      - series: 'marketing_delivery_queue_oldest_seconds{stream="bulk",pod="w1"}'
+        values: '4000x60'
+      - series: 'marketing_delivery_warmup{measure="usage_ratio",pod="w1"}'
+        values: '0.5x30 1x30'
+      - series: 'marketing_delivery_bulk_state{state="paused",pod="w1"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: MarketingBulkQueueStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MarketingBulkQueueStalled
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Hromadné zprávy čekají ve frontě déle než hodinu, i když strop nahřívání není vyčerpaný
+              runbook: docs/marketing/provoz/doruceni.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/doruceni.md#marketingbulkqueuestalled
+      - eval_time: 45m
+        alertname: MarketingBulkQueueStalled
+        exp_alerts: []
+
+  # Kroky řad čekají na plánovač, předání do CRM v dead letter, čekající předání a podíl 429 z CRM.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_sequence_steps_due{measure="oldest_seconds",pod="w1"}'
+        values: '10 1200x20'
+      - series: 'marketing_scoring_handovers_open{state="failed",code="dead_letter",pod="w1"}'
+        values: '0 2x20'
+      - series: 'marketing_scoring_handovers_open{state="pending",code="none",pod="w1"}'
+        values: '5x21'
+      - series: 'marketing_scoring_handover_pending_oldest_seconds{pod="w1"}'
+        values: '60 4000x20'
+      - series: 'marketing_crm_requests_total{method="POST",status="429",pod="w1"}'
+        values: '0+30x60'
+      - series: 'marketing_crm_requests_total{method="POST",status="2xx",pod="w1"}'
+        values: '0+70x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: MarketingSequenceStepsDelayed
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Splatné kroky automatických řad čekají na plánovač déle než 15 minut
+              runbook: docs/marketing/provoz/rady.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/rady.md#marketingsequencestepsdelayed
+      - eval_time: 12m
+        alertname: MarketingHandoverDeadLetter
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Předání do CRM selhalo po vyčerpání pokusů a čeká na přehrání z dead letter
+              runbook: docs/marketing/provoz/skore.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketinghandoverdeadletter
+      - eval_time: 10m
+        alertname: MarketingHandoverDelayed
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: MarketingHandoverDelayed
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Nejstarší předání do CRM čeká déle než hodinu
+              runbook: docs/marketing/provoz/skore.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketinghandoverdelayed
+      - eval_time: 30m
+        alertname: MarketingCrmThrottled
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: MarketingCrmThrottled
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Víc než pětina volání CRM končí 429, kvóta klienta marketing v CRM nestačí
+              runbook: docs/marketing/provoz/skore.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketingcrmthrottled

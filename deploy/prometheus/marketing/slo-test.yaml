@@ -1,0 +1,149 @@
+# Jednotkové testy SLO Marketingu pro promtool test rules (ADR-320). Soubory pravidel vytvoří deploy/check-marketing.py
+# z PrometheusRule marketing a marketing-slo.
+rule_files:
+  - marketing.rules.yaml
+  - marketing-slo.rules.yaml
+evaluation_interval: 1m
+tests:
+  # API: 10 % odpovědí 5xx (429 je ve jmenovateli, ale chybou není) spálí rozpočet 0,5 % rychle (nad 7,2 % za 1 h i 5 min). Požadavky mimo kontrakt a 4xx se
+  # nepočítají. Veřejný host s 0,25 % chyb nespaluje svůj rozpočet 0,1 % rychle (práh 1,44 %).
+  - interval: 1m
+    input_series:
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="api",operation="listCampaigns",status="200",pod="a1"}'
+        values: '0+85x120'
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="api",operation="listCampaigns",status="503",pod="a1"}'
+        values: '0+10x120'
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="api",operation="unmatched",status="500",pod="a1"}'
+        values: '0+1000x120'
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="api",operation="getCampaign",status="429",pod="a1"}'
+        values: '0+5x120'
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="public",operation="submitForm",status="202",pod="p1"}'
+        values: '0+1995x120'
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="public",operation="submitForm",status="500",pod="p1"}'
+        values: '0+5x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MarketingApiErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: marketing-prod, process: api }
+            exp_annotations:
+              summary: API Marketingu rychle spaluje rozpočet chyb SLO 99,5 %
+              runbook: docs/marketing/provoz/observabilita.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingapierrorbudgetburnfast
+      - eval_time: 90m
+        alertname: MarketingPublicErrorBudgetBurnFast
+        exp_alerts: []
+    promql_expr_test:
+      - expr: marketing:http_error_ratio:rate1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'marketing:http_error_ratio:rate1h{namespace="marketing-prod",process="api"}'
+            value: 0.1
+          - labels: 'marketing:http_error_ratio:rate1h{namespace="marketing-prod",process="public"}'
+            value: 0.0025
+
+  # Bez chyb je podíl nula a alert nevznikne.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_http_requests_total{namespace="marketing-prod",process="public",operation="oneClickUnsubscribe",status="200",pod="p1"}'
+        values: '0+100x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: MarketingPublicErrorBudgetBurnFast
+        exp_alerts: []
+    promql_expr_test:
+      - expr: marketing:http_error_ratio:rate1h
+        eval_time: 80m
+        exp_samples:
+          - labels: 'marketing:http_error_ratio:rate1h{namespace="marketing-prod",process="public"}'
+            value: 0
+
+  # Odeslání: 25 % transakčních zpráv pomaleji než 5 minut, 2 % zpráv ve stavu failed, události poskytovatele
+  # a předání v limitu. Histogram zpoždění má koš 300 s a 900 s.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_delivery_send_delay_seconds_bucket{namespace="marketing-prod",stream="transactional",le="300",pod="w1"}'
+        values: '0+3x120'
+      - series: 'marketing_delivery_send_delay_seconds_count{namespace="marketing-prod",stream="transactional",pod="w1"}'
+        values: '0+4x120'
+      - series: 'marketing_delivery_send_delay_seconds_bucket{namespace="marketing-prod",stream="bulk",le="300",pod="w1"}'
+        values: '0+1x120'
+      - series: 'marketing_delivery_send_delay_seconds_count{namespace="marketing-prod",stream="bulk",pod="w1"}'
+        values: '0+100x120'
+      - series: 'marketing_messages_total{namespace="marketing-prod",kind="campaigns.message",stream="bulk",outcome="sent",pod="w1"}'
+        values: '0+98x120'
+      - series: 'marketing_messages_total{namespace="marketing-prod",kind="campaigns.message",stream="bulk",outcome="dead",pod="w1"}'
+        values: '0+2x120'
+      - series: 'marketing_messages_total{namespace="marketing-prod",kind="campaigns.message",stream="bulk",outcome="skipped_suppressed",pod="w1"}'
+        values: '0+500x120'
+      - series: 'marketing_provider_event_delay_seconds_bucket{namespace="marketing-prod",type="delivered",le="900",pod="w1"}'
+        values: '0+100x120'
+      - series: 'marketing_provider_event_delay_seconds_count{namespace="marketing-prod",type="delivered",pod="w1"}'
+        values: '0+100x120'
+      - series: 'marketing_scoring_handover_duration_seconds_bucket{namespace="marketing-prod",mode="create",le="3600",pod="w1"}'
+        values: '0+1x120'
+      - series: 'marketing_scoring_handover_duration_seconds_count{namespace="marketing-prod",mode="create",pod="w1"}'
+        values: '0+1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MarketingTransactionalSendSloBurn
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: marketing-prod }
+            exp_annotations:
+              summary: Potvrzovací e-maily odchází pomaleji než za 5 minut a spalují rozpočet SLO odeslání
+              runbook: docs/marketing/provoz/observabilita.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingtransactionalsendsloburn
+      - eval_time: 90m
+        alertname: MarketingDeliveryFailureSloBurn
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: marketing-prod }
+            exp_annotations:
+              summary: Podíl zpráv ve stavu failed spaluje rozpočet SLO odeslání 99,9 %
+              runbook: docs/marketing/provoz/observabilita.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingdeliveryfailuresloburn
+      - eval_time: 90m
+        alertname: MarketingProviderEventsSloBurn
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: MarketingHandoverSloBurn
+        exp_alerts: []
+    promql_expr_test:
+      - expr: marketing:transactional_send_slow:ratio_rate1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'marketing:transactional_send_slow:ratio_rate1h{namespace="marketing-prod"}'
+            value: 0.25
+      - expr: marketing:delivery_failed:ratio_rate1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'marketing:delivery_failed:ratio_rate1h{namespace="marketing-prod"}'
+            value: 0.02
+
+  # Události poskytovatele se zpožděním nad 15 minut (polovina) a předání nad hodinu (všechna).
+  - interval: 1m
+    input_series:
+      - series: 'marketing_provider_event_delay_seconds_bucket{namespace="marketing-prod",type="delivered",le="900",pod="w1"}'
+        values: '0+50x120'
+      - series: 'marketing_provider_event_delay_seconds_count{namespace="marketing-prod",type="delivered",pod="w1"}'
+        values: '0+100x120'
+      - series: 'marketing_scoring_handover_duration_seconds_bucket{namespace="marketing-prod",mode="update",le="3600",pod="w1"}'
+        values: '0x120'
+      - series: 'marketing_scoring_handover_duration_seconds_count{namespace="marketing-prod",mode="update",pod="w1"}'
+        values: '0+2x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: MarketingProviderEventsSloBurn
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: marketing-prod }
+            exp_annotations:
+              summary: Události poskytovatele se zpracovávají později než za 15 minut a spalují rozpočet SLO
+              runbook: docs/marketing/provoz/observabilita.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingprovidereventssloburn
+      - eval_time: 90m
+        alertname: MarketingHandoverSloBurn
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: marketing-prod }
+            exp_annotations:
+              summary: Předání do CRM trvají déle než hodinu a spalují rozpočet SLO předání
+              runbook: docs/marketing/provoz/observabilita.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketinghandoversloburn

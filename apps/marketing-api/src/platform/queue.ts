@@ -1,4 +1,6 @@
 import { sql } from 'kysely'
+import { SpanKind, trace } from '@opentelemetry/api'
+import { currentTraceparent, linkFromTraceparent, markError, withSpan } from './tracing.js'
 import { activeTenants, json, withTenant, type Db, type TenantTx } from './db.js'
 import type { PolicyReader } from './policies.js'
 import type { Metrics } from './metrics.js'
@@ -11,7 +13,7 @@ import type { Job, QueueHandler, QueueItem } from './modules.js'
 export async function enqueue(tx: TenantTx, type: string, payload: Record<string, unknown>, opts: { availableAt?: Date; correlationId?: string | null } = {}): Promise<string> {
   const row = await tx
     .insertInto('platform.outbox')
-    .values({ tenant_id: tx.tenantId, type, payload: json(payload), available_at: opts.availableAt ?? new Date(), correlation_id: opts.correlationId ?? null, last_error_code: null, lease_until: null, done_at: null })
+    .values({ tenant_id: tx.tenantId, type, payload: json(payload), available_at: opts.availableAt ?? new Date(), correlation_id: opts.correlationId ?? null, last_error_code: null, lease_until: null, done_at: null, traceparent: currentTraceparent() })
     .returning('id')
     .executeTakeFirstOrThrow()
   return row.id
@@ -35,7 +37,7 @@ const BATCH = 20
 
 type Table = 'platform.outbox' | 'platform.inbox'
 
-export type ClaimedItem = { id: string; type: string; payload: Record<string, unknown>; attempts: number; source: string | null }
+export type ClaimedItem = { id: string; type: string; payload: Record<string, unknown>; attempts: number; source: string | null; traceparent: string | null }
 
 // Zabere dávku nejvýš limit položek a nastaví jim lease (ADR-135). Výběr s LIMIT a FOR UPDATE SKIP LOCKED je
 // materializovaná CTE, takže se vyhodnotí právě jednou. Podmínka IN nebo FROM s poddotazem to nezaručí: plánovač může
@@ -49,7 +51,7 @@ export async function claimBatch(tx: TenantTx, table: Table, limit: number, leas
        ORDER BY available_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
     UPDATE ${sql.table(table)} q SET lease_until = now() + make_interval(secs => ${leaseSeconds}), attempts = q.attempts + 1
       FROM picked WHERE q.tenant_id = picked.tenant_id AND q.id = picked.id
-    RETURNING q.id, q.type, q.payload, q.attempts, ${table === 'platform.inbox' ? sql`q.source` : sql`NULL::text`} AS source`.execute(tx)
+    RETURNING q.id, q.type, q.payload, q.attempts, ${table === 'platform.inbox' ? sql`q.source, NULL::text AS traceparent` : sql`NULL::text AS source, q.traceparent`}`.execute(tx)
   return r.rows
 }
 
@@ -78,31 +80,52 @@ export class QueueWorker {
 
   private async drain(tenantId: string, table: Table): Promise<number> {
     const claimed = await withTenant(this.db, tenantId, (tx) => claimBatch(tx, table, BATCH))
-    for (const row of claimed) {
-      const item: QueueItem = { tenantId, id: row.id, type: row.type, payload: row.payload, attempts: row.attempts }
-      const handler = table === 'platform.inbox' ? this.inbox.get(row.source ?? '') : this.outbox.get(row.type)
-      const queue = table === 'platform.inbox' ? 'inbox' : 'outbox'
-      try {
-        if (!handler) throw new PermanentError('no_handler')
-        const outcome = await handler(item)
-        await this.finish(tenantId, table, row.id, outcome === 'ignored' && table === 'platform.inbox' ? 'ignored' : 'done', null, null)
-        this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome })
-      } catch (e) {
-        const permanent = e instanceof PermanentError
-        const code = e instanceof RetryableError || e instanceof PermanentError ? e.code : 'internal'
-        if (!(e instanceof RetryableError) && !permanent) this.log('chyba zpracování fronty', { err: e, queue, type: row.type })
-        const max = await withTenant(this.db, tenantId, (tx) => this.policies.get<number>(tx, 'outbox_max_attempts'))
-        if (permanent || row.attempts >= max) {
-          await this.finish(tenantId, table, row.id, 'dead', code, null)
-          this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome: 'dead' })
-        } else {
-          const delay = await this.backoff(tenantId, row.attempts, e instanceof RetryableError ? e.retryAfterSeconds : null)
-          await this.finish(tenantId, table, row.id, 'pending', code, new Date(Date.now() + delay * 1000))
-          this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome: 'retry' })
-        }
+    for (const row of claimed) await this.process(tenantId, table, row)
+    return claimed.length
+  }
+
+  // Zpracování položky je samostatná stopa s odkazem na stopu, která položku zařadila (ADR-323). Položka inboxu
+  // přichází zvenku a odkaz nemá.
+  private process(tenantId: string, table: Table, row: ClaimedItem): Promise<void> {
+    const queue = table === 'platform.inbox' ? 'inbox' : 'outbox'
+    return withSpan(
+      `process ${row.type}`,
+      { kind: SpanKind.CONSUMER, root: true, links: linkFromTraceparent(row.traceparent), attributes: { 'messaging.system': 'postgresql', 'messaging.operation.type': 'process', 'messaging.operation.name': 'process', 'messaging.destination.name': `${queue}.${row.type}`, 'messaging.message.id': row.id } },
+      () => this.handle(tenantId, table, row),
+    )
+  }
+
+  private async handle(tenantId: string, table: Table, row: ClaimedItem): Promise<void> {
+    const item: QueueItem = { tenantId, id: row.id, type: row.type, payload: row.payload, attempts: row.attempts }
+    const handler = table === 'platform.inbox' ? this.inbox.get(row.source ?? '') : this.outbox.get(row.type)
+    const queue = table === 'platform.inbox' ? 'inbox' : 'outbox'
+    try {
+      if (!handler) throw new PermanentError('no_handler')
+      const outcome = await handler(item)
+      await this.finish(tenantId, table, row.id, outcome === 'ignored' && table === 'platform.inbox' ? 'ignored' : 'done', null, null)
+      this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome })
+    } catch (e) {
+      // Odložení bránou odchozích volání není pokus: cizí systém volání nedostal (ADR-324).
+      if (e instanceof RetryableError && e.deferred) {
+        await this.finish(tenantId, table, row.id, 'pending', e.code, new Date(Date.now() + Math.max(1, e.retryAfterSeconds ?? 5) * 1000), true)
+        this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome: 'deferred' })
+        return
+      }
+      const span = trace.getActiveSpan()
+      if (span) markError(span, e)
+      const permanent = e instanceof PermanentError
+      const code = e instanceof RetryableError || e instanceof PermanentError ? e.code : 'internal'
+      if (!(e instanceof RetryableError) && !permanent) this.log('chyba zpracování fronty', { err: e, queue, type: row.type })
+      const max = await withTenant(this.db, tenantId, (tx) => this.policies.get<number>(tx, 'outbox_max_attempts'))
+      if (permanent || row.attempts >= max) {
+        await this.finish(tenantId, table, row.id, 'dead', code, null)
+        this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome: 'dead' })
+      } else {
+        const delay = await this.backoff(tenantId, row.attempts, e instanceof RetryableError ? e.retryAfterSeconds : null)
+        await this.finish(tenantId, table, row.id, 'pending', code, new Date(Date.now() + delay * 1000))
+        this.metrics?.queueProcessed.inc({ queue, type: row.type, outcome: 'retry' })
       }
     }
-    return claimed.length
   }
 
   // Odstup base * 2^(pokus - 1) s horní mezí a náhodnou složkou do poloviny, nejméně podle Retry-After.
@@ -112,18 +135,18 @@ export class QueueWorker {
     return Math.max(retryAfter ?? 0, Math.round(exp / 2 + (Math.random() * exp) / 2))
   }
 
-  private async finish(tenantId: string, table: Table, id: string, status: string, code: string | null, availableAt: Date | null) {
+  private async finish(tenantId: string, table: Table, id: string, status: string, code: string | null, availableAt: Date | null, uncountAttempt = false) {
     await withTenant(this.db, tenantId, async (tx) => {
       const done = status === 'done' || status === 'ignored'
       const time = table === 'platform.inbox' ? sql`processed_at` : sql`done_at`
       await sql`UPDATE ${sql.table(table)} SET status = ${status}, lease_until = NULL, last_error_code = ${code},
-        available_at = coalesce(${availableAt}, available_at), ${time} = ${done ? sql`now()` : sql`NULL`} WHERE id = ${id}`.execute(tx)
+        available_at = coalesce(${availableAt}, available_at), ${time} = ${done ? sql`now()` : sql`NULL`}${uncountAttempt ? sql`, attempts = greatest(0, attempts - 1)` : sql``} WHERE id = ${id}`.execute(tx)
     })
   }
 
   start(intervalMs = 1000) {
     const tick = async () => {
-      this.running = this.runOnce().catch((e) => this.log('chyba průchodu fronty', { err: e }))
+      this.running = (this.metrics ? this.metrics.loop('queue', () => this.runOnce()) : this.runOnce()).catch((e) => this.log('chyba průchodu fronty', { err: e }))
       await this.running
       if (this.timer) this.timer = setTimeout(tick, intervalMs)
     }
@@ -162,7 +185,7 @@ export class Scheduler {
         if (!claimed) continue
         let code: string | null = null
         try {
-          await job.run(tenantId)
+          await withSpan(`job ${job.name}`, { root: true, attributes: { 'marketing.job.name': job.name } }, () => job.run(tenantId))
           this.metrics?.jobRuns.inc({ job: job.name, outcome: 'success' })
         } catch (e) {
           code = e instanceof RetryableError || e instanceof PermanentError ? e.code : 'internal'
@@ -184,7 +207,7 @@ export class Scheduler {
 
   start(intervalMs = 15_000) {
     const tick = async () => {
-      this.running = this.runDue().catch((e) => this.log('chyba plánovače', { err: e }))
+      this.running = (this.metrics ? this.metrics.loop('scheduler', () => this.runDue()) : this.runDue()).catch((e) => this.log('chyba plánovače', { err: e }))
       await this.running
       if (this.timer) this.timer = setTimeout(tick, intervalMs)
     }
@@ -196,20 +219,4 @@ export class Scheduler {
     this.timer = null
     await this.running
   }
-}
-
-// Počet položek v dead letter po frontách pro metriku s alertem nad nulou (ADR-135).
-export async function deadLetterCounts(db: Db): Promise<{ labels: Record<string, string>; value: number }[]> {
-  let inbox = 0
-  let outbox = 0
-  for (const t of await activeTenants(db)) {
-    await withTenant(db, t, async (tx) => {
-      inbox += Number((await tx.selectFrom('platform.inbox').select((eb) => eb.fn.countAll().as('n')).where('status', '=', 'dead').executeTakeFirstOrThrow()).n)
-      outbox += Number((await tx.selectFrom('platform.outbox').select((eb) => eb.fn.countAll().as('n')).where('status', '=', 'dead').executeTakeFirstOrThrow()).n)
-    })
-  }
-  return [
-    { labels: { queue: 'inbox' }, value: inbox },
-    { labels: { queue: 'outbox' }, value: outbox },
-  ]
 }

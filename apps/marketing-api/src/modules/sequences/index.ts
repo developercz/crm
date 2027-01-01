@@ -6,6 +6,7 @@ import type { Senders } from '../../platform/config.js'
 import { activeTenants, json, withTenant, type Db, type TenantTx } from '../../platform/db.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import type { Metrics } from '../../platform/metrics.js'
+import { acrossTenants } from '../../platform/observability.js'
 import type { ApiContext, ModuleDefinition } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, PermanentError, problems, RetryableError, type FieldError } from '../../platform/problem.js'
@@ -1080,6 +1081,27 @@ export function sequencesModule(deps: SequencesDeps): { module: ModuleDefinition
       },
       jobs: [{ name: 'sequences.segment_entry', intervalSeconds: async (tx) => 60 * (await deps.policies.get<number>(tx, 'sequence_segment_check_minutes')), run: segmentEntry }],
       workers: [{ name: 'sequences.steps', intervalMs: 1000, runOnce }],
+      // Zpoždění plánovače kroků: splatné běhy bez lease a stáří nejstaršího z nich (ADR-322). Běh čekající na okno
+      // odesílání, čas nebo událost má splatnost v budoucnu a do zpoždění se nepočítá.
+      gauges: [
+        {
+          name: 'marketing_sequence_steps_due',
+          help: 'Splatné kroky běhů řad čekající na plánovač (count) a stáří nejstaršího z nich v sekundách (oldest_seconds)',
+          labels: ['measure'],
+          read: async () => {
+            let count = 0
+            let oldest = 0
+            for (const r of await acrossTenants(deps.db, async (tx) => (await sql<{ n: number; age: number }>`SELECT count(*)::int AS n, coalesce(extract(epoch FROM now() - min(due_at)), 0)::float AS age FROM sequences.runs WHERE status = 'active' AND due_at <= now() AND (lease_until IS NULL OR lease_until < now())`.execute(tx)).rows[0]!)) {
+              count += r.n
+              oldest = Math.max(oldest, r.age)
+            }
+            return [
+              { labels: { measure: 'count' }, value: count },
+              { labels: { measure: 'oldest_seconds' }, value: oldest },
+            ]
+          },
+        },
+      ],
     },
   }
 }

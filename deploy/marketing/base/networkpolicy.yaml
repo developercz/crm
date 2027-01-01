@@ -143,3 +143,20 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: keycloak }
       ports:
         - { port: 8443, protocol: TCP }
+---
+# Export stop OpenTelemetry do sběrače v namespace monitoring přes OTLP HTTP (ADR-323).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: marketing-otlp
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [marketing-api, marketing-public, marketing-inbound, marketing-worker] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+      ports:
+        - { port: 4318, protocol: TCP }

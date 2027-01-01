@@ -14,6 +14,8 @@ import type { ApiContext, HandlerResult, ModuleDefinition, Principal, PublicCont
 import { checkRegistry } from './platform/modules.js'
 import { escapeHtml, page, pageHeaders } from './platform/html.js'
 import { logError } from './platform/errors.js'
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context, type Span } from '@opentelemetry/api'
+import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.js'
 
 // Aplikace jednoho procesu Marketingu (ADR-222, ADR-240). Proces registruje jen operace své role z kontraktu a každá
 // trasa musí být operací kontraktu, jinak start skončí (ADR-94). Logy jsou bez osobních údajů: jen šablona trasy,
@@ -34,6 +36,16 @@ export type AppDeps = {
 }
 
 type RouteConfig = { operationId?: string }
+
+// Span požadavku a jeho kontext (ADR-323). Obsluha operace běží v tomto kontextu, takže dotazy do Postgresu a odchozí
+// HTTP jsou jeho potomci a zpráva zařazená do outboxu nebo brány odesílání nese jeho traceparent.
+const requestTraces = new WeakMap<FastifyRequest, { span: Span; ctx: Context }>()
+const traced =
+  <R>(h: (req: FastifyRequest, reply: FastifyReply) => Promise<R>) =>
+  (req: FastifyRequest, reply: FastifyReply): Promise<R> =>
+    context.with(requestTraces.get(req)?.ctx ?? context.active(), () => h(req, reply))
+// Typ problému chybové odpovědi pro span požadavku.
+const responseProblem = new WeakMap<FastifyRequest, string>()
 
 const header = (req: FastifyRequest, name: string): string | undefined => {
   const v = req.headers[name.toLowerCase()]
@@ -59,6 +71,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         res: (res) => ({ statusCode: res.statusCode }),
         err: logError,
       },
+      // Id stopy a spanu v logu z aktivního spanu. Logger požadavku je má v bindings od začátku požadavku.
+      mixin: (_obj, _level, logger) => ('trace_id' in logger.bindings() ? {} : traceLogFields()),
       ...(deps.logStream ? { stream: deps.logStream } : {}),
     },
     genReqId: () => randomUUID(),
@@ -73,10 +87,45 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     for (const m of [route.method].flat()) if (!allowed.has(`${m} ${route.url}`)) throw new Error(`Trasa ${m} ${route.url} není v kontraktu pro proces ${deps.process}`)
   })
 
+  // Span požadavku s rodičem z hlavičky traceparent (W3C). Název a atributy jen ze šablony trasy kontraktu, ne z URL,
+  // dotazu s tokenem, těla ani hlaviček. Id korelace je id požadavku, které volí server.
+  app.addHook('onRequest', async (req, reply) => {
+    const parent = propagation.extract(ROOT_CONTEXT, req.headers)
+    const route = req.routeOptions.url
+    const operationId = (req.routeOptions.config as RouteConfig | undefined)?.operationId
+    const attributes: SpanAttributes = { 'http.request.method': req.method, 'url.scheme': req.protocol, 'network.protocol.version': req.raw.httpVersion, 'marketing.process': deps.process, 'marketing.correlation_id': String(req.id) }
+    if (route) attributes['http.route'] = route
+    if (operationId) attributes['marketing.operation_id'] = operationId
+    const span = tracer().startSpan(route ? `${req.method} ${route}` : req.method, { kind: SpanKind.SERVER, attributes }, parent)
+    requestTraces.set(req, { span, ctx: trace.setSpan(parent, span) })
+    req.log = req.log.child(traceLogFields(span))
+    reply.log = req.log
+  })
+  const endRequestSpan = (req: FastifyRequest, status: number | null) => {
+    const t = requestTraces.get(req)
+    if (!t) return
+    requestTraces.delete(req)
+    const problem = responseProblem.get(req)
+    if (problem) t.span.setAttribute('marketing.problem', problem)
+    if (status === null) {
+      t.span.setAttribute('error.type', 'aborted')
+      t.span.setStatus({ code: SpanStatusCode.ERROR })
+    } else {
+      t.span.setAttribute('http.response.status_code', status)
+      if (status >= 500) {
+        t.span.setAttribute('error.type', problem ?? String(status))
+        t.span.setStatus({ code: SpanStatusCode.ERROR })
+      }
+    }
+    t.span.end()
+  }
+  app.addHook('onRequestAbort', async (req) => endRequestSpan(req, null))
+
   app.addHook('onResponse', async (req, reply) => {
     const operation = (req.routeOptions.config as RouteConfig | undefined)?.operationId ?? 'unmatched'
     deps.metrics?.httpRequests.inc({ process: deps.process, operation, status: String(reply.statusCode) })
     deps.metrics?.httpDuration.observe({ process: deps.process, operation }, reply.elapsedTime / 1000)
+    endRequestSpan(req, reply.statusCode)
   })
 
   const opOf = (req: FastifyRequest) => {
@@ -85,6 +134,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   }
 
   const sendProblem = (req: FastifyRequest, reply: FastifyReply, problem: ProblemError) => {
+    responseProblem.set(req, problem.slug)
     const locale = deps.localization.negotiate(header(req, 'accept-language'))
     const t = deps.localization.translator(locale)
     for (const [k, v] of Object.entries(problem.headers)) reply.header(k, v)
@@ -157,7 +207,7 @@ function registerApi(app: FastifyInstance, deps: AppDeps, ops: Operation[], send
       method: op.method.toUpperCase() as 'GET',
       url: op.routePath,
       config: { operationId: op.operationId } satisfies RouteConfig,
-      handler: async (req, reply) => {
+      handler: traced(async (req, reply) => {
         let identity
         try {
           identity = await deps.authenticate!(header(req, 'authorization'))
@@ -212,7 +262,7 @@ function registerApi(app: FastifyInstance, deps: AppDeps, ops: Operation[], send
           throw e
         }
         return send(reply, result)
-      },
+      }),
     })
   }
 }
@@ -231,7 +281,7 @@ async function registerPublic(app: FastifyInstance, deps: AppDeps, ops: Operatio
       method: op.method.toUpperCase() as 'GET',
       url: op.routePath,
       config: { operationId: op.operationId } satisfies RouteConfig,
-      handler: async (req, reply) => {
+      handler: traced(async (req, reply) => {
         const { params, query, errors } = validateCommon(deps, op, req)
         const contentType = (header(req, 'content-type') ?? '').split(';')[0]!.trim().toLowerCase() || null
         let body: Record<string, unknown> | null = null
@@ -244,7 +294,7 @@ async function registerPublic(app: FastifyInstance, deps: AppDeps, ops: Operatio
         if (errors.length) throw problems.validation(errors)
         const ctx: PublicContext = { op, params, query, body, contentType, headers: lowerHeaders(req), ip: req.ip, correlationId: String(req.id), acceptLanguage: header(req, 'accept-language') }
         return send(reply, await fn(ctx))
-      },
+      }),
     })
   }
 }
@@ -261,7 +311,7 @@ async function registerInbound(app: FastifyInstance, deps: AppDeps, ops: Operati
         method: 'POST',
         url: op.routePath,
         config: { operationId: op.operationId } satisfies RouteConfig,
-        handler: async (req, reply) => {
+        handler: traced(async (req, reply) => {
           const source = op.inboundSource!
           const reject = (problem: ProblemError, reason: string) => {
             deps.metrics?.inbound.inc({ source, outcome: 'rejected', reason })
@@ -303,7 +353,7 @@ async function registerInbound(app: FastifyInstance, deps: AppDeps, ops: Operati
           })
           deps.metrics?.inbound.inc({ source, outcome: duplicate ? 'duplicate' : 'accepted', reason: 'none' })
           return reply.status(202).type('application/json').send({ accepted: true, duplicate })
-        },
+        }),
       })
     }
   })

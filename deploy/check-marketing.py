@@ -12,8 +12,9 @@
 - Náhradní transport e-mailu v paměti nesmí běžet ve staging a produkci.
 - Přihlašovací údaje SES a klíče DKIM (SES_*) jsou jen v ExternalSecret marketing-ses pod marketing/ses a dostane je jen
   proces worker. S EMAIL_TRANSPORT=ses musí ConfigMap nést SES_TENANTS jako JSON s tématy SNS (ADR-273, ADR-275).
-- Každý alert má severity warning nebo critical, summary a runbook s existujícím souborem. S --promtool CESTA navíc
-  promtool check rules a promtool test rules nad deploy/prometheus/marketing/*-test.yaml.
+- Každý alert má severity warning nebo critical, summary, runbook s existujícím souborem a runbook_url s odkazem na oddíl
+  ### <název alertu> téhož souboru v repozitáři (ADR-322). S --promtool CESTA navíc promtool check rules a promtool
+  test rules nad deploy/prometheus/marketing/*-test.yaml se všemi PrometheusRule Marketingu.
 Neúspěch vrací nenulový kód a seznam porušení.
 """
 import shutil
@@ -29,6 +30,8 @@ PROCESSES = ['api', 'public', 'inbound', 'worker']
 JOURNAL_KEYS = ('CONSENT_JOURNAL_', 'ERASURE_JOURNAL_')
 SES_KEYS = ('SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY', 'SES_SESSION_TOKEN', 'SES_DKIM_KEYS')
 TESTS = Path(__file__).resolve().parent / 'prometheus' / 'marketing'
+# Odkaz na runbook v anotaci runbook_url. Alertmanager ho ukáže v upozornění, oddíl se jmenuje jako alert (ADR-322).
+RUNBOOK_BASE = 'https://github.com/developercz/crm/blob/main/'
 
 
 def by_kind(docs, kind):
@@ -166,25 +169,33 @@ def check(docs, root=ROOT):
                     errors.append(f"alert {r['alert']}: chybí summary")
                 if not ann.get('runbook') or not (root / ann['runbook']).is_file():
                     errors.append(f"alert {r['alert']}: runbook {ann.get('runbook')} neexistuje")
+                    continue
+                expected = f"{RUNBOOK_BASE}{ann['runbook']}#{r['alert'].lower()}"
+                if ann.get('runbook_url') != expected:
+                    errors.append(f"alert {r['alert']}: runbook_url musí být {expected}")
+                headings = [line.strip() for line in (root / ann['runbook']).read_text(encoding='utf-8').splitlines() if line.startswith('#')]
+                if f"### {r['alert']}" not in headings:
+                    errors.append(f"alert {r['alert']}: runbook {ann['runbook']} nemá oddíl ### {r['alert']}")
     return errors
 
 
 def promtool(docs, path):
+    # Každá PrometheusRule jde do souboru <název>.rules.yaml, který jednotkové testy uvádějí v rule_files.
     errors = []
-    for rule in by_kind(docs, 'PrometheusRule'):
-        with tempfile.NamedTemporaryFile('w', suffix='.yaml', delete=False) as f:
-            yaml.safe_dump({'groups': rule['spec']['groups']}, f)
-        r = subprocess.run([path, 'check', 'rules', f.name], capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        files = []
+        for rule in by_kind(docs, 'PrometheusRule'):
+            name = Path(tmp, f"{rule['metadata']['name']}.rules.yaml")
+            name.write_text(yaml.safe_dump({'groups': rule['spec']['groups']}, allow_unicode=True, sort_keys=False), encoding='utf-8')
+            files.append(name.name)
+        r = subprocess.run([path, 'check', 'rules', *files], capture_output=True, text=True, cwd=tmp)
         if r.returncode:
-            errors.append(f"promtool {rule['metadata']['name']}: {r.stdout}{r.stderr}")
-        if rule['metadata']['name'] == 'marketing':
-            with tempfile.TemporaryDirectory() as tmp:
-                Path(tmp, 'marketing.rules.yaml').write_text(yaml.safe_dump({'groups': rule['spec']['groups']}, allow_unicode=True, sort_keys=False), encoding='utf-8')
-                for test in sorted(TESTS.glob('*-test.yaml')):
-                    shutil.copy(test, tmp)
-                    r = subprocess.run([path, 'test', 'rules', test.name], capture_output=True, text=True, cwd=tmp)
-                    if r.returncode:
-                        errors.append(f'promtool test rules {test.name}: {r.stdout}{r.stderr}')
+            errors.append(f'promtool check rules: {r.stdout}{r.stderr}')
+        for test in sorted(TESTS.glob('*-test.yaml')):
+            shutil.copy(test, tmp)
+            r = subprocess.run([path, 'test', 'rules', test.name], capture_output=True, text=True, cwd=tmp)
+            if r.returncode:
+                errors.append(f'promtool test rules {test.name}: {r.stdout}{r.stderr}')
     return errors
 
 

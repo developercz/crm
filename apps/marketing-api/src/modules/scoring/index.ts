@@ -5,6 +5,7 @@ import { writeAudit } from '../../platform/audit.js'
 import { json, withTenant, type Db, type TenantTx } from '../../platform/db.js'
 import { etag, requireVersion } from '../../platform/http.js'
 import type { Metrics } from '../../platform/metrics.js'
+import { acrossTenants } from '../../platform/observability.js'
 import type { ApiContext, ModuleDefinition, QueueItem } from '../../platform/modules.js'
 import type { PolicyReader } from '../../platform/policies.js'
 import { msg, PermanentError, problems, RetryableError, type FieldError } from '../../platform/problem.js'
@@ -512,7 +513,8 @@ export function scoringModule(deps: ScoringDeps): { module: ModuleDefinition; po
         log('předání do CRM odmítnuto', { code: e.code })
         return 'done'
       }
-      if (await lastAttempt(item)) await withTenant(deps.db, item.tenantId, (tx) => block(tx, subscriberId, 'dead_letter', 'failed'))
+      // Odložení bránou odchozích volání pokus nezapočítá, předání se do dead letter nedostane (ADR-324).
+      if (!(e instanceof RetryableError && e.deferred) && (await lastAttempt(item))) await withTenant(deps.db, item.tenantId, (tx) => block(tx, subscriberId, 'dead_letter', 'failed'))
       throw e instanceof RetryableError ? e : new RetryableError('internal')
     }
     await withTenant(deps.db, item.tenantId, async (tx) => {
@@ -526,6 +528,7 @@ export function scoringModule(deps: ScoringDeps): { module: ModuleDefinition; po
       if (prepared.mode === 'create') await deps.audience.linkCrm(tx, subscriberId, 'lead', result.id)
       await tx.updateTable('scoring.scores').set({ handover_state: 'done', handover_code: null, crm_type: result.type, crm_id: result.id, handover_completed_at: new Date(), blocked_at: null, crm_synced_score: prepared.score }).where('subscriber_id', '=', subscriberId).execute()
       deps.metrics?.scoringHandovers.inc({ mode: prepared.mode, outcome: 'done' })
+      if (row.handover_requested_at) deps.metrics?.scoringHandoverDuration.observe({ mode: prepared.mode }, Math.max(0, (Date.now() - row.handover_requested_at.getTime()) / 1000))
       for (const l of handoverListeners) await l(tx, [subscriberId])
       // Skóre se mezitím mohlo změnit, dorovná ho zápis skóre.
       const fresh = (await tx.selectFrom('scoring.scores').selectAll().where('subscriber_id', '=', subscriberId).executeTakeFirstOrThrow()) as unknown as ScoreRow
@@ -862,6 +865,35 @@ export function scoringModule(deps: ScoringDeps): { module: ModuleDefinition; po
         { name: 'scoring.decay', intervalSeconds: async () => 3600, run: decay },
         { name: 'scoring.retention', intervalSeconds: async () => 3600, run: retention },
         { name: 'scoring.handover_retry', intervalSeconds: async () => 3600, run: retryBlocked },
+      ],
+      // Otevřená předání do CRM podle stavu a kódu a stáří nejstaršího čekajícího (ADR-320, ADR-322). Kódy jsou výčet
+      // z ADR-313, žádné id odběratele ani záznamu CRM.
+      gauges: [
+        {
+          name: 'marketing_scoring_handovers_open',
+          help: 'Předání do CRM ve stavu pending, blocked a failed podle stavu a kódu',
+          labels: ['state', 'code'],
+          read: async () => {
+            const sums = new Map<string, number>([['pending|none', 0], ['failed|dead_letter', 0]])
+            for (const rows of await acrossTenants(deps.db, async (tx) => (await sql<{ state: string; code: string | null; n: number }>`SELECT handover_state AS state, handover_code AS code, count(*)::int AS n FROM scoring.scores WHERE handover_state IN ('pending', 'blocked', 'failed') GROUP BY 1, 2`.execute(tx)).rows))
+              for (const r of rows) sums.set(`${r.state}|${r.code ?? 'none'}`, (sums.get(`${r.state}|${r.code ?? 'none'}`) ?? 0) + r.n)
+            return [...sums].map(([k, value]) => {
+              const [state, code] = k.split('|') as [string, string]
+              return { labels: { state, code }, value }
+            })
+          },
+        },
+        {
+          name: 'marketing_scoring_handover_pending_oldest_seconds',
+          help: 'Stáří nejstaršího čekajícího předání do CRM od požadavku v sekundách',
+          labels: [],
+          read: async () => {
+            let oldest = 0
+            for (const age of await acrossTenants(deps.db, async (tx) => (await sql<{ age: number }>`SELECT coalesce(extract(epoch FROM now() - min(handover_requested_at)), 0)::float AS age FROM scoring.scores WHERE handover_state = 'pending'`.execute(tx)).rows[0]!.age))
+              oldest = Math.max(oldest, age)
+            return [{ labels: {}, value: oldest }]
+          },
+        },
       ],
     },
   }
