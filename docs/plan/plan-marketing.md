@@ -596,3 +596,9 @@ Větev `feat/marketing-stav-doruceni`, kontrakt Marketingu v0.5 beze změny, ADR
 
 - K rozhodnutí vlastníka: kontrakt operací zastavit a obnovit nemá tělo, dialog proto důvod nesbírá a audit nese jen uživatele a akci. Chce-li vlastník důvod v auditu, je to nová verze kontraktu s polem reason.
 - Souběh vrací podle kontraktu 412 (změněná verze) a 409 jen u obnovení nezastaveného odesílání. Web obojí hlásí stejně a stav načte znovu.
+
+## Rozhodnutí vlastníka 1. 1. 2027
+
+- ADR-291 schválen (obrazovka Stav doručení).
+- Důvod zastavení a obnovení hromadného odesílání se bude ukládat do auditu (pole reason v nové verzi kontraktu Marketingu).
+- Další kroky: M9 měření a M10 automatické řady souběžně, M11 skórování po nich.
