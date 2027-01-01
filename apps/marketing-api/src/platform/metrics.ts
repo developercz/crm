@@ -95,6 +95,9 @@ export class Metrics {
   readonly outboundRequests = new Counter('marketing_outbound_requests_total', 'Odchozí volání brány podle systému, poolu a třídy stavu')
   readonly outboundThrottled = new Counter('marketing_outbound_throttled_total', 'Zdržení odchozích volání bránou podle systému a zdroje limitu')
   readonly outboundWait = new Histogram('marketing_outbound_wait_seconds', 'Čekání odchozích volání na token a semafor podle systému a poolu')
+  readonly sequenceRuns = new Counter('marketing_sequence_runs_total', 'Vstupy do řad a konce běhů podle události a důvodu, bez odběratelů (ADR-302, ADR-304)')
+  readonly sequenceSteps = new Counter('marketing_sequence_steps_total', 'Proběhlé kroky řad podle druhu a výsledku (ADR-305)')
+  readonly deliveryFrequencyCapped = new Counter('marketing_delivery_frequency_capped_total', 'Obchodní sdělení odložená stropem zpráv na odběratele podle okna (ADR-309)')
   readonly providerLimit = new SetGauge('marketing_provider_limit', 'Limity účtu poskytovatele z posledního čtení (per_second, daily, sent_24h)')
   private readonly gauges = new Map<string, { help: string; read: () => Promise<{ labels: Labels; value: number }[]> }>()
 
@@ -113,7 +116,7 @@ export class Metrics {
 
   async render(): Promise<string> {
     const lines: string[] = []
-    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.providerLimit]) lines.push(...m.render())
+    for (const m of [this.httpRequests, this.httpDuration, this.inbound, this.formSubmissions, this.consentChanges, this.journalWrites, this.queueProcessed, this.messagesSent, this.crmSync, this.quotaFallback, this.tokenRejected, this.jobRuns, this.crmAttributeValues, this.erasureRequests, this.providerEvents, this.deliveryDeduplicated, this.deliveryUncertainResent, this.warmupTransitions, this.providerAccountErrors, this.outboundRequests, this.outboundThrottled, this.outboundWait, this.sequenceRuns, this.sequenceSteps, this.deliveryFrequencyCapped, this.providerLimit]) lines.push(...m.render())
     for (const [name, g] of this.gauges) {
       lines.push(`# HELP ${name} ${g.help}`, `# TYPE ${name} gauge`)
       for (const v of await g.read()) lines.push(`${name}${Object.keys(v.labels).length ? `{${key(v.labels)}}` : ''} ${v.value}`)

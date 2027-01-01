@@ -1,0 +1,29 @@
+{
+  "name": "@crm/sequences",
+  "private": true,
+  "type": "module",
+  "description": "Model automatických řad Marketingu jako verzovaného stromu kroků, statická kontrola se stejnými cestami chyb v API i ve webu a průchod stromem pro engine řad (ADR-300). Podmínky jazykem sdíleného balíčku @crm/conditions, jinak bez závislostí, bez Node a bez DOM.",
+  "exports": {
+    ".": {
+      "crm-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@crm/conditions": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

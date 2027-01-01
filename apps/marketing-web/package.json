@@ -4,18 +4,19 @@
   "type": "module",
   "description": "Web aplikace Marketing (ADR-222). React, Vite a React Aria jako apps/web, vlastní vizuální styl. S CRM nesdílí kód, jen balíčky v packages/.",
   "scripts": {
-    "gen:api": "crm-api-types ../../docs/marketing/api/marketing-openapi-v0.5.yaml src/api/schema.d.ts",
+    "gen:api": "crm-api-types ../../docs/marketing/api/marketing-openapi-v0.7.yaml src/api/schema.d.ts",
     "dev": "pnpm gen:api && vite",
     "typecheck": "pnpm gen:api && tsc -p tsconfig.json --noEmit",
     "test": "pnpm gen:api && vitest run",
     "build": "pnpm gen:api && tsc -p tsconfig.build.json --noEmit && vite build",
     "demo": "pnpm gen:api && vite --host 127.0.0.1 --open /demo.html",
-    "e2e": "pnpm gen:api && pnpm --filter @crm/conditions build && pnpm --filter @crm/email-templates build && playwright test"
+    "e2e": "pnpm gen:api && pnpm --filter @crm/conditions build && pnpm --filter @crm/email-templates build && pnpm --filter @crm/sequences build && playwright test"
   },
   "dependencies": {
     "@crm/conditions": "workspace:*",
     "@crm/email-templates": "workspace:*",
     "@crm/i18n-runtime": "workspace:*",
+    "@crm/sequences": "workspace:*",
     "@tanstack/react-query": "5.108.4",
     "oidc-client-ts": "3.5.0",
     "react": "19.3.1",

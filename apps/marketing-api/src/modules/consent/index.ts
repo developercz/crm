@@ -48,7 +48,13 @@ export type ConsentPort = {
   // granted, u výjimky pro vlastní zákazníky každý stav kromě objected a withdrawn (§ 7 odst. 3 zákona 480/2004 Sb.).
   // Zda je odběratel zákazník, určuje segment kampaně (M8). Neznámý účel zprávu zastaví (ADR-277).
   mayReceive(tx: TenantTx, subscriberId: string, purposeKey: string): Promise<boolean>
+  // Posluchač změny stavu souhlasu v transakci změny: odvolání a odhlášení zastaví běhy řad, potvrzení double opt-in
+  // z formuláře je spouštěč řady (volitelný port, ADR-302, ADR-304).
+  onStateChange(listener: ConsentListener): void
 }
+
+export type ConsentChange = { subscriberId: string; purposeKey: string; action: 'request' | 'grant' | 'withdraw' | 'unsubscribe' | 'object'; state: State; channel: Channel; formId: string | null }
+export type ConsentListener = (tx: TenantTx, change: ConsentChange) => Promise<void>
 
 export type ConsentJournalEntry = { entry_id: string; tenant_id: string; occurred_at: string; action: string; channel: string; subscriber_id: string; email_hash: string; purpose_key: string; purpose_version: number; evidence_id: string }
 
@@ -68,7 +74,15 @@ export type ConsentDeps = {
 
 export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; port: ConsentPort } {
   const { audience, delivery, tenants } = deps
-  const write = stateWriter({ journals: deps.journals, metrics: deps.metrics })
+  const writeState = stateWriter({ journals: deps.journals, metrics: deps.metrics })
+  const listeners: ConsentListener[] = []
+  // Každá změna stavu jde přes tuto funkci, takže posluchači vidí odvolání a odhlášení ze všech kanálů včetně přehrání
+  // deníku po obnově ze zálohy.
+  const write: typeof writeState = async (tx, c) => {
+    const after = await writeState(tx, c)
+    if (after) for (const l of listeners) await l(tx, { subscriberId: c.subscriber.id, purposeKey: c.purpose.key, action: c.action, state: after, channel: c.channel, formId: c.formId ?? null })
+    return after
+  }
 
   const statesFor = async (tx: TenantTx, subscriberId: string): Promise<ConsentEntry[]> => {
     const purposes = await loadPurposes(tx)
@@ -82,6 +96,9 @@ export function consentModule(deps: ConsentDeps): { module: ModuleDefinition; po
   }
 
   const port: ConsentPort = {
+    onStateChange(listener) {
+      listeners.push(listener)
+    },
     async mayReceive(tx, subscriberId, purposeKey) {
       const purpose = (await loadPurposes(tx, { keys: [purposeKey] }))[0]
       if (!purpose || purpose.status !== 'active' || purpose.type !== 'marketing') return false

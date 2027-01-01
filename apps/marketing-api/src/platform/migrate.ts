@@ -45,7 +45,7 @@ export function findDestructive(sql: string): string[] {
 }
 
 // Schémata dat Marketingu, kde každá tabulka nese tenant_id s vynucenou RLS.
-export const DATA_SCHEMAS = ['platform', 'settings', 'audit', 'audience', 'consent', 'forms', 'delivery', 'templates', 'privacy', 'crm_connector', 'segments', 'campaigns']
+export const DATA_SCHEMAS = ['platform', 'settings', 'audit', 'audience', 'consent', 'forms', 'delivery', 'templates', 'privacy', 'crm_connector', 'segments', 'campaigns', 'sequences']
 // Registr tenantů má RLS zapnutou bez FORCE, aby ho funkce vlastníka našly před nastavením tenanta (migrace tenants 0001).
 export const REGISTRY_TABLES = ['tenants.tenants', 'tenants.identities']
 // Tabulka historie migrací tenanta nemá.
@@ -85,7 +85,7 @@ export async function checkTenantIsolation(client: pg.ClientBase): Promise<Isola
 }
 
 // Tabulky jen pro přidávání. Aplikační role je smí číst a přidávat, nikdy měnit ani mazat (ADR-131, ADR-227 bod 2).
-export const APPEND_ONLY = ['audit.log', 'consent.evidence']
+export const APPEND_ONLY = ['audit.log', 'consent.evidence', 'sequences.versions', 'sequences.run_steps']
 // Neměnné řádky, které uchování po lhůtě maže. Aplikační role je smí číst, přidávat a mazat, nikdy měnit (ADR-261).
 export const IMMUTABLE_ROWS = ['templates.template_versions']
 

@@ -86,7 +86,7 @@ Pokud by vlastník později prodával zdrojový kód, vyčlení se `apps/marketi
 
 ### 3.2 Komponenty
 
-- **marketing-api** (Fastify, Kysely, Ajv jako CRM): API řízené kontraktem `docs/marketing/api/marketing-openapi-v0.5.yaml` (nový kontrakt, stejná pravidla jako CRM: fail-closed oprávnění, trasa mimo kontrakt zastaví start).
+- **marketing-api** (Fastify, Kysely, Ajv jako CRM): API řízené kontraktem `docs/marketing/api/marketing-openapi-v0.7.yaml` (nový kontrakt, stejná pravidla jako CRM: fail-closed oprávnění, trasa mimo kontrakt zastaví start).
 - **marketing-worker**: stejný image s jinou rolí procesu. Odesílání kampaní, kroky řad, synchronizace s CRM, zpracování událostí poskytovatele, rekonciliace, výmaz. Inbox a outbox se SKIP LOCKED a dead letter jako ADR-135.
 - **marketing-public**: samostatný host pro veřejné operace bez přihlášení (formuláře, potvrzení double opt-in, odhlášení jedním klikem, stránka preferencí, přesměrování měřených odkazů, pixel). Stejný image, jiný Deployment, jen veřejné trasy, vlastní kvóty. Obdoba hostu inbound (ADR-141).
 - **marketing-inbound**: příjem webhooků z CRM a od poskytovatele, ověření podpisu, inbox, 202 (ADR-25).
@@ -492,7 +492,8 @@ První část okruhu MK, větev `feat/mk1-marketing` (29. 12. 2026), ADR-240 až
 | M12 výmaz | Hotovo: zámek, výmaz s deníkem výmazů, potvrzení do CRM, přehrání po obnově. Ve větvi `feat/marketing-m3-m12` (ADR-269 až ADR-271 schválené 31. 12. 2026): výmaz odběratele bez vazby na CRM žádostí se schválením jiným držitelem `mk:privacy:approve`, okamžitý zámek, odmítnutí propojeného odběratele s odkazem do CRM, stažení, zamítnutí s kódem, lhůta jako politika s metrikou a alertem, deník výmazů s `origin: marketing` a přehrání po obnově, web Žádosti o výmaz a žádost z detailu odběratele. Zbývá: stanovisko právníka P6 a P7. |
 | M7 šablony | Hotovo ve větvi `feat/marketing-m7-sablony` (kontrakt Marketingu v0.2, ADR-258 až ADR-264 čekají na schválení vlastníkem): sdílený balíček `packages/email-templates` (strom bloků, kontrola se stejnými cestami chyb v API i webu, vykreslení do HTML e-mailu a textové verze s očekávaným výstupem v testech, výběr jazykové varianty), šablony s neměnnými verzemi, připnutím pro kampaně (port `TemplatesPort`) a uchováním podle politiky, povinná patička s identifikací odesílatele, jazyky podle politiky a balíčku povinných textů (dodaný `en`), bezpečnost bez HTML od uživatele, náhled s ukázkovými daty a s daty odběratele s auditem, testovací odeslání na ověřenou adresu přes port `EmailTransport`, editor ve webu s přetažením, náhledem desktop a mobil a verzemi, CSP webu pro náhled. Podmíněné bloky a atributy z CRM v proměnných hotovo s M8 (ADR-283). Zbývá: nahrání obrázků do vlastního úložiště (volba bucketu), další jazyky balíčků patičky (překlady za běhu nebo balíčky, revize P9), správa politiky `template_locales` ve webu. |
 | M8 segmenty a kampaně | Hotovo ve větvi `feat/marketing-m8-kampane` (kontrakt Marketingu v0.5 z v0.4 a změn M8, kontrakt CRM v1.56, ADR-281 až ADR-290 schválené vlastníkem 31. 12. 2026): segment jako podmínka `@crm/conditions` bez stavu před zápisem nad poli od modulů (údaje odběratele, atributy s účelem segmentace, souhlasy, potlačení, počítaná pole zapojení `campaigns_received_30d` a `last_campaign_sent_at`), překlad na neutrální strom v balíčku a do SQL s parametry, testy vlastností shody, osobní údaj v podmínce jen jako prázdný nebo vyplněný, náhled počtu s příjemci pro účel, politiky `segment_*` a `campaign_*`, kampaně s připnutou verzí, účelem a plánováním v pásmu tenanta, snímek příjemců v okamžiku odeslání, kontrola souhlasu a potlačení při zařazení do odeslání, odeslání přes bránu odesílání M6 composerem `campaigns.message`, zrušení, přehled s počty včetně doručení, odrazů a stížností z událostí M6, proměnné z atributů s účelem personalizace a podmíněné bloky šablon, web Segmenty, Kampaně a podmínka zobrazení bloku. Zbývá: počítaná pole kliků a skóre (M9, M11), výjimka pro vlastní zákazníky v kampaních až s daty o nákupech, vlastní atributy Marketingu jako samostatný úkol. |
-| M9 až M11, M13, M14 | Nezačato. |
+| M10 automatické řady | Hotovo ve větvi `feat/marketing-m10-rady` (kontrakt Marketingu v0.7 z v0.5 a změn M10, ADR-300 až ADR-309 čekají na schválení vlastníkem): sdílený balíček `packages/sequences` (strom kroků, průchod a kontrola se stejnými cestami chyb v API i webu), modul `sequences` s koncepty a neměnnými verzemi, připnutím verzí šablon, během se snímkem verze, spouštěči (vstup do segmentu, potvrzený formulář, stav leadu a aktivita v CRM, ruční zařazení), plánovačem kroků nad indexem splatnosti se SKIP LOCKED, e-mailem bránou odesílání s deduplikací a Reply-To na obchodníka, čekáním na čas a na událost s lhůtou, větvením a cílem podmínkou nad poli segmentů, úkolem a poznámkou do CRM s klíčem idempotence, oknem odesílání a stropy zpráv na odběratele napříč řadami a kampaněmi v bráně, zastavením každým důvodem přes porty modulů, pozastavením a archivací s kódem důvodu v auditu, historií jen s počty a během odběratele s oprávněním a auditem, web Automatické řady s editorem, verzemi, historií a detailem běhu. Zbývá: úkol ke kontaktu bez leadu (změna kontraktu CRM), migrace běhů na novou verzi jen na výslovné rozhodnutí, události otevření a kliků v řadách s M9, zápis atributu nebo skóre jako krok s M11, alert zpoždění kroků s M13. |
+| M9, M11, M13, M14 | M9 souběžně v jiné větvi, ostatní nezačato. |
 
 ## Implementace M6 doručení (31. 12. 2026)
 
@@ -602,3 +603,16 @@ Větev `feat/marketing-stav-doruceni`, kontrakt Marketingu v0.5 beze změny, ADR
 - ADR-291 schválen (obrazovka Stav doručení).
 - Důvod zastavení a obnovení hromadného odesílání se bude ukládat do auditu (pole reason v nové verzi kontraktu Marketingu).
 - Další kroky: M9 měření a M10 automatické řady souběžně, M11 skórování po nich.
+
+## Implementace M10 automatické řady (1. 1. 2027)
+
+Větev `feat/marketing-m10-rady`, kontrakt Marketingu `docs/marketing/api/marketing-openapi-v0.7.yaml` (z v0.5 a změn M10, M9 souběžně zakládá v0.6, po sloučení se v0.7 složí z v0.6 a stejných změn), ADR-300 až ADR-309 čekají na schválení vlastníkem. Kontrakt CRM, `apps/api` a `apps/web` se nemění, jen průvodce `docs/integrace/README.md` doplňuje oprávnění klienta Marketingu. Provoz je v `docs/marketing/provoz/rady.md`.
+
+Body k rozhodnutí vlastníka:
+- ADR-309: výchozí stropy 2 obchodní sdělení za 24 hodin a 5 za 7 dní napříč řadami a kampaněmi a odklad místo vynechání (kampaň se u části příjemců může rozložit do dalších dní).
+- ADR-303: výchozí okno odesílání pondělí až pátek 8:00 až 18:00 v pásmu tenanta a svátky zatím bez kalendáře.
+- ADR-301: migrace běžících běhů na novou verzi se nedělá, jen výslovnou operací se samostatným ADR.
+- ADR-306: úkol v CRM jde jen k leadu. Úkol ke kontaktu potřebuje v CRM `related.contact_id` v `TaskCreate` (nová verze kontraktu CRM).
+- ADR-304: převedený lead vždy ukončí běh jako předaný obchodníkovi, výchozí seznam ukončení v editoru je kvalifikovaný, převedený a diskvalifikovaný.
+- ADR-302: formulář spouští řadu až po potvrzení double opt-in.
+

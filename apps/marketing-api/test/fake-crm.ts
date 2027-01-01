@@ -1,5 +1,6 @@
 import { RetryableError } from '../src/platform/problem.js'
-import type { CrmClient, CrmRecord, CustomFieldInfo, ErasureConfirmation, ErasureNotice, RecordFieldInfo } from '../src/modules/crm_connector/client.js'
+import { PermanentError } from '../src/platform/problem.js'
+import type { CrmActivity, CrmClient, CrmNoteInput, CrmRecord, CrmTaskInput, CrmUser, CustomFieldInfo, ErasureConfirmation, ErasureNotice, RecordFieldInfo } from '../src/modules/crm_connector/client.js'
 import type { CrmType } from '../src/modules/audience/index.js'
 
 // Náhradní CRM pro testy portu klienta podle veřejného kontraktu CRM v1.56. Drží záznamy a oznámení výmazu, umí výpadek
@@ -84,5 +85,38 @@ export class FakeCrm implements CrmClient {
     if (n.confirmationStatus === 'confirmed') return
     n.confirmationStatus = 'confirmed'
     this.confirmations.push({ requestId, counts })
+  }
+
+  // Aktivity, uživatelé a zápisy úkolů a poznámek z kroků řad (ADR-306). Idempotence podle klíče jako v CRM: opakovaný
+  // požadavek se stejným klíčem nezaloží druhý záznam. failWrites simuluje trvalé odmítnutí (422).
+  readonly activities = new Map<string, CrmActivity>()
+  users: CrmUser[] = []
+  readonly tasks = new Map<string, CrmTaskInput>()
+  readonly notes = new Map<string, CrmNoteInput>()
+  writeCalls = 0
+  failWrites = false
+
+  async getActivity(id: string) {
+    this.check()
+    return this.activities.get(id) ?? null
+  }
+
+  async listUsers() {
+    this.check()
+    return structuredClone(this.users)
+  }
+
+  async createTask(input: CrmTaskInput, key: string) {
+    this.writeCalls++
+    this.check()
+    if (this.failWrites) throw new PermanentError('crm_422')
+    if (!this.tasks.has(key)) this.tasks.set(key, input)
+  }
+
+  async createNote(input: CrmNoteInput, key: string) {
+    this.writeCalls++
+    this.check()
+    if (this.failWrites) throw new PermanentError('crm_422')
+    if (!this.notes.has(key)) this.notes.set(key, input)
   }
 }

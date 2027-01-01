@@ -53,6 +53,9 @@ export function settingsModule(deps: { contract: Contract; policies: PolicyReade
           requireVersion(ctx.ifMatch, await policyVersion(ctx.tx))
           const merged = { ...(await deps.policies.all(ctx.tx)), ...values }
           const errors = deps.contract.validatePolicies(merged)
+          // Okno odesílání řad musí mít konec po začátku, jinak by se nikdy neotevřelo (ADR-303).
+          const w = merged.sequence_send_window as { start?: string; end?: string } | undefined
+          if (!errors.length && w?.start && w.end && w.end <= w.start) errors.push({ field: 'values.sequence_send_window.end', message: msg('api.settings.konec_okna_pred_zacatkem') })
           if (errors.length) throw problems.validation(errors)
           for (const [key, value] of Object.entries(values)) {
             await ctx.tx

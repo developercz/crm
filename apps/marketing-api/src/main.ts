@@ -61,7 +61,7 @@ if (config.email.transport === 'ses') {
   transport = new SesTransport(ses, http)
 }
 if (transport === disabledTransport && config.process === 'worker') log('poskytovatel e-mailu není nastavený, zprávy čekají ve frontě delivery.outgoing (ADR-226)')
-const registry = createModules({ db, contract, policies, localization, keys, journals, quota, metrics, transport, publicBaseUrl: config.publicBaseUrl, senders: config.email.senders, providerWebhookSecrets: config.email.providerWebhookSecrets, crm, rates, dispatch: config.dispatch, log: (message, fields) => log(message, fields) })
+const registry = createModules({ db, contract, policies, localization, keys, journals, quota, metrics, transport, publicBaseUrl: config.publicBaseUrl, senders: config.email.senders, providerWebhookSecrets: config.email.providerWebhookSecrets, crm, rates, dispatch: config.dispatch, sequenceSteps: config.sequenceSteps, log: (message, fields) => log(message, fields) })
 for (const g of deliveryGauges(db, policies)) metrics.gauge(g.name, g.help, g.read)
 
 metrics.gauge('marketing_dead_letter_items', 'Položky inboxu a outboxu ve stavu dead (ADR-135)', () => deadLetterCounts(db))

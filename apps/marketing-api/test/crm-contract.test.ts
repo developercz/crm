@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { Ajv2020, type ValidateFunction } from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
-import { CONDITION_FIELD_TYPES, CONFIRMATION_STATUSES, httpCrmClient, LOCALE_PATTERN, NOTICE_STATUSES, RECORD_TYPES, RELEASE_CAUSES } from '../src/modules/crm_connector/client.js'
+import { ACTIVITY_DIRECTIONS, CONDITION_FIELD_TYPES, CONFIRMATION_STATUSES, httpCrmClient, LOCALE_PATTERN, NOTICE_STATUSES, RECORD_TYPES, RELEASE_CAUSES } from '../src/modules/crm_connector/client.js'
 import { buildCatalog, fieldValue } from '../src/modules/crm_connector/mapping.js'
-import { ERASURE_EVENTS, RECORD_EVENTS } from '../src/modules/crm_connector/index.js'
+import { ACTIVITY_EVENTS, ERASURE_EVENTS, RECORD_EVENTS } from '../src/modules/crm_connector/index.js'
 
 // Kontraktový test klienta CRM (ADR-256). Klient Marketingu volá CRM jen přes veřejné API, proto každá operace, parametr,
 // tělo požadavku a každé pole odpovědi, které klient čte, musí existovat ve veřejné části kontraktu CRM
@@ -181,9 +181,16 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     // Katalog polí pro mapování na atributy (ADR-265).
     const recordFields = await client.getRecordFields('contact')
     const customFields = await client.getCustomFieldSchema('lead')
+    // Kroky a signály řad (ADR-236, ADR-306): aktivita po události, aktivní uživatelé, úkol a poznámka s klíčem idempotence.
+    const activity = await client.getActivity(ID)
+    const users = await client.listUsers()
+    await client.createTask({ title: 'Zavolat', dueAt: '2027-01-02T10:00:00.000Z', assigneeId: ID, leadId: ID }, `marketing-sequence-${ID}-ukol`)
+    await client.createNote({ subject: 'Řada', occurredAt: '2027-01-02T10:00:00.000Z', contactId: ID, leadId: null }, `marketing-sequence-${ID}-poznamka`)
+    expect(activity).toEqual({ id: ID, contactId: ID, leadId: ID, direction: 'inbound' })
+    expect(users).toEqual([{ id: ID, email: 'eva@example.cz' }])
     expect(crm.violations).toEqual([])
     expect(crm.unknownReads()).toEqual([])
-    expect(crm.calls.map((c) => c.operationId)).toEqual(['getContact', 'getLead', 'listContacts', 'listLeads', 'getErasureNotice', 'listErasureNotices', 'confirmErasureNotice', 'getRecordFields', 'getCustomFieldSchema'])
+    expect(crm.calls.map((c) => c.operationId)).toEqual(['getContact', 'getLead', 'listContacts', 'listLeads', 'getErasureNotice', 'listErasureNotices', 'confirmErasureNotice', 'getRecordFields', 'getCustomFieldSchema', 'getActivity', 'listUsers', 'createTask', 'createActivity'])
     expect(recordFields[0]).toMatchObject({ source: 'standard', type: 'string', archived: true })
     expect(customFields[0]).toMatchObject({ key: expect.any(String), label: expect.any(String), personal: true, ownerClientId: ID, writable: true })
     expect(buildCatalog('contact', recordFields, customFields)).toHaveLength(1)
@@ -228,6 +235,7 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
     expect(LOCALE_PATTERN.source).toBe(deref(s.Lead).properties.preferred_locale.pattern)
     // Typy polí a entity katalogu mapování (ADR-265).
     expect([...CONDITION_FIELD_TYPES].sort()).toEqual([...enumOf(s.ConditionFieldType)].sort())
+    expect([...ACTIVITY_DIRECTIONS].sort()).toEqual([...enumOf(deref(s.Activity).properties.direction)].sort())
     expect(enumOf(s.CustomFieldEntity)).toEqual(expect.arrayContaining(['contact', 'lead']))
     expect(deref(s.RecordField).properties.source.enum).toEqual(['standard', 'custom'])
     expect(deref(s.CustomField).properties.status.enum).toEqual(expect.arrayContaining(['archived']))
@@ -236,6 +244,7 @@ describe('klient CRM proti veřejnému kontraktu CRM (ADR-256)', () => {
   it('každá událost, kterou konektor zpracuje, jde v CRM odebírat a události výmazu nesou oznámení výmazu', () => {
     const events = doc['x-webhook-events'] as Record<string, { record: string; permission: string }>
     expect([...RECORD_EVENTS].filter((t) => !events[t])).toEqual([])
+    for (const t of ACTIVITY_EVENTS) expect(events[t]).toMatchObject({ record: 'activity', permission: 'crm:activities:read' })
     for (const t of ERASURE_EVENTS) expect(events[t]).toMatchObject({ record: 'erasure_notice', permission: 'crm:privacy:participate' })
   })
 

@@ -62,10 +62,22 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | campaigns.campaigns | kampaně: stav, šablona a připnutá verze, segment, účel souhlasu, okamžik odeslání v UTC, zadaný místní čas a pásmo, čas snímku a dokončení, kód selhání, počty vynechaných při snímku, pokusy o snímek (ADR-285, ADR-286) | ne |
 | campaigns.recipients | snímek příjemců: id odběratele, stav queued, sent, skipped, failed, cancelled, důvod vynechání, id zprávy u poskytovatele a čas odeslání. Id příjemce je id zprávy ve frontě `delivery.outgoing` (druh `campaigns.message`, `ref_id` je id kampaně). Bez adresy a obsahu (ADR-286, ADR-289) | pseudonymní id |
 | crm_connector.attribute_recalculations | přepočty atributů se stavem, počty a kódem chyby, nejvýš jeden rozpracovaný na tenanta (ADR-268) | ne |
+| crm_connector.users | aktivní uživatelé CRM z GET /v1/users jen s id a pracovní adresou pro Reply-To na vlastníka v e-mailech řad, neaktivní zmizí při dalším načtení (ADR-306) | pracovní adresa zaměstnance |
+| templates.sequence_pins | verze šablon připnuté publikovanými verzemi řad, `ref_id` je id verze řady, cizí klíč bez kaskády (ADR-301) | ne |
+| sequences.sequences | řady: název, popis, stav draft, active, paused, archived, koncept definice jako strom JSON, poslední publikovaná verze, čas pozastavení, verze záznamu (ADR-300, ADR-301, ADR-304) | ne |
+| sequences.versions | neměnné publikované verze s definicí s připnutými verzemi šablon, účelem a druhem spouštěče, aplikační role jen čte a přidává (ADR-301) | ne |
+| sequences.runs | běhy odběratelů: verze řady, id odběratele, účel, spouštěč, stav active, completed, stopped, aktuální krok a jeho stav, splatnost `due_at` a odložená splatnost při pozastavení, lease, pokusy, důvod konce. Aktivní běh odběratele v řadě je nejvýš jeden (jedinečný index), index `runs_due` nese frontu plánovače kroků (ADR-302 až ADR-304) | pseudonymní id |
+| sequences.run_steps | historie kroků jen pro přidávání: id běhu a kroku, výsledek, kód důvodu, čas, bez adres a obsahu (ADR-305) | ne |
+| sequences.segment_members | členové segmentu spouštěče při posledním vyhodnocení, výmaz je smaže (ADR-302) | pseudonymní id |
+| sequences.segment_checks | poslední vyhodnocení segmentu spouštěče a jeho segment (ADR-302) | ne |
 
 ## Segmenty a kampaně (ADR-282 až ADR-289)
 
 Podmínka segmentu se vyhodnocuje dotazem nad `audience.subscribers s` přes `AudiencePort.selectSegment` a `countSegment`. Hodnotu každého pole dává modul, který data vlastní, jako jsonb výraz nad řádkem odběratele: `audience` údaje odběratele a `audience.subscriber_attributes` (kontakt před leadem), `consent` stav z `consent.states` (bez řádku `none`), `delivery` potlačení podle otisku a `campaigns` počet a čas odeslaných kampaní z `campaigns.recipients`. Překlad je v `platform/segment-sql.ts`. Snímek kampaně běží v transakci REPEATABLE READ a vkládá příjemce po stránkách podle id. Index `recipients_subscriber_sent` slouží počítaným polím zapojení, `campaigns_due` úloze odesílání.
+
+## Automatické řady (ADR-300 až ADR-309)
+
+Plánovač kroků bere splatné běhy materializovanou CTE se SKIP LOCKED nad částečným indexem `runs_due (tenant_id, due_at) WHERE status = 'active' AND due_at IS NOT NULL`, nastaví `lease_until` a krok zpracuje v transakci. E-mail kroku je zpráva `sequences.email` ve frontě `delivery.outgoing` s `dedupe_key` `sequences.email:<id běhu>:<id kroku>` a `ref_id` id běhu, výsledek zapíše brána přes `settle`. Zápis do CRM běží mimo transakci ve stavu `crm_pending` pod leasem. Pozastavení řady přesune `due_at` do `paused_due_at`. Stropy zpráv na odběratele počítá brána nad indexem `outgoing_subscriber_recent (tenant_id, subscriber_id, sending_at)` pro obchodní sdělení na cestě nebo odeslaná (ADR-309).
 
 ## Stav souhlasu
 

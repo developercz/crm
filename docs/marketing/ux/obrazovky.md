@@ -1,11 +1,11 @@
 # Obrazovky webu Marketingu
 
-Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se ukáže jen s oprávněním z katalogu kontraktu, API operaci bez oprávnění stejně odmítne. Každá obrazovka je v testech v prohlížeči ověřená na WCAG 2.2 AA včetně kontrastu a reflow 320 CSS px (`e2e/screens.spec.ts`, segmenty a kampaně `e2e/campaigns.spec.ts`).
+Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se ukáže jen s oprávněním z katalogu kontraktu, API operaci bez oprávnění stejně odmítne. Každá obrazovka je v testech v prohlížeči ověřená na WCAG 2.2 AA včetně kontrastu a reflow 320 CSS px (`e2e/screens.spec.ts`, segmenty a kampaně `e2e/campaigns.spec.ts`, řady `e2e/sequences.spec.ts`).
 
 | Obrazovka | Cesta | Oprávnění | Obsah |
 |---|---|---|---|
 | Odběratelé | `/subscribers` | mk:subscribers:read | seznam, hledání přesnou adresou |
-| Detail odběratele | `/subscribers/:id` | mk:subscribers:read | souhlasy, důkazy, odvolání souhlasu za odběratele (mk:consents:withdraw) |
+| Detail odběratele | `/subscribers/:id` | mk:subscribers:read | souhlasy, důkazy, odvolání souhlasu za odběratele (mk:consents:withdraw), běhy řad s mk:sequences:runs_personal a ruční zařazení do aktivní řady s mk:sequences:enroll |
 | Účely souhlasu | `/purposes` | mk:purposes:read | účely s verzemi textů, úprava s mk:purposes:write |
 | Formuláře | `/forms`, `/forms/new`, `/forms/:id` | mk:forms:read | editor formuláře a kód pro vložení |
 | Šablony e-mailů | `/templates` | mk:templates:read | seznam šablon s jazyky, platnou verzí a stavem |
@@ -15,6 +15,9 @@ Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se 
 | Kampaně | `/campaigns` | mk:campaigns:read | seznam se stavem, časem odeslání a počty |
 | Nová kampaň | `/campaigns/new` | mk:campaigns:write, naplánování mk:campaigns:send | průvodce: obsah a verze šablony, příjemci s náhledem pro zvolený účel, kontrola a uložení konceptu nebo naplánování hned či na místní čas v pásmu tenanta |
 | Přehled kampaně | `/campaigns/:id` | mk:campaigns:read, akce mk:campaigns:send | údaje kampaně, počty bez osobních údajů včetně výsledku doručení (doručeno, trvalý odraz, stížnost, odmítnutí) z brány odesílání, naplánování, vrácení do konceptu, zrušení s potvrzením |
+| Automatické řady | `/sequences` | mk:sequences:read | seznam řad se stavem, publikovanou verzí a počty běhů (ADR-307) |
+| Editor řady | `/sequences/new`, `/sequences/:id` | mk:sequences:read, úpravy mk:sequences:write, publikace, pozastavení, obnovení a archivace mk:sequences:publish | základ (název, účel souhlasu, opakovaný vstup), spouštěč, kroky jako vnořené seznamy s větvemi ovládané tlačítky a výběry, vlastnosti vybraného kroku, ukončení a cíl s editorem podmínek, souhrn chyb s přechodem na krok se stejnými cestami jako API, dialogy s kódem důvodu, verze s načtením do konceptu a historie jen s počty (ADR-307) |
+| Detail běhu | `/sequence-runs/:id` | mk:sequences:runs_personal a mk:subscribers:read, zastavení mk:sequences:enroll | stav běhu, verze, aktuální krok, proběhlé kroky s výsledkem a kódem, ruční zastavení s kódem důvodu. Přístup audituje API (ADR-305) |
 | Stav doručení | `/delivery` | mk:delivery:read, zastavení a obnovení mk:delivery:manage, prahy mk:settings:read | proudy transakční a hromadné se stavem běží, zpomaleno, zastaveno nebo blokováno po obnově, důvod, den nahřívání, dnešní strop a spotřeba, fronta a nejisté zprávy, míry odrazů a stížností za okno reputace s prahy a minimálním vzorkem, odesílací domény, jen počty bez adres. Zastavení a obnovení v potvrzovacím dialogu s If-Match, při 412 nebo 409 hláška a nové načtení, obnovení vrací stav zpomaleno (ADR-291) |
 | Potlačené adresy | `/suppressions` | mk:suppressions:read | seznam, ruční přidání a odebrání ruční položky |
 | Nastavení | `/settings` | mk:settings:read, změny mk:settings:admin | povolené weby formulářů, identifikace odesílatele, domény obrázků šablon, pravidla |

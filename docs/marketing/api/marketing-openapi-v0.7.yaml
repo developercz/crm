@@ -1,0 +1,3953 @@
+openapi: 3.1.0
+info:
+  title: Marketing API
+  version: 0.7.0
+  description: |
+    Kontrakt samostatné aplikace Marketing (ADR-221, ADR-222), první část okruhu MK: kostra, identita, odběratelé, souhlasy,
+    formuláře, potlačovací seznam, synchronizace s CRM a výmaz. Stejná pravidla jako kontrakt CRM: kontrakt je zdroj tras,
+    validace a oprávnění, trasa mimo kontrakt zastaví start, vyhodnocení oprávnění je fail-closed (ADR-94, ADR-240).
+    Nulovatelnost se píše type s 'null', nikdy nullable.
+
+    Procesy (ADR-222, ADR-240): každá operace nese x-process. api jsou operace pro přihlášené uživatele a klienty,
+    public veřejné operace bez přihlášení na hostu marketing-public (formuláře, potvrzení double opt-in, centrum preferencí,
+    odhlášení jedním klikem), inbound příjem webhooků z CRM a od poskytovatele s ověřením podpisu na hostu marketing-inbound.
+    Proces obslouží jen operace své role, ostatní jsou pro něj neexistující trasy. Proces worker nemá žádné trasy.
+
+    Tenant (ADR-229, ADR-241): přihlášený má tenanta podle vydavatele tokenu z registru tenantů. Veřejná operace ho bere
+    z podepsaného klíče formuláře nebo podepsaného tokenu odkazu, inbound z cesty a ověří ho podpisem tajemstvím tenanta.
+
+    Jazyky: API odpovídá v jazyce z Accept-Language, pokud je dostupný, jinak ve výchozím jazyce tenanta. title a detail
+    v Problem jsou přeložené, type, kódy a výčty ne (ADR-96, ADR-110).
+
+    Hlavičky: PATCH vyžaduje If-Match s verzí záznamu, zápisy vrací ETag.
+
+    Verze 0.2 (M7, ADR-258 až ADR-264): šablony e-mailů ze stromu bloků s verzemi, jazykovými variantami, náhledem
+    s ukázkovými daty nebo s daty odběratele a testovacím odesláním na ověřenou adresu přihlášeného, jazyky šablon,
+    identifikace odesílatele pro patičku obchodního sdělení a politiky template_*.
+
+    Verze 0.3 (M3 a M12, ADR-265 až ADR-271): mapování polí CRM na atributy odběratele s katalogem polí, náhledem dopadu
+    a přepočtem a výmaz odběratele bez vazby na CRM se schválením druhou osobou. Verze 0.1 a 0.2 zůstávají historické.
+
+    Verze 0.4 (M6, ADR-273 až ADR-280): doručení přes Amazon SES, události SES přes SNS na hostu inbound (tělo text/plain
+    nebo application/json, podpis SNS verze 2), stav brány odesílání s nahříváním a reputací, ruční zastavení a obnovení
+    hromadného odesílání, oprávnění mk:delivery:read a mk:delivery:manage a politiky doručení. Verze 0.3 je historická.
+
+    Verze 0.5 (M8, ADR-281 až ADR-290): segmenty jako podmínka jazyka @crm/conditions nad poli odběratele s náhledem
+    počtu, kampaně s připnutou verzí šablony, segmentem, účelem souhlasu, plánováním v pásmu tenanta, snímkem příjemců
+    odesílaných bránou odesílání a přehledem jen s počty, proměnné šablon z atributů s účelem personalizace a podmíněné
+    bloky šablon, politiky segment_* a campaign_*. Katalog polí CRM bere příznak osobního údaje z kontraktu CRM v1.56.
+    Verze 0.4 je historická.
+
+    Verze 0.7 (M10, ADR-300 až ADR-309): automatické řady jako verzovaný strom kroků (e-mail bránou odesílání s připnutou
+    verzí šablony, čekání na čas nebo na událost s lhůtou, větvení podmínkou nad poli segmentů, úkol a aktivita do CRM,
+    konec) se spouštěči vstup do segmentu, potvrzené odeslání formuláře, změna stavu leadu a aktivita v CRM a ruční
+    zařazení, publikace verze, pozastavení a archivace řady s důvodem v auditu, historie jen s počty, běhy odběratele
+    s oprávněním a auditem, oprávnění mk:sequences:* a politiky sequence_*, okno odesílání a stropy zpráv na odběratele (ADR-309)
+    napříč řadami a kampaněmi. Verze 0.5 je historická.
+  x-crm-alignment: |
+    Napojení na operace a události CRM je za portem CrmClient podle veřejného kontraktu CRM v1.56 (ADR-232 až ADR-238,
+    ADR-250 až ADR-257, ADR-281) a docs/integrace/crm-public-api.yaml, které hlídá kontraktový test (ADR-256). Katalog polí
+    pro mapování čte GET /v1/record-fields/{entity} s příznakem osobního údaje personal (ADR-281) a
+    GET /v1/custom-fields/schemas/{entity} (ADR-265).
+    Stav sladění je v docs/marketing/provoz/sladeni-s-crm.md.
+servers:
+  - url: https://marketing.example.cz
+    description: Aplikační host marketing (proces api)
+  - url: https://forms.example.cz
+    description: Veřejný host marketing-public (proces public)
+  - url: https://inbound.marketing.example.cz
+    description: Host příjmu webhooků marketing-inbound (proces inbound)
+security:
+  - oidc: []
+
+x-permission-catalog:
+  description: |
+    Katalog oprávnění a výchozí přiřazení rolím realmu marketing (ADR-223, ADR-242). Token nese jen role, oprávnění odvozuje
+    Marketing z tohoto katalogu. Role přiřazuje Terraform realmu s revizí druhou osobou. Citlivá oprávnění (sensitive true)
+    dostane nový držitel jen přes Terraform s revizí druhou osobou a změna katalogu je nová verze kontraktu a ADR.
+    Role crm_integration má účet služby důvěrného klienta crm v realmu marketing, kterým CRM čte stav souhlasu (ADR-224 bod 5).
+  roles: [admin, marketer, analyst, crm_integration]
+  permissions:
+    mk:subscribers:read: { description: 'Čtení odběratelů a jejich souhlasů', roles: [admin, marketer, analyst], sensitive: false }
+    mk:consents:read: { description: 'Čtení stavu souhlasu podle záznamu CRM', roles: [admin, marketer, analyst, crm_integration], sensitive: false }
+    mk:consents:withdraw: { description: 'Zápis odvolání souhlasu za odběratele, například na jeho žádost telefonem', roles: [admin, marketer], sensitive: false }
+    mk:purposes:read: { description: 'Čtení účelů souhlasu', roles: [admin, marketer, analyst], sensitive: false }
+    mk:purposes:write: { description: 'Založení a úprava účelů souhlasu a jejich textů', roles: [admin], sensitive: true }
+    mk:forms:read: { description: 'Čtení formulářů a kódu pro vložení', roles: [admin, marketer, analyst], sensitive: false }
+    mk:forms:write: { description: 'Založení a úprava formulářů', roles: [admin, marketer], sensitive: false }
+    mk:suppressions:read: { description: 'Čtení potlačovacího seznamu', roles: [admin, marketer, analyst], sensitive: false }
+    mk:suppressions:write: { description: 'Ruční přidání adresy do potlačovacího seznamu', roles: [admin, marketer], sensitive: false }
+    mk:suppressions:remove: { description: 'Odebrání ručně přidané adresy z potlačovacího seznamu', roles: [admin], sensitive: true }
+    mk:settings:read: { description: 'Čtení politik a povolených původů', roles: [admin, marketer, analyst], sensitive: false }
+    mk:settings:admin: { description: 'Změna politik a povolených původů formulářů', roles: [admin], sensitive: true }
+    mk:audit:read: { description: 'Čtení auditu', roles: [admin], sensitive: false }
+    mk:templates:read: { description: 'Čtení šablon e-mailů, jejich verzí a náhled s ukázkovými daty', roles: [admin, marketer, analyst], sensitive: false }
+    mk:templates:write: { description: 'Založení a úprava šablon e-mailů, každá úprava obsahu je nová verze', roles: [admin, marketer], sensitive: false }
+    mk:templates:preview_personal: { description: 'Náhled šablony s daty vybraného odběratele, přístup se audituje', roles: [admin, marketer], sensitive: false }
+    mk:templates:test_send: { description: 'Testovací odeslání šablony na ověřenou adresu přihlášeného uživatele', roles: [admin, marketer], sensitive: false }
+    mk:mappings:read: { description: 'Čtení katalogu polí CRM, mapování na atributy, náhledů a přepočtů', roles: [admin, marketer, analyst], sensitive: false }
+    mk:mappings:write: { description: 'Založení a změna mapování polí CRM, náhled dopadu, načtení katalogu a přepočet atributů. Určuje, které osobní údaje z CRM Marketing drží (ADR-266)', roles: [admin], sensitive: true }
+    mk:privacy:read: { description: 'Čtení žádostí o výmaz odběratelů bez vazby na CRM', roles: [admin], sensitive: false }
+    mk:privacy:request: { description: 'Podání a stažení žádosti o výmaz odběratele bez vazby na CRM (ADR-269)', roles: [admin], sensitive: true }
+    mk:privacy:approve: { description: 'Schválení nebo zamítnutí žádosti o výmaz jiného žadatele (ADR-269)', roles: [admin], sensitive: true }
+    mk:segments:read: { description: 'Čtení segmentů, polí pro podmínky a náhled počtu odběratelů segmentu (jen počty)', roles: [admin, marketer, analyst], sensitive: false }
+    mk:segments:write: { description: 'Založení, úprava a archivace segmentů (ADR-284)', roles: [admin, marketer], sensitive: false }
+    mk:campaigns:read: { description: 'Čtení kampaní a jejich přehledu s počty bez osobních údajů (ADR-287)', roles: [admin, marketer, analyst], sensitive: false }
+    mk:campaigns:write: { description: 'Založení a úprava konceptu kampaně (ADR-285)', roles: [admin, marketer], sensitive: false }
+    mk:campaigns:send: { description: 'Naplánování, vrácení do konceptu a zrušení kampaně, tedy rozhodnutí o hromadném odeslání (ADR-285)', roles: [admin, marketer], sensitive: false }
+    mk:delivery:read: { description: 'Čtení stavu brány odesílání, nahřívání, reputace a odesílacích domén bez adres (ADR-279)', roles: [admin, marketer, analyst], sensitive: false }
+    mk:delivery:manage: { description: 'Ruční zastavení a obnovení hromadného odesílání tenanta, obnovení po zastavení pro reputaci (ADR-278)', roles: [admin], sensitive: true }
+    mk:sequences:read: { description: 'Čtení automatických řad, jejich verzí a historie jen s počty (ADR-305)', roles: [admin, marketer, analyst], sensitive: false }
+    mk:sequences:write: { description: 'Založení a úprava konceptu automatické řady (ADR-300)', roles: [admin, marketer], sensitive: false }
+    mk:sequences:publish: { description: 'Publikace verze, pozastavení, obnovení a archivace řady, tedy rozhodnutí o automatickém odesílání (ADR-301, ADR-304)', roles: [admin, marketer], sensitive: false }
+    mk:sequences:enroll: { description: 'Ruční zařazení odběratele do řady a ruční zastavení jeho běhu (ADR-302, ADR-304)', roles: [admin, marketer], sensitive: false }
+    mk:sequences:runs_personal: { description: 'Běhy řad vybraného odběratele a detail běhu s kroky, přístup se audituje (ADR-305)', roles: [admin, marketer], sensitive: false }
+
+x-permission-rules:
+  description: |
+    Pravidla vyhodnocení oprávnění (ADR-94, ADR-240). Každá operace procesu api má x-required-permissions. Prázdný seznam je
+    povolený jen u operací v x-authenticated-only. Neznámé rozšíření x-required-permissions*, x-authenticated-only, x-process,
+    x-public* nebo x-inbound* zastaví start. Veřejná a inbound operace má security prázdné a oprávnění nemá.
+    Odmítnutí 403 se zapisuje do auditu jako permission.denied bez těla požadavku.
+  x-authenticated-only:
+    - getCurrentUser
+    - getMessageBundle
+
+x-policy-catalog:
+  description: |
+    Politiky tenanta s výchozí hodnotou (CLAUDE.md, ADR-62, ADR-74). Hodnoty jsou ve schématu PolicySet s x-default
+    a x-policy-evaluation. Změna platí pro akce po změně a nepůsobí zpětně.
+
+components:
+  securitySchemes:
+    oidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Verze záznamu z ETag ve tvaru "<verze>"
+      schema: { type: string, pattern: '^(W/)?"\d+"$' }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 200, pattern: '^[A-Za-z0-9_-]+$' }
+    FormKey:
+      name: form_key
+      in: path
+      required: true
+      description: Podepsaný klíč formuláře s tenantem a id formuláře (ADR-241)
+      schema: { type: string, minLength: 40, maxLength: 120, pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' }
+    LinkToken:
+      name: token
+      in: query
+      required: true
+      description: Podepsaný token odkazu z e-mailu (ADR-241)
+      schema: { type: string, minLength: 20, maxLength: 600, pattern: '^v1\.[A-Za-z0-9._-]+$' }
+    TemplateVersionPath:
+      name: version
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    StatusFilter:
+      name: status
+      in: query
+      schema: { type: string, enum: [active, archived] }
+    CampaignStatusFilter:
+      name: status
+      in: query
+      schema: { $ref: '#/components/schemas/CampaignStatus' }
+    SequenceStatusFilter:
+      name: status
+      in: query
+      schema: { $ref: '#/components/schemas/SequenceStatus' }
+    SequenceVersionPath:
+      name: version
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    SequenceVersionFilter:
+      name: version
+      in: query
+      schema: { type: integer, minimum: 1 }
+    TenantPath:
+      name: tenant_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Unauthorized:
+      description: Chybí nebo je neplatný token
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Forbidden:
+      description: Chybí oprávnění
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    NotFound:
+      description: Záznam neexistuje nebo není v tenantu
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Conflict:
+      description: Stavový konflikt
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    PreconditionFailed:
+      description: Verze z If-Match neodpovídá
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Validation:
+      description: Neplatný požadavek
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    RateLimited:
+      description: Překročená kvóta, hlavička Retry-After
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    Unavailable:
+      description: Dočasně nedostupné, například deník souhlasů. Hlavička Retry-After
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    HtmlPage:
+      description: Stránka pro člověka
+      content: { text/html: { schema: { type: string } } }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    Page:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: {} }
+        next_cursor: { type: [string, 'null'] }
+
+    Locale:
+      type: string
+      pattern: '^[a-z]{2,3}(-[A-Z]{2})?$'
+
+    CurrentUser:
+      type: object
+      required: [id, display_name, roles, permissions, tenant]
+      properties:
+        id: { type: string, format: uuid }
+        display_name: { type: string }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+        tenant:
+          type: object
+          required: [id, name, default_locale, time_zone]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            default_locale: { $ref: '#/components/schemas/Locale' }
+            time_zone: { type: string }
+
+    MessageBundle:
+      type: object
+      required: [locale, messages]
+      properties:
+        locale: { $ref: '#/components/schemas/Locale' }
+        messages: { type: object, additionalProperties: { type: string } }
+
+    ConsentState:
+      type: string
+      enum: [none, pending, granted, withdrawn, objected]
+      description: Stav odběratele vůči účelu (ADR-227 bod 1). Odesílání čte stav v okamžiku odeslání každé zprávy.
+
+    Subscriber:
+      type: object
+      required: [id, email, locale, status, locked, crm_contact_id, crm_lead_id, source, confirmed_at, suppressed, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: [string, 'null'], description: 'Adresa příjemce, null po výmazu' }
+        locale: { $ref: '#/components/schemas/Locale' }
+        status: { type: string, enum: [active, erased] }
+        locked: { type: boolean, description: 'Zamčený žádostí o výmaz z CRM nebo z Marketingu, nic se mu neodešle (ADR-225, ADR-269)' }
+        crm_contact_id: { type: [string, 'null'], format: uuid }
+        crm_lead_id: { type: [string, 'null'], format: uuid }
+        source: { type: string, enum: [form, crm, api] }
+        confirmed_at: { type: [string, 'null'], format: date-time }
+        suppressed: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    SubscriberConsent:
+      type: object
+      required: [purpose_id, purpose_key, state, purpose_version, changed_at]
+      properties:
+        purpose_id: { type: string, format: uuid }
+        purpose_key: { type: string }
+        state: { $ref: '#/components/schemas/ConsentState' }
+        purpose_version: { type: [integer, 'null'] }
+        changed_at: { type: [string, 'null'], format: date-time }
+
+    ConsentEvidence:
+      type: object
+      required: [id, purpose_key, action, state_after, purpose_version, locale, channel, form_id, doi_confirmed_at, occurred_at]
+      description: Neměnný důkaz udělení, žádosti nebo odvolání souhlasu (ADR-227 bod 2). Bez IP adresy a user agenta, rozsah určí právník (P5).
+      properties:
+        id: { type: string, format: uuid }
+        purpose_key: { type: string }
+        action: { type: string, enum: [request, grant, withdraw, unsubscribe, object] }
+        state_after: { $ref: '#/components/schemas/ConsentState' }
+        purpose_version: { type: integer }
+        locale: { $ref: '#/components/schemas/Locale' }
+        channel: { type: string, enum: [form, double_opt_in, preference_center, one_click, admin, complaint, erasure, journal_replay] }
+        form_id: { type: [string, 'null'], format: uuid }
+        doi_confirmed_at: { type: [string, 'null'], format: date-time }
+        occurred_at: { type: string, format: date-time }
+
+    SubscriberDetail:
+      allOf:
+        - $ref: '#/components/schemas/Subscriber'
+        - type: object
+          required: [consents, evidence, attributes, erasure_request_id]
+          properties:
+            consents: { type: array, items: { $ref: '#/components/schemas/SubscriberConsent' } }
+            evidence: { type: array, items: { $ref: '#/components/schemas/ConsentEvidence' } }
+            attributes: { type: array, items: { $ref: '#/components/schemas/SubscriberAttribute' } }
+            erasure_request_id: { type: [string, 'null'], format: uuid, description: 'Rozpracovaná žádost o výmaz v Marketingu (ADR-269), null bez žádosti' }
+
+    AttributeType:
+      type: string
+      enum: [string, number, boolean, date, datetime, string_list]
+      description: 'Typ atributu odběratele (ADR-266). string do 1000 znaků, number konečné číslo nejvýš s 15 platnými číslicemi, date YYYY-MM-DD, datetime okamžik v UTC, string_list nejvýš 100 textů po 200 znacích.'
+
+    AttributeValue:
+      description: Hodnota atributu podle typu
+      oneOf:
+        - { type: string, maxLength: 1000 }
+        - { type: number }
+        - { type: boolean }
+        - { type: array, maxItems: 100, items: { type: string, maxLength: 200 } }
+
+    SubscriberAttribute:
+      type: object
+      required: [key, type, value, source_entity, updated_at]
+      description: 'Atribut odběratele převzatý z CRM podle mapování (ADR-266). U odběratele propojeného s kontaktem i leadem platí hodnota z kontaktu.'
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        type: { $ref: '#/components/schemas/AttributeType' }
+        value: { $ref: '#/components/schemas/AttributeValue' }
+        source_entity: { $ref: '#/components/schemas/CrmFieldEntity' }
+        updated_at: { type: string, format: date-time }
+
+    CrmFieldEntity:
+      type: string
+      enum: [contact, lead]
+
+    CrmFieldNotMappableReason:
+      type: string
+      enum: [subscriber_address, not_needed_for_email, free_text, synced_separately, managed_by_marketing, archived, unsupported_type]
+      description: |
+        Proč pole nejde mapovat (ADR-266): subscriber_address adresa už je adresou odběratele, not_needed_for_email údaj
+        e-mailový marketing nepotřebuje (telefon), free_text volný text s nepředvídatelným obsahem, synced_separately údaj
+        konektor přebírá sám (jazyk komunikace), managed_by_marketing pole spravuje sám Marketing jako integrace (ADR-235),
+        archived archivované pole, unsupported_type typ bez převodu.
+
+    CrmField:
+      type: object
+      required: [key, source, crm_type, custom_type, label, label_translations, personal, archived, mappable, not_mappable_reason, target_types]
+      description: |
+        Pole kontaktu nebo leadu z CRM pro mapování (ADR-265). Standardní pole má popisek v katalogu textů webu podle klíče,
+        vlastní pole popisek z CRM. personal u standardního pole určuje Marketing podle svého seznamu, neznámé standardní pole
+        je osobní údaj, u vlastního pole příznak personal z CRM.
+      properties:
+        key: { type: string, pattern: '^([a-z][a-z0-9_]{0,59}|custom\.[a-z][a-z0-9_]{0,39})$' }
+        source: { type: string, enum: [standard, custom] }
+        crm_type: { type: string, enum: [string, enum, boolean, ref, user, number, money, date, datetime, multi_enum], description: 'Typ pole v jazyce podmínek CRM' }
+        custom_type: { type: [string, 'null'], maxLength: 40, description: 'Typ vlastního pole v CRM, u standardního pole null' }
+        label: { type: [string, 'null'], maxLength: 200, description: 'Popisek vlastního pole z CRM, u standardního pole null' }
+        label_translations: { type: object, additionalProperties: { type: string, maxLength: 200 } }
+        personal: { type: boolean }
+        archived: { type: boolean }
+        mappable: { type: boolean }
+        not_mappable_reason: { oneOf: [{ $ref: '#/components/schemas/CrmFieldNotMappableReason' }, { type: 'null' }] }
+        target_types: { type: array, items: { $ref: '#/components/schemas/AttributeType' }, description: 'Typy atributu, na které jde hodnotu převést' }
+
+    CrmFieldCatalog:
+      type: object
+      required: [entity, fields, fetched_at, error_code, refresh_pending]
+      description: Katalog polí entity načtený z CRM úlohou workeru. Operace API do CRM nevolá (ADR-265).
+      properties:
+        entity: { $ref: '#/components/schemas/CrmFieldEntity' }
+        fields: { type: array, items: { $ref: '#/components/schemas/CrmField' } }
+        fetched_at: { type: [string, 'null'], format: date-time, description: 'Čas posledního úspěšného načtení, null dosud nenačteno' }
+        error_code: { type: [string, 'null'], maxLength: 100, description: 'Kód chyby posledního pokusu o načtení, jen kód bez podrobností' }
+        refresh_pending: { type: boolean }
+
+    MappingPurpose:
+      type: string
+      enum: [segmentation, personalization]
+      description: 'Účel atributu (ADR-266). segmentation výběr odběratelů do segmentu, personalization proměnná v obsahu zprávy.'
+
+    MappingWarningCode:
+      type: string
+      enum: [text_too_long, not_a_number, number_out_of_range, other_currency, not_a_boolean, not_a_date, not_a_datetime, list_too_long, unexpected_type]
+      description: 'Proč se hodnota z CRM nepřevedla na typ atributu (ADR-267). Atribut odběratele pak hodnotu nemá. Hodnota se nikde neukládá ani neloguje.'
+
+    MappingWarnings:
+      type: object
+      required: [records, by_code]
+      description: Záznamy CRM, jejichž poslední hodnota se nepřevedla, bez hodnot
+      properties:
+        records: { type: integer, minimum: 0 }
+        by_code: { type: object, propertyNames: { $ref: '#/components/schemas/MappingWarningCode' }, additionalProperties: { type: integer, minimum: 0 } }
+
+    CrmFieldMapping:
+      type: object
+      required: [id, crm_entity, crm_field, attribute_key, attribute_type, currency, label, purposes, personal, status, warnings, created_by, created_at, updated_at, version]
+      description: |
+        Mapování pole CRM na atribut odběratele, jen směrem z CRM do Marketingu (ADR-224, ADR-266). Změna nepůsobí zpětně:
+        nové nebo změněné mapování se uplatní při další změně záznamu v CRM, stávající odběratele přepočítá jen přepočet
+        (ADR-268). Archivované mapování se přestane uplatňovat, uložené hodnoty odebere přepočet.
+      properties:
+        id: { type: string, format: uuid }
+        crm_entity: { $ref: '#/components/schemas/CrmFieldEntity' }
+        crm_field: { type: string }
+        attribute_key: { type: string }
+        attribute_type: { $ref: '#/components/schemas/AttributeType' }
+        currency: { type: [string, 'null'], pattern: '^[A-Z]{3}$', description: 'Měna částky u pole typu money převáděného na number, jinak null' }
+        label: { type: string }
+        purposes: { type: array, items: { $ref: '#/components/schemas/MappingPurpose' } }
+        personal: { type: boolean, description: 'Pole je osobní údaj, mapování ho výslovně potvrdilo' }
+        status: { type: string, enum: [active, archived] }
+        warnings: { $ref: '#/components/schemas/MappingWarnings' }
+        created_by: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    CrmFieldMappingCreate:
+      type: object
+      required: [crm_entity, crm_field, attribute_key, attribute_type, label, purposes]
+      additionalProperties: false
+      description: |
+        Mapování pole z katalogu CRM (ADR-266). Pole musí jít mapovat a typ atributu musí být v target_types pole. Osobní údaj
+        vyžaduje personal_data_acknowledged true, tedy výslovné potvrzení, že ho segmentace nebo personalizace potřebuje.
+        Atribut se stejným klíčem z mapování druhé entity se sdílí, musí mít stejný typ.
+      properties:
+        crm_entity: { $ref: '#/components/schemas/CrmFieldEntity' }
+        crm_field: { type: string, minLength: 1, maxLength: 80, pattern: '^([a-z][a-z0-9_]{0,59}|custom\.[a-z][a-z0-9_]{0,39})$' }
+        attribute_key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        attribute_type: { $ref: '#/components/schemas/AttributeType' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        purposes: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { $ref: '#/components/schemas/MappingPurpose' } }
+        personal_data_acknowledged: { type: boolean, default: false }
+
+    CrmFieldMappingUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Pole, typ a klíč atributu se nemění, jiný převod je nové mapování. Ani změna účelu nepůsobí zpětně.
+      properties:
+        label: { type: string, minLength: 1, maxLength: 120 }
+        purposes: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { $ref: '#/components/schemas/MappingPurpose' } }
+        status: { type: string, enum: [active, archived] }
+
+    MappingPreviewCreate:
+      type: object
+      required: [crm_entity, crm_field, attribute_type]
+      additionalProperties: false
+      properties:
+        crm_entity: { $ref: '#/components/schemas/CrmFieldEntity' }
+        crm_field: { type: string, minLength: 1, maxLength: 80, pattern: '^([a-z][a-z0-9_]{0,59}|custom\.[a-z][a-z0-9_]{0,39})$' }
+        attribute_type: { $ref: '#/components/schemas/AttributeType' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+
+    MappingPreview:
+      type: object
+      required: [id, crm_entity, crm_field, attribute_type, currency, state, sampled, accepted, empty, rejected, linked_subscribers, error_code, requested_by, created_at, finished_at]
+      description: |
+        Náhled dopadu mapování nad vzorkem záznamů z CRM (ADR-267). Jen počty, žádné hodnoty. linked_subscribers je počet
+        odběratelů propojených se záznamem entity, kterých by se týkal přepočet.
+      properties:
+        id: { type: string, format: uuid }
+        crm_entity: { $ref: '#/components/schemas/CrmFieldEntity' }
+        crm_field: { type: string }
+        attribute_type: { $ref: '#/components/schemas/AttributeType' }
+        currency: { type: [string, 'null'] }
+        state: { type: string, enum: [pending, done, failed] }
+        sampled: { type: integer, minimum: 0 }
+        accepted: { type: integer, minimum: 0 }
+        empty: { type: integer, minimum: 0, description: 'Záznamy bez hodnoty pole' }
+        rejected: { $ref: '#/components/schemas/MappingWarnings' }
+        linked_subscribers: { type: integer, minimum: 0 }
+        error_code: { type: [string, 'null'], maxLength: 100 }
+        requested_by: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+
+    AttributeRecalculation:
+      type: object
+      required: [id, state, records, subscribers, accepted, rejected, removed, error_code, requested_by, created_at, started_at, finished_at]
+      description: |
+        Přepočet atributů stávajících odběratelů podle aktivních mapování (ADR-268). Čte všechny kontakty a leady v rozsahu
+        klienta Marketing v CRM po stránkách, čerpá kvótu klienta a audituje se. Počty bez hodnot.
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [queued, running, done, failed] }
+        records: { type: integer, minimum: 0, description: 'Přečtené záznamy CRM' }
+        subscribers: { type: integer, minimum: 0, description: 'Odběratelé, jejichž atributy se přepočítaly' }
+        accepted: { type: integer, minimum: 0 }
+        rejected: { type: integer, minimum: 0 }
+        removed: { type: integer, minimum: 0, description: 'Odebrané hodnoty atributů bez aktivního mapování nebo bez hodnoty v CRM' }
+        error_code: { type: [string, 'null'], maxLength: 100 }
+        requested_by: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+
+    ErasureReasonCode:
+      type: string
+      enum: [subject_request, objection, unlawful_processing, retention_expired]
+      description: 'Důvod žádosti o výmaz jen jako kód, bez volného textu, který by mohl nést osobní údaj (ADR-269, obdobně ADR-171 a ADR-250).'
+
+    ErasureRejectionCode:
+      type: string
+      enum: [identity_not_verified, legal_retention, duplicate_request]
+
+    ErasureRequest:
+      type: object
+      required: [id, subscriber_id, email, state, reason_code, requested_by, requested_at, due_at, overdue, decided_by, decided_at, rejection_code, counts, version]
+      description: |
+        Žádost o výmaz odběratele bez vazby na CRM (ADR-225 bod 1, ADR-269). Odběratel je od podání zamčený, výmaz provede
+        schválení jiným držitelem mk:privacy:approve než žadatel. email je adresa odběratele, po výmazu null.
+      properties:
+        id: { type: string, format: uuid }
+        subscriber_id: { type: string, format: uuid }
+        email: { type: [string, 'null'] }
+        state: { type: string, enum: [pending, completed, rejected, withdrawn] }
+        reason_code: { $ref: '#/components/schemas/ErasureReasonCode' }
+        requested_by: { type: string }
+        requested_at: { type: string, format: date-time }
+        due_at: { type: string, format: date-time, description: 'Lhůta vyřízení podle politiky erasure_request_due_days při podání' }
+        overdue: { type: boolean, description: 'Žádost čeká a lhůta uplynula' }
+        decided_by: { type: [string, 'null'] }
+        decided_at: { type: [string, 'null'], format: date-time }
+        rejection_code: { oneOf: [{ $ref: '#/components/schemas/ErasureRejectionCode' }, { type: 'null' }] }
+        counts:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [subscribers, consent_states, doi_requests, attributes]
+              properties:
+                subscribers: { type: integer, minimum: 0 }
+                consent_states: { type: integer, minimum: 0 }
+                doi_requests: { type: integer, minimum: 0 }
+                attributes: { type: integer, minimum: 0 }
+        version: { type: integer }
+
+    ErasureRequestCreate:
+      type: object
+      required: [subscriber_id, reason_code]
+      additionalProperties: false
+      properties:
+        subscriber_id: { type: string, format: uuid }
+        reason_code: { $ref: '#/components/schemas/ErasureReasonCode' }
+
+    ErasureRejection:
+      type: object
+      required: [rejection_code]
+      additionalProperties: false
+      properties:
+        rejection_code: { $ref: '#/components/schemas/ErasureRejectionCode' }
+
+    ConsentWithdraw:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, description: 'Důvod zápisu za odběratele, do auditu se nepřenáší' }
+
+    CrmConsentStatus:
+      type: object
+      required: [suppressed, consents]
+      description: |
+        Stav souhlasu pro detail kontaktu nebo leadu v CRM podle docs/integrace/marketing-souhlas.md (ADR-224 bod 5, ADR-237).
+        Bez adresy, historie a důkazů. Je-li k záznamu více aktivních odběratelů, platí naposledy změněný.
+      properties:
+        suppressed: { type: boolean, description: 'Adresa je na potlačovacím seznamu tenanta' }
+        consents:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [purpose, purpose_type, label, status, changed_at]
+            properties:
+              purpose: { type: string, pattern: '^[a-z][a-z0-9_]{0,39}$' }
+              purpose_type: { type: string, enum: [marketing, tracking] }
+              label: { type: string, minLength: 1, maxLength: 200, description: 'Popisek ve výchozím jazyce tenanta' }
+              label_translations: { type: object, additionalProperties: { type: string, minLength: 1, maxLength: 200 } }
+              status: { $ref: '#/components/schemas/ConsentState' }
+              changed_at: { type: [string, 'null'], format: date-time }
+
+    PurposeTexts:
+      type: object
+      minProperties: 1
+      description: Texty účelu po jazycích. Klíčem je kód jazyka. Musí obsahovat výchozí jazyk tenanta.
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties:
+        type: object
+        required: [label, description]
+        additionalProperties: false
+        properties:
+          label: { type: string, minLength: 1, maxLength: 120 }
+          description: { type: string, minLength: 1, maxLength: 2000 }
+
+    Purpose:
+      type: object
+      required: [id, key, type, legal_basis, status, current_version, texts, created_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        type: { type: string, enum: [marketing, tracking], description: 'marketing pro obchodní sdělení, tracking pro měření (ADR-227)' }
+        legal_basis: { type: string, enum: [consent, customer_exemption], description: 'customer_exemption podle § 7 odst. 3 zákona 480/2004 Sb., jen se stanoviskem právníka (P3)' }
+        status: { type: string, enum: [active, archived] }
+        current_version: { type: integer }
+        texts: { $ref: '#/components/schemas/PurposeTexts' }
+        created_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    PurposeCreate:
+      type: object
+      required: [key, type, legal_basis, texts]
+      additionalProperties: false
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        type: { type: string, enum: [marketing, tracking] }
+        legal_basis: { type: string, enum: [consent, customer_exemption] }
+        texts: { $ref: '#/components/schemas/PurposeTexts' }
+
+    PurposeUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Změna textů vytvoří novou verzi účelu. Souhlasy se starou verzí zůstávají platné (ADR-227 bod 1). Klíč, typ a právní základ se nemění.
+      properties:
+        texts: { $ref: '#/components/schemas/PurposeTexts' }
+        status: { type: string, enum: [active, archived] }
+
+    FormField:
+      type: string
+      enum: [first_name, last_name]
+
+    Form:
+      type: object
+      required: [id, name, status, locale, purpose_ids, fields, allowed_origins, allow_without_script, form_key, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, archived] }
+        locale: { $ref: '#/components/schemas/Locale' }
+        purpose_ids: { type: array, items: { type: string, format: uuid } }
+        fields: { type: array, items: { $ref: '#/components/schemas/FormField' } }
+        allowed_origins: { type: array, items: { type: string } }
+        allow_without_script: { type: boolean, description: 'Přijímat odeslání HTML formuláře bez JavaScriptu, tedy bez výpočetní výzvy (ADR-231 bod 1)' }
+        form_key: { type: string, description: 'Podepsaný klíč pro vložení' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    FormCreate:
+      type: object
+      required: [name, locale, purpose_ids]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        locale: { $ref: '#/components/schemas/Locale' }
+        purpose_ids: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { type: string, format: uuid } }
+        fields: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/FormField' }, default: [] }
+        allowed_origins: { type: array, maxItems: 20, uniqueItems: true, items: { type: string, maxLength: 200 }, default: [] }
+        allow_without_script: { type: boolean, default: true }
+
+    FormUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        locale: { $ref: '#/components/schemas/Locale' }
+        purpose_ids: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { type: string, format: uuid } }
+        fields: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/FormField' } }
+        allowed_origins: { type: array, maxItems: 20, uniqueItems: true, items: { type: string, maxLength: 200 } }
+        allow_without_script: { type: boolean }
+        status: { type: string, enum: [active, archived] }
+
+    FormEmbed:
+      type: object
+      required: [form_key, hosted_url, html, script]
+      properties:
+        form_key: { type: string }
+        hosted_url: { type: string, description: 'Hostovaná stránka formuláře' }
+        html: { type: string, description: 'HTML formulář bez JavaScriptu s akcí na veřejný host' }
+        script: { type: string, description: 'Malý skript bez cookies a bez měření, odesílá fetch s CORS' }
+
+    Suppression:
+      type: object
+      required: [id, reason, subscriber_id, email, created_at, created_by]
+      description: Položka potlačovacího seznamu. Adresa je uložená jen jako klíčovaný otisk, email se ukáže jen u existujícího odběratele (ADR-225 bod 3).
+      properties:
+        id: { type: string, format: uuid }
+        reason: { type: string, enum: [manual, hard_bounce, soft_bounce, complaint, erasure] }
+        subscriber_id: { type: [string, 'null'], format: uuid }
+        email: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        created_by: { type: [string, 'null'], format: uuid }
+
+    SuppressionCreate:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+
+    AllowedOrigin:
+      type: object
+      required: [id, origin, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        origin: { type: string }
+        created_at: { type: string, format: date-time }
+
+    AllowedOriginCreate:
+      type: object
+      required: [origin]
+      additionalProperties: false
+      properties:
+        origin: { type: string, minLength: 8, maxLength: 200, pattern: '^https://[a-z0-9.-]+(:[0-9]{1,5})?$', description: 'Původ https bez cesty, jen malá písmena' }
+
+    PolicySet:
+      type: object
+      additionalProperties: false
+      description: |
+        Politiky tenanta. Výchozí hodnota je v x-default, x-policy-evaluation current znamená aktuální hodnotu v okamžiku akce.
+      properties:
+        double_opt_in_ttl_hours:
+          type: integer
+          minimum: 1
+          maximum: 720
+          x-default: 72
+          x-policy-evaluation: { mode: current }
+          description: 'Platnost odkazu potvrzení double opt-in v hodinách (ADR-227 bod 4).'
+        double_opt_in_max_per_address_per_day:
+          type: integer
+          minimum: 1
+          maximum: 20
+          x-default: 3
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet potvrzovacích zpráv na adresu za den, ochrana proti zasílání cizím adresám (ADR-231 bod 4).'
+        pending_subscriber_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          x-default: 7
+          x-policy-evaluation: { mode: current }
+          description: 'Po kolika dnech se smaže nepotvrzené přihlášení bez jiného souhlasu a bez vazby na CRM (ADR-231 bod 3).'
+        form_min_fill_seconds:
+          type: integer
+          minimum: 0
+          maximum: 120
+          x-default: 3
+          x-policy-evaluation: { mode: current }
+          description: 'Nejkratší doba od načtení formuláře do odeslání, rychlejší odeslání se tiše zahodí (ADR-231 bod 3).'
+        form_token_ttl_seconds:
+          type: integer
+          minimum: 300
+          maximum: 86400
+          x-default: 7200
+          x-policy-evaluation: { mode: current }
+          description: 'Platnost časového tokenu formuláře.'
+        form_pow_difficulty:
+          type: integer
+          minimum: 8
+          maximum: 24
+          x-default: 16
+          x-policy-evaluation: { mode: current }
+          description: 'Počet nulových bitů na začátku SHA-256 výpočetní výzvy formuláře.'
+        form_quota_per_minute:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          x-default: 120
+          x-policy-evaluation: { mode: current }
+          description: 'Odeslání jednoho formuláře za minutu ze všech adres.'
+        form_quota_per_ip_per_minute:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          x-default: 10
+          x-policy-evaluation: { mode: current }
+          description: 'Odeslání formulářů z jedné IP adresy za minutu. IP se neukládá, je jen klíčem bucketu s krátkou expirací.'
+        unsubscribe_quota_per_ip_per_minute:
+          type: integer
+          minimum: 10
+          maximum: 10000
+          x-default: 120
+          x-policy-evaluation: { mode: current }
+          description: 'Odhlášení a změny preferencí z jedné IP adresy za minutu. Platný token se nikdy neodmítne, nad limit se jen zpomalí (plán oddíl 14).'
+        crm_reconciliation_interval_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          x-default: 24
+          x-policy-evaluation: { mode: current }
+          description: 'Interval rekonciliace kontaktů a leadů z CRM podle updated_since (ADR-224 bod 3).'
+        crm_sync_page_size:
+          type: integer
+          minimum: 10
+          maximum: 200
+          x-default: 100
+          x-policy-evaluation: { mode: current }
+          description: 'Velikost stránky čtení z CRM při rekonciliaci.'
+        outbox_retry_base_seconds:
+          type: integer
+          minimum: 5
+          maximum: 3600
+          x-default: 30
+          x-policy-evaluation: { mode: current }
+          description: 'Základ exponenciálního odstupu opakování zpráv outboxu a inboxu.'
+        outbox_retry_max_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          x-default: 21600
+          x-policy-evaluation: { mode: current }
+          description: 'Nejdelší odstup opakování.'
+        outbox_max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 50
+          x-default: 15
+          x-policy-evaluation: { mode: current }
+          description: 'Po tolika neúspěšných pokusech jde položka do dead letter (ADR-135).'
+        soft_bounce_suppress_after:
+          type: integer
+          minimum: 1
+          maximum: 50
+          x-default: 5
+          x-policy-evaluation: { mode: current }
+          description: 'Počet dočasných odrazů za 30 dní, po kterém se adresa potlačí (ADR-226 bod 5).'
+        crm_field_catalog_refresh_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          x-default: 24
+          x-policy-evaluation: { mode: current }
+          description: 'Interval načtení katalogu polí kontaktů a leadů z CRM pro mapování (ADR-265).'
+        crm_field_mappings_max_active:
+          type: integer
+          minimum: 1
+          maximum: 200
+          x-default: 50
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet aktivních mapování polí CRM na atributy v tenantu (ADR-266).'
+        crm_mapping_preview_sample_size:
+          type: integer
+          minimum: 10
+          maximum: 200
+          x-default: 50
+          x-policy-evaluation: { mode: current }
+          description: 'Počet záznamů z CRM, nad kterými náhled dopadu mapování spočítá převod hodnot (ADR-267).'
+        crm_mapping_previews_per_day:
+          type: integer
+          minimum: 1
+          maximum: 200
+          x-default: 20
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet náhledů dopadu mapování za den v pásmu tenanta, každý náhled čte z CRM a čerpá kvótu klienta (ADR-267).'
+        crm_attribute_recalculations_per_day:
+          type: integer
+          minimum: 1
+          maximum: 20
+          x-default: 2
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet přepočtů atributů stávajících odběratelů za den v pásmu tenanta. Přepočet čte všechny kontakty a leady v rozsahu klienta (ADR-268).'
+        erasure_request_due_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          x-default: 30
+          x-policy-evaluation: { mode: current }
+          description: 'Lhůta vyřízení žádosti o výmaz odběratele bez vazby na CRM ve dnech od podání. Čte se při podání a uloží do žádosti, změna nepůsobí na podané žádosti (ADR-270).'
+
+        template_locales:
+          type: array
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/Locale' }
+          x-default: [cs-CZ, en-GB, en-US, de-DE, pl-PL, es-ES, it-IT]
+          x-policy-evaluation: { mode: current }
+          description: 'Jazyky, které šablona smí mít (okruh G). Přidat jde jen jazyk, pro který má Marketing povinné texty patičky. Kontroluje se při uložení šablony, uložené verze se nemění (ADR-262).'
+        template_image_hosts:
+          type: array
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, maxLength: 253, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' }
+          x-default: []
+          x-policy-evaluation: { mode: current }
+          description: 'Domény, ze kterých smí šablona vkládat obrázky (https). Kontroluje se při uložení, odebraná doména uložené verze nemění (ADR-259).'
+        template_max_blocks:
+          type: integer
+          minimum: 10
+          maximum: 300
+          x-default: 150
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet bloků šablony včetně bloků ve sloupcích.'
+        template_version_retention_days:
+          type: integer
+          minimum: 30
+          maximum: 3650
+          x-default: 365
+          x-policy-evaluation: { mode: current }
+          description: 'Po kolika dnech se smaže starší verze šablony, kterou nepoužívá kampaň ani čekající testovací odeslání. Platná verze se nemaže nikdy (ADR-261).'
+        template_test_sends_per_user_per_day:
+          type: integer
+          minimum: 1
+          maximum: 200
+          x-default: 20
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet testovacích odeslání jednoho uživatele za den v pásmu tenanta (ADR-263).'
+
+        segment_condition_max_nodes:
+          type: integer
+          minimum: 5
+          maximum: 200
+          x-default: 50
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet uzlů podmínky segmentu a podmínky viditelnosti bloku šablony. Kontroluje se při uložení, uložené segmenty a verze šablon se nemění (ADR-284, ADR-283).'
+        segments_max_active:
+          type: integer
+          minimum: 10
+          maximum: 2000
+          x-default: 200
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet aktivních segmentů tenanta. Nad strop založení i obnovení archivovaného segmentu vrací 409 (ADR-284).'
+        segment_statement_timeout_ms:
+          type: integer
+          minimum: 1000
+          maximum: 120000
+          x-default: 15000
+          x-policy-evaluation: { mode: current }
+          description: 'Nejdelší doba dotazu náhledu počtu a snímku příjemců kampaně v milisekundách. Po ní náhled vrátí 503 a snímek se zopakuje s odstupem (ADR-284).'
+        segment_previews_per_user_per_hour:
+          type: integer
+          minimum: 10
+          maximum: 2000
+          x-default: 120
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet náhledů počtu jednoho uživatele za hodinu, nad strop 429 s Retry-After. Náhled čte všechny odběratele tenanta (ADR-284).'
+        campaign_batch_size:
+          type: integer
+          minimum: 10
+          maximum: 2000
+          x-default: 200
+          x-policy-evaluation: { mode: current }
+          description: 'Velikost stránky snímku příjemců kampaně, po které se příjemci vkládají do snímku a do brány odesílání (ADR-286).'
+        campaign_max_recipients:
+          type: integer
+          minimum: 100
+          maximum: 5000000
+          x-default: 200000
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet příjemců snímku jedné kampaně. Větší snímek kampaň neodešle a skončí stavem failed s kódem too_many_recipients (ADR-286).'
+        delivery_max_send_rate_per_second:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 1000
+          x-default: null
+          x-policy-evaluation: { mode: current }
+          description: 'Strop rychlosti odesílání tenanta ve zprávách za sekundu. Prázdná hodnota znamená rychlost účtu poskytovatele (SendQuota.MaxSendRate), vyšší hodnota než účet se nepoužije (ADR-276).'
+        delivery_transactional_reserve_percent:
+          type: integer
+          minimum: 0
+          maximum: 90
+          x-default: 20
+          x-policy-evaluation: { mode: current }
+          description: 'Podíl rychlosti, který hromadné zprávy nevyčerpají, aby potvrzení odběru odešlo i během kampaně (ADR-276, plán oddíl 14).'
+        delivery_max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 50
+          x-default: 10
+          x-policy-evaluation: { mode: current }
+          description: 'Počet pokusů o odeslání při nedostupném poskytovateli, pak zpráva skončí ve stavu failed. Zdržení kvótou, nahříváním nebo blokací se nepočítá.'
+        delivery_uncertain_resend_minutes:
+          type: integer
+          minimum: 15
+          maximum: 1440
+          x-default: 60
+          x-policy-evaluation: { mode: current }
+          description: 'Po kolika minutách bez události send poskytovatele se nejistá zpráva (výpadek spojení po odeslání požadavku) pošle znovu. Kratší lhůta zvyšuje riziko dvojí zprávy (ADR-276).'
+        warmup_daily_limits:
+          type: array
+          maxItems: 60
+          items: { type: integer, minimum: 1, maximum: 10000000 }
+          x-default: [500, 1000, 2000, 5000, 10000]
+          x-policy-evaluation: { mode: current }
+          description: 'Denní stropy hromadných zpráv při nahřívání po dnech s odesláním. Po posledním dni strop nahřívání není. Den se ve stavu slowed neposouvá (ADR-278, plán 9.4).'
+        warmup_slowdown_percent:
+          type: integer
+          minimum: 10
+          maximum: 90
+          x-default: 50
+          x-policy-evaluation: { mode: current }
+          description: 'Na kolik procent se sníží denní strop hromadných zpráv ve stavu slowed (ADR-278).'
+        reputation_window_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          x-default: 24
+          x-policy-evaluation: { mode: current }
+          description: 'Okno, za které se počítá míra trvalých odrazů a stížností z odeslaných zpráv (ADR-278).'
+        reputation_min_sample:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          x-default: 100
+          x-policy-evaluation: { mode: current }
+          description: 'Nejmenší počet odeslaných zpráv v okně, od kterého míry odrazů a stížností mění stav hromadného odesílání.'
+        bulk_bounce_rate_slow_percent:
+          type: number
+          minimum: 0.1
+          maximum: 50
+          x-default: 2
+          x-policy-evaluation: { mode: current }
+          description: 'Míra trvalých odrazů v procentech, od které se hromadné odesílání zpomalí (plán oddíl 15).'
+        bulk_bounce_rate_pause_percent:
+          type: number
+          minimum: 0.1
+          maximum: 50
+          x-default: 5
+          x-policy-evaluation: { mode: current }
+          description: 'Míra trvalých odrazů v procentech, od které se hromadné odesílání zastaví do ručního obnovení. Amazon SES posuzuje účet od 5 %.'
+        bulk_complaint_rate_slow_percent:
+          type: number
+          minimum: 0.01
+          maximum: 10
+          x-default: 0.1
+          x-policy-evaluation: { mode: current }
+          description: 'Míra stížností v procentech, od které se hromadné odesílání zpomalí. Gmail vyžaduje pod 0,1 % (plán 9.1).'
+        bulk_complaint_rate_pause_percent:
+          type: number
+          minimum: 0.01
+          maximum: 10
+          x-default: 0.3
+          x-policy-evaluation: { mode: current }
+          description: 'Míra stížností v procentech, od které se hromadné odesílání zastaví do ručního obnovení. Gmail a Yahoo nesmí dosáhnout 0,3 % (plán 9.1).'
+        soft_bounce_window_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          x-default: 30
+          x-policy-evaluation: { mode: current }
+          description: 'Okno pro počítání dočasných odrazů adresy k politice soft_bounce_suppress_after (ADR-226 bod 5).'
+        provider_event_max_age_seconds:
+          type: integer
+          minimum: 300
+          maximum: 86400
+          x-default: 3600
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší stáří zprávy SNS podle Timestamp. Starší zpráva se odmítne jako opakování. Musí pokrýt dobu opakování doručení odběru SNS (ADR-275).'
+        sequence_max_steps:
+          type: integer
+          minimum: 5
+          maximum: 200
+          x-default: 50
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet kroků řady včetně kroků ve větvích, platí pro uložení konceptu a publikaci (ADR-300).'
+        sequences_max_active:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          x-default: 100
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet publikovaných řad ve stavu active nebo paused. Publikace další řady vrátí 409 (ADR-301).'
+        sequence_send_window:
+          type: object
+          additionalProperties: false
+          required: [weekdays, start, end]
+          properties:
+            weekdays: { type: array, minItems: 1, maxItems: 7, uniqueItems: true, items: { type: integer, minimum: 1, maximum: 7 }, description: 'Dny v týdnu podle ISO 8601, 1 pondělí až 7 neděle' }
+            start: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+            end: { type: string, pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$' }
+          x-default: { weekdays: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' }
+          x-policy-evaluation: { mode: current }
+          description: 'Okno odesílání e-mailů řad v pásmu tenanta. Krok e-mailu mimo okno čeká na jeho začátek a brána odesílání okno ověří znovu těsně před odesláním. Konec musí být po začátku (ADR-303).'
+        subscriber_max_messages_per_day:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 50
+          x-default: 2
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet obchodních sdělení jednomu odběrateli za posledních 24 hodin napříč řadami a kampaněmi. Zpráva nad strop čeká v bráně odesílání, dokud se okno neuvolní. Null bez stropu (ADR-309).'
+        subscriber_max_messages_per_week:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 200
+          x-default: 5
+          x-policy-evaluation: { mode: current }
+          description: 'Nejvyšší počet obchodních sdělení jednomu odběrateli za posledních 7 dní napříč řadami a kampaněmi. Null bez stropu (ADR-309).'
+        sequence_crm_step_timeout_hours:
+          type: integer
+          minimum: 1
+          maximum: 720
+          x-default: 72
+          x-policy-evaluation: { mode: current }
+          description: 'Jak dlouho krok úkolu nebo aktivity v CRM opakuje zápis při nedostupnosti CRM. Po lhůtě krok skončí jako neúspěšný a řada pokračuje (ADR-306).'
+        sequence_segment_check_minutes:
+          type: integer
+          minimum: 5
+          maximum: 1440
+          x-default: 15
+          x-policy-evaluation: { mode: current }
+          description: 'Interval vyhodnocení vstupu do segmentu pro řady se spouštěčem segment_entry (ADR-302).'
+        sequence_segment_batch_size:
+          type: integer
+          minimum: 50
+          maximum: 5000
+          x-default: 500
+          x-policy-evaluation: { mode: current }
+          description: 'Velikost stránky odběratelů segmentu při vyhodnocení vstupu do segmentu (ADR-302).'
+        crm_users_refresh_minutes:
+          type: integer
+          minimum: 5
+          maximum: 1440
+          x-default: 60
+          x-policy-evaluation: { mode: current }
+          description: 'Interval načtení aktivních uživatelů CRM pro Reply-To na vlastníka záznamu v e-mailech řad (ADR-306).'
+
+    DeliveryStreamStatus:
+      type: object
+      additionalProperties: false
+      required: [queued, uncertain, sent_today]
+      properties:
+        queued: { type: integer, description: 'Zprávy čekající ve frontě' }
+        uncertain: { type: integer, description: 'Zprávy, u kterých se čeká na událost send poskytovatele (ADR-276)' }
+        sent_today: { type: integer, description: 'Odeslané nebo rozpracované zprávy dnes v pásmu tenanta' }
+    DeliveryStatus:
+      type: object
+      additionalProperties: false
+      description: Stav brány odesílání tenanta bez adres a bez obsahu zpráv (ADR-276 až ADR-279).
+      required: [sending_gate, provider, transactional, bulk, sender_domains, version]
+      properties:
+        sending_gate: { type: string, enum: [open, blocked_restore], description: 'Blokace odesílání po obnově ze zálohy (ADR-243)' }
+        provider: { type: string, enum: [disabled, memory, ses] }
+        transactional: { $ref: '#/components/schemas/DeliveryStreamStatus' }
+        bulk:
+          type: object
+          additionalProperties: false
+          required: [state, reason, warmup_day, started_on, daily_limit, queued, uncertain, sent_today, reputation]
+          properties:
+            state: { type: string, enum: [active, slowed, paused] }
+            reason: { type: [string, 'null'], enum: [bounce_rate, complaint_rate, manual, provider_account, null] }
+            warmup_day: { type: integer, minimum: 0, description: 'Pořadí dne nahřívání od nuly' }
+            started_on: { type: [string, 'null'], format: date }
+            daily_limit: { type: [integer, 'null'], description: 'Dnešní strop hromadných zpráv, null bez stropu nahřívání' }
+            queued: { type: integer }
+            uncertain: { type: integer }
+            sent_today: { type: integer }
+            reputation:
+              type: object
+              additionalProperties: false
+              required: [window_hours, sample, bounce_rate, complaint_rate, evaluated_at]
+              properties:
+                window_hours: { type: integer }
+                sample: { type: integer, description: 'Odeslané zprávy v okně' }
+                bounce_rate: { type: [number, 'null'], description: 'Trvalé odrazy v procentech' }
+                complaint_rate: { type: [number, 'null'], description: 'Stížnosti v procentech' }
+                evaluated_at: { type: [string, 'null'], format: date-time }
+        sender_domains:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [stream, domain, verified, dkim, mail_from, error_code, checked_at]
+            properties:
+              stream: { type: string, enum: [transactional, bulk] }
+              domain: { type: string }
+              verified: { type: boolean }
+              dkim: { type: string, enum: [verified, pending, failed] }
+              mail_from: { type: string, enum: [verified, pending, failed, not_configured] }
+              error_code: { type: [string, 'null'] }
+              checked_at: { type: string, format: date-time }
+        version: { type: integer, description: 'Verze stavu hromadného odesílání pro If-Match' }
+    Policies:
+      type: object
+      required: [values, defaults, version]
+      properties:
+        values: { $ref: '#/components/schemas/PolicySet' }
+        defaults: { $ref: '#/components/schemas/PolicySet' }
+        version: { type: integer }
+
+    PoliciesUpdate:
+      type: object
+      required: [values, reason]
+      additionalProperties: false
+      properties:
+        values:
+          allOf:
+            - $ref: '#/components/schemas/PolicySet'
+            - minProperties: 1
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    AuditEntry:
+      type: object
+      required: [id, actor_type, actor_id, action, entity_type, entity_id, outcome, correlation_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        actor_type: { type: string, enum: [user, client, system, public] }
+        actor_id: { type: [string, 'null'] }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: [string, 'null'] }
+        outcome: { type: string, enum: [success, denied] }
+        correlation_id: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+
+    FormChallenge:
+      type: object
+      required: [token, pow_difficulty, min_fill_seconds]
+      properties:
+        token: { type: string, description: 'Podepsaný časový token formuláře, zároveň výzva proof-of-work' }
+        pow_difficulty: { type: integer }
+        min_fill_seconds: { type: integer }
+
+    FormSubmission:
+      type: object
+      required: [email]
+      additionalProperties: false
+      description: |
+        Odeslání formuláře. Pole website je skryté pole proti botům a musí zůstat prázdné. token je časový token z výzvy
+        nebo hostované stránky, pow řešení výpočetní výzvy. Bez tokenu a pow projde jen formulář s allow_without_script.
+        Odpověď je stejná pro novou i existující adresu (ADR-231 bod 4).
+      properties:
+        email: { type: string, maxLength: 254 }
+        first_name: { type: string, maxLength: 100 }
+        last_name: { type: string, maxLength: 100 }
+        purposes: { description: 'Klíče zaškrtnutých účelů, z HTML formuláře jeden nebo více', oneOf: [{ type: string, maxLength: 40 }, { type: array, maxItems: 10, items: { type: string, maxLength: 40 } }] }
+        website: { type: string, maxLength: 200 }
+        token: { type: string, maxLength: 400 }
+        pow: { type: string, maxLength: 40, pattern: '^[0-9]{1,20}$' }
+        locale: { $ref: '#/components/schemas/Locale' }
+
+    FormSubmissionAccepted:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [check_email] }
+
+    ConfirmForm:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 20, maxLength: 600 }
+
+    PreferencesForm:
+      type: object
+      required: [token, action]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 20, maxLength: 600 }
+        action: { type: string, enum: [save, unsubscribe_all] }
+        purposes: { oneOf: [{ type: string, maxLength: 40 }, { type: array, maxItems: 20, items: { type: string, maxLength: 40 } }] }
+
+    OneClickUnsubscribe:
+      type: object
+      required: [List-Unsubscribe]
+      description: Tělo podle RFC 8058, právě List-Unsubscribe=One-Click
+      properties:
+        List-Unsubscribe: { type: string, const: One-Click }
+
+    CrmWebhookDelivery:
+      type: object
+      required: [id, type, version, timestamp, data]
+      description: |
+        Tenké doručení webhooku CRM (ADR-219, docs/integrace/webhooky.md). Data záznamu nenese, Marketing ho dočte přes API.
+        Události výmazu mají record_type erasure_notice a record_id id žádosti, zahrnuté záznamy Marketing čte z oznámení výmazu
+        (docs/integrace/vymaz.md v CRM, ADR-232).
+      properties:
+        id: { type: string, minLength: 1, maxLength: 100 }
+        type: { type: string, minLength: 3, maxLength: 100, pattern: '^[a-z_]+\.[a-z_]+$' }
+        version: { type: integer, minimum: 1 }
+        timestamp: { type: string, format: date-time }
+        data:
+          type: object
+          properties:
+            event_id: { type: string, maxLength: 100 }
+            record_type: { type: string, maxLength: 40 }
+            record_id: { type: string, format: uuid }
+            record_version: { type: integer }
+            request_id: { type: string, format: uuid }
+            cause: { type: string, maxLength: 40 }
+            records:
+              type: array
+              maxItems: 1000
+              items:
+                type: object
+                required: [record_type, record_id]
+                properties:
+                  record_type: { type: string, maxLength: 40 }
+                  record_id: { type: string, format: uuid }
+
+    TemplateVariableName:
+      type: string
+      description: |
+        Proměnná šablony (ADR-258, ADR-283). Pevné proměnné first_name, last_name, email a confirmed_at, nebo atribut
+        odběratele attr.<klíč> s účelem personalizace (ADR-266 bod 3) a typem string, number, date, datetime nebo
+        string_list. Atribut bez účelu personalizace nebo logický atribut uložení odmítne. Hodnota se vždy escapuje a smí
+        jen do textu, nikdy do adresy odkazu nebo obrázku. Číslo a datum se formátují podle jazyka varianty a pásma tenanta,
+        seznam se spojí čárkou. Atribut, který účel personalizace později ztratí, se při vykreslení neplní a použije se
+        výchozí hodnota. Jméno a příjmení má zatím jen odběratel bez vazby na CRM.
+      anyOf:
+        - { type: string, enum: [first_name, last_name, email, confirmed_at] }
+        - { type: string, pattern: '^attr\.[a-z][a-z0-9_]{1,39}$' }
+
+    TemplateTextNode:
+      type: object
+      required: [type, text]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: text }
+        text: { type: string, minLength: 1, maxLength: 5000, description: 'Text, konec řádku je zalomení. Bez řídicích znaků a znaků přepisu směru textu.' }
+        bold: { type: boolean }
+        italic: { type: boolean }
+
+    TemplateVarNode:
+      type: object
+      required: [type, name]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: var }
+        name: { $ref: '#/components/schemas/TemplateVariableName' }
+        fallback: { type: string, minLength: 1, maxLength: 200, description: 'Výchozí hodnota, když odběratel hodnotu nemá' }
+
+    TemplateLinkNode:
+      type: object
+      required: [type, href, children]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: link }
+        href: { type: string, minLength: 1, maxLength: 2000, description: 'Jen https s doménovým jménem, mailto nebo tel. Odkaz na veřejný host Marketingu nejde (ADR-259).' }
+        children:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/TemplateTextNode'
+              - $ref: '#/components/schemas/TemplateVarNode'
+            discriminator:
+              propertyName: type
+              mapping:
+                text: '#/components/schemas/TemplateTextNode'
+                var: '#/components/schemas/TemplateVarNode'
+
+    TemplateInline:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateTextNode'
+        - $ref: '#/components/schemas/TemplateVarNode'
+        - $ref: '#/components/schemas/TemplateLinkNode'
+      discriminator:
+        propertyName: type
+        mapping:
+          text: '#/components/schemas/TemplateTextNode'
+          var: '#/components/schemas/TemplateVarNode'
+          link: '#/components/schemas/TemplateLinkNode'
+
+    TemplatePlainInline:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateTextNode'
+        - $ref: '#/components/schemas/TemplateVarNode'
+      discriminator:
+        propertyName: type
+        mapping:
+          text: '#/components/schemas/TemplateTextNode'
+          var: '#/components/schemas/TemplateVarNode'
+
+    TemplateInlineList:
+      type: array
+      minItems: 1
+      maxItems: 200
+      items: { $ref: '#/components/schemas/TemplateInline' }
+
+    TemplatePlainInlineList:
+      type: array
+      minItems: 1
+      maxItems: 200
+      items: { $ref: '#/components/schemas/TemplatePlainInline' }
+
+    TemplateParagraph:
+      type: object
+      required: [type, children]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: paragraph }
+        children: { $ref: '#/components/schemas/TemplateInlineList' }
+
+    TemplateList:
+      type: object
+      required: [type, ordered, items]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: list }
+        ordered: { type: boolean }
+        items: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/TemplateInlineList' } }
+
+    TemplateRichText:
+      type: array
+      minItems: 1
+      maxItems: 50
+      description: Omezený rich text jako uzly, ne HTML (ADR-259)
+      items:
+        oneOf:
+          - $ref: '#/components/schemas/TemplateParagraph'
+          - $ref: '#/components/schemas/TemplateList'
+        discriminator:
+          propertyName: type
+          mapping:
+            paragraph: '#/components/schemas/TemplateParagraph'
+            list: '#/components/schemas/TemplateList'
+
+    TemplateColor:
+      type: string
+      pattern: '^#[0-9a-f]{6}$'
+
+    TemplateAlign:
+      type: string
+      enum: [left, center, right]
+
+    TemplatePadding:
+      type: string
+      enum: [none, small, medium, large]
+
+    TemplateBlockId:
+      type: string
+      pattern: '^[a-z0-9]{1,24}$'
+      description: Id bloku jedinečné v celé šabloně
+
+    LocalizedTemplateRichText:
+      type: object
+      minProperties: 1
+      maxProperties: 10
+      description: Hodnota po jazycích, klíče jsou přesně jazyky šablony
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties: { $ref: '#/components/schemas/TemplateRichText' }
+
+    LocalizedTemplatePlainInline:
+      type: object
+      minProperties: 1
+      maxProperties: 10
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties: { $ref: '#/components/schemas/TemplatePlainInlineList' }
+
+    LocalizedTemplateString:
+      type: object
+      minProperties: 1
+      maxProperties: 10
+      propertyNames: { $ref: '#/components/schemas/Locale' }
+      additionalProperties: { type: string, maxLength: 2000 }
+
+    TemplateHeadingBlock:
+      type: object
+      required: [id, type, level, align, text]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: heading }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+        level: { type: integer, enum: [1, 2, 3] }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        text: { $ref: '#/components/schemas/LocalizedTemplatePlainInline' }
+
+    TemplateTextBlock:
+      type: object
+      required: [id, type, align, content]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: text }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        content: { $ref: '#/components/schemas/LocalizedTemplateRichText' }
+
+    TemplateImageBlock:
+      type: object
+      required: [id, type, src, alt, width, align]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: image }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+        src: { type: string, maxLength: 2000, description: 'https z domény v politice template_image_hosts, vykreslení obrázek nestahuje' }
+        alt: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        width: { type: integer, minimum: 16, maximum: 600 }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        href: { type: string, maxLength: 2000 }
+
+    TemplateButtonBlock:
+      type: object
+      required: [id, type, label, href, align, color, text_color]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: button }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+        label: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        href: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        align: { $ref: '#/components/schemas/TemplateAlign' }
+        color: { $ref: '#/components/schemas/TemplateColor' }
+        text_color: { $ref: '#/components/schemas/TemplateColor' }
+
+    TemplateDividerBlock:
+      type: object
+      required: [id, type, color]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: divider }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+        color: { $ref: '#/components/schemas/TemplateColor' }
+
+    TemplateSpacerBlock:
+      type: object
+      required: [id, type, size]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: spacer }
+        size: { type: string, enum: [small, medium, large] }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+
+    TemplateContentBlock:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateHeadingBlock'
+        - $ref: '#/components/schemas/TemplateTextBlock'
+        - $ref: '#/components/schemas/TemplateImageBlock'
+        - $ref: '#/components/schemas/TemplateButtonBlock'
+        - $ref: '#/components/schemas/TemplateDividerBlock'
+        - $ref: '#/components/schemas/TemplateSpacerBlock'
+      discriminator:
+        propertyName: type
+        mapping:
+          heading: '#/components/schemas/TemplateHeadingBlock'
+          text: '#/components/schemas/TemplateTextBlock'
+          image: '#/components/schemas/TemplateImageBlock'
+          button: '#/components/schemas/TemplateButtonBlock'
+          divider: '#/components/schemas/TemplateDividerBlock'
+          spacer: '#/components/schemas/TemplateSpacerBlock'
+
+    TemplateColumnsBlock:
+      type: object
+      required: [id, type, columns]
+      additionalProperties: false
+      description: Dva nebo tři sloupce, na mobilu pod sebou. Ve sloupci jen obsahové bloky.
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: columns }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        visible_if: { $ref: '#/components/schemas/SegmentCondition' }
+        columns:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items:
+            type: object
+            required: [id, blocks]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/TemplateBlockId' }
+              blocks: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/TemplateContentBlock' } }
+
+    TemplateFooterBlock:
+      type: object
+      required: [id, type]
+      additionalProperties: false
+      description: |
+        Patička obchodního sdělení, v šabloně právě jednou jako poslední blok (ADR-260). Označení obchodního sdělení,
+        identifikaci odesílatele, odkaz na centrum preferencí a na odhlášení doplní vykreslení, uživatel přidá jen poznámku.
+      properties:
+        id: { $ref: '#/components/schemas/TemplateBlockId' }
+        type: { type: string, const: footer }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        padding: { $ref: '#/components/schemas/TemplatePadding' }
+        note: { $ref: '#/components/schemas/LocalizedTemplateRichText' }
+
+    TemplateBlock:
+      oneOf:
+        - $ref: '#/components/schemas/TemplateHeadingBlock'
+        - $ref: '#/components/schemas/TemplateTextBlock'
+        - $ref: '#/components/schemas/TemplateImageBlock'
+        - $ref: '#/components/schemas/TemplateButtonBlock'
+        - $ref: '#/components/schemas/TemplateDividerBlock'
+        - $ref: '#/components/schemas/TemplateSpacerBlock'
+        - $ref: '#/components/schemas/TemplateColumnsBlock'
+        - $ref: '#/components/schemas/TemplateFooterBlock'
+      discriminator:
+        propertyName: type
+        mapping:
+          heading: '#/components/schemas/TemplateHeadingBlock'
+          text: '#/components/schemas/TemplateTextBlock'
+          image: '#/components/schemas/TemplateImageBlock'
+          button: '#/components/schemas/TemplateButtonBlock'
+          divider: '#/components/schemas/TemplateDividerBlock'
+          spacer: '#/components/schemas/TemplateSpacerBlock'
+          columns: '#/components/schemas/TemplateColumnsBlock'
+          footer: '#/components/schemas/TemplateFooterBlock'
+
+    TemplateTheme:
+      type: object
+      required: [font, text_color, background, content_background, link_color]
+      additionalProperties: false
+      properties:
+        font: { type: string, enum: [sans, serif] }
+        text_color: { $ref: '#/components/schemas/TemplateColor' }
+        background: { $ref: '#/components/schemas/TemplateColor' }
+        content_background: { $ref: '#/components/schemas/TemplateColor' }
+        link_color: { $ref: '#/components/schemas/TemplateColor' }
+
+    TemplateContent:
+      type: object
+      required: [locales, default_locale, subject, preheader, theme, blocks]
+      additionalProperties: false
+      description: |
+        Obsah šablony jako strom bloků (ADR-258). Struktura je společná všem jazykům, texty jsou po jazycích šablony.
+        Kromě schématu API ověří úplnost překladů, jedinečnost id, povinnou patičku, odkazy, obrázky a limity politik,
+        porušení vrací 422 s cestou pole (ADR-259, ADR-260, ADR-262).
+      properties:
+        locales: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { $ref: '#/components/schemas/Locale' } }
+        default_locale: { $ref: '#/components/schemas/Locale' }
+        subject: { $ref: '#/components/schemas/LocalizedTemplatePlainInline' }
+        preheader: { $ref: '#/components/schemas/LocalizedTemplateString' }
+        theme: { $ref: '#/components/schemas/TemplateTheme' }
+        blocks: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/TemplateBlock' } }
+
+    TemplateSummary:
+      type: object
+      required: [id, name, status, default_locale, locales, current_version, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [active, archived] }
+        default_locale: { $ref: '#/components/schemas/Locale' }
+        locales: { type: array, items: { $ref: '#/components/schemas/Locale' } }
+        current_version: { type: integer, description: 'Číslo platné verze obsahu' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer, description: 'Verze záznamu pro If-Match' }
+
+    Template:
+      allOf:
+        - $ref: '#/components/schemas/TemplateSummary'
+        - type: object
+          required: [content]
+          properties:
+            content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplateCreate:
+      type: object
+      required: [name, content]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplateUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Změna obsahu založí novou neměnnou verzi. Starší verze zůstávají pro kampaně, které je používají (ADR-261).
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        status: { type: string, enum: [active, archived] }
+        content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplateVersionSummary:
+      type: object
+      required: [version, locales, created_at, created_by, current, pinned]
+      properties:
+        version: { type: integer }
+        locales: { type: array, items: { $ref: '#/components/schemas/Locale' } }
+        created_at: { type: string, format: date-time }
+        created_by: { type: [string, 'null'], format: uuid }
+        current: { type: boolean }
+        pinned: { type: boolean, description: 'Verzi používá kampaň nebo čekající testovací odeslání, uchování ji nesmaže' }
+
+    TemplateVersion:
+      allOf:
+        - $ref: '#/components/schemas/TemplateVersionSummary'
+        - type: object
+          required: [template_id, content]
+          properties:
+            template_id: { type: string, format: uuid }
+            content: { $ref: '#/components/schemas/TemplateContent' }
+
+    TemplatePreviewRequest:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        content: { $ref: '#/components/schemas/TemplateContent' }
+        locale: { $ref: '#/components/schemas/Locale' }
+
+    TemplateSubscriberPreviewRequest:
+      type: object
+      required: [content, subscriber_id]
+      additionalProperties: false
+      properties:
+        content: { $ref: '#/components/schemas/TemplateContent' }
+        subscriber_id: { type: string, format: uuid }
+
+    TemplatePreview:
+      type: object
+      required: [locale, subject, preheader, html, text, warnings]
+      description: |
+        Vykreslený náhled. Odkazy patičky jsou neaktivní adresy bez tokenu, náhled tak nikomu neodhlásí odběr. Web ho
+        zobrazuje v iframe se sandbox bez skriptů.
+      properties:
+        locale: { $ref: '#/components/schemas/Locale' }
+        subject: { type: string }
+        preheader: { type: string }
+        html: { type: string }
+        text: { type: string }
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [path, code, message]
+            properties:
+              path: { type: string }
+              code: { type: string, enum: [variable_empty, sender_identity_missing, conditional_block] }
+              message: { type: string }
+        hidden_blocks:
+          type: array
+          items: { type: string }
+          description: 'Cesty bloků vynechaných podmínkou viditelnosti, jen u náhledu s daty odběratele (ADR-283). Náhled s ukázkovými daty ukáže všechny bloky a podmíněné uvede ve warnings jako conditional_block.'
+
+    TemplateTestSendRequest:
+      type: object
+      required: [locale]
+      additionalProperties: false
+      properties:
+        version: { type: integer, minimum: 1, description: 'Verze obsahu, výchozí platná verze' }
+        locale: { $ref: '#/components/schemas/Locale' }
+
+    TemplateTestSend:
+      type: object
+      required: [id, template_id, version, locale, status, recipient]
+      description: Testovací odeslání s ukázkovými daty jen na ověřenou adresu přihlášeného uživatele z tokenu (ADR-263).
+      properties:
+        id: { type: string, format: uuid }
+        template_id: { type: string, format: uuid }
+        version: { type: integer }
+        locale: { $ref: '#/components/schemas/Locale' }
+        status: { type: string, enum: [queued] }
+        recipient: { type: string }
+
+    TemplateLocaleOption:
+      type: object
+      required: [locale, footer_texts]
+      properties:
+        locale: { $ref: '#/components/schemas/Locale' }
+        footer_texts: { type: boolean, description: 'Marketing má pro jazyk povinné texty patičky, jen takový jazyk jde šabloně přidat' }
+
+    SenderIdentity:
+      type: object
+      required: [legal_name, address, registration, version, updated_at]
+      description: Identifikace odesílatele v patičce každé obchodní zprávy (§ 7 odst. 4 zákona 480/2004 Sb., ADR-260).
+      properties:
+        legal_name: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
+        registration: { type: [string, 'null'], description: 'Například IČO a zápis v rejstříku' }
+        version: { type: integer, description: '0 dokud není vyplněná' }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    SenderIdentityUpdate:
+      type: object
+      required: [legal_name, address, registration]
+      additionalProperties: false
+      properties:
+        legal_name: { type: string, minLength: 1, maxLength: 200 }
+        address: { type: string, minLength: 1, maxLength: 300 }
+        registration: { type: [string, 'null'], minLength: 1, maxLength: 300 }
+
+    SegmentCondition:
+      description: |
+        Podmínka jazyka @crm/conditions jako strom JSON (ADR-200, ADR-282). Uzel je skupina all, any, not nebo predikát nad
+        polem odběratele z GET /v1/segment-fields. Operátory podle typu pole jako u validačních pravidel CRM bez changed
+        a bez previous, protože segment ani podmínka bloku nemají stav před zápisem. Prázdná hodnota se nerovná ničemu,
+        text porovnává eq přesně, contains a starts_with bez ohledu na velikost písmen, relativní den today_offset_days
+        se počítá od dneška v pásmu tenanta. Strukturu ověří schéma, pole, operátory a hodnoty statická kontrola s cestou
+        chyby v těle (condition.all.0.value), počet uzlů politika segment_condition_max_nodes, hloubku 6 úrovní a seznam
+        100 hodnot.
+      oneOf:
+        - type: object
+          required: [all]
+          additionalProperties: false
+          properties:
+            all: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/SegmentCondition' } }
+        - type: object
+          required: [any]
+          additionalProperties: false
+          properties:
+            any: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/SegmentCondition' } }
+        - type: object
+          required: [not]
+          additionalProperties: false
+          properties:
+            not: { $ref: '#/components/schemas/SegmentCondition' }
+        - type: object
+          required: [field, op]
+          additionalProperties: false
+          properties:
+            field: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$' }
+            op: { type: string, enum: [eq, ne, gt, gte, lt, lte, between, in, not_in, contains, starts_with, is_empty, is_not_empty] }
+            value: { description: Hodnota podle typu pole a operátoru }
+
+    SegmentFieldType:
+      type: string
+      enum: [string, enum, boolean, number, date, datetime, multi_enum]
+
+    SegmentField:
+      type: object
+      required: [key, type, group, personal]
+      description: |
+        Pole odběratele pro podmínky (ADR-282). group subscriber jsou údaje odběratele v Marketingu (jazyk, zdroj, časy,
+        propojení s CRM), attribute atributy z mapování polí CRM s účelem segmentace pod klíčem attr.<klíč> (ADR-266),
+        consent stav souhlasu s aktivním účelem pod klíčem consent.<účel>, delivery potlačení adresy a engagement počítaná
+        pole z odeslaných kampaní. Popisek atributu je popisek mapování, popisky ostatních polí jsou texty aplikace
+        segment_fields.<klíč> a popisek účelu z jeho textů.
+      properties:
+        key: { type: string }
+        type: { $ref: '#/components/schemas/SegmentFieldType' }
+        values: { type: array, items: { type: string }, description: 'Hodnoty typu enum' }
+        group: { type: string, enum: [subscriber, attribute, consent, delivery, engagement] }
+        label: { type: [string, 'null'], description: 'Popisek atributu z mapování nebo účelu v jazyce požadavku, jinak null' }
+        personal: { type: boolean, description: 'Osobní údaj podle mapování (ADR-266)' }
+
+    SegmentFieldList:
+      type: object
+      required: [items, limits]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SegmentField' } }
+        limits:
+          type: object
+          required: [max_nodes, max_depth, max_list]
+          properties:
+            max_nodes: { type: integer }
+            max_depth: { type: integer }
+            max_list: { type: integer }
+
+    Segment:
+      type: object
+      required: [id, name, description, condition, status, created_by, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        condition: { $ref: '#/components/schemas/SegmentCondition' }
+        status: { type: string, enum: [active, archived] }
+        created_by: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    SegmentCreate:
+      type: object
+      required: [name, condition]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: [string, 'null'], maxLength: 1000 }
+        condition: { $ref: '#/components/schemas/SegmentCondition' }
+
+    SegmentUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Změna podmínky platí pro další snímky a náhledy, odeslané a odesílané kampaně nemění (ADR-286).
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: [string, 'null'], maxLength: 1000 }
+        condition: { $ref: '#/components/schemas/SegmentCondition' }
+        status: { type: string, enum: [active, archived] }
+
+    SegmentPreviewRequest:
+      type: object
+      required: [condition]
+      additionalProperties: false
+      properties:
+        condition: { $ref: '#/components/schemas/SegmentCondition' }
+        purpose_key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$', description: 'Účel souhlasu kampaně. S ním náhled spočítá i příjemce, kterým by kampaň šla (ADR-286).' }
+
+    SegmentPreview:
+      type: object
+      required: [matching, eligible, excluded, evaluated_at]
+      description: Jen počty, žádné údaje odběratelů. Vymazaní odběratelé se nepočítají nikdy.
+      properties:
+        matching: { type: integer, description: 'Aktivní odběratelé, kteří podmínku splňují' }
+        eligible: { type: [integer, 'null'], description: 'Z nich příjemci kampaně s účelem purpose_key: souhlas udělený, adresa nepotlačená, bez zámku výmazu. null bez purpose_key' }
+        excluded:
+          type: [object, 'null']
+          required: [no_consent, suppressed, locked]
+          properties:
+            no_consent: { type: integer }
+            suppressed: { type: integer, description: 'Se souhlasem, ale s potlačenou adresou' }
+            locked: { type: integer, description: 'Se souhlasem a nepotlačení, ale se zámkem výmazu' }
+        evaluated_at: { type: string, format: date-time }
+
+    TemplateAttribute:
+      type: object
+      required: [key, type, label, personal]
+      description: Atribut odběratele s účelem personalizace pro proměnnou attr.<klíč> a podmínku viditelnosti bloku (ADR-283).
+      properties:
+        key: { type: string }
+        type: { $ref: '#/components/schemas/AttributeType' }
+        label: { type: string }
+        personal: { type: boolean }
+
+    CampaignStatus:
+      type: string
+      enum: [draft, scheduled, sending, sent, cancelled, failed]
+      description: |
+        Stav kampaně (ADR-285). draft koncept, scheduled naplánovaná, sending snímek příjemců hotový a zprávy odchází,
+        sent všechny zprávy zpracované, cancelled zrušená, failed neodeslaná s kódem failure_code.
+
+    CampaignStats:
+      type: object
+      description: |
+        Přehled kampaně jen s počty bez osobních údajů (ADR-287). recipients je počet příjemců snímku, excluded_at_snapshot
+        odběratelé segmentu, kteří při snímku neměli souhlas, měli potlačenou adresu nebo zámek výmazu. skipped jsou
+        příjemci snímku, které brána odesílání vynechala těsně před odesláním, protože se mezitím odhlásili, byli potlačeni,
+        zamčeni nebo vymazáni (ADR-277, ADR-286).
+        outcomes jsou výsledky zpráv kampaně z událostí poskytovatele v bráně odesílání (doručeno, trvalý odraz, stížnost,
+        odmítnutí poskytovatelem, ADR-276, ADR-287).
+      required: [recipients, queued, sent, failed, cancelled, skipped, excluded_at_snapshot, outcomes]
+      properties:
+        outcomes:
+          type: object
+          required: [delivered, bounced, complained, rejected]
+          properties:
+            delivered: { type: integer }
+            bounced: { type: integer }
+            complained: { type: integer }
+            rejected: { type: integer }
+        recipients: { type: integer }
+        queued: { type: integer }
+        sent: { type: integer }
+        failed: { type: integer }
+        cancelled: { type: integer }
+        skipped:
+          type: object
+          required: [no_consent, suppressed, locked, erased]
+          properties:
+            no_consent: { type: integer }
+            suppressed: { type: integer }
+            locked: { type: integer }
+            erased: { type: integer }
+        excluded_at_snapshot:
+          type: object
+          required: [no_consent, suppressed, locked]
+          properties:
+            no_consent: { type: integer }
+            suppressed: { type: integer }
+            locked: { type: integer }
+
+    Campaign:
+      type: object
+      required: [id, name, status, template_id, template_version, segment_id, purpose_key, scheduled_at, scheduled_local, time_zone, snapshot_at, completed_at, cancelled_at, failure_code, stats, created_by, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { $ref: '#/components/schemas/CampaignStatus' }
+        template_id: { type: string, format: uuid }
+        template_version: { type: integer, description: 'Připnutá neměnná verze šablony (ADR-261)' }
+        segment_id: { type: string, format: uuid }
+        purpose_key: { type: string, description: 'Účel souhlasu typu marketing se základem souhlas, podle kterého se příjemci vybírají' }
+        scheduled_at: { type: [string, 'null'], format: date-time, description: 'Okamžik odeslání v UTC' }
+        scheduled_local: { type: [string, 'null'], description: 'Zadaný místní čas odeslání YYYY-MM-DDTHH:mm v pásmu time_zone' }
+        time_zone: { type: string, description: 'Pásmo tenanta, ve kterém se plánuje (ADR-285)' }
+        snapshot_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        failure_code: { type: [string, 'null'], enum: [segment_invalid, segment_archived, template_invalid, purpose_invalid, sender_identity_missing, sender_not_configured, too_many_recipients, null], description: 'Kód důvodu stavu failed' }
+        stats: { $ref: '#/components/schemas/CampaignStats' }
+        created_by: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer }
+
+    CampaignCreate:
+      type: object
+      required: [name, template_id, segment_id, purpose_key]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        template_id: { type: string, format: uuid }
+        template_version: { type: integer, minimum: 1, description: 'Verze šablony, bez ní platná verze. Kampaň si ji připne (ADR-261).' }
+        segment_id: { type: string, format: uuid }
+        purpose_key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+
+    CampaignUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Jen koncept. Změna šablony připne novou verzi a starou odepne.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        template_id: { type: string, format: uuid }
+        template_version: { type: integer, minimum: 1 }
+        segment_id: { type: string, format: uuid }
+        purpose_key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+
+    CampaignSchedule:
+      type: object
+      additionalProperties: false
+      description: |
+        Plánování v pásmu tenanta (ADR-285). send_at_local je místní čas YYYY-MM-DDTHH:mm, který API převede podle pásma
+        tenanta na okamžik stejně jako pole data a času ve webu (ADR-180): čas, který v pásmu neexistuje (přechod na letní
+        čas), se posune o délku přechodu, dvojznačný čas při návratu na zimní čas znamená první výskyt. Kalendářně neplatný
+        čas a čas v minulosti vrací 422. Bez send_at_local se kampaň odešle hned.
+      properties:
+        send_at_local: { type: string, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$' }
+
+    SequenceStatus:
+      type: string
+      enum: [draft, active, paused, archived]
+      description: |
+        Stav řady (ADR-301, ADR-304). draft řada bez publikované verze, active publikovaná řada přijímá nové běhy a běhy
+        pokračují, paused žádné nové běhy a běžící běhy čekají, archived řada skončila a její běhy se zastavily.
+
+    SequenceStepId:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,39}$'
+      description: 'Id kroku jedinečné v celé řadě. Nese cesty chyb, historii po krocích a klíč idempotence kroku (ADR-300).'
+
+    SequenceDuration:
+      type: object
+      additionalProperties: false
+      required: [days, hours, minutes]
+      description: 'Doba v uplynulém čase. Celkem aspoň jedna minuta a nejvýš 365 dní (ADR-303).'
+      properties:
+        days: { type: integer, minimum: 0, maximum: 365 }
+        hours: { type: integer, minimum: 0, maximum: 23 }
+        minutes: { type: integer, minimum: 0, maximum: 59 }
+
+    CrmLeadStatus:
+      type: string
+      enum: [new, contacted, qualified, disqualified, converted]
+
+    SequenceTrigger:
+      description: |
+        Spouštěč řady (ADR-302). segment_entry zařadí odběratele, který nově splní segment s účelem řady, include_existing
+        zařadí při prvním vyhodnocení i stávající členy. form_submitted zařadí odběratele po potvrzení double opt-in
+        z formuláře. crm_lead_status po změně stavu propojeného leadu na některý ze stavů. crm_activity po nové aktivitě
+        v CRM u propojeného kontaktu nebo leadu. manual jen ručním zařazením. Ručně jde zařadit do každé aktivní řady.
+      oneOf:
+        - $ref: '#/components/schemas/SequenceTriggerSegment'
+        - $ref: '#/components/schemas/SequenceTriggerForm'
+        - $ref: '#/components/schemas/SequenceTriggerLeadStatus'
+        - $ref: '#/components/schemas/SequenceTriggerActivity'
+        - $ref: '#/components/schemas/SequenceTriggerManual'
+      discriminator:
+        propertyName: type
+        mapping:
+          segment_entry: '#/components/schemas/SequenceTriggerSegment'
+          form_submitted: '#/components/schemas/SequenceTriggerForm'
+          crm_lead_status: '#/components/schemas/SequenceTriggerLeadStatus'
+          crm_activity: '#/components/schemas/SequenceTriggerActivity'
+          manual: '#/components/schemas/SequenceTriggerManual'
+
+    SequenceTriggerSegment:
+      type: object
+      additionalProperties: false
+      required: [type, segment_id, include_existing]
+      properties:
+        type: { type: string, const: segment_entry }
+        segment_id: { type: string, format: uuid }
+        include_existing: { type: boolean }
+
+    SequenceTriggerForm:
+      type: object
+      additionalProperties: false
+      required: [type, form_id]
+      properties:
+        type: { type: string, const: form_submitted }
+        form_id: { type: string, format: uuid }
+
+    SequenceTriggerLeadStatus:
+      type: object
+      additionalProperties: false
+      required: [type, statuses]
+      properties:
+        type: { type: string, const: crm_lead_status }
+        statuses: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, items: { $ref: '#/components/schemas/CrmLeadStatus' } }
+
+    SequenceTriggerActivity:
+      type: object
+      additionalProperties: false
+      required: [type, direction]
+      properties:
+        type: { type: string, const: crm_activity }
+        direction: { type: string, enum: [inbound, outbound, any] }
+
+    SequenceTriggerManual:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: { type: string, const: manual }
+
+    SequenceStep:
+      description: |
+        Krok řady (ADR-300). Kroky jsou strom: větev má seznamy then a else a po jejich konci běh pokračuje krokem za větví.
+        Cykly tak vzniknout nemohou a každý krok proběhne v běhu nejvýš jednou.
+      oneOf:
+        - $ref: '#/components/schemas/SequenceEmailStep'
+        - $ref: '#/components/schemas/SequenceWaitStep'
+        - $ref: '#/components/schemas/SequenceWaitEventStep'
+        - $ref: '#/components/schemas/SequenceBranchStep'
+        - $ref: '#/components/schemas/SequenceCrmTaskStep'
+        - $ref: '#/components/schemas/SequenceCrmActivityStep'
+        - $ref: '#/components/schemas/SequenceExitStep'
+      discriminator:
+        propertyName: kind
+        mapping:
+          email: '#/components/schemas/SequenceEmailStep'
+          wait: '#/components/schemas/SequenceWaitStep'
+          wait_event: '#/components/schemas/SequenceWaitEventStep'
+          branch: '#/components/schemas/SequenceBranchStep'
+          crm_task: '#/components/schemas/SequenceCrmTaskStep'
+          crm_activity: '#/components/schemas/SequenceCrmActivityStep'
+          exit: '#/components/schemas/SequenceExitStep'
+
+    SequenceStepList:
+      type: array
+      maxItems: 200
+      items: { $ref: '#/components/schemas/SequenceStep' }
+
+    SequenceEmailStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind, template_id, template_version, reply_to]
+      description: |
+        E-mail bránou odesílání proudem bulk s účelem řady (ADR-303). template_version null v konceptu znamená platnou
+        verzi v okamžiku publikace, publikovaná verze řady ji má vždy připnutou (ADR-261). reply_to owner doplní Reply-To
+        na vlastníka propojeného záznamu v CRM, když ho Marketing zná.
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: email }
+        template_id: { type: string, format: uuid }
+        template_version: { type: [integer, 'null'], minimum: 1 }
+        reply_to: { type: string, enum: [owner, none] }
+
+    SequenceWaitStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind, duration]
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: wait }
+        duration: { $ref: '#/components/schemas/SequenceDuration' }
+
+    SequenceWaitEventStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind, event, timeout, on_timeout]
+      description: |
+        Čekání na událost s lhůtou (ADR-303). crm_reply je příchozí aktivita v CRM, lead_status změna stavu leadu na
+        některý z lead_statuses, form_submitted potvrzené odeslání formuláře form_id. Po události běh pokračuje dalším
+        krokem, po lhůtě podle on_timeout pokračuje nebo skončí.
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: wait_event }
+        event: { type: string, enum: [crm_reply, lead_status, form_submitted] }
+        lead_statuses: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, items: { $ref: '#/components/schemas/CrmLeadStatus' } }
+        form_id: { type: string, format: uuid }
+        timeout: { $ref: '#/components/schemas/SequenceDuration' }
+        on_timeout: { type: string, enum: [continue, exit] }
+
+    SequenceBranchStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind, condition, then, else]
+      description: 'Větvení podmínkou jazyka podmínek nad poli segmentů v okamžiku kroku (ADR-300, ADR-282).'
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: branch }
+        condition: { $ref: '#/components/schemas/SegmentCondition' }
+        then: { $ref: '#/components/schemas/SequenceStepList' }
+        else: { $ref: '#/components/schemas/SequenceStepList' }
+
+    SequenceCrmTaskStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind, title, due_in]
+      description: |
+        Úkol v CRM pro vlastníka propojeného leadu přes veřejné API s klíčem idempotence z id běhu a kroku (ADR-306).
+        Název je pevný text bez proměnných.
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: crm_task }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        due_in: { $ref: '#/components/schemas/SequenceDuration' }
+
+    SequenceCrmActivityStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind, subject]
+      description: 'Poznámka v CRM u propojeného kontaktu nebo leadu s pevným předmětem bez proměnných (ADR-306).'
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: crm_activity }
+        subject: { type: string, minLength: 1, maxLength: 300 }
+
+    SequenceExitStep:
+      type: object
+      additionalProperties: false
+      required: [id, kind]
+      properties:
+        id: { $ref: '#/components/schemas/SequenceStepId' }
+        kind: { type: string, const: exit }
+
+    SequenceDefinition:
+      type: object
+      additionalProperties: false
+      required: [purpose_key, trigger, goal, exit, reentry, steps]
+      description: |
+        Definice řady (ADR-300). Strukturu ověří schéma, pole podmínek, odkazy a meze statická kontrola sdíleného balíčku
+        @crm/sequences se stejnými cestami chyb v API i webu (draft.steps.0.template_id). Účel souhlasu musí být aktivní,
+        typu marketing a se základem souhlas. goal je cíl řady, jeho splnění ukončí běh jako splněný (ADR-304).
+      properties:
+        purpose_key: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' }
+        trigger: { $ref: '#/components/schemas/SequenceTrigger' }
+        goal:
+          oneOf:
+            - { $ref: '#/components/schemas/SegmentCondition' }
+            - { type: 'null' }
+        exit:
+          type: object
+          additionalProperties: false
+          required: [on_reply, on_lead_statuses]
+          properties:
+            on_reply: { type: boolean, description: 'Příchozí aktivita v CRM ukončí běh (replied)' }
+            on_lead_statuses: { type: array, maxItems: 5, uniqueItems: true, items: { $ref: '#/components/schemas/CrmLeadStatus' }, description: 'Změna stavu leadu na některý z nich ukončí běh (lead_status)' }
+        reentry: { type: string, enum: [never, after_exit], description: 'never zařadí odběratele do řady nejvýš jednou, after_exit znovu po skončení předchozího běhu' }
+        steps: { allOf: [{ $ref: '#/components/schemas/SequenceStepList' }, { minItems: 1 }] }
+
+    SequenceRunCounts:
+      type: object
+      additionalProperties: false
+      required: [active, completed, stopped]
+      properties:
+        active: { type: integer }
+        completed: { type: integer }
+        stopped: { type: integer }
+
+    SequencePauseReason:
+      type: string
+      enum: [content_error, data_error, legal, business, other]
+      description: 'Kód důvodu pozastavení, obnovení nebo archivace, jde do auditu. Volný text audit nenese (ADR-304).'
+
+    SequenceSummary:
+      type: object
+      required: [id, name, description, status, published_version, paused_at, runs, created_by, created_at, updated_at, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/SequenceStatus' }
+        published_version: { type: [integer, 'null'], description: 'Poslední publikovaná verze, do které vstupují nové běhy' }
+        paused_at: { type: [string, 'null'], format: date-time }
+        runs: { $ref: '#/components/schemas/SequenceRunCounts' }
+        created_by: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer, description: 'Verze záznamu pro If-Match, ne verze definice' }
+
+    Sequence:
+      allOf:
+        - $ref: '#/components/schemas/SequenceSummary'
+        - type: object
+          required: [draft, draft_changed]
+          properties:
+            draft: { $ref: '#/components/schemas/SequenceDefinition' }
+            draft_changed: { type: boolean, description: 'Koncept se liší od poslední publikované verze' }
+
+    SequenceCreate:
+      type: object
+      required: [name, draft]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: [string, 'null'], maxLength: 500 }
+        draft: { $ref: '#/components/schemas/SequenceDefinition' }
+
+    SequenceUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Úprava názvu, popisu nebo konceptu. Běžící běhy ani publikované verze se nemění (ADR-301).
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: [string, 'null'], maxLength: 500 }
+        draft: { $ref: '#/components/schemas/SequenceDefinition' }
+
+    SequenceStateChange:
+      type: object
+      required: [reason_code]
+      additionalProperties: false
+      properties:
+        reason_code: { $ref: '#/components/schemas/SequencePauseReason' }
+
+    SequenceVersionSummary:
+      type: object
+      required: [version, published_at, published_by, runs]
+      properties:
+        version: { type: integer }
+        published_at: { type: string, format: date-time }
+        published_by: { type: [string, 'null'] }
+        runs: { $ref: '#/components/schemas/SequenceRunCounts' }
+
+    SequenceVersion:
+      type: object
+      required: [sequence_id, version, published_at, published_by, definition]
+      properties:
+        sequence_id: { type: string, format: uuid }
+        version: { type: integer }
+        published_at: { type: string, format: date-time }
+        published_by: { type: [string, 'null'] }
+        definition: { $ref: '#/components/schemas/SequenceDefinition' }
+
+    SequenceExitReason:
+      type: string
+      enum: [completed, goal_met, wait_timeout, unsubscribed, consent_withdrawn, no_consent, suppressed, erased, locked, handed_over, replied, lead_status, manual, sequence_archived]
+      description: |
+        Důvod konce běhu (ADR-304). completed konec kroků nebo krok konec, goal_met splněný cíl, wait_timeout konec po
+        lhůtě čekání na událost. Ostatní zastaví běh okamžitě: odhlášení, odvolání nebo chybějící souhlas, potlačení,
+        výmaz, zámek výmazu, předání obchodníkovi, odpověď v CRM, stav leadu, ruční zastavení a archivace řady.
+
+    SequenceStepOutcome:
+      type: string
+      enum: [queued, sent, skipped, failed, done, then, else, event, timeout]
+      description: |
+        Výsledek kroku v historii (ADR-305). queued e-mail zařazený do brány odesílání, sent odeslaný, skipped vynechaný
+        (brána, chybějící vazba na CRM nebo vlastník), failed neúspěšný zápis do CRM, done dokončené čekání nebo zápis do
+        CRM, then a else zvolená větev, event a timeout konec čekání na událost.
+
+    SequenceHistory:
+      type: object
+      required: [sequence_id, version, runs, exit_reasons, steps]
+      description: Historie běhů jen s počty a stavy bez osobních údajů (ADR-305).
+      properties:
+        sequence_id: { type: string, format: uuid }
+        version: { type: [integer, 'null'], description: 'Verze, na kterou se historie omezuje, null všechny verze' }
+        runs: { $ref: '#/components/schemas/SequenceRunCounts' }
+        exit_reasons:
+          type: object
+          description: Počet ukončených běhů podle důvodu, klíč je SequenceExitReason
+          additionalProperties: { type: integer }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [step_id, waiting, outcomes]
+            properties:
+              step_id: { $ref: '#/components/schemas/SequenceStepId' }
+              waiting: { type: integer, description: 'Aktivní běhy, které na kroku právě stojí' }
+              outcomes:
+                type: object
+                description: Počet výsledků kroku, klíč je SequenceStepOutcome
+                additionalProperties: { type: integer }
+
+    SequenceRunBrief:
+      type: object
+      required: [id, sequence_id, sequence_name, version, status, exit_reason, entered_at, finished_at]
+      properties:
+        id: { type: string, format: uuid }
+        sequence_id: { type: string, format: uuid }
+        sequence_name: { type: string }
+        version: { type: integer }
+        status: { type: string, enum: [active, completed, stopped] }
+        exit_reason: { oneOf: [{ $ref: '#/components/schemas/SequenceExitReason' }, { type: 'null' }] }
+        entered_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+
+    SequenceRun:
+      allOf:
+        - $ref: '#/components/schemas/SequenceRunBrief'
+        - type: object
+          required: [subscriber_id, trigger, current_step_id, step_state, due_at, steps, version_lock]
+          properties:
+            version_lock: { type: integer, description: 'Verze běhu pro If-Match ručního zastavení' }
+            subscriber_id: { type: string, format: uuid }
+            trigger: { type: string, enum: [segment_entry, form_submitted, crm_lead_status, crm_activity, manual] }
+            current_step_id: { oneOf: [{ $ref: '#/components/schemas/SequenceStepId' }, { type: 'null' }] }
+            step_state: { type: [string, 'null'], enum: [ready, waiting_time, waiting_event, waiting_delivery, crm_pending, null] }
+            due_at: { type: [string, 'null'], format: date-time }
+            steps:
+              type: array
+              description: Proběhlé kroky bez obsahu zpráv a bez adres
+              items:
+                type: object
+                required: [step_id, kind, outcome, detail_code, at]
+                properties:
+                  step_id: { $ref: '#/components/schemas/SequenceStepId' }
+                  kind: { type: string, enum: [email, wait, wait_event, branch, crm_task, crm_activity, exit] }
+                  outcome: { $ref: '#/components/schemas/SequenceStepOutcome' }
+                  detail_code: { type: [string, 'null'], description: 'Kód důvodu vynechání nebo neúspěchu' }
+                  at: { type: string, format: date-time }
+
+    SequenceEnrollment:
+      type: object
+      required: [subscriber_id]
+      additionalProperties: false
+      properties:
+        subscriber_id: { type: string, format: uuid }
+
+    SequenceRunStop:
+      type: object
+      additionalProperties: false
+      properties:
+        reason_code: { $ref: '#/components/schemas/SequencePauseReason' }
+
+    InboundAccepted:
+      type: object
+      required: [accepted, duplicate]
+      properties:
+        accepted: { type: boolean }
+        duplicate: { type: boolean }
+
+paths:
+  /v1/me:
+    get:
+      operationId: getCurrentUser
+      x-process: api
+      x-required-permissions: []
+      responses:
+        '200': { description: Přihlášený uživatel, content: { application/json: { schema: { $ref: '#/components/schemas/CurrentUser' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/i18n/messages/{locale}:
+    get:
+      operationId: getMessageBundle
+      x-process: api
+      x-required-permissions: []
+      parameters:
+        - { name: locale, in: path, required: true, schema: { $ref: '#/components/schemas/Locale' } }
+      responses:
+        '200': { description: Texty UI jazyka doplněné ze zdrojového jazyka, content: { application/json: { schema: { $ref: '#/components/schemas/MessageBundle' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/subscribers:
+    get:
+      operationId: listSubscribers
+      x-process: api
+      x-required-permissions: [mk:subscribers:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: email, in: query, description: 'Přesná shoda adresy, hledání podle části adresy není', schema: { type: string, maxLength: 254 } }
+        - { name: status, in: query, schema: { type: string, enum: [active, erased] } }
+      responses:
+        '200':
+          description: Seznam odběratelů od nejnovějšího
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Subscriber' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/subscribers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSubscriber
+      x-process: api
+      x-required-permissions: [mk:subscribers:read]
+      responses:
+        '200': { description: Odběratel se souhlasy a důkazy, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SubscriberDetail' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/subscribers/{id}/consents/{purpose_key}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: purpose_key, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_]{1,39}$' } }
+    post:
+      operationId: withdrawConsent
+      x-process: api
+      x-required-permissions: [mk:consents:withdraw]
+      description: Odvolání souhlasu za odběratele s kanálem admin, synchronně se zápisem do deníku souhlasů (ADR-227 bod 3).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ConsentWithdraw' } } }
+      responses:
+        '200': { description: Aktuální stav odběratele, content: { application/json: { schema: { $ref: '#/components/schemas/SubscriberDetail' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/subscribers/by-crm-ref/{crm_type}/{crm_id}/consents:
+    parameters:
+      - { name: crm_type, in: path, required: true, schema: { type: string, enum: [contact, lead] } }
+      - { name: crm_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getConsentsByCrmRef
+      x-process: api
+      x-required-permissions: [mk:consents:read]
+      description: Stav souhlasu pro detail kontaktu nebo leadu v CRM podle docs/integrace/marketing-souhlas.md (ADR-224 bod 5). Záznam bez aktivního odběratele vrací 404.
+      responses:
+        '200': { description: Stav souhlasu, content: { application/json: { schema: { $ref: '#/components/schemas/CrmConsentStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/consent-purposes:
+    get:
+      operationId: listPurposes
+      x-process: api
+      x-required-permissions: [mk:purposes:read]
+      responses:
+        '200': { description: Účely souhlasu, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Purpose' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createPurpose
+      x-process: api
+      x-required-permissions: [mk:purposes:write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurposeCreate' } } }
+      responses:
+        '201': { description: Založený účel, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Purpose' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/consent-purposes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getPurpose
+      x-process: api
+      x-required-permissions: [mk:purposes:read]
+      responses:
+        '200': { description: Účel, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Purpose' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updatePurpose
+      x-process: api
+      x-required-permissions: [mk:purposes:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurposeUpdate' } } }
+      responses:
+        '200': { description: Upravený účel, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Purpose' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/forms:
+    get:
+      operationId: listForms
+      x-process: api
+      x-required-permissions: [mk:forms:read]
+      responses:
+        '200': { description: Formuláře, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Form' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createForm
+      x-process: api
+      x-required-permissions: [mk:forms:write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/FormCreate' } } }
+      responses:
+        '201': { description: Založený formulář, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Form' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/forms/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getForm
+      x-process: api
+      x-required-permissions: [mk:forms:read]
+      responses:
+        '200': { description: Formulář, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Form' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateForm
+      x-process: api
+      x-required-permissions: [mk:forms:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/FormUpdate' } } }
+      responses:
+        '200': { description: Upravený formulář, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Form' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/forms/{id}/embed:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getFormEmbed
+      x-process: api
+      x-required-permissions: [mk:forms:read]
+      responses:
+        '200': { description: Kód pro vložení, content: { application/json: { schema: { $ref: '#/components/schemas/FormEmbed' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/suppressions:
+    get:
+      operationId: listSuppressions
+      x-process: api
+      x-required-permissions: [mk:suppressions:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: reason, in: query, schema: { type: string, enum: [manual, hard_bounce, soft_bounce, complaint, erasure] } }
+      responses:
+        '200':
+          description: Potlačovací seznam od nejnovějšího
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Suppression' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createSuppression
+      x-process: api
+      x-required-permissions: [mk:suppressions:write]
+      description: Ruční přidání adresy. Adresa se uloží jen jako klíčovaný otisk. Už potlačená adresa vrátí existující položku s 200.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SuppressionCreate' } } }
+      responses:
+        '200': { description: Adresa už byla potlačená, content: { application/json: { schema: { $ref: '#/components/schemas/Suppression' } } } }
+        '201': { description: Přidaná položka, content: { application/json: { schema: { $ref: '#/components/schemas/Suppression' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/suppressions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      operationId: removeSuppression
+      x-process: api
+      x-required-permissions: [mk:suppressions:remove]
+      description: Odebere jen ručně přidanou položku. Odraz, stížnost a výmaz odebrat nejde (409), potlačovací seznam má přednost před souhlasem (ADR-226 bod 5).
+      responses:
+        '204': { description: Odebráno }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/settings/policies:
+    get:
+      operationId: getPolicies
+      x-process: api
+      x-required-permissions: [mk:settings:read]
+      responses:
+        '200': { description: Politiky tenanta, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Policies' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      operationId: updatePolicies
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PoliciesUpdate' } } }
+      responses:
+        '200': { description: Politiky po změně, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Policies' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/settings/allowed-origins:
+    get:
+      operationId: listAllowedOrigins
+      x-process: api
+      x-required-permissions: [mk:settings:read]
+      responses:
+        '200': { description: Povolené původy formulářů tenanta, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/AllowedOrigin' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createAllowedOrigin
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AllowedOriginCreate' } } }
+      responses:
+        '201': { description: Přidaný původ, content: { application/json: { schema: { $ref: '#/components/schemas/AllowedOrigin' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/settings/allowed-origins/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      operationId: removeAllowedOrigin
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      description: Odebere původ z tenanta i ze všech formulářů. Nepůsobí na odeslání, která už prošla.
+      responses:
+        '204': { description: Odebráno }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/templates:
+    get:
+      operationId: listTemplates
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [active, archived] } }
+      responses:
+        '200': { description: Šablony bez obsahu od naposledy změněné, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateSummary' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateCreate' } } }
+      responses:
+        '201': { description: Založená šablona s verzí 1, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/templates/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Šablona s obsahem platné verze, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateUpdate' } } }
+      responses:
+        '200': { description: 'Upravená šablona, změna obsahu je nová verze', headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/templates/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: listTemplateVersions
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Uchované verze od nejnovější, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateVersionSummary' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/templates/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/TemplateVersionPath'
+    get:
+      operationId: getTemplateVersion
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Neměnná verze obsahu, content: { application/json: { schema: { $ref: '#/components/schemas/TemplateVersion' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/templates/{id}/test-sends:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: sendTemplateTest
+      x-process: api
+      x-required-permissions: [mk:templates:test_send]
+      description: |
+        Testovací odeslání verze s ukázkovými daty přes port poskytovatele (ADR-263). Příjemce se nezadává, je to ověřená
+        adresa přihlášeného z tokenu. Bez ověřené adresy nebo bez identifikace odesílatele 409, nad denní strop 429.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateTestSendRequest' } } }
+      responses:
+        '202': { description: Zpráva čeká ve frontě, content: { application/json: { schema: { $ref: '#/components/schemas/TemplateTestSend' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/template-previews:
+    post:
+      operationId: previewTemplate
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      description: Náhled neuloženého obsahu s ukázkovými daty v jazyce varianty. Nic neukládá.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplatePreviewRequest' } } }
+      responses:
+        '200': { description: Vykreslený náhled, content: { application/json: { schema: { $ref: '#/components/schemas/TemplatePreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/template-previews/subscriber:
+    post:
+      operationId: previewTemplateForSubscriber
+      x-process: api
+      x-required-permissions: [mk:templates:preview_personal, mk:subscribers:read]
+      description: |
+        Náhled s daty vybraného odběratele v jeho jazykové variantě. Přístup k údajům odběratele se zapíše do auditu
+        (templates.previewed_personal s id odběratele, bez obsahu). Vymazaný odběratel je 404.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateSubscriberPreviewRequest' } } }
+      responses:
+        '200': { description: Vykreslený náhled, content: { application/json: { schema: { $ref: '#/components/schemas/TemplatePreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/segment-fields:
+    get:
+      operationId: listSegmentFields
+      x-process: api
+      x-required-permissions: [mk:segments:read]
+      description: Pole odběratele pro podmínky segmentu a meze podmínky podle politiky (ADR-282). Atribut jen s účelem segmentace (ADR-266).
+      responses:
+        '200': { description: Pole a meze, content: { application/json: { schema: { $ref: '#/components/schemas/SegmentFieldList' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/segments:
+    get:
+      operationId: listSegments
+      x-process: api
+      x-required-permissions: [mk:segments:read]
+      parameters:
+        - $ref: '#/components/parameters/StatusFilter'
+      responses:
+        '200': { description: Segmenty od naposledy změněného, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Segment' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createSegment
+      x-process: api
+      x-required-permissions: [mk:segments:write]
+      description: Založí segment. Podmínku ověří statická kontrola s cestami chyb (ADR-284), nad strop aktivních segmentů 409.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SegmentCreate' } } }
+      responses:
+        '201': { description: Založený segment, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Segment' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/segments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSegment
+      x-process: api
+      x-required-permissions: [mk:segments:read]
+      responses:
+        '200': { description: Segment, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Segment' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateSegment
+      x-process: api
+      x-required-permissions: [mk:segments:write]
+      description: Úprava segmentu. Neměněná podmínka se znovu nekontroluje, změna nepůsobí na snímky odesílaných kampaní (ADR-284).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SegmentUpdate' } } }
+      responses:
+        '200': { description: Upravený segment, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Segment' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/segment-previews:
+    post:
+      operationId: previewSegment
+      x-process: api
+      x-required-permissions: [mk:segments:read]
+      description: |
+        Náhled počtu odběratelů neuložené podmínky, jen počty (ADR-284). Podmínka se přeloží do SQL s hodnotami jako parametry.
+        Dotaz omezuje politika segment_statement_timeout_ms (po ní 503), počet náhledů politika segment_previews_per_user_per_hour (429).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SegmentPreviewRequest' } } }
+      responses:
+        '200': { description: Počty, content: { application/json: { schema: { $ref: '#/components/schemas/SegmentPreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/campaigns:
+    get:
+      operationId: listCampaigns
+      x-process: api
+      x-required-permissions: [mk:campaigns:read]
+      parameters:
+        - $ref: '#/components/parameters/CampaignStatusFilter'
+      responses:
+        '200': { description: Kampaně od naposledy změněné, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Campaign' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createCampaign
+      x-process: api
+      x-required-permissions: [mk:campaigns:write]
+      description: Založí koncept kampaně a připne verzi šablony (ADR-261, ADR-285). Účel musí být aktivní, typu marketing a se základem souhlas, jinak 422.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CampaignCreate' } } }
+      responses:
+        '201': { description: Koncept kampaně, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/campaigns/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getCampaign
+      x-process: api
+      x-required-permissions: [mk:campaigns:read]
+      responses:
+        '200': { description: Kampaň s přehledem počtů, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateCampaign
+      x-process: api
+      x-required-permissions: [mk:campaigns:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CampaignUpdate' } } }
+      responses:
+        '200': { description: Upravený koncept, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/campaigns/{id}/schedule:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: scheduleCampaign
+      x-process: api
+      x-required-permissions: [mk:campaigns:send]
+      description: |
+        Naplánuje koncept na místní čas v pásmu tenanta nebo na hned (ADR-285). Ověří identifikaci odesílatele, odesílací
+        adresu, platnost připnuté verze šablony, aktivní segment s platnou podmínkou a účel, jinak 409 nebo 422.
+        Snímek příjemců vznikne až v okamžiku odeslání a každého příjemce zařadí do brány odesílání (ADR-286).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CampaignSchedule' } } }
+      responses:
+        '200': { description: Naplánovaná kampaň, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/campaigns/{id}/unschedule:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: unscheduleCampaign
+      x-process: api
+      x-required-permissions: [mk:campaigns:send]
+      description: Vrátí naplánovanou kampaň do konceptu, dokud nevznikl snímek příjemců, jinak 409.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Koncept, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/campaigns/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: cancelCampaign
+      x-process: api
+      x-required-permissions: [mk:campaigns:send]
+      description: |
+        Zruší koncept, naplánovanou nebo odesílanou kampaň (ADR-285). U odesílané kampaně se neodeslaní příjemci označí
+        cancelled a brána odesílání jim nic neodešle, zpráva už předaná poskytovateli se nevrací. Odeslanou kampaň zrušit nejde (409).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Zrušená kampaň, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/sequences:
+    get:
+      operationId: listSequences
+      x-process: api
+      x-required-permissions: [mk:sequences:read]
+      parameters:
+        - $ref: '#/components/parameters/SequenceStatusFilter'
+      responses:
+        '200': { description: Řady od naposledy změněné s počty běhů, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/SequenceSummary' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:write]
+      description: Založí řadu ve stavu draft s konceptem. Koncept ověří statická kontrola se stejnými cestami chyb jako web (ADR-300).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceCreate' } } }
+      responses:
+        '201': { description: Řada s konceptem, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/sequences/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:read]
+      responses:
+        '200': { description: Řada s konceptem a počty běhů, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:write]
+      description: Úprava názvu, popisu a konceptu. Archivovanou řadu upravit nejde (409). Běžící běhy drží svou verzi (ADR-301).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceUpdate' } } }
+      responses:
+        '200': { description: Upravená řada, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/sequences/{id}/publish:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: publishSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:publish]
+      description: |
+        Publikuje koncept jako novou neměnnou verzi a připne verze šablon kroků e-mailu (ADR-301). Nové běhy vstupují do
+        nové verze, běžící běhy dokončí verzi, ve které začaly. Řada draft přejde do active, pozastavená zůstane
+        pozastavená. Ověří koncept (422), identifikaci odesílatele, odesílací adresu bulk, vykreslitelnost verzí šablon,
+        aktivní segment spouštěče, konektor CRM u kroků a spouštěčů CRM a strop sequences_max_active (409).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Řada s novou publikovanou verzí, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/sequences/{id}/pause:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: pauseSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:publish]
+      description: |
+        Pozastaví aktivní řadu (ADR-304): nové běhy nevznikají, běžící běhy čekají na místě a e-maily řady ve frontě brány
+        odesílání čekají. Kód důvodu jde do auditu.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceStateChange' } } }
+      responses:
+        '200': { description: Pozastavená řada, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/sequences/{id}/resume:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: resumeSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:publish]
+      description: Obnoví pozastavenou řadu, čekající běhy pokračují, splatné kroky hned. Kód důvodu jde do auditu (ADR-304).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceStateChange' } } }
+      responses:
+        '200': { description: Aktivní řada, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/sequences/{id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: archiveSequence
+      x-process: api
+      x-required-permissions: [mk:sequences:publish]
+      description: Archivuje řadu a zastaví její aktivní běhy s důvodem sequence_archived. Kód důvodu jde do auditu (ADR-304).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceStateChange' } } }
+      responses:
+        '200': { description: Archivovaná řada, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/Sequence' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/sequences/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: listSequenceVersions
+      x-process: api
+      x-required-permissions: [mk:sequences:read]
+      responses:
+        '200': { description: Publikované verze od nejnovější s počty běhů, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/SequenceVersionSummary' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/sequences/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/SequenceVersionPath'
+    get:
+      operationId: getSequenceVersion
+      x-process: api
+      x-required-permissions: [mk:sequences:read]
+      responses:
+        '200': { description: Neměnná publikovaná verze, content: { application/json: { schema: { $ref: '#/components/schemas/SequenceVersion' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/sequences/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSequenceHistory
+      x-process: api
+      x-required-permissions: [mk:sequences:read]
+      description: Počty běhů podle stavu a důvodu konce a počty výsledků po krocích, bez odběratelů (ADR-305).
+      parameters:
+        - $ref: '#/components/parameters/SequenceVersionFilter'
+      responses:
+        '200': { description: Historie jen s počty, content: { application/json: { schema: { $ref: '#/components/schemas/SequenceHistory' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/sequences/{id}/enrollments:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: enrollSubscriber
+      x-process: api
+      x-required-permissions: [mk:sequences:enroll, mk:subscribers:read]
+      description: |
+        Ruční zařazení odběratele do aktivní řady (ADR-302). Odběratel musí mít souhlas s účelem řady, nepotlačenou adresu,
+        žádný zámek výmazu a podle reentry žádný předchozí nebo aktivní běh, jinak 409 s textem důvodu. Audituje se.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceEnrollment' } } }
+      responses:
+        '201': { description: Nový běh, content: { application/json: { schema: { $ref: '#/components/schemas/SequenceRunBrief' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/subscribers/{id}/sequence-runs:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: listSubscriberSequenceRuns
+      x-process: api
+      x-required-permissions: [mk:sequences:runs_personal, mk:subscribers:read]
+      description: Běhy řad jednoho odběratele od nejnovějšího. Přístup se audituje jako sequences.runs_viewed (ADR-305).
+      responses:
+        '200': { description: Běhy odběratele, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/SequenceRunBrief' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/sequence-runs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSequenceRun
+      x-process: api
+      x-required-permissions: [mk:sequences:runs_personal, mk:subscribers:read]
+      description: Detail běhu s proběhlými kroky. Přístup se audituje jako sequences.run_viewed (ADR-305).
+      responses:
+        '200': { description: Běh s kroky, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SequenceRun' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/sequence-runs/{id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: stopSequenceRun
+      x-process: api
+      x-required-permissions: [mk:sequences:enroll, mk:subscribers:read]
+      description: Ručně zastaví aktivní běh s důvodem manual, ukončený běh vrací 409. Kód důvodu jde do auditu (ADR-304).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SequenceRunStop' } } }
+      responses:
+        '200': { description: Zastavený běh, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SequenceRun' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/template-attributes:
+    get:
+      operationId: listTemplateAttributes
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      description: Atributy odběratele s účelem personalizace pro proměnné a podmínky viditelnosti bloků (ADR-283).
+      responses:
+        '200': { description: Atributy podle klíče, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateAttribute' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/template-locales:
+    get:
+      operationId: listTemplateLocales
+      x-process: api
+      x-required-permissions: [mk:templates:read]
+      responses:
+        '200': { description: Jazyky z politiky template_locales a zda pro ně jsou povinné texty patičky, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/TemplateLocaleOption' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/settings/sender-identity:
+    get:
+      operationId: getSenderIdentity
+      x-process: api
+      x-required-permissions: [mk:settings:read]
+      responses:
+        '200': { description: Identifikace odesílatele, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SenderIdentity' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: updateSenderIdentity
+      x-process: api
+      x-required-permissions: [mk:settings:admin]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SenderIdentityUpdate' } } }
+      responses:
+        '200': { description: Uložená identifikace, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/SenderIdentity' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/delivery/status:
+    get:
+      operationId: getDeliveryStatus
+      x-process: api
+      x-required-permissions: [mk:delivery:read]
+      description: Stav brány odesílání tenanta, nahřívání, reputace hromadného proudu a odesílacích domén (ADR-279).
+      responses:
+        '200': { description: Stav doručení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/delivery/bulk-sending/pause:
+    post:
+      operationId: pauseBulkSending
+      x-process: api
+      x-required-permissions: [mk:delivery:manage]
+      description: Ruční zastavení hromadného odesílání tenanta s auditem. Transakční zprávy odchází dál. Opakované zastavení nic nemění (ADR-278).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Stav po zastavení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/delivery/bulk-sending/resume:
+    post:
+      operationId: resumeBulkSending
+      x-process: api
+      x-required-permissions: [mk:delivery:manage]
+      description: |
+        Obnovení zastaveného hromadného odesílání s auditem. Odesílání pokračuje ve stavu slowed a okno reputace začne znovu,
+        stav active se vrátí sám, až míry na dostatečném vzorku klesnou pod prahy zpomalení (ADR-278). Nezastavené odesílání je 409.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Stav po obnovení, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/DeliveryStatus' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/audit:
+    get:
+      operationId: listAudit
+      x-process: api
+      x-required-permissions: [mk:audit:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Audit od nejnovějšího
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/crm-fields/{entity}:
+    parameters:
+      - { name: entity, in: path, required: true, schema: { $ref: '#/components/schemas/CrmFieldEntity' } }
+    get:
+      operationId: getCrmFieldCatalog
+      x-process: api
+      x-required-permissions: [mk:mappings:read]
+      description: Katalog polí kontaktu nebo leadu z CRM s posouzením osobních údajů a převodů (ADR-265). Čte uloženou kopii, do CRM nevolá. Tenant bez připojení CRM vrací 409.
+      responses:
+        '200': { description: Katalog polí, content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldCatalog' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/crm-fields/{entity}/refresh:
+    parameters:
+      - { name: entity, in: path, required: true, schema: { $ref: '#/components/schemas/CrmFieldEntity' } }
+    post:
+      operationId: refreshCrmFieldCatalog
+      x-process: api
+      x-required-permissions: [mk:mappings:write]
+      description: Naplánuje načtení katalogu z CRM workerem přes outbox (ADR-265). Opakovaný požadavek před dokončením nic nepřidá.
+      responses:
+        '202': { description: Načtení naplánované, content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldCatalog' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /v1/crm-field-mappings:
+    get:
+      operationId: listCrmFieldMappings
+      x-process: api
+      x-required-permissions: [mk:mappings:read]
+      responses:
+        '200': { description: Mapování polí CRM, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/CrmFieldMapping' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createCrmFieldMapping
+      x-process: api
+      x-required-permissions: [mk:mappings:write]
+      description: Nové mapování podle uloženého katalogu polí (ADR-266). Nepůsobí zpětně, stávající odběratele přepočítá jen přepočet (ADR-268).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldMappingCreate' } } }
+      responses:
+        '201': { description: Založené mapování, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldMapping' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/crm-field-mappings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getCrmFieldMapping
+      x-process: api
+      x-required-permissions: [mk:mappings:read]
+      responses:
+        '200': { description: Mapování, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldMapping' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateCrmFieldMapping
+      x-process: api
+      x-required-permissions: [mk:mappings:write]
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldMappingUpdate' } } }
+      responses:
+        '200': { description: Upravené mapování, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/CrmFieldMapping' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/crm-mapping-previews:
+    post:
+      operationId: createMappingPreview
+      x-process: api
+      x-required-permissions: [mk:mappings:write]
+      description: Naplánuje náhled dopadu mapování nad vzorkem záznamů z CRM (ADR-267). Denní strop podle politiky crm_mapping_previews_per_day, nad strop 429.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MappingPreviewCreate' } } }
+      responses:
+        '202': { description: Náhled naplánovaný, content: { application/json: { schema: { $ref: '#/components/schemas/MappingPreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/crm-mapping-previews/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getMappingPreview
+      x-process: api
+      x-required-permissions: [mk:mappings:read]
+      responses:
+        '200': { description: Náhled, content: { application/json: { schema: { $ref: '#/components/schemas/MappingPreview' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/crm-attribute-recalculations:
+    get:
+      operationId: listAttributeRecalculations
+      x-process: api
+      x-required-permissions: [mk:mappings:read]
+      responses:
+        '200': { description: 'Přepočty od nejnovějšího, nejvýš 20', content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/AttributeRecalculation' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createAttributeRecalculation
+      x-process: api
+      x-required-permissions: [mk:mappings:write]
+      description: Naplánuje přepočet atributů stávajících odběratelů podle aktivních mapování s auditem (ADR-268). Běží nejvýš jeden, jinak 409. Denní strop podle politiky crm_attribute_recalculations_per_day, nad strop 429.
+      responses:
+        '202': { description: Přepočet naplánovaný, content: { application/json: { schema: { $ref: '#/components/schemas/AttributeRecalculation' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/crm-attribute-recalculations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getAttributeRecalculation
+      x-process: api
+      x-required-permissions: [mk:mappings:read]
+      responses:
+        '200': { description: Přepočet, content: { application/json: { schema: { $ref: '#/components/schemas/AttributeRecalculation' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/privacy/erasure-requests:
+    get:
+      operationId: listErasureRequests
+      x-process: api
+      x-required-permissions: [mk:privacy:read]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: state, in: query, schema: { type: string, enum: [pending, completed, rejected, withdrawn] } }
+      responses:
+        '200':
+          description: Žádosti o výmaz od nejnovější
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ErasureRequest' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+    post:
+      operationId: createErasureRequest
+      x-process: api
+      x-required-permissions: [mk:privacy:request]
+      description: |
+        Žádost o výmaz odběratele bez vazby na CRM (ADR-269). Odběratel se hned zamkne. Odběratel propojený s kontaktem nebo
+        leadem CRM se maže jen žádostí v CRM, žádost vrací 409 s odkazem na CRM (ADR-225 bod 1). Odběratel v jiné rozpracované
+        žádosti nebo zamčený výmazem z CRM vrací 409.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRequestCreate' } } }
+      responses:
+        '201': { description: Podaná žádost, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRequest' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/privacy/erasure-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getErasureRequest
+      x-process: api
+      x-required-permissions: [mk:privacy:read]
+      responses:
+        '200': { description: Žádost, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRequest' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/privacy/erasure-requests/{id}/approval:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: approveErasureRequest
+      x-process: api
+      x-required-permissions: [mk:privacy:approve]
+      description: |
+        Schválení jiným uživatelem než žadatel, jinak 403 s auditem (ADR-269). Výmaz proběhne v transakci schválení se zápisem
+        do deníku výmazů před potvrzením a adresa zůstane jen jako otisk v potlačovacím seznamu (ADR-244 bod 3). Selhání deníku
+        vrací 503 a žádost zůstane čekat.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Dokončená žádost, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRequest' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /v1/privacy/erasure-requests/{id}/rejection:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: rejectErasureRequest
+      x-process: api
+      x-required-permissions: [mk:privacy:approve]
+      description: Zamítnutí jiným uživatelem než žadatel s kódem důvodu, uvolní zámek (ADR-269).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRejection' } } }
+      responses:
+        '200': { description: Zamítnutá žádost, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRequest' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/privacy/erasure-requests/{id}/withdrawal:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: withdrawErasureRequest
+      x-process: api
+      x-required-permissions: [mk:privacy:request]
+      description: Stažení čekající žádosti žadatelem nebo držitelem mk:privacy:approve, jinak 403 s auditem. Uvolní zámek (ADR-269).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200': { description: Stažená žádost, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ErasureRequest' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+
+  /v1/public/embed.js:
+    get:
+      operationId: getEmbedScript
+      x-process: public
+      security: []
+      description: Skript pro vložení formuláře bez cookies a bez měření (ADR-231 bod 1). Cachuje se den.
+      responses:
+        '200': { description: Skript, content: { text/javascript: { schema: { type: string } } } }
+
+  /v1/public/forms/{form_key}:
+    parameters:
+      - $ref: '#/components/parameters/FormKey'
+    get:
+      operationId: getHostedForm
+      x-process: public
+      security: []
+      x-public-format: html
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '404': { $ref: '#/components/responses/HtmlPage' }
+        '429': { $ref: '#/components/responses/HtmlPage' }
+
+  /v1/public/forms/{form_key}/challenge:
+    parameters:
+      - $ref: '#/components/parameters/FormKey'
+    get:
+      operationId: getFormChallenge
+      x-process: public
+      security: []
+      x-public-cors: form
+      responses:
+        '200': { description: Časový token a výzva, content: { application/json: { schema: { $ref: '#/components/schemas/FormChallenge' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    options:
+      operationId: preflightFormChallenge
+      x-process: public
+      security: []
+      x-public-cors: form
+      responses:
+        '204': { description: 'Odpověď na předběžný dotaz CORS jen pro povolený původ formuláře' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/public/forms/{form_key}/submissions:
+    parameters:
+      - $ref: '#/components/parameters/FormKey'
+    post:
+      operationId: submitForm
+      x-process: public
+      security: []
+      x-public-cors: form
+      x-public-format: auto
+      description: |
+        Přihlášení k odběru (ADR-227, ADR-231). JSON ze skriptu s CORS, nebo HTML formulář bez JavaScriptu s kontrolou Origin,
+        jinak Referer. Nová i existující adresa dostane stejnou odpověď. Potvrzovací zpráva odejde přes outbox.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { $ref: '#/components/schemas/FormSubmission' } }
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/FormSubmission' } }
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '202': { description: Přijato, content: { application/json: { schema: { $ref: '#/components/schemas/FormSubmissionAccepted' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    options:
+      operationId: preflightFormSubmission
+      x-process: public
+      security: []
+      x-public-cors: form
+      responses:
+        '204': { description: 'Odpověď na předběžný dotaz CORS jen pro povolený původ formuláře' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/public/confirm:
+    get:
+      operationId: getConfirmPage
+      x-process: public
+      security: []
+      x-public-format: html
+      description: Stránka s tlačítkem potvrzení. Samotné otevření odkazu nic nepotvrdí, protože odkazy otevírají skenery pošty (ADR-227 bod 4).
+      parameters:
+        - $ref: '#/components/parameters/LinkToken'
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+    post:
+      operationId: confirmSubscription
+      x-process: public
+      security: []
+      x-public-format: html
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/ConfirmForm' } }
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+        '503': { $ref: '#/components/responses/HtmlPage' }
+
+  /v1/public/preferences:
+    get:
+      operationId: getPreferencesPage
+      x-process: public
+      security: []
+      x-public-format: html
+      description: Centrum preferencí bez přihlášení a bez zadání adresy, s tlačítkem odhlásit vše (plán oddíl 7).
+      parameters:
+        - $ref: '#/components/parameters/LinkToken'
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+    post:
+      operationId: savePreferences
+      x-process: public
+      security: []
+      x-public-format: html
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/PreferencesForm' } }
+      responses:
+        '200': { $ref: '#/components/responses/HtmlPage' }
+        '400': { $ref: '#/components/responses/HtmlPage' }
+        '503': { $ref: '#/components/responses/HtmlPage' }
+
+  /v1/public/unsubscribe:
+    post:
+      operationId: oneClickUnsubscribe
+      x-process: public
+      security: []
+      x-public-format: text
+      description: |
+        Odhlášení jedním kliknutím podle RFC 8058. Tělo List-Unsubscribe=One-Click jako application/x-www-form-urlencoded
+        nebo multipart/form-data, bez cookies a autorizace. Zpracuje se synchronně v transakci požadavku se zápisem do deníku
+        souhlasů. Odpověď 200 bez přesměrování.
+      parameters:
+        - $ref: '#/components/parameters/LinkToken'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded: { schema: { $ref: '#/components/schemas/OneClickUnsubscribe' } }
+          multipart/form-data: { schema: { $ref: '#/components/schemas/OneClickUnsubscribe' } }
+      responses:
+        '200': { description: Odhlášeno, content: { text/plain: { schema: { type: string } } } }
+        '400': { description: Neplatný token nebo tělo, content: { text/plain: { schema: { type: string } } } }
+        '503': { description: 'Deník souhlasů je nedostupný a je třeba to zkusit znovu', content: { text/plain: { schema: { type: string } } } }
+
+  /v1/inbound/crm/{tenant_id}/webhooks:
+    parameters:
+      - $ref: '#/components/parameters/TenantPath'
+    post:
+      operationId: receiveCrmWebhook
+      x-process: inbound
+      x-inbound-source: crm
+      security: []
+      description: Webhook CRM podepsaný podle Standard Webhooks tajemstvím odběru tenanta. Uloží se do inboxu a vrátí 202 (ADR-25, ADR-224).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CrmWebhookDelivery' } } }
+      responses:
+        '202': { description: Uloženo nebo duplicitní, content: { application/json: { schema: { $ref: '#/components/schemas/InboundAccepted' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+
+  /v1/inbound/provider/{tenant_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/TenantPath'
+    post:
+      operationId: receiveProviderEvents
+      x-process: inbound
+      x-inbound-source: provider
+      security: []
+      description: |
+        Události poskytovatele e-mailu. Podpis a tvar ověří adaptér poskytovatele (ADR-226 bod 5), události se normalizují
+        a uloží do inboxu. Amazon SES posílá události přes SNS jako text/plain s JSON zprávou SNS podepsanou verzí 2,
+        certifikát jen z https://sns.<region>.amazonaws.com a téma z konfigurace tenanta, potvrzení odběru se vyřídí
+        z inboxu (ADR-275). Idempotence podle id zprávy SES a typu události.
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: [object, array] } }
+          text/plain: { schema: { type: string } }
+      responses:
+        '202': { description: Uloženo, content: { application/json: { schema: { $ref: '#/components/schemas/InboundAccepted' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
