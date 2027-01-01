@@ -15,6 +15,7 @@ const SCREENS: [string, string][] = [
   ['/subscribers/9c000000-0000-4000-8000-000000000002', 'petr.svoboda@example.com'],
   ['/crm-mappings', 'Pole z CRM'],
   ['/erasure-requests', 'Žádosti o výmaz'],
+  ['/delivery', 'Stav doručení'],
 ]
 
 // Každá obrazovka splní WCAG 2.2 AA včetně kontrastu a vejde se do 320 CSS px (ADR-134, WCAG 1.4.10).

@@ -749,3 +749,42 @@ code {
 .counts {
   margin: 0.5rem 0 var(--mk-space);
 }
+
+/* Stav doručení (ADR-291). Barva stavu je doplněk textu odznaku, nikdy jediný nositel informace. */
+.badge-stream-running,
+.badge-stream-active,
+.badge-level-ok {
+  color: var(--mk-accent-strong);
+}
+.badge-stream-slowed,
+.badge-level-slow {
+  color: var(--mk-warn);
+}
+.badge-stream-paused,
+.badge-stream-blocked,
+.badge-level-pause {
+  color: var(--mk-danger);
+}
+.badge-level-small_sample,
+.badge-level-not_evaluated {
+  color: var(--mk-muted);
+}
+.stream-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem var(--mk-space);
+}
+.callout {
+  border-inline-start: 4px solid currentColor;
+  background: var(--mk-card);
+  padding: 0.75rem var(--mk-space);
+  border-radius: var(--mk-radius);
+  margin-block: var(--mk-space);
+}
+.callout-danger {
+  color: var(--mk-danger);
+}
+.break {
+  overflow-wrap: anywhere;
+}

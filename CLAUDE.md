@@ -173,13 +173,14 @@ Vlastní CRM jako náhrada HubSpotu. Až 100 uživatelů. Tým 3 vývojářů na
 - Integrace ve webu jsou v apps/web/src/features/settings/IntegrationsPage.tsx s pravidly v integrationRules.ts. Testovací příjemce webhooků je lokální HTTPS server s vlastní CA v apps/api/test/webhook-receiver.ts, transport se v testu připojí náhradou dial jen k už ověřené adrese.
 - Marketing: `pnpm --filter @crm/marketing-api test` potřebuje `TEST_DATABASE_URL`, `TEST_REDIS_URL` a `TEST_S3_ENDPOINT`. Ukázka bez backendu `pnpm --filter @crm/marketing-web demo`, testy v prohlížeči `pnpm --filter @crm/marketing-web e2e`, lokální běh `tools/local/marketing/up.sh` (`docs/marketing/provoz/lokalni-prostredi.md`).
 - Editor šablon Marketingu je v `apps/marketing-web/src/features/templates` (editorModel.ts, markup.ts), náhled v iframe se sandbox bez oprávnění, CSP webu Marketingu povoluje navíc jen style-src-attr unsafe-inline a img-src https: (ADR-264).
+- Stav doručení Marketingu je v `apps/marketing-web/src/features/delivery` s pravidly v `deliveryModel.ts`. Prahy a minimální vzorek čte z politik s mk:settings:read, zastavení a obnovení s mk:delivery:manage posílá If-Match a při 412 i 409 načte stav znovu (ADR-291). Ukázka volí stav parametrem `delivery` (active, slowed, paused, blocked).
 - Výmaz osobních údajů: modul s osobními údaji má v registru `erasurePhase` a idempotentní obsluhu `erase` (ADR-107).
 - Nový textový nebo JSON sloupec modul klasifikuje v `anonymization` v registru jako osobní se strategií, nebo bezpečný (apps/api/test/anonymize.test.ts). Modul, který vlastní konfiguraci, ji dodává do balíčku přes `configKinds` (ADR-211).
 
 ## Struktura
 
 ```
-docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-290 a historický ADR-11
+docs/adr/adr-register.md      registr rozhodnutí ADR-23 až ADR-291 a historický ADR-11
 docs/api/crm-openapi-v1.56.yaml platný kontrakt (v0.2 až v1.55 jsou historické)
 docs/marketing/                kontrakt, datový model, registr modulů, threat model a provoz Marketingu (ADR-240 až ADR-249)
 docs/integrace/                průvodce pro integrátory a vygenerovaná veřejná část kontraktu (ADR-215)

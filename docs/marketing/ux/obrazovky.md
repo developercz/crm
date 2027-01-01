@@ -15,6 +15,7 @@ Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se 
 | Kampaně | `/campaigns` | mk:campaigns:read | seznam se stavem, časem odeslání a počty |
 | Nová kampaň | `/campaigns/new` | mk:campaigns:write, naplánování mk:campaigns:send | průvodce: obsah a verze šablony, příjemci s náhledem pro zvolený účel, kontrola a uložení konceptu nebo naplánování hned či na místní čas v pásmu tenanta |
 | Přehled kampaně | `/campaigns/:id` | mk:campaigns:read, akce mk:campaigns:send | údaje kampaně, počty bez osobních údajů včetně výsledku doručení (doručeno, trvalý odraz, stížnost, odmítnutí) z brány odesílání, naplánování, vrácení do konceptu, zrušení s potvrzením |
+| Stav doručení | `/delivery` | mk:delivery:read, zastavení a obnovení mk:delivery:manage, prahy mk:settings:read | proudy transakční a hromadné se stavem běží, zpomaleno, zastaveno nebo blokováno po obnově, důvod, den nahřívání, dnešní strop a spotřeba, fronta a nejisté zprávy, míry odrazů a stížností za okno reputace s prahy a minimálním vzorkem, odesílací domény, jen počty bez adres. Zastavení a obnovení v potvrzovacím dialogu s If-Match, při 412 nebo 409 hláška a nové načtení, obnovení vrací stav zpomaleno (ADR-291) |
 | Potlačené adresy | `/suppressions` | mk:suppressions:read | seznam, ruční přidání a odebrání ruční položky |
 | Nastavení | `/settings` | mk:settings:read, změny mk:settings:admin | povolené weby formulářů, identifikace odesílatele, domény obrázků šablon, pravidla |
 
@@ -29,3 +30,10 @@ Podle kódu v `apps/marketing-web/src` (ADR-247, ADR-264). Položka navigace se 
 - **Verze:** seznam verzí s příznakem platná a připnutá, starší verzi jde načíst do editoru a uložit jako novou.
 
 Analytik vidí šablonu jen pro čtení, bez přidávání bloků, uložení, náhledu pro odběratele a testovacího e-mailu (`test/templates.test.tsx`).
+
+## Stav doručení (ADR-291)
+
+- Stav se načte z `GET /v1/delivery/status` a obnovuje se každou minutu nebo tlačítkem Načíst znovu.
+- Prahy a minimální vzorek jsou politiky z `GET /v1/settings/policies`. Bez oprávnění ke čtení nastavení se ukážou jen míry s vysvětlením.
+- Tlačítko Zastavit hromadné odesílání nebo Obnovit hromadné odesílání podle stavu, jen s mk:delivery:manage. Dialog popíše dopad, důvod se nezadává, protože ho kontrakt nepřijímá. Fokus se po zavření vrátí na tlačítko.
+- Ukázka: `demo.html?path=/delivery&delivery=active|slowed|paused|blocked`. Testy `test/delivery.test.tsx` a `e2e/delivery.spec.ts`.
