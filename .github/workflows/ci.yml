@@ -148,13 +148,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - run: sh tools/ci/install-pnpm.sh
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @crm/marketing-api --filter @crm/marketing-web --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/conditions --filter @crm/sequences --filter @crm/scoring typecheck
-      - run: pnpm --filter @crm/marketing-api --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/conditions --filter @crm/sequences --filter @crm/scoring test
+      - run: pnpm --filter @crm/marketing-api --filter @crm/marketing-web --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/conditions --filter @crm/sequences --filter @crm/scoring --filter @crm/tracing typecheck
+      - run: pnpm --filter @crm/marketing-api --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/conditions --filter @crm/sequences --filter @crm/scoring --filter @crm/tracing test
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
           TEST_S3_ENDPOINT: http://localhost:9090
           TEST_REDIS_URL: redis://localhost:6379
-      - run: pnpm --filter @crm/conditions --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/sequences --filter @crm/scoring --filter @crm/marketing-api --filter @crm/marketing-web build
+      - run: pnpm --filter @crm/conditions --filter @crm/standard-webhooks --filter @crm/i18n-runtime --filter @crm/email-templates --filter @crm/outbound-gateway --filter @crm/sequences --filter @crm/scoring --filter @crm/tracing --filter @crm/marketing-api --filter @crm/marketing-web build
 
   marketing-web:
     needs: changes

@@ -17,18 +17,22 @@ COPY packages/conditions/package.json packages/conditions/
 COPY packages/i18n-runtime/package.json packages/i18n-runtime/
 COPY packages/outbound-gateway/package.json packages/outbound-gateway/
 COPY packages/standard-webhooks/package.json packages/standard-webhooks/
+COPY packages/tracing/package.json packages/tracing/
 RUN pnpm install --frozen-lockfile --filter @crm/api...
 COPY packages/conditions packages/conditions
 COPY packages/i18n-runtime packages/i18n-runtime
 COPY packages/outbound-gateway packages/outbound-gateway
 COPY packages/standard-webhooks packages/standard-webhooks
+COPY packages/tracing packages/tracing
 COPY apps/api apps/api
-# Sdílené balíčky (jazyk podmínek ADR-200, texty ICU, brána odchozích volání a Standard Webhooks ADR-246, ADR-255) se sestaví
+# Sdílené balíčky (jazyk podmínek ADR-200, texty ICU, brána odchozích volání a Standard Webhooks ADR-246, ADR-255,
+# trasování ADR-330) se sestaví
 # před API, deploy je přibalí do node_modules jako sestavený dist.
 RUN pnpm --filter @crm/conditions build \
  && pnpm --filter @crm/i18n-runtime build \
  && pnpm --filter @crm/outbound-gateway build \
  && pnpm --filter @crm/standard-webhooks build \
+ && pnpm --filter @crm/tracing build \
  && pnpm --filter @crm/api build \
  && pnpm --filter @crm/api deploy --prod --legacy /out
 

@@ -88,7 +88,7 @@ Metriky jsou na portu 9000 (`/metrics`) každého podu mimo trasy kontraktu. Sb�
 
 ## Trasování OpenTelemetry
 
-Marketing vytváří spany bez automatické instrumentace stejným způsobem jako CRM (`docs/provoz/observabilita-slo.md`), vlastní kopií v `apps/marketing-api/src/platform/tracing.ts`, protože aplikace nesmí importovat jedna druhou (ADR-323).
+Marketing vytváří spany bez automatické instrumentace stejnou implementací jako CRM (`docs/provoz/observabilita-slo.md`), sdíleným balíčkem `@crm/tracing` v `packages/tracing` (ADR-330). Aplikace nesmí importovat jedna druhou (ADR-222, ADR-246), sdílí jen balíček. `apps/marketing-api/src/platform/tracing.ts` jen definuje službu `marketing-api`, prefix `marketing.` a vlastní klíče atributů Marketingu (`MARKETING_SPAN_ATTRIBUTES`).
 
 | Span | Druh | Název | Atributy |
 |---|---|---|---|
@@ -103,7 +103,7 @@ Marketing vytváří spany bez automatické instrumentace stejným způsobem jak
 - Kontroly souhlasu, zámku, výmazu, potlačení a stropu zpráv jsou dotazy pod spanem odeslání, volání poskytovatele je jeho potomek přes bránu odchozích volání.
 - Span požadavku navazuje na hlavičku `traceparent`. Baggage se nepřijímá ani neposílá. Veřejný host má token v dotazu, proto span nese jen šablonu trasy.
 - JSON log nese `trace_id` a `span_id`. Chyba ve spanu je jen `error.type`, text výjimky se nezapisuje.
-- Atributy jsou jen z povoleného seznamu `SPAN_ATTRIBUTES`. Test `apps/marketing-api/test/tracing.test.ts` projde přihlášení až po odeslání potvrzení a ověří odkaz mezi stopami a to, že žádný span nenese adresu, token formuláře ani id tenanta.
+- Atributy jsou jen z povoleného seznamu `SPAN_ATTRIBUTES`: společné klíče balíčku a vlastní klíče s prefixem `marketing.`. Klíč bez prefixu, společný klíč nebo duplikát v seznamu aplikace zastaví start (ADR-331). Kód chyby v `error.type` má tvar písmen, číslic, tečky, podtržítka a pomlčky, kód s dvojtečkou se nezapíše (ADR-332). Test `apps/marketing-api/test/tracing.test.ts` projde přihlášení až po odeslání potvrzení a ověří odkaz mezi stopami a to, že žádný span nenese adresu, token formuláře ani id tenanta.
 - Konfigurace je stejná jako v CRM: `OTEL_EXPORTER_OTLP_ENDPOINT`, jen `http/protobuf`, vzorkování `OTEL_TRACES_SAMPLER`, `OTEL_SDK_DISABLED=true` vypne. Bez adresy sběrače se neexportuje, kontext a id v logu běží dál. Base nastavuje `OTEL_SERVICE_NAME` podle procesu.
 
 ## SLO

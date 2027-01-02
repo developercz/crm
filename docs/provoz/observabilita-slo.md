@@ -20,13 +20,13 @@ Metriky jsou na portu 9000 (`/metrics`) každého podu API, mimo trasy kontraktu
 
 ## Trasování OpenTelemetry
 
-API vytváří spany bez automatické instrumentace (`apps/api/src/platform/tracing.ts`):
+API vytváří spany bez automatické instrumentace. Implementace je sdílený balíček `@crm/tracing` (`packages/tracing`), který používá i Marketing (ADR-330). `apps/api/src/platform/tracing.ts` jen definuje službu `crm-api`, prefix `crm.` a vlastní klíče atributů CRM:
 
 | Span | Druh | Název | Atributy |
 |---|---|---|---|
 | Požadavek API | SERVER | `POST /v1/leads` (metoda a šablona trasy) | `http.request.method`, `http.route`, `http.response.status_code`, `url.scheme`, `network.protocol.version`, `crm.operation_id`, `crm.correlation_id`, `crm.problem`, `error.type` |
 | Dotaz do Postgresu | CLIENT | `INSERT leads.leads` | `db.system.name`, `db.operation.name`, `db.collection.name`, `db.response.status_code` (SQLSTATE), `server.address`, `server.port` |
-| Odchozí HTTP (fetch: Keycloak, adaptéry importu, node:http: S3) | CLIENT | `GET` | `http.request.method`, `server.address`, `server.port`, `url.scheme`, `http.response.status_code`, `error.type` |
+| Odchozí HTTP (fetch: Keycloak, adaptéry importu, node:http a node:https: S3, transport brány odchozích volání `@crm/outbound-gateway` k příjemcům webhooků) | CLIENT | `GET` | `http.request.method`, `server.address`, `server.port`, `url.scheme`, `http.response.status_code`, `error.type` |
 | Doručení události z outboxu | CONSUMER | `process lead.created` | `messaging.*`, `crm.correlation_id`, odkaz (link) na span, který událost zapsal |
 | Odběratel události | INTERNAL | `handle <odběratel>` | `crm.event.handler`, `messaging.destination.name` |
 | Běh úlohy plánovače | INTERNAL | `job <úloha>` | `crm.job.name`, `crm.job.items`, `crm.correlation_id` |
@@ -37,7 +37,7 @@ API vytváří spany bez automatické instrumentace (`apps/api/src/platform/trac
 - `crm.correlation_id` je id požadavku z auditu a událostí (ADR-130), takže z auditního záznamu jde najít stopu a naopak.
 - JSON log nese `trace_id` a `span_id`. Log požadavku je má od začátku požadavku, log relay a plánovače z aktivního spanu.
 - Chyba ve spanu je jen `error.type` (typ a kód chyby, například `DatabaseError:23505`). Text výjimky ani zásobník se do spanu nezapisuje (ADR-128).
-- Atributy jsou jen z povoleného seznamu `SPAN_ATTRIBUTES`. Test `apps/api/test/tracing.test.ts` posílá e-mail, jméno, telefon, hodnoty dotazu a hlavičku Authorization a ověřuje, že je žádný span nenese.
+- Atributy jsou jen z povoleného seznamu `SPAN_ATTRIBUTES`. Tvoří ho společné klíče balíčku (`COMMON_SPAN_ATTRIBUTES`: `http.*`, `url.scheme`, `network.protocol.version`, `server.*`, `db.*`, `messaging.*`, `error.type`) a vlastní klíče CRM s prefixem `crm.` (`CRM_SPAN_ATTRIBUTES`). Klíč bez prefixu, společný klíč nebo duplikát v seznamu aplikace zastaví start (ADR-331). Nový klíč CRM se přidává do `CRM_SPAN_ATTRIBUTES` a do testu, nový společný klíč jen v balíčku s revizí obou aplikací. Závislost na OpenTelemetry deklaruje jen balíček a test `packages/tracing/test/boundary.test.ts` hlídá, že ji nemá ani neimportuje nic jiného (ADR-333). Test `apps/api/test/tracing.test.ts` posílá e-mail, jméno, telefon, hodnoty dotazu a hlavičku Authorization a ověřuje, že je žádný span nenese.
 
 ### Konfigurace
 

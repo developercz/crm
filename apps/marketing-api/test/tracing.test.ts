@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { InMemorySpanExporter, type ReadableSpan } from '@opentelemetry/sdk-trace'
+import { InMemorySpanExporter, type ReadableSpan } from '@crm/tracing/testing'
 import { SPAN_ATTRIBUTES, startTracing, summarizeSql, type Tracing } from '../src/platform/tracing.js'
 import { ALLOWED_ORIGIN, createTestEnv, seedForm, solvePow, TENANT, type TestEnv } from './helpers.js'
 

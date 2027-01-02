@@ -1,6 +1,5 @@
 import { sql } from 'kysely'
-import { SpanKind, trace } from '@opentelemetry/api'
-import { currentTraceparent, linkFromTraceparent, markError, withSpan } from './tracing.js'
+import { currentTraceparent, linkFromTraceparent, markError, SpanKind, trace, withSpan } from './tracing.js'
 import { activeTenants, json, withTenant, type Db, type TenantTx } from './db.js'
 import type { PolicyReader } from './policies.js'
 import type { Metrics } from './metrics.js'
