@@ -413,7 +413,7 @@ describe('odchozí webhooky (ADR-217 až ADR-219)', () => {
     const rows = await deliveriesOf(sub.id)
     await sql`UPDATE webhooks.deliveries SET created_at = now() - interval '40 days' WHERE subscription_id = ${sub.id}`.execute(t.db)
     await sql`UPDATE webhooks.deliveries SET status = 'dead' WHERE id = ${rows[1]!.id}`.execute(t.db)
-    await t.scheduler.run('webhooks.cleanup')
+    await t.scheduler.run('platform.housekeeping')
     expect((await deliveriesOf(sub.id)).map((r) => r.id)).toEqual([rows[1]!.id])
   })
 

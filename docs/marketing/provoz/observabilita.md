@@ -47,6 +47,7 @@ Metriky jsou na portu 9000 (`/metrics`) každého podu mimo trasy kontraktu. Sb�
 | `marketing_provider_limit` | gauge | `kind` | Limity účtu poskytovatele z posledního čtení (per_second, daily, sent_24h) |
 | `marketing_queue_processed_total` | counter | `queue`, `type`, `outcome` | Zpracované položky inboxu a outboxu podle fronty, typu a výsledku |
 | `marketing_quota_backend_fallback_total` | counter | žádné | Rozhodnutí kvóty lokálně při nedostupném Valkey |
+| `marketing_retention_deleted_total` | counter | `kind` | Položky v konečném stavu smazané úklidem podle úložiště (ADR-328) |
 | `marketing_scoring_crm_writes_total` | counter | `outcome` | Zápisy skóre do polí CRM spravovaných integrací podle výsledku (ADR-313) |
 | `marketing_scoring_handover_duration_seconds` | histogram | `mode` | Doba od požadavku na předání do potvrzení zápisu v CRM podle způsobu (ADR-320) |
 | `marketing_scoring_handovers_total` | counter | `mode`, `outcome` | Předání do CRM podle způsobu (create, update) a výsledku nebo kódu zablokování (ADR-313) |
@@ -85,6 +86,7 @@ Metriky jsou na portu 9000 (`/metrics`) každého podu mimo trasy kontraktu. Sb�
 | `marketing_scoring_handovers_open` | gauge | `state`, `code` | Předání do CRM ve stavu pending, blocked a failed podle kódu z ADR-313 |
 | `marketing_scoring_handover_pending_oldest_seconds` | gauge | žádné | Stáří nejstaršího čekajícího předání od požadavku |
 | `marketing_erasure_requests_overdue` | gauge | žádné | Čekající žádosti o výmaz po lhůtě erasure_request_due_days (ADR-270) |
+| `marketing_retention_overdue_seconds` | gauge | `kind` | O kolik sekund nejstarší položka v konečném stavu překročila lhůtu uchování podle úložiště, nejhorší hodnota přes tenanty (ADR-328) |
 
 ## Trasování OpenTelemetry
 
@@ -193,8 +195,9 @@ Předání do CRM trvají déle než hodinu. Obchodník dostane lead pozdě.
 | MarketingComplaintRateHigh, MarketingBounceRateHigh, MarketingBulkQueueStalled, MarketingDeliveryUncertain, MarketingDeliveryFailed, MarketingProviderEventsRejected, MarketingSenderDomainUnhealthy | warning | `doruceni.md` |
 | MarketingSequenceStepsDelayed | warning | `rady.md` |
 | MarketingHandoverDeadLetter, MarketingHandoverRejected, MarketingHandoverDelayed, MarketingHandoverBlocked, MarketingCrmThrottled | warning | `skore.md` |
+| MarketingRetentionLagging | warning | `uchovani-front.md` |
 
-Každý alert má anotaci `runbook` s cestou k souboru a `runbook_url` s odkazem na oddíl pojmenovaný jako alert. `deploy/check-marketing.py` v CI ověří, že soubor i oddíl existují, a spustí `promtool check rules` a jednotkové testy `deploy/prometheus/marketing/*-test.yaml` (doručení, platforma, fronty, řady, předání a SLO). Severity critical patří na pohotovost, warning do kanálu týmu (návrh ADR-322, směrování nastavuje Alertmanager mimo repozitář).
+Každý alert má anotaci `runbook` s cestou k souboru a `runbook_url` s odkazem na oddíl pojmenovaný jako alert. `deploy/check-marketing.py` v CI ověří, že soubor i oddíl existují, a spustí `promtool check rules` a jednotkové testy `deploy/prometheus/marketing/*-test.yaml` (doručení, platforma, fronty, řady, předání, uchování a SLO). Severity critical patří na pohotovost, warning do kanálu týmu (návrh ADR-322, směrování nastavuje Alertmanager mimo repozitář).
 
 ## Zátěžový test
 

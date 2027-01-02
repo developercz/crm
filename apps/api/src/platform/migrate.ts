@@ -35,10 +35,26 @@ const FORBIDDEN = [
   /\balter\s+column\s+\S+\s+(type|set\s+not\s+null)\b/i,
   /\brename\s+(to|column)\b/i,
   /\btruncate\b/i,
-  // Index za provozu (CREATE INDEX CONCURRENTLY) potřebuje migraci mimo transakci, která zatím není podporovaná. Soubor by
-  // v transakci selhal až v databázi, proto ho kontrola zastaví dřív (ADR-208, ADR-210).
+  // Index za provozu (CREATE INDEX CONCURRENTLY) v transakci neprojde. Smí jen v souboru se značkou crm:no-transaction,
+  // který kontroluje noTransactionIndex (ADR-208, ADR-210).
   /\bconcurrently\b/i,
 ]
+
+// Soubor mimo transakci (ADR-210): začíná značkou -- crm:no-transaction a obsahuje právě jeden příkaz
+// CREATE INDEX CONCURRENTLY IF NOT EXISTS <název> ON <schéma>.<tabulka>. Jiný obsah je chyba stejně jako destruktivní příkaz.
+const NO_TRANSACTION = /^\s*--\s*crm:no-transaction\b/
+const CONCURRENT_INDEX = /^CREATE\s+INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\s+([a-z_][a-z0-9_]*)\s+ON\s+([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)\s*(?:USING\s+[a-z]+\s*)?\([^;]*\)(?:\s+WHERE\s+[^;]+)?$/i
+
+export type ConcurrentIndex = { name: string; schema: string }
+
+// Index souboru mimo transakci, nebo null, když soubor značku nemá. Značka s jiným obsahem vyhodí chybu.
+export function noTransactionIndex(sql: string): ConcurrentIndex | null {
+  if (!NO_TRANSACTION.test(sql)) return null
+  const statements = sql.replace(/--.*$/gm, '').split(';').map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean)
+  const m = statements.length === 1 ? CONCURRENT_INDEX.exec(statements[0]!) : null
+  if (!m) throw new Error('Migrace se značkou crm:no-transaction smí obsahovat jen jeden příkaz CREATE INDEX CONCURRENTLY IF NOT EXISTS schéma.tabulka')
+  return { name: m[1]!.toLowerCase(), schema: m[2]!.toLowerCase() }
+}
 
 // Jednorázové výjimky z pravidla aditivních migrací. Platí jen pro uvedený soubor s přesně tímto kontrolním součtem,
 // změněný obsah projde běžnou kontrolou a zastaví se. Povolené výjimky jsou přestavba aktivit na partition podle ADR-140
@@ -58,13 +74,23 @@ export function destructiveException(f: MigrationFile): DestructiveException | n
 }
 
 export function findDestructive(sql: string): string[] {
-  // Značka mimo transakci je komentář, proto se hledá před odstraněním komentářů (ADR-210).
+  // Značka mimo transakci je komentář, proto se hledá před odstraněním komentářů. Platí jen na začátku souboru
+  // a s jediným příkazem indexu za provozu (ADR-210).
+  if (NO_TRANSACTION.test(sql)) {
+    try {
+      noTransactionIndex(sql)
+      return []
+    } catch {
+      return ['crm:no-transaction']
+    }
+  }
   if (/^\s*--\s*crm:no-transaction\b/im.test(sql)) return ['crm:no-transaction']
   const code = sql.replace(/--.*$/gm, '')
   return FORBIDDEN.filter((re) => re.test(code)).map((re) => re.source)
 }
 
-// Spustí neaplikované migrace pod advisory zámkem. Každý soubor ve vlastní transakci.
+// Spustí neaplikované migrace pod advisory zámkem. Každý soubor ve vlastní transakci, soubor se značkou crm:no-transaction
+// s indexem za provozu mimo transakci (ADR-210).
 // Změněný soubor už aplikované migrace zastaví běh, protože historie se nepřepisuje.
 // Prostředí se porovná se značkou v databázi dřív, než se spustí jakákoli migrace (ADR-140).
 export async function migrate(connectionString: string, files: MigrationFile[], environment: DbEnvironment, log: (m: string) => void = () => {}) {
@@ -93,6 +119,12 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
       const exception = bad.length ? destructiveException(f) : null
       if (bad.length && !exception) throw new Error(`Migrace ${key} obsahuje destruktivní příkaz: ${bad.join(', ')}`)
       if (exception) log(`migrace ${key} běží jako výjimka podle ${exception.adr} v prostředí ${environment}`)
+      const index = noTransactionIndex(f.sql)
+      if (index) {
+        await migrateIndex(client, f, index)
+        log(`migrace ${key} aplikována mimo transakci`)
+        continue
+      }
       // Hlášení výjimky (počty převedených řádků) jdou do logu jobu migrací.
       const notice = (n: { message?: string }) => log(`migrace ${key}: ${n.message ?? ''}`)
       if (exception) client.on('notice', notice)
@@ -117,6 +149,25 @@ export async function migrate(connectionString: string, files: MigrationFile[], 
     await client.query('SELECT pg_advisory_unlock($1)', [LOCK_KEY]).catch(() => {})
     await client.end()
   }
+}
+
+// Index za provozu mimo transakci pod advisory zámkem migrací (ADR-210). Neplatný index po přerušeném běhu nahradí
+// REINDEX INDEX CONCURRENTLY, protože IF NOT EXISTS by ho přeskočil. Soubor se zapíše jen s platným indexem.
+async function migrateIndex(client: pg.Client, f: MigrationFile, index: ConcurrentIndex) {
+  const state = async () =>
+    (
+      await client.query<{ valid: boolean }>(
+        `SELECT i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE c.relname = $1 AND n.nspname = $2`,
+        [index.name, index.schema],
+      )
+    ).rows[0]
+  const before = await state()
+  if (before && !before.valid) await client.query(`REINDEX INDEX CONCURRENTLY ${client.escapeIdentifier(index.schema)}.${client.escapeIdentifier(index.name)}`)
+  else await client.query(f.sql)
+  const after = await state()
+  if (!after?.valid) throw new Error(`Index ${index.schema}.${index.name} z migrace ${f.module}/${f.name} není platný`)
+  await client.query('INSERT INTO platform.schema_migrations (module, name, checksum) VALUES ($1, $2, $3)', [f.module, f.name, f.checksum])
 }
 
 // Značka prostředí má jediný řádek. Chybějící se zapíše z parametru, existující se nikdy nepřepisuje.

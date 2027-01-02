@@ -39,7 +39,7 @@ Doménový modul nezávisí na konektoru, Marketing běží i bez CRM (ADR-224, 
 
 ## Fronty a úlohy
 
-Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_base_seconds` krát 2 na (pokus minus 1) do `outbox_retry_max_seconds` s náhodnou složkou, nejméně podle Retry-After, a dead letter po `outbox_max_attempts` (ADR-135). Položka dead zůstává a provoz ji vrátí do pending po opravě příčiny (`provoz.md`).
+Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_base_seconds` krát 2 na (pokus minus 1) do `outbox_retry_max_seconds` s náhodnou složkou, nejméně podle Retry-After, a dead letter po `outbox_max_attempts` (ADR-135). Položka dead zůstává a provoz ji vrátí do pending po opravě příčiny (`provoz.md`). Hotové a zpracované položky maže úloha `platform.retention` (ADR-328).
 
 | Typ | Fronta | Obsluha |
 |---|---|---|
@@ -58,6 +58,7 @@ Inbox a outbox v `platform` s lease přes SKIP LOCKED, odstupem `outbox_retry_ba
 | `crm` | inbox | události kontaktů a leadů, zámek, uvolnění a dokončení výmazu (stav potvrzení `waived` se potvrdí, ADR-250) |
 | `provider` | inbox | události SES ze SNS: Send, doručení, odrazy, stížnosti, odmítnutí, potvrzení odběru SNS (ADR-275) |
 | `consent.pending_cleanup` | úloha, hodinově | smaže nepotvrzená přihlášení po `pending_subscriber_retention_days` |
+| `platform.retention` | úloha platformy, každých 10 minut po tenantech | úklid technických front po dávkách: hotové položky outboxu a inboxu po `queue_retention_days`, zprávy v konečném stavu a události poskytovatele po `delivery_retention_days` se souhrnem výsledků, dočasné odrazy a denní čítače potvrzení. Úložiště deklaruje platforma a moduly v registru (`retention`), dead letter nikdy (ADR-326, ADR-328, `provoz/uchovani-front.md`) |
 | `crm_connector.reconcile` | úloha, `crm_reconciliation_interval_hours` | rekonciliace změn z CRM |
 | `crm_connector.field_catalog` | úloha, `crm_field_catalog_refresh_hours` | načtení katalogu polí kontaktu a leadu, při chybě do 5 minut znovu |
 | `sequences.steps` | smyčka workeru, každou sekundu | plánovač kroků řad nad splatnými běhy se SKIP LOCKED, dávka `SEQUENCE_STEP_BATCH` (ADR-303) |

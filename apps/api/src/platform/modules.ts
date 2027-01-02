@@ -16,6 +16,7 @@ import type { ValidationRulesContext } from './validation-rules.js'
 import type { RecordFieldCatalog } from './contract.js'
 import type { ConfigKind, ConfigRefResolver } from './config-package.js'
 import type { AnonymizationSpec } from './anonymize.js'
+import type { RetentionTarget } from './retention.js'
 
 // Kategorie modulů (ADR-38).
 export type ModuleCategory = 'domain' | 'connector' | 'extension' | 'platform'
@@ -197,6 +198,8 @@ export type ModuleDefinition = {
   jobs?: AnyJob[]
   erase?: ErasureHandler
   gauges?: Gauge[]
+  // Úložiště modulu s uchováním položek v konečném stavu. Maže je úloha platform.housekeeping po dávkách (ADR-326).
+  retention?: RetentionTarget[]
   // Poskytovatelé globálního hledání pro typy záznamů modulu (ADR-112).
   search?: SearchProvider[]
   // Zdroje reportovatelných entit a popisky odkazů, které modul vlastní (ADR-183).

@@ -8,7 +8,8 @@ import { eventHandlersOf, journalValidator } from './platform/erasure.js'
 import { Metrics, buildManagement } from './platform/metrics.js'
 import { buildApp } from './app.js'
 import { policyStorePort, storedPolicies } from './platform/policies.js'
-import { Scheduler, jobsOf } from './platform/scheduler.js'
+import { Scheduler, jobsOf, retentionTargetsOf } from './platform/scheduler.js'
+import { retentionLines } from './platform/retention.js'
 import { UserRegistry } from './platform/users.js'
 import { createModules } from './modules/index.js'
 import { portsOf } from './platform/modules.js'
@@ -127,12 +128,13 @@ const management = await buildManagement(
   metrics,
   [...modules.flatMap((m) => m.gauges ?? []), ...(sync.enabled ? [userStatusGauge] : [])],
   handlers.map((h) => h.name),
-  [() => outboundUsageLines(dailyQuota), () => moduleEnabledLines(features, modules.map((m) => m.id))],
+  [() => outboundUsageLines(dailyQuota), () => moduleEnabledLines(features, modules.map((m) => m.id)), () => retentionLines(db, policies, retentionTargetsOf(modules))],
 )
 const relay = new OutboxRelay(db, handlers, events, policies, features, app.log, permissions)
 
 // Úlohy vypnutého modulu neběží, platí i pro úlohy s vlastními transakcemi (ADR-137).
-const scheduler = new Scheduler(db, jobsOf(modules, platformJobs), events, policies, features)
+// Úklid technických úložišť hlásí počty smazaných položek do metriky crm_retention_deleted_total (ADR-326).
+const scheduler = new Scheduler(db, jobsOf(modules, platformJobs, { onDeleted: (table, count) => metrics.retentionDeleted(table, count) }), events, policies, features)
 // Zneplatnění cache oprávnění, politik, feature flagů a metadat vlastních polí ve všech podech přes pg_notify (ADR-136, ADR-137, ADR-197).
 const settingsListener = new SettingsListener(config.databaseUrl, {
   checkSeconds: config.settingsCheckSeconds,

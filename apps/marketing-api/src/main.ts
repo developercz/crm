@@ -68,7 +68,7 @@ const valkey = [
   ...(quota instanceof ValkeyQuota ? [{ name: 'quota' as const, available: () => quota.available() }] : []),
   ...(outboundStore ? [{ name: 'outbound' as const, available: () => outboundStore.available }] : []),
 ]
-registerGauges(metrics, { db, pool, poolMax: config.databasePoolMax, valkey }, registry.modules, { database: config.process === 'worker' })
+registerGauges(metrics, { db, pool, poolMax: config.databasePoolMax, valkey, retention: registry.retention }, registry.modules, { database: config.process === 'worker' })
 // Trasování podle proměnných OTEL_* (ADR-323). Bez adresy sběrače se neexportuje, kontext a traceparent běží dál.
 const tracing = startTracing({ log: { warn: (obj, message) => log(message, obj), error: (obj, message) => log(message, obj) } })
 const management = await buildManagement(metrics, async () => {
@@ -86,7 +86,7 @@ if (config.process === 'worker') {
     metrics,
     (message, fields) => log(message, { err_type: (fields.err as Error | undefined)?.name, queue: fields.queue, type: fields.type }),
   )
-  const scheduler = new Scheduler(db, registry.modules.flatMap((m) => m.jobs ?? []), metrics, (message, fields) => log(message, { err_type: (fields.err as Error | undefined)?.name, job: fields.job }))
+  const scheduler = new Scheduler(db, registry.jobs, metrics, (message, fields) => log(message, { err_type: (fields.err as Error | undefined)?.name, job: fields.job }))
   worker.start()
   scheduler.start()
   stops.push(() => worker.stop(), () => scheduler.stop())

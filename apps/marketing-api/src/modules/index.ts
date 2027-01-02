@@ -4,7 +4,8 @@ import type { Db } from '../platform/db.js'
 import type { Localization } from '../platform/i18n.js'
 import type { Journals } from '../platform/journal.js'
 import type { Metrics } from '../platform/metrics.js'
-import { moduleOrder, type ModuleDefinition } from '../platform/modules.js'
+import { moduleOrder, type Job, type ModuleDefinition } from '../platform/modules.js'
+import { platformRetention, retentionJob, type RetentionTarget } from '../platform/retention.js'
 import type { PolicyReader } from '../platform/policies.js'
 import type { QuotaBackend } from '../platform/quota.js'
 import { audienceModule, type AudiencePort } from './audience/index.js'
@@ -51,7 +52,8 @@ export type ModuleDeps = {
   log?: (message: string, fields?: Record<string, unknown>) => void
 }
 
-export type Registry = { modules: ModuleDefinition[]; ports: { audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; privacy: PrivacyPort; templates: TemplatesPort; segments: SegmentsPort; tracking: TrackingPort; sequences: SequencesPort; scoring: ScoringPort }; dispatchOnce: (budgetMs?: number) => Promise<number> }
+// retention jsou úložiště s uchováním z platformy a modulů, jobs úlohy modulů a úklid platform.retention (ADR-328).
+export type Registry = { modules: ModuleDefinition[]; retention: RetentionTarget[]; jobs: Job[]; ports: { audience: AudiencePort; consent: ConsentPort; delivery: DeliveryPort; privacy: PrivacyPort; templates: TemplatesPort; segments: SegmentsPort; tracking: TrackingPort; sequences: SequencesPort; scoring: ScoringPort }; dispatchOnce: (budgetMs?: number) => Promise<number> }
 
 export function createModules(deps: ModuleDeps): Registry {
   const tenants = tenantsModule({ localization: deps.localization })
@@ -75,7 +77,10 @@ export function createModules(deps: ModuleDeps): Registry {
   const campaigns = campaignsModule({ db: deps.db, policies: deps.policies, metrics: deps.metrics, senders: deps.senders, audience: audience.port, consent: consent.port, delivery: delivery.port, segments: segments.port, settings: settings.port, templates: templates.port, tenants: tenants.port, tracking: tracking.port })
   const modules = [tenants.module, settings.module, auditModule(), audience.module, delivery.module, consent.module, forms, templates.module, segments.module, tracking.module, privacy.module, scoring.module, sequences.module, crm, campaigns.module]
   const order = moduleOrder(modules)
-  return { modules: order.map((id) => modules.find((m) => m.id === id)!), ports: { audience: audience.port, consent: consent.port, delivery: delivery.port, privacy: privacy.port, templates: templates.port, segments: segments.port, tracking: tracking.port, sequences: sequences.port, scoring: scoring.port }, dispatchOnce: delivery.dispatchOnce }
+  const ordered = order.map((id) => modules.find((m) => m.id === id)!)
+  const retention = [...platformRetention(deps.policies), ...ordered.flatMap((m) => m.retention ?? [])]
+  const jobs = [...ordered.flatMap((m) => m.jobs ?? []), retentionJob({ db: deps.db, targets: retention, metrics: deps.metrics })]
+  return { modules: ordered, retention, jobs, ports: { audience: audience.port, consent: consent.port, delivery: delivery.port, privacy: privacy.port, templates: templates.port, segments: segments.port, tracking: tracking.port, sequences: sequences.port, scoring: scoring.port }, dispatchOnce: delivery.dispatchOnce }
 }
 
 // Jména modulů v pořadí migrací. Nezávisí na konfiguraci, aby je mohl číst nástroj migrací bez tajemství.

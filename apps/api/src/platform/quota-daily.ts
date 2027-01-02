@@ -9,7 +9,7 @@ import { problems } from './problem.js'
 // idempotence ho nezdvojí. Den je kalendářní den v pásmu politiky company_timezone (ADR-69), změna pásma platí
 // od dalšího zvýšení a starý den se nepřepočítává.
 
-// Dny starší než tato lhůta maže platform.housekeeping, aby šel porovnat stejný den loňského roku. Technická konstanta.
+// Dny starší než tato lhůta maže platform.housekeeping (apps/api/src/platform/retention.ts), aby šel porovnat stejný den loňského roku. Technická konstanta.
 export const QUOTA_DAILY_RETENTION_DAYS = 400
 
 export type DailyLimited = { allowed: false; key: string; subject: string; day: string; retryAfterSeconds: number }
@@ -137,10 +137,4 @@ export async function outboundUsageLines(daily: DailyQuota): Promise<string[]> {
     '# TYPE crm_outbound_daily_usage gauge',
     ...[...usage].sort(([a], [b]) => a.localeCompare(b)).map(([key, n]) => `crm_outbound_daily_usage{system="${key.slice(4)}"} ${n}`),
   ]
-}
-
-// Úklid starých dnů v platform.housekeeping.
-export async function purgeQuotaDaily(tx: Tx): Promise<number> {
-  const r = await sql`DELETE FROM platform.quota_daily_usage WHERE day < current_date - ${QUOTA_DAILY_RETENTION_DAYS}::int`.execute(tx)
-  return Number(r.numAffectedRows ?? 0n)
 }

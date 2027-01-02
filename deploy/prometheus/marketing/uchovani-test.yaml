@@ -1,0 +1,30 @@
+# Jednotkové testy alertu úklidu technických front Marketingu pro promtool test rules (ADR-322, ADR-328). Soubory
+# pravidel vytvoří deploy/check-marketing.py z PrometheusRule marketing a marketing-slo.
+rule_files:
+  - marketing.rules.yaml
+  - marketing-slo.rules.yaml
+evaluation_interval: 1m
+tests:
+  # Zpoždění 12 hodin alert nevyvolá, 2 dny po hodině ano, po doběhnutí úklidu skončí.
+  - interval: 1m
+    input_series:
+      - series: 'marketing_retention_overdue_seconds{job="marketing-worker",pod="w1",kind="delivery.outgoing"}'
+        values: '43200x30 172800x90 0x20'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: MarketingRetentionLagging
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: MarketingRetentionLagging
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: MarketingRetentionLagging
+        exp_alerts:
+          - exp_labels: { severity: warning, kind: delivery.outgoing }
+            exp_annotations:
+              summary: Úklid úložiště delivery.outgoing zaostává za lhůtou uchování
+              runbook: docs/marketing/provoz/uchovani-front.md
+              runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/uchovani-front.md#marketingretentionlagging
+      - eval_time: 135m
+        alertname: MarketingRetentionLagging
+        exp_alerts: []

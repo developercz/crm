@@ -270,9 +270,14 @@ describe('migrace jsou aditivní (ADR-34, ADR-103)', () => {
     expect(findDestructive('ALTER TABLE a ALTER COLUMN b TYPE int')).not.toEqual([])
     expect(findDestructive('ALTER TABLE a RENAME TO b')).not.toEqual([])
     expect(findDestructive('-- drop table je jen v komentáři\nCREATE TABLE a (id int)')).toEqual([])
-    // Index za provozu a migrace mimo transakci zatím nejsou podporované, zastaví se dřív než v databázi (ADR-210).
+    // Index za provozu jen v souboru se značkou mimo transakci a jako jediný příkaz (ADR-210).
     expect(findDestructive('CREATE INDEX CONCURRENTLY a ON b (c)')).not.toEqual([])
     expect(findDestructive('-- crm:no-transaction\nCREATE INDEX a ON b (c)')).not.toEqual([])
+    expect(findDestructive('-- crm:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS a ON s.b (c) WHERE d = 1')).toEqual([])
+    expect(findDestructive('-- crm:no-transaction\nCREATE INDEX CONCURRENTLY a ON s.b (c)')).not.toEqual([])
+    expect(findDestructive('-- crm:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS a ON s.b (c);\nDROP TABLE s.b')).not.toEqual([])
+    expect(findDestructive('-- crm:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS a ON s.b (c);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS e ON s.b (f)')).not.toEqual([])
+    expect(findDestructive('CREATE TABLE a (id int);\n-- crm:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS e ON s.b (f)')).not.toEqual([])
   })
 })
 
@@ -610,11 +615,12 @@ describe('opakování podle klíče idempotence (ADR-142)', () => {
 
   it('do platform.idempotency_keys zapisuje jen idempotency.ts, úklid jen maže', () => {
     const sites = settingsWriteSites(readSources(), ['platform.idempotency_keys'])
-    expect([...new Set(sites.map((s) => s.file))].sort()).toEqual(['src/platform/idempotency.ts', 'src/platform/scheduler.ts'])
-    const scheduler = readFileSync(resolve(import.meta.dirname, '../src/platform/scheduler.ts'), 'utf8')
-    const statements = scheduler.split('\n').filter((l) => l.includes('idempotency_keys'))
+    expect([...new Set(sites.map((s) => s.file))].sort()).toEqual(['src/platform/idempotency.ts'])
+    // Úklid po lhůtě jen vybírá dávku ke smazání a maže ji přes deletePicked (ADR-326).
+    const retention = readFileSync(resolve(import.meta.dirname, '../src/platform/retention.ts'), 'utf8')
+    const statements = retention.split('\n').filter((l) => l.includes('idempotency_keys'))
     expect(statements.length).toBeGreaterThan(0)
-    for (const l of statements) expect(l).toMatch(/DELETE FROM platform\.idempotency_keys/)
+    for (const l of statements) expect(l).toMatch(/table: 'platform\.idempotency_keys'|'platform\.idempotency_keys',$|SELECT .* FROM platform\.idempotency_keys (WHERE|ORDER)/)
   })
 })
 

@@ -4,6 +4,7 @@ import { replayById, type Gauge, type ModuleDefinition, type PortResolver, type 
 import type { Database, Db, Tx } from '../../platform/db.js'
 import type { Handler } from '../../platform/events.js'
 import type { Job, OwnTransactionContext, OwnTransactionJob } from '../../platform/scheduler.js'
+import { deletePicked, type RetentionTarget } from '../../platform/retention.js'
 import { cursorTime, decodeCursor, encodeCursor, etag, requireVersion, timeText } from '../../platform/http.js'
 import { msg, ProblemError, problems } from '../../platform/problem.js'
 import { writeAudit } from '../../platform/audit.js'
@@ -376,25 +377,38 @@ export function createWebhooksModule(deps: WebhooksDeps): ModuleDefinition {
     },
   }
 
-  // Úklid historie podle webhook_delivery_retention_days a vypršených předchozích tajemství. Dead letter zůstává
-  // do přehrání nebo uzavření stejně jako u inboxu (ADR-135).
+  // Úklid vypršených předchozích tajemství. Historii doručení podle webhook_delivery_retention_days maže úloha
+  // platform.housekeeping po dávkách (ADR-326).
   const cleanupJob: Job = {
     name: 'webhooks.cleanup',
     intervalSeconds: 3600,
     async run(job) {
-      const days = await job.policies.get<number>('webhook_delivery_retention_days')
       const r = await job.tx
-        .deleteFrom('webhooks.deliveries')
-        .where('created_at', '<', new Date(now() - days * 86_400_000))
-        .where('status', 'in', ['succeeded', 'skipped', 'closed'])
-        .executeTakeFirst()
-      await job.tx
         .updateTable('webhooks.subscriptions')
         .set({ previous_secret_key_id: null, previous_secret_ciphertext: null, previous_secret_expires_at: null })
         .where('previous_secret_expires_at', '<', new Date(now()))
-        .execute()
-      return Number(r.numDeletedRows)
+        .executeTakeFirst()
+      return Number(r.numUpdatedRows)
     },
+  }
+
+  // Historie doručení v konečném stavu (doručeno, přeskočeno, uzavřeno) po lhůtě politiky. Dead letter zůstává do přehrání
+  // nebo uzavření stejně jako u inboxu (ADR-135), čekající a opakovaná doručení také. Pokusy smaže cizí klíč s kaskádou.
+  const deliveryRetention: RetentionTarget = {
+    table: 'webhooks.deliveries',
+    periodSeconds: async (policies) => (await policies.get<number>('webhook_delivery_retention_days')) * 86_400,
+    async oldest(db) {
+      const r = await sql<{ at: Date | null }>`SELECT created_at AS at FROM webhooks.deliveries WHERE status IN ('succeeded', 'skipped', 'closed') ORDER BY created_at LIMIT 1`.execute(db)
+      return r.rows[0]?.at ?? null
+    },
+    deleteBatch: (tx, cutoff, limit) =>
+      deletePicked(
+        tx,
+        'webhooks.deliveries',
+        sql`SELECT id FROM webhooks.deliveries WHERE status IN ('succeeded', 'skipped', 'closed') AND created_at < ${cutoff}
+          ORDER BY created_at LIMIT ${limit} FOR UPDATE SKIP LOCKED`,
+        sql`t.id = picked.id`,
+      ),
   }
 
   // Přešifrování tajemství aktivním klíčem po rotaci klíče ve správci klíčů (ADR-30). Starý klíč jde odebrat, až
@@ -452,6 +466,7 @@ export function createWebhooksModule(deps: WebhooksDeps): ModuleDefinition {
     erasurePhase: null,
     eventHandlers: [fanout],
     jobs: [deliverJob, cleanupJob, reencryptJob],
+    retention: [deliveryRetention],
     gauges,
     // Adresa může nést tajný token příjemce v cestě, tajemství je šifrované. V kopii pro sandbox se obojí nahradí
     // neprůhlednou hodnotou a fronta doručení se vyprázdní (ADR-213).

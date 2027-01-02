@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import { implement, type Gauge, type ModuleDefinition } from '../../platform/modules.js'
-import type { Job } from '../../platform/scheduler.js'
+import { deletePicked, type RetentionTarget } from '../../platform/retention.js'
 import type { Db } from '../../platform/db.js'
 import { hasDeadLetterEvent } from '../../platform/events.js'
 import { inboundStorePort, pickPaths, type InboundSource, type InboundStore } from '../../platform/inbound.js'
@@ -73,17 +73,24 @@ const store: InboundStore = async ({ tx, events, source, operationId, bodyHash, 
   return { id: inserted.id, duplicate: false }
 }
 
-// Zpracované řádky se po 30 dnech mažou (ADR-61). Řádek, jehož událost čeká v dead letter, zůstává pro replay (ADR-135).
-export const cleanupJob: Job = {
-  name: 'inbound.cleanup',
-  intervalSeconds: 3600,
-  async run({ tx }) {
-    const r = await sql`
-      DELETE FROM inbound.events e
-      WHERE e.processed_at < now() - interval '30 days'
-        AND NOT ${hasDeadLetterEvent('inbound_event', sql.ref('e.id'))}`.execute(tx)
-    return Number(r.numAffectedRows ?? 0n)
+// Zpracované řádky se po 30 dnech mažou (ADR-61) v úloze platform.housekeeping po dávkách (ADR-326). Řádek, jehož
+// událost čeká v dead letter, zůstává pro replay (ADR-135).
+export const inboundRetention: RetentionTarget = {
+  table: 'inbound.events',
+  periodSeconds: async () => 30 * 86_400,
+  async oldest(db) {
+    const r = await sql<{ at: Date | null }>`SELECT e.processed_at AS at FROM inbound.events e WHERE e.processed_at IS NOT NULL
+      AND NOT ${hasDeadLetterEvent('inbound_event', sql.ref('e.id'))} ORDER BY e.processed_at LIMIT 1`.execute(db)
+    return r.rows[0]?.at ?? null
   },
+  deleteBatch: (tx, cutoff, limit) =>
+    deletePicked(
+      tx,
+      'inbound.events',
+      sql`SELECT e.id FROM inbound.events e WHERE e.processed_at < ${cutoff} AND NOT ${hasDeadLetterEvent('inbound_event', sql.ref('e.id'))}
+        ORDER BY e.processed_at LIMIT ${limit} FOR UPDATE OF e SKIP LOCKED`,
+      sql`t.id = picked.id`,
+    ),
 }
 
 // Nezpracované řádky starší než hodina, ukazatel pro alert (ADR-141).
@@ -127,7 +134,7 @@ export function createInboundModule(overrides: InboundSource[] = [], base: Inbou
     operations: {},
     inboundVerifiers: verifiers,
     implements: [implement(inboundStorePort, store)],
-    jobs: [cleanupJob],
+    retention: [inboundRetention],
     gauges: [staleGauge],
   }
 }

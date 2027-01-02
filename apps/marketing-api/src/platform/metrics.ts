@@ -194,6 +194,7 @@ export class Metrics {
   readonly loopRuns = new Counter('marketing_worker_loop_runs_total', 'Průchody smyček a plánovače workeru podle smyčky a výsledku (ADR-321)', ['loop', 'outcome'])
   readonly loopDuration = new Histogram('marketing_worker_loop_duration_seconds', 'Doba jednoho průchodu smyčky workeru podle smyčky', ['loop'], [0.01, 0.05, 0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120])
   readonly loopHeartbeat = new SetGauge('marketing_worker_loop_last_success_timestamp_seconds', 'Čas posledního dokončeného průchodu smyčky workeru v sekundách epochy podle smyčky (ADR-322)', ['loop'])
+  readonly retentionDeleted = new Counter('marketing_retention_deleted_total', 'Položky v konečném stavu smazané úklidem podle úložiště (ADR-328)', ['kind'])
   readonly readErrors = new Counter('marketing_metrics_read_errors_total', 'Ukazatele, jejichž čtení při sběru selhalo, podle metriky', ['metric'])
   private readonly gauges = new Map<string, ReadGauge>()
 

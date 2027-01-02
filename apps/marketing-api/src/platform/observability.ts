@@ -4,6 +4,7 @@ import { activeTenants, withTenant, type Db, type TenantTx } from './db.js'
 import type { GaugeSpec, Metrics } from './metrics.js'
 import { checkTenantIsolation } from './migrate.js'
 import type { ModuleDefinition } from './modules.js'
+import { retentionGauge, type RetentionTarget } from './retention.js'
 
 // Ukazatele platformy a registrace ukazatelů modulů (ADR-321). Hodnoty jsou souhrn nebo nejhorší hodnota přes tenanty,
 // bez štítku tenanta a bez identifikátorů záznamů. Detail tenanta je v API a v databázi.
@@ -18,7 +19,8 @@ export async function acrossTenants<T>(db: Db, fn: (tx: TenantTx) => Promise<T>)
 // Klient Valkey, jehož dostupnost se hlásí jako marketing_valkey_available.
 export type ValkeyProbe = { name: 'quota' | 'outbound'; available(): boolean }
 
-export type PlatformGaugeDeps = { db: Db; pool: pg.Pool | null; poolMax: number; valkey: ValkeyProbe[] }
+// retention jsou úložiště s uchováním, jejich zpoždění úklidu hlásí marketing_retention_overdue_seconds (ADR-328).
+export type PlatformGaugeDeps = { db: Db; pool: pg.Pool | null; poolMax: number; valkey: ValkeyProbe[]; retention?: RetentionTarget[] }
 
 const QUEUES = [
   ['inbox', 'platform.inbox'],
@@ -125,6 +127,7 @@ export function platformGauges(deps: PlatformGaugeDeps): GaugeSpec[] {
       read: async () => deps.valkey.map((v) => ({ labels: { client: v.name }, value: v.available() ? 1 : 0 })),
     },
   ]
+  if (deps.retention) gauges.push(retentionGauge(db, deps.retention))
   return gauges
 }
 

@@ -61,6 +61,8 @@ export class Metrics {
   private integrationRequests = 0
   private readonly integrationRejections = new Map<string, number>()
   private readonly webhookAttempts = new Map<string, number>()
+  // Položky smazané úklidem technických úložišť podle tabulky (ADR-326). Štítek je jen název tabulky.
+  private readonly retentionDeletedCount = new Map<string, number>()
 
   // problem je typ problem+json odpovědi (slug ProblemError), například module-disabled. Podle něj pravidla SLO
   // rozliší záměrně vypnutý modul od selhání (docs/provoz/observabilita-slo.md). Hodnoty jsou z kódu, ne od klienta.
@@ -162,6 +164,11 @@ export class Metrics {
     inc(this.webhookAttempts, `result="${result}"`)
   }
 
+  retentionDeleted(table: string, count: number) {
+    const key = `table="${table}"`
+    this.retentionDeletedCount.set(key, (this.retentionDeletedCount.get(key) ?? 0) + count)
+  }
+
   render(extra: string[] = []): string {
     const lines = ['# TYPE crm_http_requests_total counter']
     for (const [k, v] of this.requests) lines.push(`crm_http_requests_total{${k}} ${v}`)
@@ -201,6 +208,8 @@ export class Metrics {
     for (const [k, v] of this.integrationRejections) lines.push(`crm_integration_rejected_total{${k}} ${v}`)
     lines.push('# HELP crm_webhook_attempts_total Pokusy o doručení webhooků podle výsledku', '# TYPE crm_webhook_attempts_total counter')
     for (const [k, v] of this.webhookAttempts) lines.push(`crm_webhook_attempts_total{${k}} ${v}`)
+    lines.push('# HELP crm_retention_deleted_total Položky v konečném stavu smazané úklidem podle tabulky', '# TYPE crm_retention_deleted_total counter')
+    for (const [k, v] of this.retentionDeletedCount) lines.push(`crm_retention_deleted_total{${k}} ${v}`)
     lines.push('# TYPE crm_http_request_duration_seconds histogram')
     for (const [op, d] of this.durations) {
       BUCKETS.forEach((b, i) => lines.push(`crm_http_request_duration_seconds_bucket{operation="${op}",le="${b / 1000}"} ${d.buckets[i]}`))
