@@ -12,9 +12,13 @@ import { LocalBuckets, type BucketSpec, type Pool, type QuotaStore } from './buc
 // a úloha skončí bez chyby, další průchod pokračuje. Přesměrování brána nikdy nesleduje.
 
 // Bulk volání odloženo: čekání by překročilo rozpočet úlohy (budget), nebo je úložiště kvót nedostupné (backend). Není to
-// chyba zdroje, úloha skončí bez započítání neúspěchu a další průchod pokračuje od uloženého stavu.
+// chyba zdroje, úloha skončí bez započítání neúspěchu a další průchod pokračuje od uloženého stavu. waitMs je čekání,
+// které rozpočet přesáhlo (například sdílené Retry-After zdroje), aby volající odložil práci právě o ně. Bez úložiště je null.
 export class OutboundDeferred extends Error {
-  constructor(readonly reason: 'budget' | 'backend') {
+  constructor(
+    readonly reason: 'budget' | 'backend',
+    readonly waitMs: number | null = null,
+  ) {
     super(`odchozí volání odloženo: ${reason}`)
   }
 }
@@ -177,7 +181,7 @@ export class OutboundGateway<S extends string> {
       this.opts.metrics?.outboundThrottled(req.system, 'local')
       const waited = this.now() - started
       if (req.pool === 'realtime' && waited + result.waitMs > maxWait) throw this.opts.throttled(Math.max(1, Math.ceil(result.waitMs / 1000)))
-      if (req.pool === 'bulk' && req.deadline !== undefined && this.now() + result.waitMs > req.deadline) throw new OutboundDeferred('budget')
+      if (req.pool === 'bulk' && req.deadline !== undefined && this.now() + result.waitMs > req.deadline) throw new OutboundDeferred('budget', result.waitMs)
       await this.sleep(result.waitMs, req.signal)
     }
   }
@@ -211,7 +215,7 @@ export class OutboundGateway<S extends string> {
       }
       const elapsed = this.now() - started
       if (req.pool === 'realtime' && elapsed + waitMs > maxWait) throw this.opts.throttled(1)
-      if (req.pool === 'bulk' && req.deadline !== undefined && this.now() + waitMs > req.deadline) throw new OutboundDeferred('budget')
+      if (req.pool === 'bulk' && req.deadline !== undefined && this.now() + waitMs > req.deadline) throw new OutboundDeferred('budget', waitMs)
       await this.sleep(waitMs, req.signal)
     }
   }

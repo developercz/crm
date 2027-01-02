@@ -1,4 +1,5 @@
 import type { CrmConnection } from '../../platform/config.js'
+import { OutboundDeferred } from '@crm/outbound-gateway'
 import { PermanentError, RetryableError } from '../../platform/problem.js'
 import type { CrmType } from '../audience/index.js'
 
@@ -175,7 +176,11 @@ const PATHS: Record<CrmType, string> = { contact: '/v1/contacts', lead: '/v1/lea
 
 // Klient veřejného API CRM přes HTTP. Token client credentials platí nejvýš 5 minut a obnoví se před vypršením.
 // 429 a 503 respektují Retry-After, 5xx a chyba spojení se zopakují, 404 je záznam mimo rozsah.
-export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch): CrmClient {
+// observe dostane metodu a stav odpovědi (třída nebo přesně 429, error bez odpovědi) pro marketing_crm_requests_total.
+export type CrmCallObserver = (method: string, status: string) => void
+const statusLabel = (status: number) => (status === 429 ? '429' : `${Math.floor(status / 100)}xx`)
+
+export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch, observe: CrmCallObserver = () => {}): CrmClient {
   let token: { value: string; until: number } | null = null
 
   const accessToken = async (): Promise<string> => {
@@ -185,7 +190,8 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'client_credentials', client_id: conn.clientId, client_secret: conn.clientSecret }),
       signal: AbortSignal.timeout(conn.timeoutMs),
-    }).catch(() => {
+    }).catch((e: unknown) => {
+      if (e instanceof OutboundDeferred) throw new RetryableError(`crm_deferred_${e.reason}`, Math.max(1, Math.ceil((e.waitMs ?? 5000) / 1000)), true)
       throw new RetryableError('crm_token_unavailable')
     })
     if (!res.ok) throw new RetryableError(`crm_token_${res.status}`)
@@ -203,9 +209,13 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       redirect: 'error',
       signal: AbortSignal.timeout(conn.timeoutMs),
-    }).catch(() => {
+    }).catch((e: unknown) => {
+      // Brána odchozích volání volání neodeslala, protože CRM hlásí vyčerpanou kvótu klienta (ADR-324).
+      if (e instanceof OutboundDeferred) throw new RetryableError(`crm_deferred_${e.reason}`, Math.max(1, Math.ceil((e.waitMs ?? 5000) / 1000)), true)
+      observe(method, 'error')
       throw new RetryableError('crm_unavailable')
     })
+    observe(method, statusLabel(res.status))
     if (res.status === 401 && !retried) {
       token = null
       return call(method, path, body, extra, true, allow)
@@ -213,7 +223,9 @@ export function httpCrmClient(conn: CrmConnection, fetcher: typeof fetch = fetch
     if (res.status === 404) return null
     if (res.status === 429 || res.status === 503) {
       const ra = Number(res.headers.get('retry-after'))
-      throw new RetryableError(`crm_${res.status}`, Number.isFinite(ra) && ra > 0 ? ra : null)
+      // 429 znamená, že CRM požadavek nezpracovalo kvůli kvótě klienta. Je to odklad, ne neúspěšný pokus, jinak by
+      // trvalé omezení poslalo zprávy do dead letter. Sdílené čekání pro další volání zapsala brána (ADR-324).
+      throw new RetryableError(`crm_${res.status}`, Number.isFinite(ra) && ra > 0 ? ra : null, res.status === 429)
     }
     if (res.status >= 500) throw new RetryableError(`crm_${res.status}`)
     if (allow.includes(res.status)) return res

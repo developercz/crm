@@ -69,14 +69,31 @@ RFC 8058 vyžaduje, aby podpis DKIM pokrýval List-Unsubscribe a List-Unsubscrib
 
 ## Runbooky alertů
 
-### MarketingComplaintRateHigh, MarketingComplaintRateCritical, MarketingBounceRateHigh
+Míry odrazů a stížností jsou v procentech odeslaných zpráv za `reputation_window_hours` u tenantů s aspoň `reputation_min_sample` zprávami. Brána sama zpomalí (stav `slowed`, strop na `warmup_slowdown_percent`) nebo zastaví (`paused`). Stav, důvod, vzorek a míry s prahy ukáže `GET /v1/delivery/status` nebo obrazovka Stav doručení.
 
-Míry jsou v procentech odeslaných zpráv za `reputation_window_hours` u tenantů s aspoň `reputation_min_sample` zprávami. Brána sama zpomalí (stav `slowed`, strop na `warmup_slowdown_percent`) nebo zastaví (`paused`).
+### MarketingComplaintRateHigh
 
-1. `GET /v1/delivery/status` nebo obrazovka Stav doručení ve webu Marketingu: stav, důvod, vzorek a míry s prahy.
-2. Najít kampaň nebo segment s odrazy a stížnostmi (M8). Typicky starý nebo importovaný seznam.
-3. Segment vyčistit, adresy bez doručení déle než 12 měsíců vynechat. Stížnosti už jsou v potlačovacím seznamu.
-4. Při 0,3 % stížností se Gmail vrací ke zmírnění až po 7 dnech pod prahem, tempo snížit ručně politikou `warmup_daily_limits` nebo nechat ve stavu `slowed`.
+**Příčina.** Míra stížností hromadných zpráv dosáhla 0,1 %, nad tím Gmail zhoršuje doručování. Typicky starý nebo importovaný seznam, nečekaný obsah nebo příliš časté zprávy.
+
+**Diagnostika.** `marketing_delivery_reputation_rate{kind="complaint"}`, přehled kampaní s počty stížností (M8), `marketing_delivery_frequency_capped_total` ukáže, zda odběratelé dostávají mnoho zpráv.
+
+**Postup.** Najít kampaň nebo segment se stížnostmi, segment vyčistit a adresy bez doručení déle než 12 měsíců vynechat. Stížnosti už jsou v potlačovacím seznamu a souhlas s obchodním sdělením je odvolaný (P4). Při trvání zvážit ruční zastavení s kódem `reputation_investigation`.
+
+### MarketingComplaintRateCritical
+
+**Příčina.** Míra stížností dosáhla 0,3 %, Gmail a Yahoo přestávají zprávy doručovat. Brána tenanta hromadné odesílání zastavila (`paused`, důvod `complaint_rate`).
+
+**Diagnostika.** Stejně jako u MarketingComplaintRateHigh, navíc `marketing_delivery_warmup_transitions_total{to="paused"}` a audit `delivery.bulk_paused`.
+
+**Postup.** Neobnovovat, dokud není příčina odstraněná. Gmail se ke zmírnění vrací až po 7 dnech pod prahem. Po obnovení nechat stav `slowed` a tempo snížit politikou `warmup_daily_limits`. Obnovení podle MarketingBulkSendingPaused.
+
+### MarketingBounceRateHigh
+
+**Příčina.** Míra trvalých odrazů dosáhla 2 %. Seznam obsahuje neexistující adresy, často import bez ověření nebo starý segment.
+
+**Diagnostika.** `marketing_delivery_reputation_rate{kind="hard_bounce"}`, výsledky kampaní (`outcomes.bounced` v přehledu kampaně), `marketing_provider_events_total{type="hard_bounce"}`.
+
+**Postup.** Segment vyčistit, odražené adresy jsou už potlačené. Při 5 % brána zastaví odesílání sama (`bulk_bounce_rate_pause_percent`).
 
 ### MarketingBulkSendingPaused
 
@@ -84,7 +101,15 @@ Hromadné odesílání tenanta stojí, transakční zprávy jdou dál. Obnovení
 
 ### MarketingTransactionalQueueStuck
 
-Potvrzení odběru čekají déle než 15 minut. Zkontrolovat `sending_gate` ve stavu (blokace po obnově, `obnova-ze-zalohy.md`), alert `MarketingProviderAccountError`, `marketing_outbound_throttled_total{system="ses"}` a logy workeru. Bez Valkey transakční zprávy jdou lokálním bucketem, hromadné čekají (`MarketingQuotaBackendDown`).
+Potvrzení odběru čekají déle než 15 minut. Čekání pod touto hranicí spaluje rozpočet SLO odeslání (`observabilita.md#marketingtransactionalsendsloburn`). Zkontrolovat `sending_gate` ve stavu (blokace po obnově, `obnova-ze-zalohy.md`), alert `MarketingProviderAccountError`, `marketing_outbound_throttled_total{system="ses"}` a logy workeru. Bez Valkey transakční zprávy jdou lokálním bucketem, hromadné čekají (`MarketingQuotaBackendDown`).
+
+### MarketingBulkQueueStalled
+
+**Příčina.** Hromadné zprávy čekají déle než hodinu, přestože dnešní strop nahřívání není vyčerpaný a odesílání není zastavené. Vyčerpaný strop, okno odesílání řad a strop zpráv na odběratele zprávu odkládají záměrně a alert nespustí, protože odložená zpráva není splatná.
+
+**Diagnostika.** `marketing_delivery_queue_oldest_seconds{stream="bulk"}`, `marketing_delivery_warmup{measure="usage_ratio"}`, `MarketingWorkerStalled` pro smyčku `delivery.dispatch`, `MarketingOutboundBackendDown`, `marketing_outbound_wait_seconds{system="ses",pool="bulk"}` a `marketing_provider_limit{kind="per_second"}`. Kódy odkladu `SELECT last_error_code, count(*) FROM delivery.outgoing WHERE status = 'queued' AND stream = 'bulk' GROUP BY 1`.
+
+**Postup.** Zastavený dispečer nebo Valkey řešit podle jejich runbooků. Trvale plná rychlost účtu (`deferred_budget`, `throttled`) znamená, že objem kampaní překračuje limit poskytovatele. Požádat o vyšší limit SES nebo rozložit kampaně, zátěžový test ukazuje, že brána sama není úzkým hrdlem (`docs/marketing/data/vykon-odesilani.md`).
 
 ### MarketingDeliveryUncertain
 

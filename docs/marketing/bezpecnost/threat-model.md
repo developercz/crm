@@ -74,5 +74,9 @@
 | Profil odběratele v historii skóre | historie jen s body a zdrojem bez zprávy a odkazu, detail jen s mk:scoring:read_personal a auditem, výmaz smaže, odvolání souhlasu s měřením odebere body z měření, uchování politikou | ADR-312 |
 | Zahlcení CRM zápisy skóre | zápis až po předání a při změně aspoň o politiku, slévání podle příznaku, outbox s odstupem a Retry-After | ADR-313 |
 | Plánovač řad zatěžuje databázi s počtem běhů | výběr jen splatných běhů nad částečným indexem materializovanou CTE, vstup do segmentu po stránkách se stropem času dotazu | ADR-302, ADR-303 |
+| Osobní údaj nebo identifikátor v metrikách a jejich neomezená kardinalita | povolený seznam klíčů štítků, nahrazení hodnoty mimo tvar kódu, UUID, IP a URL hodnotou invalid, strop 200 řad na metriku, ukazatele bez štítku tenanta | ADR-321, `test/metrics-allowlist.test.ts` |
+| Adresa, token formuláře nebo id tenanta ve stopách OpenTelemetry | ruční instrumentace s povoleným seznamem atributů, šablona trasy místo URL, dotaz jen jako operace a tabulka, odchozí volání jen hostitel a port, baggage se nepřijímá | ADR-323, `test/tracing.test.ts` |
+| Tichá ztráta izolace tenantů změnou v databázi mezi nasazeními | ukazatel marketing_db_rls_problems a alert critical MarketingDbRlsViolation | ADR-241, ADR-322 |
+| Zahlcení CRM předáním a ztráta předání při omezení kvóty | volání CRM přes bránu odchozích volání se sdíleným Retry-After a RateLimit, 429 jako odklad bez započítání pokusu | ADR-324, `perf/handover.perf.ts` |
 
-Otevřené: OpenTelemetry v Marketingu, kontrola přístupnosti veřejných stránek v prohlížeči.
+Otevřené: kontrola přístupnosti veřejných stránek v prohlížeči.

@@ -25,7 +25,7 @@ def render():
     docs.append(ing('marketing-public', 'forms.dev', [('/v1/public', 'marketing-public')]))
     docs.append(ing('marketing-inbound', 'inbound.dev', [('/v1/inbound', 'marketing-inbound')]))
     docs.append({'kind': 'ExternalSecret', 'metadata': {'name': 'marketing-inbound', 'namespace': ns}, 'spec': {'secretStoreRef': {'name': 'marketing'}, 'data': [{'secretKey': 'DATABASE_URL', 'remoteRef': {'key': 'marketing/api'}}]}})
-    docs.append({'kind': 'PrometheusRule', 'metadata': {'name': 'marketing', 'namespace': ns}, 'spec': {'groups': [{'name': 'g', 'rules': [{'alert': 'A', 'expr': 'vector(1)', 'labels': {'severity': 'warning'}, 'annotations': {'summary': 's', 'runbook': 'docs/marketing/provoz/provoz.md'}}]}]}})
+    docs.append({'kind': 'PrometheusRule', 'metadata': {'name': 'marketing', 'namespace': ns}, 'spec': {'groups': [{'name': 'g', 'rules': [{'alert': 'MarketingDeadLetter', 'expr': 'vector(1)', 'labels': {'severity': 'warning'}, 'annotations': {'summary': 's', 'runbook': 'docs/marketing/provoz/provoz.md', 'runbook_url': 'https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingdeadletter'}}]}]}})
     return docs
 
 
@@ -84,6 +84,17 @@ class CheckMarketingTest(unittest.TestCase):
         errors = self.mutate(fn)
         self.assertTrue(any('default-deny' in e for e in errors))
         self.assertTrue(any('runbook' in e for e in errors))
+
+    def test_runbook_url_and_section(self):
+        def wrong_url(d):
+            next(x for x in d if x['kind'] == 'PrometheusRule')['spec']['groups'][0]['rules'][0]['annotations']['runbook_url'] = 'https://example.com/runbook'
+        self.assertTrue(any('runbook_url musí být' in e for e in self.mutate(wrong_url)))
+
+        def no_section(d):
+            rule = next(x for x in d if x['kind'] == 'PrometheusRule')['spec']['groups'][0]['rules'][0]
+            rule['alert'] = 'MarketingNeexistujici'
+            rule['annotations']['runbook_url'] = 'https://github.com/developercz/crm/blob/main/docs/marketing/provoz/provoz.md#marketingneexistujici'
+        self.assertTrue(any('nemá oddíl ### MarketingNeexistujici' in e for e in self.mutate(no_section)))
 
     def test_ses_secrets_only_for_worker(self):
         def fn(d):

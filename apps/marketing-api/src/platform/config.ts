@@ -41,6 +41,8 @@ export type Config = {
   sequenceSteps: { batch: number }
   // Nejvyšší počet podů procesu. Při výpadku Valkey dostane pod jen díl limitu transakčních zpráv (ADR-163 bod 4).
   maxReplicas: number
+  // Strop spojení poolu Postgresu v podu, metrika marketing_db_pool_connections ukazuje vytížení (ADR-321).
+  databasePoolMax: number
   journals: { consent: S3JournalConfig; erasure: S3JournalConfig } | null
 }
 
@@ -167,5 +169,6 @@ export function loadConfig(env: Env = process.env): Config {
     dispatch: { concurrency: integer(env, 'DELIVERY_CONCURRENCY', 4, 1, 64), budgetMs: integer(env, 'DELIVERY_BUDGET_MS', 10000, 1000, 60000), batch: integer(env, 'DELIVERY_BATCH', 50, 1, 500) },
     sequenceSteps: { batch: integer(env, 'SEQUENCE_STEP_BATCH', 50, 1, 500) },
     maxReplicas: integer(env, 'MAX_REPLICAS', 4, 1, 100),
+    databasePoolMax: integer(env, 'DATABASE_POOL_MAX', 10, 1, 100),
   }
 }

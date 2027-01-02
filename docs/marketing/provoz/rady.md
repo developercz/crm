@@ -35,8 +35,18 @@ Odhlášení, odvolání souhlasu s účelem řady, potlačení, zámek výmazu,
 ## Diagnostika
 
 - Běh stojí: `SELECT step_id, step_state, due_at, lease_until, attempts FROM sequences.runs WHERE id = ...` v transakci s tenantem. Stav `waiting_delivery` čeká na výsledek zprávy v `delivery.outgoing` (`ref_id` je id běhu), `crm_pending` na zápis do CRM.
-- Zpoždění plánovače: metrika `marketing_sequence_steps_total` podle druhu a výsledku a `marketing_sequence_runs_total` podle události a důvodu konce. Alert na zpoždění kroků přijde s M13.
+- Zpoždění plánovače: `marketing_sequence_steps_due` (splatné kroky a stáří nejstaršího), `marketing_sequence_steps_total` podle druhu a výsledku a `marketing_sequence_runs_total` podle události a důvodu konce. Alert MarketingSequenceStepsDelayed níže.
 - Chyba zpracování běhu se neztratí: běh dostane splatnost za 5 minut a log `chyba zpracování běhu řady` s typem chyby bez údajů odběratele.
+
+## Runbooky alertů
+
+### MarketingSequenceStepsDelayed
+
+**Příčina.** Splatné kroky běhů řad čekají na plánovač déle než 15 minut. Plánovač stojí, průchod je pomalý (velký počet splatných běhů najednou, například po vstupu velkého segmentu) nebo zpracování běhů opakovaně selhává. Běhy čekající na okno odesílání, na čas nebo na událost mají splatnost v budoucnu a do zpoždění se nepočítají.
+
+**Diagnostika.** `marketing_sequence_steps_due` podle `measure` (count a oldest_seconds), `MarketingWorkerStalled` pro smyčku `sequences.steps`, `marketing_worker_loop_duration_seconds{loop="sequences.steps"}`, log `chyba zpracování běhu řady`. Rozložení splatných běhů `SELECT sequence_id, step_state, count(*) FROM sequences.runs WHERE status = 'active' AND due_at <= now() GROUP BY 1, 2`.
+
+**Postup.** Zastavený plánovač podle `provoz.md#marketingworkerstalled`. Velký počet splatných běhů zpracuje plánovač postupně po `SEQUENCE_STEP_BATCH` za sekundu na pod. Při trvalé zátěži zvýšit `SEQUENCE_STEP_BATCH` (nejvýš 500) nebo přidat pod workeru, výběr se dělí přes SKIP LOCKED. Opakovanou chybu jedné řady řešit pozastavením řady a opravou definice.
 
 ## Měření v e-mailech řad
 

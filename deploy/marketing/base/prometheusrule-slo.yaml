@@ -1,0 +1,225 @@
+# SLO Marketingu (ADR-320). Pravidla záznamů a alerty spalování rozpočtu chyb multi-window multi-burn-rate podle
+# Google SRE Workbook (kapitola Alerting on SLOs), stejně jako SLO API CRM (deploy/base/prometheusrule-slo.yaml).
+# - API (proces api): 99,5 % odpovědí bez 5xx za 30 dní, rozpočet 0,5 %.
+# - Veřejný host (proces public, formuláře a odhlášení): 99,9 % za 30 dní, rozpočet 0,1 % (plán oddíl 15).
+#   4xx včetně 429 chybou nejsou, požadavky mimo kontrakt (operation="unmatched") se nepočítají.
+# - Odeslání: 99 % transakčních zpráv přijme poskytovatel do 5 minut od zařazení do brány (rozpočet 1 %)
+#   a 99,9 % zpráv obou proudů neskončí ve stavu failed (rozpočet 0,1 %).
+# - Doručení událostí: 99 % událostí poskytovatele se zpracuje do 15 minut od vzniku u poskytovatele (rozpočet 1 %).
+# - Předání do CRM: 99 % předání skončí zápisem v CRM do hodiny od požadavku (rozpočet 1 %).
+# Výpočet je za namespace, každé prostředí má svůj SLO. Okno 30 dní vyžaduje retenci Promethea aspoň 30 dní. Rychlé
+# spalování API a veřejného hostu je critical, pomalé warning. SLO zpoždění mají jeden alert warning pro rychlé
+# a střední spalování, protože dlouhé čekání hlídají přímo alerty front v prometheusrule.yaml. Jednotkové testy jsou
+# v deploy/prometheus/marketing/slo-test.yaml. Postup je v docs/marketing/provoz/observabilita.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: marketing-slo
+spec:
+  groups:
+    - name: marketing-slo-availability
+      interval: 30s
+      rules:
+        - record: marketing:http_requests:rate5m
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[5m]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate5m
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[5m])) or (marketing:http_requests:rate5m * 0)
+        - record: marketing:http_error_ratio:rate5m
+          expr: marketing:http_errors:rate5m / marketing:http_requests:rate5m
+        - record: marketing:http_requests:rate30m
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[30m]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate30m
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[30m])) or (marketing:http_requests:rate30m * 0)
+        - record: marketing:http_error_ratio:rate30m
+          expr: marketing:http_errors:rate30m / marketing:http_requests:rate30m
+        - record: marketing:http_requests:rate1h
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[1h]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate1h
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[1h])) or (marketing:http_requests:rate1h * 0)
+        - record: marketing:http_error_ratio:rate1h
+          expr: marketing:http_errors:rate1h / marketing:http_requests:rate1h
+        - record: marketing:http_requests:rate2h
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[2h]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate2h
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[2h])) or (marketing:http_requests:rate2h * 0)
+        - record: marketing:http_error_ratio:rate2h
+          expr: marketing:http_errors:rate2h / marketing:http_requests:rate2h
+        - record: marketing:http_requests:rate6h
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[6h]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate6h
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[6h])) or (marketing:http_requests:rate6h * 0)
+        - record: marketing:http_error_ratio:rate6h
+          expr: marketing:http_errors:rate6h / marketing:http_requests:rate6h
+        - record: marketing:http_requests:rate1d
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[1d]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate1d
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[1d])) or (marketing:http_requests:rate1d * 0)
+        - record: marketing:http_error_ratio:rate1d
+          expr: marketing:http_errors:rate1d / marketing:http_requests:rate1d
+        - record: marketing:http_requests:rate3d
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[3d]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate3d
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[3d])) or (marketing:http_requests:rate3d * 0)
+        - record: marketing:http_error_ratio:rate3d
+          expr: marketing:http_errors:rate3d / marketing:http_requests:rate3d
+        - record: marketing:http_requests:rate30d
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched"}[30d]))
+        # Bez jediné chyby by součet chyb neexistoval a podíl by chyběl, proto doplnění nulou podle provozu.
+        - record: marketing:http_errors:rate30d
+          expr: sum by (namespace, process) (rate(marketing_http_requests_total{process=~"api|public",operation!="unmatched",status=~"5.."}[30d])) or (marketing:http_requests:rate30d * 0)
+        - record: marketing:http_error_ratio:rate30d
+          expr: marketing:http_errors:rate30d / marketing:http_requests:rate30d
+        # Zbývající rozpočet chyb za 30 dní, 1 je celý rozpočet, 0 a méně znamená porušený SLO.
+        - record: marketing:http_error_budget_remaining:ratio30d
+          expr: 1 - marketing:http_error_ratio:rate30d{process="api"} / 0.005 or 1 - marketing:http_error_ratio:rate30d{process="public"} / 0.001
+        - alert: MarketingApiErrorBudgetBurnFast
+          expr: |
+            (marketing:http_error_ratio:rate1h{process="api"} > 0.072 and marketing:http_error_ratio:rate5m{process="api"} > 0.072)
+              or (marketing:http_error_ratio:rate6h{process="api"} > 0.03 and marketing:http_error_ratio:rate30m{process="api"} > 0.03)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: API Marketingu rychle spaluje rozpočet chyb SLO 99,5 %
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingapierrorbudgetburnfast
+        - alert: MarketingApiErrorBudgetBurnSlow
+          expr: |
+            (marketing:http_error_ratio:rate1d{process="api"} > 0.015 and marketing:http_error_ratio:rate2h{process="api"} > 0.015)
+              or (marketing:http_error_ratio:rate3d{process="api"} > 0.005 and marketing:http_error_ratio:rate6h{process="api"} > 0.005)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: API Marketingu pomalu spaluje rozpočet chyb SLO 99,5 %
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingapierrorbudgetburnslow
+        - alert: MarketingPublicErrorBudgetBurnFast
+          expr: |
+            (marketing:http_error_ratio:rate1h{process="public"} > 0.0144 and marketing:http_error_ratio:rate5m{process="public"} > 0.0144)
+              or (marketing:http_error_ratio:rate6h{process="public"} > 0.006 and marketing:http_error_ratio:rate30m{process="public"} > 0.006)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Veřejný host Marketingu (formuláře a odhlášení) rychle spaluje rozpočet chyb SLO 99,9 %
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingpublicerrorbudgetburnfast
+        - alert: MarketingPublicErrorBudgetBurnSlow
+          expr: |
+            (marketing:http_error_ratio:rate1d{process="public"} > 0.003 and marketing:http_error_ratio:rate2h{process="public"} > 0.003)
+              or (marketing:http_error_ratio:rate3d{process="public"} > 0.001 and marketing:http_error_ratio:rate6h{process="public"} > 0.001)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Veřejný host Marketingu (formuláře a odhlášení) pomalu spaluje rozpočet chyb SLO 99,9 %
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingpublicerrorbudgetburnslow
+    - name: marketing-slo-transactional-send
+      interval: 30s
+      rules:
+        - record: marketing:transactional_send_slow:ratio_rate5m
+          expr: 1 - sum by (namespace) (rate(marketing_delivery_send_delay_seconds_bucket{stream="transactional",le="300"}[5m])) / sum by (namespace) (rate(marketing_delivery_send_delay_seconds_count{stream="transactional"}[5m]))
+        - record: marketing:transactional_send_slow:ratio_rate30m
+          expr: 1 - sum by (namespace) (rate(marketing_delivery_send_delay_seconds_bucket{stream="transactional",le="300"}[30m])) / sum by (namespace) (rate(marketing_delivery_send_delay_seconds_count{stream="transactional"}[30m]))
+        - record: marketing:transactional_send_slow:ratio_rate1h
+          expr: 1 - sum by (namespace) (rate(marketing_delivery_send_delay_seconds_bucket{stream="transactional",le="300"}[1h])) / sum by (namespace) (rate(marketing_delivery_send_delay_seconds_count{stream="transactional"}[1h]))
+        - record: marketing:transactional_send_slow:ratio_rate6h
+          expr: 1 - sum by (namespace) (rate(marketing_delivery_send_delay_seconds_bucket{stream="transactional",le="300"}[6h])) / sum by (namespace) (rate(marketing_delivery_send_delay_seconds_count{stream="transactional"}[6h]))
+        - record: marketing:transactional_send_slow:ratio_rate30d
+          expr: 1 - sum by (namespace) (rate(marketing_delivery_send_delay_seconds_bucket{stream="transactional",le="300"}[30d])) / sum by (namespace) (rate(marketing_delivery_send_delay_seconds_count{stream="transactional"}[30d]))
+        # Transakční zpráva přijatá poskytovatelem později než 5 minut od zařazení do brány je chyba SLO.
+        - alert: MarketingTransactionalSendSloBurn
+          expr: |
+            (marketing:transactional_send_slow:ratio_rate1h > 0.144 and marketing:transactional_send_slow:ratio_rate5m > 0.144)
+              or (marketing:transactional_send_slow:ratio_rate6h > 0.06 and marketing:transactional_send_slow:ratio_rate30m > 0.06)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Potvrzovací e-maily odchází pomaleji než za 5 minut a spalují rozpočet SLO odeslání
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingtransactionalsendsloburn
+    - name: marketing-slo-delivery-failed
+      interval: 30s
+      rules:
+        - record: marketing:delivery_failed:ratio_rate5m
+          expr: (sum by (namespace) (rate(marketing_messages_total{outcome="dead"}[5m])) or sum by (namespace) (rate(marketing_messages_total{outcome="sent"}[5m])) * 0) / sum by (namespace) (rate(marketing_messages_total{outcome=~"sent|dead"}[5m]))
+        - record: marketing:delivery_failed:ratio_rate30m
+          expr: (sum by (namespace) (rate(marketing_messages_total{outcome="dead"}[30m])) or sum by (namespace) (rate(marketing_messages_total{outcome="sent"}[30m])) * 0) / sum by (namespace) (rate(marketing_messages_total{outcome=~"sent|dead"}[30m]))
+        - record: marketing:delivery_failed:ratio_rate1h
+          expr: (sum by (namespace) (rate(marketing_messages_total{outcome="dead"}[1h])) or sum by (namespace) (rate(marketing_messages_total{outcome="sent"}[1h])) * 0) / sum by (namespace) (rate(marketing_messages_total{outcome=~"sent|dead"}[1h]))
+        - record: marketing:delivery_failed:ratio_rate6h
+          expr: (sum by (namespace) (rate(marketing_messages_total{outcome="dead"}[6h])) or sum by (namespace) (rate(marketing_messages_total{outcome="sent"}[6h])) * 0) / sum by (namespace) (rate(marketing_messages_total{outcome=~"sent|dead"}[6h]))
+        - record: marketing:delivery_failed:ratio_rate30d
+          expr: (sum by (namespace) (rate(marketing_messages_total{outcome="dead"}[30d])) or sum by (namespace) (rate(marketing_messages_total{outcome="sent"}[30d])) * 0) / sum by (namespace) (rate(marketing_messages_total{outcome=~"sent|dead"}[30d]))
+        # Zpráva ve stavu failed po vyčerpání pokusů je chyba SLO odeslání. Přeskočení pro souhlas, potlačení nebo výmaz chybou není.
+        - alert: MarketingDeliveryFailureSloBurn
+          expr: |
+            (marketing:delivery_failed:ratio_rate1h > 0.0144 and marketing:delivery_failed:ratio_rate5m > 0.0144)
+              or (marketing:delivery_failed:ratio_rate6h > 0.006 and marketing:delivery_failed:ratio_rate30m > 0.006)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Podíl zpráv ve stavu failed spaluje rozpočet SLO odeslání 99,9 %
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingdeliveryfailuresloburn
+    - name: marketing-slo-provider-events
+      interval: 30s
+      rules:
+        - record: marketing:provider_events_slow:ratio_rate5m
+          expr: 1 - sum by (namespace) (rate(marketing_provider_event_delay_seconds_bucket{le="900"}[5m])) / sum by (namespace) (rate(marketing_provider_event_delay_seconds_count{}[5m]))
+        - record: marketing:provider_events_slow:ratio_rate30m
+          expr: 1 - sum by (namespace) (rate(marketing_provider_event_delay_seconds_bucket{le="900"}[30m])) / sum by (namespace) (rate(marketing_provider_event_delay_seconds_count{}[30m]))
+        - record: marketing:provider_events_slow:ratio_rate1h
+          expr: 1 - sum by (namespace) (rate(marketing_provider_event_delay_seconds_bucket{le="900"}[1h])) / sum by (namespace) (rate(marketing_provider_event_delay_seconds_count{}[1h]))
+        - record: marketing:provider_events_slow:ratio_rate6h
+          expr: 1 - sum by (namespace) (rate(marketing_provider_event_delay_seconds_bucket{le="900"}[6h])) / sum by (namespace) (rate(marketing_provider_event_delay_seconds_count{}[6h]))
+        - record: marketing:provider_events_slow:ratio_rate30d
+          expr: 1 - sum by (namespace) (rate(marketing_provider_event_delay_seconds_bucket{le="900"}[30d])) / sum by (namespace) (rate(marketing_provider_event_delay_seconds_count{}[30d]))
+        # Událost poskytovatele zpracovaná později než 15 minut od vzniku je chyba SLO (zpoždění SNS, hostu inbound nebo workeru).
+        - alert: MarketingProviderEventsSloBurn
+          expr: |
+            (marketing:provider_events_slow:ratio_rate1h > 0.144 and marketing:provider_events_slow:ratio_rate5m > 0.144)
+              or (marketing:provider_events_slow:ratio_rate6h > 0.06 and marketing:provider_events_slow:ratio_rate30m > 0.06)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Události poskytovatele se zpracovávají později než za 15 minut a spalují rozpočet SLO
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketingprovidereventssloburn
+    - name: marketing-slo-handover
+      interval: 30s
+      rules:
+        - record: marketing:handover_slow:ratio_rate5m
+          expr: 1 - sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_bucket{le="3600"}[5m])) / sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_count{}[5m]))
+        - record: marketing:handover_slow:ratio_rate30m
+          expr: 1 - sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_bucket{le="3600"}[30m])) / sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_count{}[30m]))
+        - record: marketing:handover_slow:ratio_rate1h
+          expr: 1 - sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_bucket{le="3600"}[1h])) / sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_count{}[1h]))
+        - record: marketing:handover_slow:ratio_rate6h
+          expr: 1 - sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_bucket{le="3600"}[6h])) / sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_count{}[6h]))
+        - record: marketing:handover_slow:ratio_rate30d
+          expr: 1 - sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_bucket{le="3600"}[30d])) / sum by (namespace) (rate(marketing_scoring_handover_duration_seconds_count{}[30d]))
+        # Předání dokončené později než hodinu od požadavku je chyba SLO. Předání, které nedoběhne vůbec, hlásí MarketingHandoverDelayed.
+        - alert: MarketingHandoverSloBurn
+          expr: |
+            (marketing:handover_slow:ratio_rate1h > 0.144 and marketing:handover_slow:ratio_rate5m > 0.144)
+              or (marketing:handover_slow:ratio_rate6h > 0.06 and marketing:handover_slow:ratio_rate30m > 0.06)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Předání do CRM trvají déle než hodinu a spalují rozpočet SLO předání
+            runbook: docs/marketing/provoz/observabilita.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/observabilita.md#marketinghandoversloburn

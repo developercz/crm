@@ -1,13 +1,15 @@
 import { Kysely, PostgresDialect, sql, type ColumnType, type Generated, type Transaction } from 'kysely'
 import pg from 'pg'
+import { instrumentPgClient } from './tracing.js'
 
 // Typy tabulek Marketingu podle migrací. Modul přistupuje jen do svého schématu, hlídá to architektonický test (ADR-35, ADR-240).
 type Ts = ColumnType<Date, Date | string | undefined, Date | string>
 type TsNull = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
 type Json<T = unknown> = ColumnType<T, string, string>
+type OptText = ColumnType<string | null, string | null | undefined, string | null>
 
 export type Database = {
-  'platform.outbox': { tenant_id: string; id: Generated<string>; type: string; payload: Json; status: Generated<string>; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; last_error_code: string | null; correlation_id: string | null; created_at: Ts; done_at: TsNull }
+  'platform.outbox': { tenant_id: string; id: Generated<string>; type: string; payload: Json; status: Generated<string>; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; last_error_code: string | null; correlation_id: string | null; created_at: Ts; done_at: TsNull; traceparent: OptText }
   'platform.inbox': { tenant_id: string; id: Generated<string>; source: string; sender_event_id: string; type: string; payload: Json; status: Generated<string>; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; last_error_code: string | null; received_at: Ts; processed_at: TsNull }
   'platform.job_runs': { tenant_id: string; job: string; next_run_at: Ts; last_started_at: TsNull; last_finished_at: TsNull; last_error_code: string | null; lease_until: TsNull }
   'tenants.tenants': { id: string; key: string; name: string; default_locale: string; time_zone: string; status: string; created_at: Ts }
@@ -32,7 +34,7 @@ export type Database = {
   'delivery.doi_daily': { tenant_id: string; email_hash: Buffer; day: ColumnType<string, string, string>; count: number }
   'delivery.soft_bounces': { tenant_id: string; email_hash: Buffer; occurred_at: Ts; provider_event_id: string }
   'delivery.sending_gate': { tenant_id: string; state: string; restore_point: TsNull; changed_at: Ts }
-  'delivery.outgoing': { tenant_id: string; id: string; dedupe_key: string; stream: string; kind: string; subscriber_id: string | null; purpose_key: string | null; ref_id: string | null; params: Json<Record<string, unknown>>; status: Generated<string>; skip_reason: string | null; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; usage_day: ColumnType<string | null, string | null | undefined, string | null>; email_hash: Buffer | null; provider_message_id: string | null; last_error_code: string | null; outcome: string | null; created_at: Ts; sending_at: TsNull; sent_at: TsNull }
+  'delivery.outgoing': { tenant_id: string; id: string; dedupe_key: string; stream: string; kind: string; subscriber_id: string | null; purpose_key: string | null; ref_id: string | null; params: Json<Record<string, unknown>>; status: Generated<string>; skip_reason: string | null; attempts: Generated<number>; available_at: Ts; lease_until: TsNull; usage_day: ColumnType<string | null, string | null | undefined, string | null>; email_hash: Buffer | null; provider_message_id: string | null; last_error_code: string | null; outcome: string | null; created_at: Ts; sending_at: TsNull; sent_at: TsNull; traceparent: OptText }
   'delivery.events': { tenant_id: string; provider_event_id: string; message_id: string | null; stream: string | null; type: string; subtype: string | null; occurred_at: Ts; received_at: Ts }
   'delivery.daily_usage': { tenant_id: string; day: ColumnType<string, string, string>; stream: string; sent: number }
   'delivery.warmup': { tenant_id: string; state: Generated<string>; reason: string | null; started_on: ColumnType<string | null, string | null | undefined, string | null>; current_day: ColumnType<string | null, string | null | undefined, string | null>; day_index: Generated<number>; evaluated_since: TsNull; bounce_rate: ColumnType<string | null, number | null | undefined, number | null>; complaint_rate: ColumnType<string | null, number | null | undefined, number | null>; sample: Generated<number>; evaluated_at: TsNull; changed_at: Ts; changed_by: string | null; version: Generated<number> }
@@ -80,7 +82,20 @@ export type TenantTx = Transaction<Database> & { readonly tenantId: string }
 
 export function createDb(connectionString: string, opts: { max?: number } = {}): { db: Db; pool: pg.Pool } {
   const pool = new pg.Pool({ connectionString, max: opts.max ?? 10 })
+  // Každé spojení poolu dostane spany dotazů (ADR-323). Bez aktivního spanu dotaz projde beze změny.
+  const server = serverOf(connectionString)
+  pool.on('connect', (client) => instrumentPgClient(client as never, server))
   return { db: new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }), pool }
+}
+
+// Hostitel a port databáze pro atributy spanů, bez uživatele a hesla.
+function serverOf(connectionString: string): { address?: string; port?: number } {
+  try {
+    const u = new URL(connectionString)
+    return { ...(u.hostname ? { address: u.hostname } : {}), port: Number(u.port || 5432) }
+  } catch {
+    return {}
+  }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

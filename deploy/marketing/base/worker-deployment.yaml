@@ -44,6 +44,9 @@ spec:
           env:
             - name: MARKETING_PROCESS
               value: worker
+            # Jméno služby ve stopách OpenTelemetry podle procesu (ADR-323).
+            - name: OTEL_SERVICE_NAME
+              value: marketing-worker
           envFrom:
             - configMapRef:
                 name: marketing

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import { OutboundDeferred } from '@crm/outbound-gateway'
+import { SpanKind, trace } from '@opentelemetry/api'
+import { currentTraceparent, linkFromTraceparent, markError, withSpan } from '../../platform/tracing.js'
 import { writeAudit } from '../../platform/audit.js'
 import type { TenantKeys } from '../../platform/crypto.js'
 import { normalizeEmail } from '../../platform/crypto.js'
@@ -23,6 +25,7 @@ import type { SendRates } from './rates.js'
 import { evaluateReputation, todaysBulkLimit, type ReputationPolicies } from './reputation.js'
 import type { Senders } from '../../platform/config.js'
 import type { SegmentFieldProvider } from '../../platform/segment-sql.js'
+import { deliveryGauges } from './gauges.js'
 
 // Port poskytovatele pro moduly, které skládají zprávy (testovací odeslání šablony, ADR-263).
 export { TransportUnavailable, type EmailTransport } from './transport.js'
@@ -34,7 +37,9 @@ export { TransportUnavailable, type EmailTransport } from './transport.js'
 export type SuppressionReason = 'manual' | 'hard_bounce' | 'soft_bounce' | 'complaint' | 'erasure'
 export type Stream = 'transactional' | 'bulk'
 
-export type OutgoingEntry = { id: string; kind: string; stream: Stream; subscriberId: string | null; purposeKey: string | null; refId: string | null; params: Record<string, unknown>; attempts: number }
+// queuedAt je čas zařazení do brány odesílání, od něj se měří zpoždění odeslání (ADR-320). Odklad kvůli limitu posouvá
+// splatnost, proto se zpoždění neměří od ní.
+export type OutgoingEntry = { id: string; kind: string; stream: Stream; subscriberId: string | null; purposeKey: string | null; refId: string | null; params: Record<string, unknown>; attempts: number; queuedAt?: Date; traceparent?: string | null }
 
 // Obsah zprávy skládá modul, který ji zařadil, těsně před odesláním. Adresu příjemce dává jen zpráva bez odběratele
 // (testovací odeslání na adresu uživatele), jinak ji bere doručení z odběratele.
@@ -180,6 +185,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
           outcome: null,
           sending_at: null,
           sent_at: null,
+          traceparent: currentTraceparent(),
         })
         .onConflict((oc) => oc.columns(['tenant_id', 'dedupe_key']).doNothing())
         .returning('id')
@@ -371,11 +377,28 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
 
   type Signal = 'continue' | 'stop_stream' | 'stop_tenant'
 
-  async function processEntry(tenantId: string, entry: OutgoingEntry, deadline: number, maxAttempts: number): Promise<Signal> {
+  // Odeslání zprávy je samostatná stopa s odkazem na stopu modulu, který zprávu zařadil (ADR-323). Potomci jsou dotazy
+  // kontrol a volání poskytovatele přes bránu odchozích volání. Výsledek je kód z metriky marketing_messages_total.
+  const processEntry = (tenantId: string, entry: OutgoingEntry, deadline: number, maxAttempts: number): Promise<Signal> =>
+    withSpan(
+      `send ${entry.kind}`,
+      { kind: SpanKind.CONSUMER, root: true, links: linkFromTraceparent(entry.traceparent ?? null), attributes: { 'messaging.system': 'postgresql', 'messaging.operation.type': 'process', 'messaging.operation.name': 'send', 'messaging.destination.name': `delivery.outgoing.${entry.stream}`, 'messaging.message.id': entry.id, 'marketing.delivery.stream': entry.stream, 'marketing.delivery.kind': entry.kind } },
+      () => processEntryInner(tenantId, entry, deadline, maxAttempts),
+    )
+
+  const outcomeOnSpan = (outcome: string, e?: unknown) => {
+    const span = trace.getActiveSpan()
+    if (!span) return
+    span.setAttribute('marketing.delivery.outcome', outcome)
+    if (e !== undefined) markError(span, e)
+  }
+
+  async function processEntryInner(tenantId: string, entry: OutgoingEntry, deadline: number, maxAttempts: number): Promise<Signal> {
     let prepared: Prepared
     try {
       prepared = await withTenant(deps.db, tenantId, (tx) => prepare(tx, entry))
     } catch (e) {
+      outcomeOnSpan('prepare_error', e)
       log('chyba přípravy zprávy', { err_type: (e as Error).name, kind: entry.kind })
       await withTenant(deps.db, tenantId, async (tx) => {
         await releaseUsage(tx, entry)
@@ -384,6 +407,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
       return 'continue'
     }
     if ('skip' in prepared) {
+      outcomeOnSpan(`skipped_${prepared.skip}`)
       await settleSkip(tenantId, entry, prepared.skip)
       return 'continue'
     }
@@ -399,6 +423,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
           .execute()
       })
       deps.metrics?.messagesSent.inc({ kind: entry.kind, stream: entry.stream, outcome: `deferred_${prepared.defer}` })
+      outcomeOnSpan(`deferred_${prepared.defer}`)
       return 'continue'
     }
     if ('requeue' in prepared) {
@@ -408,26 +433,33 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
       })
       return 'stop_tenant'
     }
+    const started = performance.now()
     try {
       const sent = await deps.transport.send({ messageId: entry.id, tenantId, stream: entry.stream, kind: entry.kind, ...prepared.message }, { deadline })
+      deps.metrics?.deliveryProviderDuration.observe({ stream: entry.stream }, (performance.now() - started) / 1000)
+      if (entry.queuedAt) deps.metrics?.deliverySendDelay.observe({ stream: entry.stream }, Math.max(0, (Date.now() - entry.queuedAt.getTime()) / 1000))
       await withTenant(deps.db, tenantId, async (tx) => {
         await tx.updateTable('delivery.outgoing').set({ status: 'sent', provider_message_id: sent.providerMessageId, sent_at: new Date(), lease_until: null, last_error_code: null }).where('id', '=', entry.id).execute()
         await composers.get(entry.kind)?.settle?.(tx, entry, { status: 'sent', providerMessageId: sent.providerMessageId })
       })
       deps.metrics?.messagesSent.inc({ kind: entry.kind, stream: entry.stream, outcome: 'sent' })
+      outcomeOnSpan('sent')
       return 'continue'
     } catch (e) {
       if (e instanceof OutboundDeferred || e instanceof OutboundThrottled) {
         await withTenant(deps.db, tenantId, async (tx) => {
           await releaseUsage(tx, entry)
-          await requeue(tx, entry, e instanceof OutboundDeferred ? `deferred_${e.reason}` : 'throttled', e instanceof OutboundThrottled ? e.retryAfterSeconds : 1, false)
+          // Odklad o čekání, které rozpočet dispečera přesáhlo, aby se zpráva nebrala dřív, než brána pustí další volání.
+          await requeue(tx, entry, e instanceof OutboundDeferred ? `deferred_${e.reason}` : 'throttled', e instanceof OutboundThrottled ? e.retryAfterSeconds : Math.max(1, Math.ceil((e.waitMs ?? 1000) / 1000)), false)
         })
         deps.metrics?.messagesSent.inc({ kind: entry.kind, stream: entry.stream, outcome: 'deferred' })
+        outcomeOnSpan('deferred')
         return 'stop_stream'
       }
       const err = e instanceof TransportUnavailable ? e : new TransportUnavailable('internal', 'unavailable')
       if (!(e instanceof TransportUnavailable)) log('chyba odeslání zprávy', { err_type: (e as Error).name, kind: entry.kind })
       deps.metrics?.messagesSent.inc({ kind: entry.kind, stream: entry.stream, outcome: `failed_${err.kind}` })
+      outcomeOnSpan(`failed_${err.kind}`, err)
       if (err.kind === 'rejected') {
         await settleSkip(tenantId, entry, 'provider_rejected', err.code)
         return 'continue'
@@ -486,7 +518,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
         if (cap.remaining !== null) limit = Math.min(limit, cap.remaining)
         if (limit <= 0) return { entries: [], stop: 'stream' }
       }
-      const rows = await sql<{ id: string; kind: string; stream: Stream; subscriber_id: string | null; purpose_key: string | null; ref_id: string | null; params: Record<string, unknown>; attempts: number }>`
+      const rows = await sql<{ id: string; kind: string; stream: Stream; subscriber_id: string | null; purpose_key: string | null; ref_id: string | null; params: Record<string, unknown>; attempts: number; created_at: Date; traceparent: string | null }>`
         WITH picked AS MATERIALIZED (
           SELECT tenant_id, id FROM delivery.outgoing
            WHERE status = 'queued' AND stream = ${stream} AND available_at <= now()
@@ -494,12 +526,12 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
         UPDATE delivery.outgoing o SET status = 'sending', lease_until = now() + make_interval(secs => ${LEASE_SECONDS}), attempts = o.attempts + 1,
                usage_day = ${today}::date, sending_at = now(), email_hash = NULL
           FROM picked WHERE o.tenant_id = picked.tenant_id AND o.id = picked.id
-        RETURNING o.id, o.kind, o.stream, o.subscriber_id, o.purpose_key, o.ref_id, o.params, o.attempts`.execute(tx)
+        RETURNING o.id, o.kind, o.stream, o.subscriber_id, o.purpose_key, o.ref_id, o.params, o.attempts, o.created_at, o.traceparent`.execute(tx)
       if (rows.rows.length) {
         await sql`INSERT INTO delivery.daily_usage (tenant_id, day, stream, sent) VALUES (${tenantId}, ${today}::date, ${stream}, ${rows.rows.length})
                   ON CONFLICT (tenant_id, day, stream) DO UPDATE SET sent = delivery.daily_usage.sent + ${rows.rows.length}`.execute(tx)
       }
-      return { entries: rows.rows.map((r) => ({ id: r.id, kind: r.kind, stream: r.stream, subscriberId: r.subscriber_id, purposeKey: r.purpose_key, refId: r.ref_id, params: r.params, attempts: r.attempts })), stop: null }
+      return { entries: rows.rows.map((r) => ({ id: r.id, kind: r.kind, stream: r.stream, subscriberId: r.subscriber_id, purposeKey: r.purpose_key, refId: r.ref_id, params: r.params, attempts: r.attempts, queuedAt: r.created_at, traceparent: r.traceparent })), stop: null }
     })
   }
 
@@ -601,6 +633,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
         .executeTakeFirst()
       if (!inserted) return 'done' as const
       deps.metrics?.providerEvents.inc({ type })
+      deps.metrics?.providerEventDelay.observe({ type }, Math.max(0, (Date.now() - new Date(e.occurred_at).getTime()) / 1000))
       if (type === 'send') {
         // Událost send rozhodne nejistou zprávu: poskytovatel ji přijal, znovu se neposílá.
         if (message.status === 'uncertain' || message.status === 'sending' || message.status === 'queued') {
@@ -807,6 +840,7 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
       inboundVerifiers: { provider: verifyProvider },
       jobs: [{ name: 'delivery.domain_status', intervalSeconds: async () => 3600, run: checkDomains }],
       workers: [{ name: 'delivery.dispatch', intervalMs: 1000, runOnce: () => dispatchOnce() }],
+      gauges: deliveryGauges(deps.db, deps.policies, deps.tenants),
     },
   }
 }

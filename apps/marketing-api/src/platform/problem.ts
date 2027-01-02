@@ -56,11 +56,14 @@ export const problems = {
   journalUnavailable: () => new ProblemError(503, 'journal-unavailable', msg('api.platform.denik_nedostupny'), undefined, [], { 'Retry-After': '5' }),
 }
 
-// Chyba ze cizího systému nebo dočasné selhání při zpracování fronty. Zpráva se zopakuje s odstupem.
+// Chyba ze cizího systému nebo dočasné selhání při zpracování fronty. Zpráva se zopakuje s odstupem. deferred znamená,
+// že volání vůbec neodešlo, protože brána odchozích volání čeká na sdílený limit cizího systému (ADR-324). Fronta pak
+// zprávu odloží o retryAfterSeconds a pokus nezapočítá.
 export class RetryableError extends Error {
   constructor(
     readonly code: string,
     readonly retryAfterSeconds: number | null = null,
+    readonly deferred = false,
   ) {
     super(code)
   }

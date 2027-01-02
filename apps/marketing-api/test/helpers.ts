@@ -21,8 +21,9 @@ import { QueueWorker, Scheduler } from '../src/platform/queue.js'
 import { createModules, MODULE_IDS, type Registry } from '../src/modules/index.js'
 import { MemoryTransport, type EmailTransport } from '../src/modules/delivery/transport.js'
 import { SendRates } from '../src/modules/delivery/rates.js'
-import { deliveryGauges } from '../src/modules/delivery/gauges.js'
+import { registerGauges } from '../src/platform/observability.js'
 import { FakeCrm } from './fake-crm.js'
+import type { CrmClient } from '../src/modules/crm_connector/client.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
 export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.8.yaml')
@@ -93,7 +94,8 @@ const b64 = () => randomBytes(32).toString('base64')
 
 // Vlastní databáze a role aplikace na každý soubor testů. Migrace běží pod správcem, aplikace pod rolí bez práv ke schématu
 // a bez BYPASSRLS jako v produkci (ADR-131, ADR-229).
-export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: EmailTransport; rates?: SendRates } = {}): Promise<TestEnv> {
+// Volby pro zátěžový test (perf/): skutečný klient CRM přes HTTP, nastavení dispečera a pool databáze.
+export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: EmailTransport; rates?: SendRates; crmClient?: CrmClient; dispatch?: { concurrency?: number; budgetMs?: number; batch?: number }; poolMax?: number } = {}): Promise<TestEnv> {
   const name = `mk_test_${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const role = `mk_rt_${randomUUID().replaceAll('-', '').slice(0, 12)}`
   const password = randomUUID()
@@ -113,7 +115,7 @@ export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: Em
   const appUrl = new URL(dbAdminUrl.toString())
   appUrl.username = role
   appUrl.password = password
-  const { db } = createDb(appUrl.toString())
+  const { db, pool } = createDb(appUrl.toString(), { max: opts.poolMax ?? 10 })
 
   const { publicKey, privateKey } = await generateKeyPair('RS256')
   const jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256' }] })
@@ -141,10 +143,11 @@ export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: Em
     publicBaseUrl: PUBLIC_BASE,
     senders: new Map([[TENANT, { transactional: 'Novinky <potvrzeni@info.example.cz>', bulk: 'Novinky <novinky@news.example.cz>' }]]),
     providerWebhookSecrets: new Map([[TENANT, [providerSecret]]]),
-    crm: new Map([[TENANT, { client: crm, webhookSecrets: [crmSecret] }]]),
+    crm: new Map([[TENANT, { client: opts.crmClient ?? crm, webhookSecrets: [crmSecret] }]]),
     rates: opts.rates ?? new SendRates(),
+    ...(opts.dispatch ? { dispatch: opts.dispatch } : {}),
   })
-  for (const g of deliveryGauges(db, policies)) metrics.gauge(g.name, g.help, g.read)
+  registerGauges(metrics, { db, pool, poolMax: opts.poolMax ?? 10, valkey: [] }, registry.modules, { database: true })
   const authenticate = createAuthenticator({ issuer: ISSUER, audience: 'marketing-api', roles: contract.roles, jwks })
   const apps: FastifyInstance[] = []
   const worker = () =>

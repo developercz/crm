@@ -66,7 +66,7 @@ export function createModules(deps: ModuleDeps): Registry {
   const segments = segmentsModule({ policies: deps.policies, quota: deps.quota, audience: audience.port, consent: consent.port, delivery: delivery.port, tenants: tenants.port })
   // Měření se souhlasem (ADR-292 až ADR-297): pole zapojení registruje do segmentů, odvolání souhlasu sleduje přes port consent.
   const tracking = trackingModule({ db: deps.db, keys: deps.keys, policies: deps.policies, localization: deps.localization, quota: deps.quota, metrics: deps.metrics, publicBaseUrl: deps.publicBaseUrl, consent: consent.port, segments: segments.port, ...(deps.log ? { log: deps.log } : {}) })
-  const privacy = privacyModule({ journals: deps.journals, policies: deps.policies, metrics: deps.metrics, audience: audience.port, consent: consent.port, delivery: delivery.port, tracking: tracking.port })
+  const privacy = privacyModule({ db: deps.db, journals: deps.journals, policies: deps.policies, metrics: deps.metrics, audience: audience.port, consent: consent.port, delivery: delivery.port, tracking: tracking.port })
   // Skórování a předání do CRM (ADR-310 až ADR-315). Body z měření bere přes port tracking, pole registruje do segmentů.
   const scoring = scoringModule({ db: deps.db, policies: deps.policies, metrics: deps.metrics, audience: audience.port, consent: consent.port, forms: formsPort, segments: segments.port, tenants: tenants.port, tracking: tracking.port, ...(deps.log ? { log: deps.log } : {}) })
   // Jediný engine řad (ADR-228, ADR-300). Konektor CRM mu registruje akce v CRM a posílá signály, doména na něm nezávisí.

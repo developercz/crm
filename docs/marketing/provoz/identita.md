@@ -30,3 +30,14 @@ Podle ADR-223 a ADR-242. Vše v prostředích spravuje Terraform realmu s reviz�
 | marketing/valkey | `url`, `ca` |
 | marketing/consent-journal-writer, marketing/erasure-journal-writer | klíče zapisovačů deníků bez mazání |
 | marketing/consent-journal-reader, marketing/erasure-journal-reader | klíče čtenářů pro nástroj obnovy |
+
+## Runbooky alertů
+
+### MarketingAccessTokenLifetimeRejected
+
+**Příčina.** Realm marketing vydává přístupové tokeny delší než 5 minut nebo bez `iat`. Marketing je odmítá s 401, uživatelé se nepřihlásí (ADR-242, stejné pravidlo jako ADR-152 a ADR-156 v CRM).
+
+**Diagnostika.** `marketing_access_token_rejected_total` roste. V realmu marketing `accessTokenLifespan` a nastavení klienta, které ho přepisuje (`access.token.lifespan` v atributech klienta).
+
+**Postup.** Opravit nastavení realmu nebo klienta v Terraformu s revizí druhou osobou na 300 s. Ruční změna v konzoli Keycloaku se příštím během Terraformu přepíše. Tokeny vydané po opravě projdou hned.
+

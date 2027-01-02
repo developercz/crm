@@ -28,6 +28,7 @@ resources:
   - networkpolicy.yaml
   - podmonitor.yaml
   - prometheusrule.yaml
+  - prometheusrule-slo.yaml
 configMapGenerator:
   - name: marketing
     literals:
@@ -40,3 +41,6 @@ configMapGenerator:
       - EMAIL_TRANSPORT=disabled
       - QUOTA_BACKEND=valkey
       - CRM_TIMEOUT_MS=10000
+      # Trasování OpenTelemetry (ADR-323). Bez OTEL_EXPORTER_OTLP_ENDPOINT se nic neexportuje, kontext a id v logu
+      # běží dál. Adresu sběrače doplní overlay, až bude sběrač v namespace monitoring.
+      - OTEL_TRACES_SAMPLER=parentbased_always_on

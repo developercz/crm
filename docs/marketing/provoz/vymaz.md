@@ -22,9 +22,15 @@ Selhání zápisu do deníku výmazů vrátí 503 a nic se nevymaže, žádost �
 
 Odběratel, který se během čekající žádosti propojil s CRM (vznikl kontakt se stejnou adresou), schválení nedovolí. Žádost stáhněte a výmaz podejte v CRM.
 
-## Alert MarketingErasureRequestOverdue
+## Runbooky alertů
 
-Metrika `marketing_erasure_requests_overdue` počítá čekající žádosti po lhůtě. Žádost sama nevyprší ani se nerozhodne (ADR-270).
+### MarketingErasureRequestOverdue
+
+**Příčina.** Žádost o výmaz odběratele bez vazby na CRM čeká po lhůtě `erasure_request_due_days` na schválení nebo zamítnutí. Žádost sama nevyprší ani se nerozhodne (ADR-270).
+
+**Diagnostika.** Metrika `marketing_erasure_requests_overdue` počítá čekající žádosti po lhůtě přes tenanty. Odběratel je po celou dobu zamčený, nic se mu neposílá.
+
+**Postup.**
 
 1. Na obrazovce Žádosti o výmaz najděte žádosti označené Po lhůtě.
 2. Rozhodněte je jiným uživatelem s rolí admin, než je žadatel. Pokud druhý admin není, je to provozní problém přiřazení rolí v Terraformu realmu marketing (ADR-90).

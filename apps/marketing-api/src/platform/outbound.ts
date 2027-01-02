@@ -227,8 +227,8 @@ export class ValkeyQuotaStore implements QuotaStore {
 
 // Systémy odchozích volání Marketingu. ses je odeslání přes Amazon SES v2, ses_admin čtení limitů účtu a stavu domén
 // (vlastní limit, aby nečerpalo rychlost odesílání), sns je stažení
-// certifikátu podpisu a potvrzení odběru (ADR-273, ADR-275).
-export type OutboundSystem = 'ses' | 'ses_admin' | 'sns'
+// certifikátu podpisu a potvrzení odběru (ADR-273, ADR-275). crm je veřejné API CRM (ADR-324).
+export type OutboundSystem = 'ses' | 'ses_admin' | 'sns' | 'crm'
 
 export type HttpRequest = {
   system: OutboundSystem
@@ -251,8 +251,8 @@ export type OutboundHttp = (req: HttpRequest) => Promise<HttpResponse>
 
 export type OutboundHttpOptions = {
   gateway: OutboundGateway<OutboundSystem>
-  // Povolené domény po systémech. Adresa mimo ně se nezavolá.
-  allowlist: Record<OutboundSystem, string[]>
+  // Povolené domény po systémech. Adresa mimo ně se nezavolá, systém bez seznamu nesmí přes tohoto klienta nic.
+  allowlist: Partial<Record<OutboundSystem, string[]>>
   resolve?: Resolver
   dial?: Dialer
   maxResponseBytes?: number
@@ -261,13 +261,26 @@ export type OutboundHttpOptions = {
 export function outboundHttp(opts: OutboundHttpOptions): OutboundHttp {
   const transport = pinnedHttpsTransport({ ...(opts.resolve ? { resolve: opts.resolve } : {}), ...(opts.dial ? { dial: opts.dial } : {}), maxResponseBytes: opts.maxResponseBytes ?? 256 * 1024 })
   return async (req) => {
-    const checked = checkTargetUrl(req.url, opts.allowlist[req.system])
+    const checked = checkTargetUrl(req.url, opts.allowlist[req.system] ?? [])
     if ('error' in checked) throw new DeliveryError(checked.error)
     const signal = req.signal ?? new AbortController().signal
     const call: TransportRequest = { url: checked.url, method: req.method, headers: req.headers, timeoutMs: req.timeoutMs, signal, readBody: true, ...(req.body !== undefined ? { body: req.body } : {}) }
     const res: TransportResponse = await opts.gateway.send({ system: req.system, scope: req.scope, pool: req.pool, signal, timeoutMs: req.timeoutMs, ...(req.deadline !== undefined ? { deadline: req.deadline } : {}) }, () => transport(call))
     return { status: res.status, headers: res.headers ?? {}, body: res.body ?? Buffer.alloc(0) }
   }
+}
+
+// Rozpočet čekání volání CRM ve workeru. Čekání na sdílený limit delší než rozpočet práci odloží bez volání (ADR-324).
+export const CRM_WAIT_BUDGET_MS = 2000
+
+// fetch pro klienta veřejného API CRM přes bránu odchozích volání (systém crm, rozsah tenant, pool bulk). Retry-After
+// a hlavičky RateLimit z odpovědí CRM se sdílí přes Valkey pro všechny pody, takže po 429 další položky fronty CRM
+// nevolají a počkají (ADR-163, ADR-216, ADR-324). Přesměrování brána nesleduje.
+export function gatewayFetch(gateway: OutboundGateway<OutboundSystem>, scope: string, opts: { budgetMs?: number } = {}): typeof fetch {
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const { signal, ...rest } = init
+    return gateway.fetch({ system: 'crm', scope, pool: 'bulk', signal: signal ?? new AbortController().signal, deadline: Date.now() + (opts.budgetMs ?? CRM_WAIT_BUDGET_MS), url: input instanceof Request ? input.url : input, init: rest, timeoutMs: 30_000 })
+  }) as typeof fetch
 }
 
 // Chyba realtime volání, které by čekalo déle, než dovoluje brána. Dispečer z ní dělá odklad zprávy, ne chybu.

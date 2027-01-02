@@ -84,7 +84,11 @@ describe('brána odchozích volání', () => {
     const { gateway } = setup()
     const deadline = 1_000_000 + 100
     for (let i = 0; i < 5; i++) await gateway.fetch({ system: 'api', scope: 's', pool: 'bulk', signal, deadline, url: 'https://api.example.com', timeoutMs: 1000 })
-    await expect(gateway.fetch({ system: 'api', scope: 's', pool: 'bulk', signal, deadline, url: 'https://api.example.com', timeoutMs: 1000 })).rejects.toBeInstanceOf(OutboundDeferred)
+    const deferred = await gateway.fetch({ system: 'api', scope: 's', pool: 'bulk', signal, deadline, url: 'https://api.example.com', timeoutMs: 1000 }).catch((e: unknown) => e)
+    expect(deferred).toBeInstanceOf(OutboundDeferred)
+    // Odložení nese čekání, které rozpočet přesáhlo, aby volající odložil práci právě o ně.
+    expect((deferred as OutboundDeferred).reason).toBe('budget')
+    expect((deferred as OutboundDeferred).waitMs).toBeGreaterThan(100)
     // Realtime čerpá zbytek limitu systému.
     await gateway.fetch({ system: 'api', scope: 's', pool: 'realtime', signal, url: 'https://api.example.com', timeoutMs: 1000 })
   })
