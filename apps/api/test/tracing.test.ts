@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { createServer, get, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { context, trace } from '@opentelemetry/api'
-import { InMemorySpanExporter, type ReadableSpan } from '@opentelemetry/sdk-trace'
-import { SPAN_ATTRIBUTES, startTracing, summarizeSql, tracer, withSpan, type Tracing } from '../src/platform/tracing.js'
+import { InMemorySpanExporter, type ReadableSpan } from '@crm/tracing/testing'
+import { context, SPAN_ATTRIBUTES, startTracing, summarizeSql, trace, tracer, withSpan, type Tracing } from '../src/platform/tracing.js'
 import { createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL

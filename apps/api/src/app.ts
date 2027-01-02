@@ -19,8 +19,7 @@ import { bodyHash, checkInbound, inboundStorePort, type InboundReason, type Inbo
 import type { Config } from './platform/config.js'
 import { checkFeatures, type FeatureFlags } from './platform/features.js'
 import { logError } from './platform/errors.js'
-import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Context, type Span } from '@opentelemetry/api'
-import { tracer, traceLogFields, type SpanAttributes } from './platform/tracing.js'
+import { context, endServerSpan, startServerSpan, traceLogFields, type Context, type Span, type SpanAttributes } from './platform/tracing.js'
 import type { InboundQuota } from './platform/quota.js'
 import { DailyQuota } from './platform/quota-daily.js'
 import { CustomFieldCache, activeUserIds, customFieldsContext, recordRefResolvers, type CustomEntity } from './platform/custom-fields.js'
@@ -130,20 +129,13 @@ export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
   // Span požadavku s rodičem z hlavičky traceparent (W3C). Název a atributy jen ze šablony trasy kontraktu, ne z URL,
   // dotazu, těla ani hlaviček. Id korelace je id požadavku, které volí server (ADR-130).
   app.addHook('onRequest', async (req, reply) => {
-    const parent = propagation.extract(ROOT_CONTEXT, req.headers)
     const route = req.routeOptions.url
     const operationId = (req.routeOptions.config as RouteConfig | undefined)?.operationId
-    const attributes: SpanAttributes = {
-      'http.request.method': req.method,
-      'url.scheme': req.protocol,
-      'network.protocol.version': req.raw.httpVersion,
-      'crm.correlation_id': String(req.id),
-    }
-    if (route) attributes['http.route'] = route
+    const attributes: SpanAttributes = { 'crm.correlation_id': String(req.id) }
     if (operationId) attributes['crm.operation_id'] = operationId
-    const span = tracer().startSpan(route ? `${req.method} ${route}` : req.method, { kind: SpanKind.SERVER, attributes }, parent)
-    requestTraces.set(req, { span, ctx: trace.setSpan(parent, span) })
-    req.log = req.log.child(traceLogFields(span))
+    const started = startServerSpan({ method: req.method, route, headers: req.headers, scheme: req.protocol, httpVersion: req.raw.httpVersion, attributes })
+    requestTraces.set(req, started)
+    req.log = req.log.child(traceLogFields(started.span))
     reply.log = req.log
   })
   const endRequestSpan = (req: FastifyRequest, status: number | null) => {
@@ -151,18 +143,7 @@ export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
     if (!t) return
     requestTraces.delete(req)
     const problem = responseProblem.get(req)
-    if (problem) t.span.setAttribute('crm.problem', problem)
-    if (status === null) {
-      t.span.setAttribute('error.type', 'aborted')
-      t.span.setStatus({ code: SpanStatusCode.ERROR })
-    } else {
-      t.span.setAttribute('http.response.status_code', status)
-      if (status >= 500) {
-        t.span.setAttribute('error.type', problem ?? String(status))
-        t.span.setStatus({ code: SpanStatusCode.ERROR })
-      }
-    }
-    t.span.end()
+    endServerSpan(t.span, { status, problem, attributes: problem ? { 'crm.problem': problem } : {} })
   }
   app.addHook('onRequestAbort', async (req) => endRequestSpan(req, null))
 

@@ -11,8 +11,7 @@ import type { User } from './auth.js'
 import type { FeatureReader } from './features.js'
 import { inboxError, logError } from './errors.js'
 import { actorTypeOf } from './integration-clients.js'
-import { SpanKind } from '@opentelemetry/api'
-import { currentTraceparent, linkFromTraceparent, withSpan } from './tracing.js'
+import { currentTraceparent, linkFromTraceparent, SpanKind, withSpan } from './tracing.js'
 
 export type Actor = { type: 'user' | 'system' | 'integration' | 'client'; id: string | null }
 

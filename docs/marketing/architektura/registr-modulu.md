@@ -13,7 +13,7 @@ Jeden image, role podle `MARKETING_PROCESS` (ADR-222, ADR-240).
 | inbound | `x-process: inbound` | inbound.marketing | webhooky CRM a poskytovatele (SNS s certifikátem přes bránu odchozích volání), ověření podpisu, inbox, 202 |
 | worker | žádné | žádný | inbox, outbox, úlohy po tenantech, smyčky modulů (dispečer brány odesílání) |
 
-Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`, `/metrics`).
+Sondy a metriky běží ve všech procesech na portu 9000 (`/healthz`, `/readyz`, `/metrics`). Trasování všech procesů definuje `apps/marketing-api/src/platform/tracing.ts` nad sdíleným balíčkem `@crm/tracing` (`packages/tracing`, ADR-330). Moduly spany nezakládají kromě odeslání zprávy v modulu delivery, spany požadavku, položek fronty a úloh vytváří platforma.
 
 ## Moduly
 

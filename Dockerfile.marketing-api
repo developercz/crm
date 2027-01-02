@@ -19,6 +19,7 @@ COPY packages/standard-webhooks/package.json packages/standard-webhooks/
 COPY packages/outbound-gateway/package.json packages/outbound-gateway/
 COPY packages/sequences/package.json packages/sequences/
 COPY packages/scoring/package.json packages/scoring/
+COPY packages/tracing/package.json packages/tracing/
 RUN pnpm install --frozen-lockfile --filter @crm/marketing-api...
 COPY packages/conditions packages/conditions
 COPY packages/email-templates packages/email-templates
@@ -27,8 +28,10 @@ COPY packages/standard-webhooks packages/standard-webhooks
 COPY packages/outbound-gateway packages/outbound-gateway
 COPY packages/sequences packages/sequences
 COPY packages/scoring packages/scoring
+COPY packages/tracing packages/tracing
 COPY apps/marketing-api apps/marketing-api
-# Sdílené balíčky se sestaví před aplikací, deploy je přibalí do node_modules jako sestavený dist (ADR-222).
+# Sdílené balíčky včetně trasování (ADR-330) se sestaví před aplikací, deploy je přibalí do node_modules jako sestavený
+# dist (ADR-222).
 RUN pnpm --filter @crm/conditions build \
  && pnpm --filter @crm/email-templates build \
  && pnpm --filter @crm/i18n-runtime build \
@@ -36,6 +39,7 @@ RUN pnpm --filter @crm/conditions build \
  && pnpm --filter @crm/outbound-gateway build \
  && pnpm --filter @crm/sequences build \
  && pnpm --filter @crm/scoring build \
+ && pnpm --filter @crm/tracing build \
  && pnpm --filter @crm/marketing-api build \
  && pnpm --filter @crm/marketing-api deploy --prod --legacy /out
 
