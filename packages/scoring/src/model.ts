@@ -2,7 +2,7 @@ import type { Condition } from '@crm/conditions'
 
 // Model pravidla bodů skórování (ADR-310). Pravidlo je konfigurace tenanta: událost, filtr podle události, volitelná
 // podmínka jazyka podmínek nad poli segmentů, body a volitelný strop bodů za období. Tvar odpovídá schématu
-// ScoringRuleDefinition kontraktu Marketingu v0.8.
+// ScoringRuleDefinition kontraktu Marketingu v0.9.
 
 export type ScoringEvent =
   | 'email_click'

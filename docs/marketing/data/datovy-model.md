@@ -17,8 +17,8 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 
 | Schéma.tabulka | Obsah | Osobní údaje |
 |---|---|---|
-| platform.outbox | zprávy pro worker, stav, pokusy, kód chyby, traceparent původce ve tvaru W3C pro odkaz stopy (ADR-323). Částečné indexy `outbox_dead` a `inbox_dead` (tenant_id, type) WHERE status = 'dead' pro ukazatel dead letter (ADR-321) | ne, jen id |
-| platform.inbox | tenká doručení CRM a normalizované události poskytovatele, `sender_event_id` jedinečné | ne, jen id |
+| platform.outbox | zprávy pro worker, stav, pokusy, kód chyby, traceparent původce ve tvaru W3C pro odkaz stopy (ADR-323). Částečné indexy `outbox_dead` a `inbox_dead` (tenant_id, type) WHERE status = 'dead' pro ukazatel dead letter (ADR-321). Hotové položky maže úklid po `queue_retention_days` podle `done_at` s indexem `outbox_done` (tenant_id, done_at) WHERE status = 'done', dead a pending nikdy (ADR-328) | ne, jen id |
+| platform.inbox | tenká doručení CRM a normalizované události poskytovatele, `sender_event_id` jedinečné. Stav done a ignored maže úklid po `queue_retention_days` podle `processed_at` s indexem `inbox_processed`, do té doby drží deduplikaci odesílatele (ADR-328) | ne, jen id |
 | platform.job_runs | plán úloh po tenantech s lease | ne |
 | platform.schema_migrations, platform.environment | historie migrací a značka prostředí | ne |
 | tenants.tenants, tenants.identities | registr tenantů a vydavatelů tokenů | ne |
@@ -42,12 +42,13 @@ Jediný tenant první verze `7e000000-0000-4000-8000-000000000001` (klíč `defa
 | forms.forms | formuláře: účely, pole, původy, bez skriptu | ne |
 | delivery.suppressions | potlačovací seznam jen s otiskem HMAC | otisk |
 | delivery.messages | zprávy z první části, od M6 se nezapisuje (omezení druhu nejde rozšířit aditivně), data v ní nevznikla (ADR-276) | pseudonymní id |
-| delivery.outgoing | fronta a evidence odchozích zpráv brány odesílání: klíč deduplikace jedinečný na tenanta, proud, druh, odběratel, účel, odkaz na záznam modulu, parametry bez osobních údajů, stav queued, sending, uncertain, sent, skipped, failed, pokusy, lease, den spotřeby, otisk adresy příjemce, id u poskytovatele, výsledek (ADR-276, ADR-277). Index `outgoing_ref` (tenant_id, kind, ref_id) slouží počtům výsledků podle záznamu modulu, například kampaně (ADR-287). Obchodní sdělení má vždy odběratele a účel (CHECK). Sloupec `traceparent` nese kontext stopy modulu, který zprávu zařadil, s kontrolou tvaru W3C (ADR-323) | pseudonymní id a otisk, výmaz otisk vynuluje |
-| delivery.events | normalizované události poskytovatele jen s kódy, id události jedinečné na tenanta (ADR-275) | ne |
+| delivery.outgoing | fronta a evidence odchozích zpráv brány odesílání: klíč deduplikace jedinečný na tenanta, proud, druh, odběratel, účel, odkaz na záznam modulu, parametry bez osobních údajů, stav queued, sending, uncertain, sent, skipped, failed, pokusy, lease, den spotřeby, otisk adresy příjemce, id u poskytovatele, výsledek (ADR-276, ADR-277). Index `outgoing_ref` (tenant_id, kind, ref_id) slouží počtům výsledků podle záznamu modulu, například kampaně (ADR-287). Obchodní sdělení má vždy odběratele a účel (CHECK). Sloupec `traceparent` nese kontext stopy modulu, který zprávu zařadil, s kontrolou tvaru W3C (ADR-323). Stav sent, skipped a failed maže úklid po `delivery_retention_days` od poslední změny `greatest(available_at, sending_at, sent_at)` s indexem `outgoing_finished`, výsledky zpráv s odkazem se ve stejném příkazu přičtou do `delivery.outgoing_summaries` (ADR-328) | pseudonymní id a otisk, výmaz otisk vynuluje |
+| delivery.outgoing_summaries | souhrn výsledků smazaných zpráv pro přehled kampaně: druh, odkaz, výsledek (delivered, bounced, complained, rejected) a počet, bez odběratele, adresy a id zprávy (ADR-328) | ne |
+| delivery.events | normalizované události poskytovatele jen s kódy, id události jedinečné na tenanta (ADR-275). Úklid po `delivery_retention_days` podle `occurred_at`, index `events_occurred` (ADR-328) | ne |
 | delivery.daily_usage | denní spotřeba odeslání po proudech podle dne v pásmu tenanta (ADR-163 bod 5) | ne |
 | delivery.warmup | stav hromadného proudu (active, slowed, paused) s důvodem, den nahřívání, okno a míry reputace, verze pro If-Match (ADR-278) | id uživatele změny |
 | delivery.sender_domains | poslední kontrola odesílacích domén u poskytovatele po proudech (ADR-279) | ne |
-| delivery.doi_daily, delivery.soft_bounces | denní strop potvrzení a dočasné odrazy podle otisku | otisk |
+| delivery.doi_daily, delivery.soft_bounces | denní strop potvrzení a dočasné odrazy podle otisku. Úklid čítačů starších než předevčírem (index `doi_daily_day`) a odrazů po `soft_bounce_window_days` (index `soft_bounces_occurred`, ADR-328) | otisk |
 | delivery.sending_gate | blokace odesílání po obnově | ne |
 | privacy.erasures | provedené výmazy z CRM a přehrání deníku s počty a id položky deníku | pseudonymní id |
 | privacy.erasure_requests | žádosti o výmaz odběratele bez vazby na CRM: stav pending, completed, rejected, withdrawn, kód důvodu, žadatel, lhůta `due_at`, rozhodnutí, kód zamítnutí, počty a id položky deníku. Schvaluje jiný uživatel než žadatel (omezení CHECK), nejvýš jedna čekající žádost na odběratele (unikátní index) | pseudonymní id a id uživatelů |

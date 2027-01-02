@@ -1,6 +1,7 @@
 import type { Contract, Operation, RouteProcess } from './contract.js'
 import type { TenantTx } from './db.js'
 import type { GaugeSpec } from './metrics.js'
+import type { RetentionTarget } from './retention.js'
 
 // Registr modulů Marketingu (ADR-33, ADR-38, ADR-240). Modul má kategorii, závislosti, vlastní schéma, operace kontraktu,
 // obsluhy fronty a úlohy workeru. Neplatný registr zastaví start.
@@ -76,6 +77,8 @@ export type ModuleDefinition = {
   workers?: WorkerLoop[]
   // Ukazatele pro Prometheus čtené při sběru ze schématu modulu, bez štítku tenanta a bez osobních údajů (ADR-321).
   gauges?: GaugeSpec[]
+  // Úložiště modulu s uchováním položek v konečném stavu. Maže je úloha platform.retention po dávkách (ADR-328).
+  retention?: RetentionTarget[]
 }
 
 // Pořadí modulů tak, aby závislosti předcházely závislým. Cyklus je chyba registru.

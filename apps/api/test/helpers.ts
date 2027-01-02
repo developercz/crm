@@ -276,7 +276,7 @@ export async function createTestApp(adminUrl: string, opts: TestOptions = {}) {
         }),
       ]
     : []
-  const scheduler = new Scheduler(db, jobsOf(appModules, platformJobs), events, policies, features)
+  const scheduler = new Scheduler(db, jobsOf(appModules, platformJobs, { onDeleted: (table, count) => metrics.retentionDeleted(table, count) }), events, policies, features)
   // iat a exp z jednoho času, platnost přesně 300 s podle ADR-152. Dvě čtení hodin by na přelomu sekundy
   // daly 301 s a token by CRM odmítlo (ADR-156).
   // lifetimeSeconds jen pro testy odmítnutí delšího tokenu.

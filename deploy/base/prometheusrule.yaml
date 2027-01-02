@@ -229,3 +229,16 @@ spec:
           annotations:
             summary: V {{ $labels.namespace }} jsou automaticky pozastavené odběry webhooků, počet {{ $value }}
             runbook: docs/provoz/integrace.md
+    # Uchování technických front (ADR-326, ADR-327). Úloha platform.housekeeping maže položky v konečném stavu každých
+    # 10 minut po dávkách. Nejstarší smazatelná položka starší než lhůta o víc než den znamená zaseknutý nebo pomalý úklid.
+    # Každý pod hlásí stejné hodnoty z databáze, proto max za namespace a tabulku.
+    - name: crm-retention
+      rules:
+        - alert: CrmRetentionLagging
+          expr: max by (namespace, table) (crm_retention_oldest_age_seconds - crm_retention_period_seconds) > 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Úklid tabulky {{ $labels.table }} v {{ $labels.namespace }} zaostává za lhůtou uchování
+            runbook: docs/provoz/uchovani-front.md

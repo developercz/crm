@@ -20,6 +20,7 @@ Obnova k času před dokončeným výmazem osobních údajů vrátí anonymizova
 6. Zkontrolovat v auditu záznamy `privacy.erasure_reapplied` pro každou žádost z deníku.
 7. Vrátit `crm-api` na původní počet replik a zapnout automatickou synchronizaci.
 8. Ověřit partition aktivit. Partition založené po čase obnovy obnova nevrátí, úloha `activities.partitions` je doplní při prvním běhu po startu API. Ukazatel `crm_activities_partitions_missing` má být nula (`docs/provoz/partition-aktivit.md`).
+9. Úklid technických front vrácené řádky smazané po čase obnovy (doručené události, zpracované položky inboxu, klíče idempotence, historie webhooků) smaže znovu při prvním běhu `platform.housekeeping`. Nic se nespouští ručně, položky dead letter zůstávají (ADR-326, `docs/provoz/uchovani-front.md`).
 
 ## Neplatná položka deníku
 

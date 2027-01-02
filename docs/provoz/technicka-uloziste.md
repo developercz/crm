@@ -8,7 +8,7 @@ Nasazení úkolu B6 ve dvou vydáních a provozní dopady. Řídí se ADR-142, A
 - `platform.idempotency_keys` neukládá tělo odpovědi. Ukládá stavový kód, hlavičky deklarované kontraktem kromě ETag, odkaz na záznam (`resource_id`, `result_ids`) a u chybové odpovědi bez výjimky typ problému, klíč textu a parametry (`problem_type`, `problem_key`, `problem_args`). Hodnoty jsou jen identifikátory, kódy a čísla, jiný tvar zápis odmítne chybou 500.
 - Opakování požadavku se stejným Idempotency-Key vrátí uložený stavový kód a aktuální stav záznamu přes čtení modulu, s aktuálním ETag a hlavičkou `Idempotent-Replayed: true`. Záznam mimo rozsah dat uživatele dá 404 s touto hlavičkou. Popis je v kontraktu v1.26, odstavec Idempotence.
 - Klíč idempotence se použije jen u operací, které hlavičku Idempotency-Key v kontraktu deklarují. Dřív se použil u každého požadavku kromě GET, který hlavičku poslal.
-- Klíče se dál mažou po 24 hodinách v úloze `platform.housekeeping`.
+- Klíče se dál mažou po 24 hodinách v úloze `platform.housekeeping` po dávkách (ADR-326, `docs/provoz/uchovani-front.md`).
 
 ## Vydání 1
 

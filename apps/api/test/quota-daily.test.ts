@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'kysely'
 import { recordSourceActivity } from '../src/modules/activities/index.js'
-import { DailyQuota, dayAndSecondsToMidnight, purgeQuotaDaily } from '../src/platform/quota-daily.js'
+import { DailyQuota, dayAndSecondsToMidnight } from '../src/platform/quota-daily.js'
+import { platformRetention } from '../src/platform/retention.js'
 import { createTestApp, type TestApp } from './helpers.js'
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL
@@ -83,7 +84,9 @@ describe.skipIf(!DATABASE_URL)('denní strop plného těla e-mailu (ADR-27, ADR-
     expect((await quota.today('out:')).get('out:hubspot')).toBeGreaterThanOrEqual(7)
     await t.db.insertInto('platform.quota_daily_usage').values({ quota_key: 'out:hubspot', subject, day: sql<string>`current_date - 401` as never, count: '1' }).execute()
     await t.db.insertInto('platform.quota_daily_usage').values({ quota_key: 'out:hubspot', subject, day: sql<string>`current_date - 399` as never, count: '1' }).execute()
-    const deleted = await t.db.transaction().execute((tx) => purgeQuotaDaily(tx))
+    const target = platformRetention.find((r) => r.table === 'platform.quota_daily_usage')!
+    const cutoff = new Date(Date.now() - (await target.periodSeconds(t.policies)) * 1000)
+    const deleted = await t.db.transaction().execute((tx) => target.deleteBatch(tx, cutoff, 1000))
     expect(deleted).toBe(1)
     expect((await t.db.selectFrom('platform.quota_daily_usage').select('day').where('subject', '=', subject).execute()).length).toBe(2)
   })

@@ -314,3 +314,14 @@ spec:
             summary: Víc než pětina volání CRM končí 429, kvóta klienta marketing v CRM nestačí
             runbook: docs/marketing/provoz/skore.md
             runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/skore.md#marketingcrmthrottled
+        # Uchování technických front (ADR-328). Úloha platform.retention maže položky v konečném stavu každých 10 minut
+        # po dávkách. Položka starší než lhůta o víc než den znamená zaseknutý nebo pomalý úklid. Ukazatel čte jen worker.
+        - alert: MarketingRetentionLagging
+          expr: max by (kind) (marketing_retention_overdue_seconds) > 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Úklid úložiště {{ $labels.kind }} zaostává za lhůtou uchování
+            runbook: docs/marketing/provoz/uchovani-front.md
+            runbook_url: https://github.com/developercz/crm/blob/main/docs/marketing/provoz/uchovani-front.md#marketingretentionlagging

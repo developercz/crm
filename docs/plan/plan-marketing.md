@@ -668,3 +668,20 @@ Body k rozhodnutí vlastníka (navržené výchozí řešení je v ADR):
 
 Zjištění ze zátěžového testu: brána odesílání úzkým hrdlem není, na 2 vCPU odešle 117 zpráv za sekundu při 27 dotazech do databáze na zprávu, limit účtu poskytovatele dodrží a podíl transakčních zpráv nechá volný. Úzkým hrdlem bylo předání do CRM při kvótě klienta v CRM: každá položka po 429 spotřebovala pokus a další položky dál narážely, opraveno podle ADR-324.
 - 2. 1. 2027 po M13: ADR-320 až ADR-325 schválené. Cíle SLO podle ADR-320 (transakční zprávy 99 % do 5 minut, 99,9 % zpráv bez selhání, události poskytovatele 99 % do 15 minut, předání do CRM 99 % do hodiny, hromadné zprávy bez cíle zpoždění), runbook_url na repozitář GitHub s přístupem pohotovosti, critical na pohotovost a warning do kanálu týmu, rozpočet čekání 2 s a souběh 4 na tenanta pro volání CRM, metriky z databáze jen ve workeru. Další kroky: vyčlenění trasování do packages/tracing pro CRM i Marketing a uchování technických front (outbox, inbox, delivery.outgoing) samostatným ADR. Optimalizace 27 dotazů na jedno odeslání až podle měření z provozu.
+
+## Uchování technických front (2. 1. 2027)
+
+Větev `feat/uchovani-front`, kontrakt Marketingu `docs/marketing/api/marketing-openapi-v0.9.yaml` (v0.8 je historická), kontrakt CRM se nemění. ADR-326 až ADR-329 čekají na schválení vlastníkem. Provoz je v `docs/marketing/provoz/uchovani-front.md` a pro CRM v `docs/provoz/uchovani-front.md`.
+
+Marketing: úloha `platform.retention` workeru maže po tenantech a po dávkách materializovanou CTE se SKIP LOCKED hotové položky outboxu a inboxu po `queue_retention_days` (výchozí 30), zprávy brány odesílání ve stavu sent, skipped a failed a události poskytovatele po `delivery_retention_days` (výchozí 90) od poslední změny zprávy, dočasné odrazy po `soft_bounce_window_days` a denní čítače potvrzení po dvou dnech. Výsledky zpráv kampaní se ve stejném příkazu přičtou do souhrnu `delivery.outgoing_summaries` bez identifikátorů, přehled kampaně po úklidu vrací stejné počty. Dead letter, čekající, odesílané a nejisté zprávy se nemažou. Metrika `marketing_retention_deleted_total`, ukazatel `marketing_retention_overdue_seconds`, alert `MarketingRetentionLagging`.
+
+CRM: stávající úklid (ADR-61, ADR-135, `fx.daily_runs`) se převedl na dávky s rozpočtem času v úloze `platform.housekeeping` nad úložišti platformy a modulů, přibyl úklid uzavřených položek dead letter po 30 dnech (ADR-327), indexy za provozu mechanismem ADR-210, metriky a alert `CrmRetentionLagging`.
+
+Body k rozhodnutí vlastníka (navržené výchozí řešení je v ADR):
+- ADR-328: výchozí lhůty `queue_retention_days` 30 dní (7 až 365) a `delivery_retention_days` 90 dní (30 až 730). Lhůta zprávy běží od poslední změny, ne od založení.
+- ADR-328: pozdní událost poskytovatele ke smazané zprávě se jen započítá jako nespárovaná a adresu nepotlačí.
+- ADR-328: indexy Marketingu jdou běžnou migrací v transakci, protože Marketing nemá nasazená data. Pokud se Marketing nasadí před sloučením, potřebuje migraci mimo transakci podle ADR-210.
+- ADR-327: uzavřená položka dead letter CRM se maže 30 dní po uzavření, dřívější ADR-158 ji ponechával trvale.
+- ADR-329: okno opakování zápisů z Marketingu do CRM (outbox předání zhruba 16 až 33 hodin bez odkladů po 429, krok řady 72 hodin) přesahuje 24 hodin platnosti klíče idempotence CRM. Návrh: po 23 hodinách zápis automaticky neopakovat, předání do dead letter s kódem crm_idempotency_window a maximum `sequence_crm_step_timeout_hours` 23. Do rozhodnutí se nic neimplementuje.
+
+Pro právníka: nic nového, fronty ani souhrn nenesou osobní údaje.

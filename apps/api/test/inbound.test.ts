@@ -210,7 +210,7 @@ describe.skipIf(!DATABASE_URL)('příchozí webhooky: host inbound, ověření, 
     expect(await row()).toEqual({ processed_at: null, result: null })
     // Úklid maže jen zpracované řádky, nezpracovaný zůstane i po 30 dnech.
     await sql`UPDATE inbound.events SET received_at = now() - interval '40 days' WHERE id = ${id}::uuid`.execute(t.db)
-    await t.scheduler.run('inbound.cleanup')
+    await t.scheduler.run('platform.housekeeping')
     expect(await row()).toBeDefined()
 
     expect((await flag('module.testconn', true, '"1"')).statusCode).toBe(200)
@@ -359,7 +359,7 @@ describe.skipIf(!DATABASE_URL)('příchozí webhooky: host inbound, ověření, 
     await sql`UPDATE inbound.events SET processed_at = now(), result = 'ok' WHERE id = ${fresh}::uuid`.execute(t.db)
     const eventId = (await sql<{ event_id: string }>`SELECT event_id FROM platform.outbox WHERE aggregate_id = ${oldDead}::uuid`.execute(t.db)).rows[0]!.event_id
     await sql`INSERT INTO platform.inbox (handler, event_id, status) VALUES ('testconn.inbound', ${eventId}::uuid, 'dead')`.execute(t.db)
-    await t.scheduler.run('inbound.cleanup')
+    await t.scheduler.run('platform.housekeeping')
     const left = (await sql<{ id: string }>`SELECT id FROM inbound.events WHERE id IN (${oldDone}::uuid, ${oldDead}::uuid, ${fresh}::uuid, ${pending}::uuid)`.execute(t.db)).rows.map((r) => r.id)
     expect(left.sort()).toEqual([oldDead, fresh, pending].sort())
   })

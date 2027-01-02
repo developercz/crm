@@ -6,10 +6,10 @@ Postup při alertu dead letter, přehrání a uzavření položek nástrojem rep
 
 Relay doručuje události z `platform.outbox` odběratelům a stav každého odběratele drží v `platform.inbox`. Odběratel, který selže pětkrát po sobě, skončí ve stavu `dead` a relay ho už nevolá. Ostatní odběratelé události běží dál a událost se označí jako doručená.
 
-- Úklid `platform.housekeeping` maže doručené události po 30 dnech, ale událost, na kterou odkazuje řádek inboxu ve stavu `dead`, nechá. Data pro replay tak zůstanou i po 30 dnech. Záznamy `processed` ostatních odběratelů se po 30 dnech mažou dál.
+- Úklid `platform.housekeeping` maže doručené události po 30 dnech po dávkách (ADR-326), ale událost, na kterou odkazuje řádek inboxu ve stavu `dead`, nechá. Data pro replay tak zůstanou i po 30 dnech. Záznamy `processed` ostatních odběratelů se po 30 dnech mažou dál.
 - Replay vrátí zvolené položky ze stavu `dead` do `failed` s nulovým počtem pokusů. U už doručené události vyplní `redelivery_handlers`, relay pak událost doručí jen zvoleným odběratelům a sloupec po doručení vynuluje. Ostatní odběratelé se znovu nespustí, i když jejich záznam `processed` úklid smazal. Nový odběratel přidaný po vzniku události ji také nedostane.
 - Odběratel modulu vypnutého kill switchem čeká ve stavu `failed` s kódem `module_disabled` a do dead letter se kvůli vypnutí nedostane (ADR-137). Takové položky replay-cli nevypisuje ani nepřehrává. Přehraná položka vypnutého modulu počká, dokud se modul nezapne.
-- Položku, kterou přehrát nejde, protože událost v outboxu už neexistuje nebo odběratel není v registru, operátor uzavře příkazem `close` (ADR-158). Řádek zůstane v inboxu ve stavu `closed` s časem a kódem příčiny, nepočítá se do metriky a alert zhasne. Relay uzavřenou položku nevolá a uzavřená položka nedrží událost před úklidem.
+- Položku, kterou přehrát nejde, protože událost v outboxu už neexistuje nebo odběratel není v registru, operátor uzavře příkazem `close` (ADR-158). Řádek zůstane v inboxu ve stavu `closed` s časem a kódem příčiny, nepočítá se do metriky a alert zhasne. Relay uzavřenou položku nevolá a uzavřená položka nedrží událost před úklidem. Úklid ji smaže 30 dní po uzavření, záznam o uzavření s důvodem zůstává v auditu (ADR-327, `docs/provoz/uchovani-front.md`).
 - Replay ani uzavření nejsou operace API (ADR-135). Spouští je operátor s přístupem k nasazení jako Job v image API.
 
 ## Alert

@@ -56,7 +56,7 @@ const SEQUENCE_POLICIES = { sequence_max_steps: 50, sequences_max_active: 100, s
 const SCORING_POLICIES = { score_half_life_days: 90, mql_threshold: 50, score_open_max_points: 0, score_disqualified_action: 'reset_and_stop' as const, score_history_retention_days: 395, score_crm_sync_min_delta: 10, scoring_landing_domains: [] as string[], scoring_rules_max_active: 50, score_recalculations_per_day: 1, handover_blocked_retry_hours: 24, crm_score_fields: { contact: { score: 'marketing_score', status: 'marketing_status' }, lead: { score: 'marketing_score', status: 'marketing_status' } } }
 
 // Politiky doručení s výchozími hodnotami z kontraktu (ADR-278).
-const DELIVERY_POLICIES = { ...SEQUENCE_POLICIES, ...SCORING_POLICIES, warmup_daily_limits: [500, 1000, 2000, 5000, 10000], warmup_slowdown_percent: 50, reputation_window_hours: 24, reputation_min_sample: 100, bulk_bounce_rate_slow_percent: 2, bulk_bounce_rate_pause_percent: 5, bulk_complaint_rate_slow_percent: 0.1, bulk_complaint_rate_pause_percent: 0.3 }
+const DELIVERY_POLICIES = { ...SEQUENCE_POLICIES, ...SCORING_POLICIES, warmup_daily_limits: [500, 1000, 2000, 5000, 10000], warmup_slowdown_percent: 50, reputation_window_hours: 24, reputation_min_sample: 100, bulk_bounce_rate_slow_percent: 2, bulk_bounce_rate_pause_percent: 5, bulk_complaint_rate_slow_percent: 0.1, bulk_complaint_rate_pause_percent: 0.3, queue_retention_days: 30, delivery_retention_days: 90 }
 
 // Scénáře stavu doručení pro ukázku a testy: běží s malým vzorkem, zpomaleno pro odrazy, zastaveno pro stížnosti a
 // blokováno po obnově ze zálohy na začátku nahřívání bez vyhodnocení.

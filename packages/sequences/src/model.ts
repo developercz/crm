@@ -2,7 +2,7 @@ import type { Condition } from '@crm/conditions'
 
 // Model automatické řady (ADR-300). Definice je strom kroků: větev má seznamy then a else a po jejich konci běh
 // pokračuje krokem za větví. Cykly tak vzniknout nemohou, každý krok proběhne v běhu nejvýš jednou a id kroku je
-// zároveň klíč idempotence kroku v běhu. Tvar odpovídá schématu SequenceDefinition kontraktu Marketingu v0.8.
+// zároveň klíč idempotence kroku v běhu. Tvar odpovídá schématu SequenceDefinition kontraktu Marketingu v0.9.
 
 export type Duration = { days: number; hours: number; minutes: number }
 export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'disqualified' | 'converted'

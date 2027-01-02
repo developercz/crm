@@ -26,6 +26,7 @@ import { evaluateReputation, todaysBulkLimit, type ReputationPolicies } from './
 import type { Senders } from '../../platform/config.js'
 import type { SegmentFieldProvider } from '../../platform/segment-sql.js'
 import { deliveryGauges } from './gauges.js'
+import { deletePicked, oldestOf, type RetentionTarget } from '../../platform/retention.js'
 
 // Port poskytovatele pro moduly, které skládají zprávy (testovací odeslání šablony, ADR-263).
 export { TransportUnavailable, type EmailTransport } from './transport.js'
@@ -222,9 +223,14 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
     onSuppressed(listener) {
       suppressedListeners.push(listener)
     },
+    // Zprávy po lhůtě delivery_retention_days jsou v souhrnu, ostatní v tabulce. Úklid je přesouvá jedním příkazem (ADR-328).
     async outcomes(tx, kind, refId) {
-      const rows = await tx.selectFrom('delivery.outgoing').select(['outcome', (eb) => eb.fn.countAll<string>().as('n')]).where('kind', '=', kind).where('ref_id', '=', refId).where('outcome', 'is not', null).groupBy('outcome').execute()
-      const n = (o: string) => Number(rows.find((r) => r.outcome === o)?.n ?? 0)
+      const rows = await sql<{ outcome: string; n: number }>`
+        SELECT outcome, sum(n)::int AS n FROM (
+          SELECT outcome, count(*)::int AS n FROM delivery.outgoing WHERE kind = ${kind} AND ref_id = ${refId} AND outcome IS NOT NULL GROUP BY outcome
+          UNION ALL SELECT outcome, count AS n FROM delivery.outgoing_summaries WHERE kind = ${kind} AND ref_id = ${refId}) x
+        GROUP BY outcome`.execute(tx)
+      const n = (o: string) => Number(rows.rows.find((r) => r.outcome === o)?.n ?? 0)
       return { delivered: n('delivered'), bounced: n('bounced'), complained: n('complained'), rejected: n('rejected') }
     },
   }
@@ -841,6 +847,86 @@ export function deliveryModule(deps: DeliveryDeps): { module: ModuleDefinition; 
       jobs: [{ name: 'delivery.domain_status', intervalSeconds: async () => 3600, run: checkDomains }],
       workers: [{ name: 'delivery.dispatch', intervalMs: 1000, runOnce: () => dispatchOnce() }],
       gauges: deliveryGauges(deps.db, deps.policies, deps.tenants),
+      retention: deliveryRetention(deps.policies),
     },
   }
+}
+
+// Čas poslední změny zprávy v konečném stavu: přijetí poskytovatelem, převzetí k odeslání, nebo splatnost, kterou posouvá
+// každý odklad i vynechání. Podle něj běží lhůta delivery_retention_days a je na něm částečný index outgoing_finished.
+const FINISHED_AT = sql`greatest(available_at, sending_at, sent_at)`
+
+// Uchování brány odesílání (ADR-328). Zprávy ve frontě, při odesílání a nejisté se nemažou nikdy, nejistá zpráva čeká na
+// událost send nebo na nové odeslání (ADR-276). Nejkratší lhůta 30 dní pokryje stropy zpráv na odběratele za 7 dní
+// (ADR-309) i okno reputace nejvýš 168 hodin (ADR-278). Klíč deduplikace zprávy zaniká se zprávou. Každý modul zařazuje
+// zprávu v téže transakci, ve které změní stav svého záznamu (příjemce kampaně, krok běhu řady, žádost double opt-in,
+// testovací odeslání), takže stejný klíč po lhůtě už nevznikne.
+export function deliveryRetention(policies: PolicyReader): RetentionTarget[] {
+  const period = async (tx: TenantTx) => (await policies.get<number>(tx, 'delivery_retention_days')) * 86_400
+  return [
+    {
+      kind: 'delivery.outgoing',
+      periodSeconds: period,
+      oldest: (tx) => oldestOf(tx, sql<{ at: Date | null }>`SELECT ${FINISHED_AT} AS at FROM delivery.outgoing WHERE status IN ('sent', 'skipped', 'failed') ORDER BY ${FINISHED_AT} LIMIT 1`),
+      // Výsledky zpráv s odkazem se ve stejném příkazu přičtou do souhrnu, takže přehled kampaně po smazání vrací stejné
+      // počty a souběžné čtení nikdy nevidí zprávu ani v souhrnu, ani v tabulce (ADR-287).
+      async deleteBatch(tx, cutoff, limit) {
+        const r = await sql<{ n: number }>`
+          WITH picked AS MATERIALIZED (
+            SELECT tenant_id, id FROM delivery.outgoing
+             WHERE status IN ('sent', 'skipped', 'failed') AND ${FINISHED_AT} < ${cutoff}
+             ORDER BY ${FINISHED_AT} LIMIT ${limit} FOR UPDATE SKIP LOCKED),
+          gone AS (
+            DELETE FROM delivery.outgoing t USING picked WHERE t.tenant_id = picked.tenant_id AND t.id = picked.id
+            RETURNING t.kind, t.ref_id, t.outcome),
+          summed AS (
+            INSERT INTO delivery.outgoing_summaries (tenant_id, kind, ref_id, outcome, count)
+            SELECT ${tx.tenantId}::uuid, kind, ref_id, outcome, count(*)::int FROM gone
+             WHERE ref_id IS NOT NULL AND outcome IS NOT NULL GROUP BY kind, ref_id, outcome
+            ON CONFLICT (tenant_id, kind, ref_id, outcome) DO UPDATE SET count = delivery.outgoing_summaries.count + excluded.count, updated_at = now())
+          SELECT count(*)::int AS n FROM gone`.execute(tx)
+        return r.rows[0]?.n ?? 0
+      },
+    },
+    {
+      // Události poskytovatele slouží reputaci za okno nejvýš 168 hodin a deduplikaci opakovaného doručení téže události.
+      kind: 'delivery.events',
+      periodSeconds: period,
+      oldest: (tx) => oldestOf(tx, sql<{ at: Date | null }>`SELECT occurred_at AS at FROM delivery.events ORDER BY occurred_at LIMIT 1`),
+      deleteBatch: (tx, cutoff, limit) =>
+        deletePicked(
+          tx,
+          'delivery.events',
+          sql`SELECT tenant_id, provider_event_id FROM delivery.events WHERE occurred_at < ${cutoff} ORDER BY occurred_at LIMIT ${limit} FOR UPDATE SKIP LOCKED`,
+          sql`t.tenant_id = picked.tenant_id AND t.provider_event_id = picked.provider_event_id`,
+        ),
+    },
+    {
+      // Dočasné odrazy se počítají jen v okně soft_bounce_window_days (ADR-226 bod 5), starší nemají účel.
+      kind: 'delivery.soft_bounces',
+      periodSeconds: async (tx) => (await policies.get<number>(tx, 'soft_bounce_window_days')) * 86_400,
+      oldest: (tx) => oldestOf(tx, sql<{ at: Date | null }>`SELECT occurred_at AS at FROM delivery.soft_bounces ORDER BY occurred_at LIMIT 1`),
+      deleteBatch: (tx, cutoff, limit) =>
+        deletePicked(
+          tx,
+          'delivery.soft_bounces',
+          sql`SELECT tenant_id, provider_event_id FROM delivery.soft_bounces WHERE occurred_at < ${cutoff} ORDER BY occurred_at LIMIT ${limit} FOR UPDATE SKIP LOCKED`,
+          sql`t.tenant_id = picked.tenant_id AND t.provider_event_id = picked.provider_event_id`,
+        ),
+    },
+    {
+      // Denní čítač potvrzovacích zpráv na adresu má význam jen pro dnešek v pásmu tenanta (ADR-231 bod 4). Pevné dva dny
+      // od začátku dne v UTC pokryjí každé pásmo, nejde o pravidlo, ale o konec platnosti čítače.
+      kind: 'delivery.doi_daily',
+      periodSeconds: async () => 2 * 86_400,
+      oldest: (tx) => oldestOf(tx, sql<{ at: Date | null }>`SELECT day::timestamp AT TIME ZONE 'UTC' AS at FROM delivery.doi_daily ORDER BY day LIMIT 1`),
+      deleteBatch: (tx, cutoff, limit) =>
+        deletePicked(
+          tx,
+          'delivery.doi_daily',
+          sql`SELECT tenant_id, email_hash, day FROM delivery.doi_daily WHERE day < (${cutoff}::timestamptz AT TIME ZONE 'UTC')::date ORDER BY day LIMIT ${limit} FOR UPDATE SKIP LOCKED`,
+          sql`t.tenant_id = picked.tenant_id AND t.email_hash = picked.email_hash AND t.day = picked.day`,
+        ),
+    },
+  ]
 }

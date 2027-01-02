@@ -1,3 +1,4 @@
+import { runRetention } from '../src/platform/retention.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { FastifyInstance, InjectOptions } from 'fastify'
 import { DEFAULT_THEME, type TemplateContent } from '@crm/email-templates'
@@ -256,6 +257,12 @@ describe('kampaně', () => {
     await env.tx((tx) => tx.updateTable('delivery.outgoing').set({ outcome: 'delivered' }).where('id', '=', rows[0]!.id).execute())
     await env.tx((tx) => tx.updateTable('delivery.outgoing').set({ outcome: 'bounced' }).where('id', '=', rows[1]!.id).execute())
     expect((await get(c.id)).stats.outcomes).toEqual({ delivered: 1, bounced: 1, complained: 0, rejected: 0 })
+    // Po lhůtě delivery_retention_days úklid zprávy smaže a výsledky převede do souhrnu, přehled se nezmění (ADR-328).
+    const before = (await get(c.id)).stats
+    await env.tx((tx) => tx.updateTable('delivery.outgoing').set({ available_at: new Date(Date.now() - 91 * 86_400_000), sending_at: null, sent_at: new Date(Date.now() - 91 * 86_400_000) }).where('id', '=', rows[0]!.id).execute())
+    await runRetention({ db: env.db, targets: env.registry.retention, metrics: env.metrics }, TENANT)
+    expect(await env.tx((tx) => tx.selectFrom('delivery.outgoing').select('id').where('id', '=', rows[0]!.id).execute())).toEqual([])
+    expect((await get(c.id)).stats).toEqual(before)
   })
 
   it('snímek ověří segment, účel a strop příjemců a kampaň skončí stavem failed s kódem', async () => {

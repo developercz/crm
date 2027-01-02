@@ -26,7 +26,7 @@ import { FakeCrm } from './fake-crm.js'
 import type { CrmClient } from '../src/modules/crm_connector/client.js'
 
 export const ROOT = resolve(import.meta.dirname, '../../..')
-export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.8.yaml')
+export const CONTRACT_PATH = resolve(ROOT, 'docs/marketing/api/marketing-openapi-v0.9.yaml')
 export const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
 export const MESSAGES_DIR = resolve(ROOT, 'i18n/marketing')
 export const JOURNAL_SCHEMA_DIR = resolve(ROOT, 'docs/marketing/provoz/schemas')
@@ -147,7 +147,7 @@ export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: Em
     rates: opts.rates ?? new SendRates(),
     ...(opts.dispatch ? { dispatch: opts.dispatch } : {}),
   })
-  registerGauges(metrics, { db, pool, poolMax: opts.poolMax ?? 10, valkey: [] }, registry.modules, { database: true })
+  registerGauges(metrics, { db, pool, poolMax: opts.poolMax ?? 10, valkey: [], retention: registry.retention }, registry.modules, { database: true })
   const authenticate = createAuthenticator({ issuer: ISSUER, audience: 'marketing-api', roles: contract.roles, jwks })
   const apps: FastifyInstance[] = []
   const worker = () =>
@@ -182,7 +182,7 @@ export async function createTestEnv(opts: { quota?: QuotaBackend; transport?: Em
       return jwt.sign(privateKey)
     },
     worker,
-    scheduler: () => new Scheduler(db, registry.modules.flatMap((m) => m.jobs ?? []), metrics),
+    scheduler: () => new Scheduler(db, registry.jobs, metrics),
     async drain() {
       const w = worker()
       let total = 0
